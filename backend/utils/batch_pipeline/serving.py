@@ -899,8 +899,9 @@ def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
     if not serving_enabled:
-        # SCA-7495: with serving off, the serving role keeps only artifact cleanup (its own ARTIFACT_CLEANUP lease)
-        # so retention does not stop. Set only on backend-integration: every CPU host calls this with serving off.
+        # SCA-7495: with serving off, the serving role keeps artifact cleanup (its own ARTIFACT_CLEANUP lease) and the
+        # Record drain, the only caller of the Go native Record handoff; it never admits into Python while serving is
+        # off. Set only on backend-integration: every CPU host calls this with serving off.
         residual = os.getenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'false').strip().lower() == 'true'
         if not residual:
             return None
@@ -949,6 +950,7 @@ def start_serving_from_env():
             service.store,
             provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
             metrics=getattr(service, 'metrics', None),
+            python_admission=serving_enabled,
         )
 
     async def drain():
@@ -1057,7 +1059,10 @@ def start_serving_from_env():
         finally:
             set_recurring_sweep(None)
 
-    main = run() if serving_enabled else _supervise_artifact_cleanup(stop)
+    async def residual():
+        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop))
+
+    main = run() if serving_enabled else residual()
     return stop, start_background_task(main, name='batch_pipeline_serving')
 
 

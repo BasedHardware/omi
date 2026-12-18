@@ -141,22 +141,33 @@ def _record_loops(monkeypatch, serving):
 
 
 @pytest.mark.asyncio
-async def test_serving_off_starts_only_artifact_cleanup(monkeypatch):
+async def test_serving_off_starts_only_record_drain_and_artifact_cleanup(monkeypatch):
     from utils.batch_pipeline import serving
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'true')
     started = _record_loops(monkeypatch, serving)
+    drained = asyncio.Event()
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError('serving-off residual touched a serving loop')
+    async def drain_recordings(*_args, **kwargs):
+        # The Record drain only resumes or routes to Go: Python admission would strand without supervise().
+        assert kwargs['python_admission'] is False
+        drained.set()
+        return False
 
-    monkeypatch.setattr(serving, 'serving_for_stage', forbidden)
-    monkeypatch.setattr(serving, 'drain_recordings', forbidden)
+    def forbidden(**_kwargs):
+        raise AssertionError('serving-off residual ran a serving pass')
+
+    service = SimpleNamespace(store=Mock(), metrics=None, reconcile_async=forbidden, dispatch_recovery=forbidden)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    monkeypatch.setattr(serving, 'drain_recordings', drain_recordings)
     runtime = serving.start_serving_from_env()
     assert runtime is not None
-    await asyncio.wait_for(asyncio.shield(runtime[1]), timeout=5)
-    await serving.stop_serving(runtime)
+    try:
+        await asyncio.wait_for(drained.wait(), timeout=5)
+    finally:
+        await serving.stop_serving(runtime)
     assert started == ['_supervise_artifact_cleanup']
 
 
@@ -176,13 +187,19 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
     service = SimpleNamespace(store=Mock(), metrics=None, reconcile_async=reconcile_async, dispatch_recovery=Mock())
     monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
     monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
-    monkeypatch.setattr(serving, 'drain_recordings', AsyncMock(return_value=False))
+    drain_recordings = AsyncMock(return_value=False)
+    monkeypatch.setattr(serving, 'drain_recordings', drain_recordings)
     monkeypatch.setattr(serving, 'recovery_dispatch_interval_seconds', lambda: 0)
     runtime = serving.start_serving_from_env()
     try:
         await asyncio.wait_for(reconciled.wait(), timeout=5)
+        for _ in range(500):
+            if drain_recordings.await_count:
+                break
+            await asyncio.sleep(0.01)
     finally:
         await serving.stop_serving(runtime)
+    assert drain_recordings.await_args.kwargs['python_admission'] is True
     assert sorted(started) == sorted(
         [
             '_supervise_allowance_holds',
