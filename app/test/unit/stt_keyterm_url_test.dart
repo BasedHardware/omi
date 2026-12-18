@@ -16,34 +16,34 @@ void main() {
     test('a | separated keyterm becomes one keyterm param per term', () {
       final url = TranscriptSocketServiceFactory.buildUrlWithParams(
         _deepgramLive,
-        {'model': 'nova-3', 'keyterm': 'Edith|Jarvis|living room lights'},
+        {'model': 'nova-3', 'keyterm': 'Omi|pendant|living room lights'},
       );
 
-      expect(Uri.parse(url).queryParametersAll['keyterm'], ['Edith', 'Jarvis', 'living room lights']);
-      expect(url, contains('keyterm=Edith&keyterm=Jarvis&keyterm=living+room+lights'));
+      expect(Uri.parse(url).queryParametersAll['keyterm'], ['Omi', 'pendant', 'living room lights']);
+      expect(url, contains('keyterm=Omi&keyterm=pendant&keyterm=living+room+lights'));
     });
 
     test('terms are trimmed, empties dropped and each term URL-encoded', () {
       final url = TranscriptSocketServiceFactory.buildUrlWithParams(
         _deepgramLive,
-        {'keyterm': ' Edith | |Acme, Inc.&Co || '},
+        {'keyterm': ' Omi | |Acme, Inc.&Co || '},
       );
 
-      expect(Uri.parse(url).queryParametersAll['keyterm'], ['Edith', 'Acme, Inc.&Co']);
+      expect(Uri.parse(url).queryParametersAll['keyterm'], ['Omi', 'Acme, Inc.&Co']);
       expect(url, contains('keyterm=Acme%2C+Inc.%26Co'));
     });
 
     test('other params, including ones holding |, stay untouched', () {
       final url = TranscriptSocketServiceFactory.buildUrlWithParams(
         '$_deepgramLive?encoding=linear16',
-        {'model': 'nova-3', 'search': 'a|b', 'keyterm': 'Edith|Jarvis'},
+        {'model': 'nova-3', 'search': 'a|b', 'keyterm': 'Omi|pendant'},
       );
       final query = Uri.parse(url).queryParametersAll;
 
       expect(query['encoding'], ['linear16']);
       expect(query['model'], ['nova-3']);
       expect(query['search'], ['a|b']);
-      expect(query['keyterm'], ['Edith', 'Jarvis']);
+      expect(query['keyterm'], ['Omi', 'pendant']);
     });
   });
 }
