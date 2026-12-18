@@ -123,18 +123,46 @@ class TestActionItemsToDigest(unittest.TestCase):
         self.assertIn("## ⚠️ Overdue Tasks", md)
         self.assertIn("Fix memory leak in background worker", md)
         self.assertIn("(_overdue by 1 day_)", md)
-        self.assertIn("act_02_overdue", md)
+        self.assertIn("act\\_02\\_overdue", md)
+        self.assertNotIn("`act\\_02\\_overdue`", md)
 
         # Check Upcoming section
         self.assertIn("## 📅 Upcoming Deadlines (Next 7 Days)", md)
         self.assertIn("Prepare release notes for v2.4", md)
-        self.assertIn("act_03_upcoming", md)
+        self.assertIn("act\\_03\\_upcoming", md)
+        self.assertNotIn("`act\\_03\\_upcoming`", md)
 
         # Check Due Date table
         self.assertIn("## Due Date Schedule", md)
         self.assertIn("| 2026-09-30 | 0 | 1 | 1 |", md)
         self.assertIn("| 2026-10-01 | 1 | 0 | 1 |", md)
         self.assertIn("| 2026-10-05 | 1 | 0 | 1 |", md)
+
+    def test_input_fields_are_markdown_escaped(self):
+        raw_id = "a`b<c>"
+        upcoming_id = "d`e<f>"
+        items = {
+            raw_id: {
+                "description": "a|b *c*",
+                "completed": False,
+                "due_at": "2026-10-01T10:00:00Z",
+            },
+            upcoming_id: {
+                "description": "plain task",
+                "completed": False,
+                "due_at": "2026-10-05T15:00:00Z",
+            },
+        }
+        md = ai2digest.build_digest(items, now=self.now)
+        self.assertNotIn(raw_id, md)
+        self.assertNotIn(upcoming_id, md)
+        self.assertNotIn("a|b *c*", md)
+        self.assertIn("a\\|b \\*c\\*", md)
+        self.assertIn("a\\`b\\<c\\>", md)
+        self.assertIn("d\\`e\\<f\\>", md)
+        for index, char in enumerate(md):
+            if char in "`<>":
+                self.assertTrue(index > 0 and md[index - 1] == "\\", md)
 
     def test_overdue_partial_day_duration(self):
         item = {
