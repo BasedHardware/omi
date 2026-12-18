@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -13,6 +14,18 @@ import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
+
+/// Opens the WebSocket for a streaming STT socket. Tests inject a fake channel.
+typedef StreamingSttChannelFactory = WebSocketChannel Function(String url, Map<String, String> headers);
+
+WebSocketChannel _connectIoChannel(String url, Map<String, String> headers) {
+  return IOWebSocketChannel.connect(
+    url,
+    headers: headers,
+    pingInterval: const Duration(seconds: 20),
+    connectTimeout: const Duration(seconds: 15),
+  );
+}
 
 /// Configuration for streaming STT WebSocket connections
 class StreamingSttConfig {
@@ -457,6 +470,12 @@ class PureStreamingSttSocket implements IPureSocket {
 
   WebSocketChannel? _channel;
 
+  // A close is reported once per connection; an older channel's late onDone must not
+  // close the connection that replaced it.
+  int _connection = 0;
+  bool _closeReported = false;
+  bool _closingByClient = false;
+
   final StreamingSttConfig config;
 
   PureSocketStatus _status = PureSocketStatus.notConnected;
@@ -469,7 +488,10 @@ class PureStreamingSttSocket implements IPureSocket {
   final List<Uint8List> _frameBuffer = [];
   int _bufferedBytes = 0;
 
-  PureStreamingSttSocket({required this.config});
+  final StreamingSttChannelFactory _channelFactory;
+
+  PureStreamingSttSocket({required this.config, @visibleForTesting StreamingSttChannelFactory? channelFactory})
+      : _channelFactory = channelFactory ?? _connectIoChannel;
 
   @override
   void setListener(IPureSocketListener listener) {
@@ -484,14 +506,12 @@ class PureStreamingSttSocket implements IPureSocket {
 
     CustomSttLogService.instance.info(config.serviceId, 'Connecting...');
     _status = PureSocketStatus.connecting;
+    final connection = ++_connection;
+    _closeReported = false;
+    _closingByClient = false;
 
     try {
-      _channel = IOWebSocketChannel.connect(
-        config.url,
-        headers: config.headers,
-        pingInterval: const Duration(seconds: 20),
-        connectTimeout: const Duration(seconds: 15),
-      );
+      _channel = _channelFactory(config.url, config.headers);
 
       await _channel!.ready;
 
@@ -499,10 +519,15 @@ class PureStreamingSttSocket implements IPureSocket {
       DebugLogManager.logEvent('streaming_stt_connected', {'service_id': config.serviceId, 'url': config.url});
       onConnected();
 
-      _channel!.stream.listen(
+      final channel = _channel!;
+      channel.stream.listen(
         _handleMessage,
-        onError: (err, trace) => onError(err, trace),
-        onDone: () => onClosed(_channel?.closeCode),
+        onError: (err, trace) {
+          if (connection == _connection) onError(err, trace);
+        },
+        onDone: () {
+          if (connection == _connection) onClosed(channel.closeCode);
+        },
         cancelOnError: true,
       );
 
@@ -674,13 +699,17 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   Future disconnect() async {
+    final connection = _connection;
+    final channel = _channel;
     _keepAliveTimer?.cancel();
+    _closingByClient = true;
     sendCloseSignal();
 
     // Give time for final results
     await Future.delayed(const Duration(milliseconds: 500));
 
-    _channel?.sink.close();
+    channel?.sink.close();
+    if (connection != _connection) return;
     _status = PureSocketStatus.disconnected;
     CustomSttLogService.instance.info(config.serviceId, 'Disconnected');
     onClosed();
@@ -709,7 +738,13 @@ class PureStreamingSttSocket implements IPureSocket {
   @override
   void onClosed([int? closeCode]) {
     _status = PureSocketStatus.disconnected;
-    CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
+    if (_closeReported) return;
+    _closeReported = true;
+    if (_closingByClient) {
+      CustomSttLogService.instance.info(config.serviceId, 'Closed by client (code: $closeCode)');
+    } else {
+      CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
+    }
     DebugLogManager.logEvent('streaming_stt_closed', {'service_id': config.serviceId, 'close_code': closeCode ?? -1});
     _listener?.onClosed(closeCode);
   }
