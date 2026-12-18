@@ -352,10 +352,18 @@ def entries():
         ),
         CoveredByEntry(
             'database.batch_pipeline_staging.reap',
-            covered_by=('database.batch_pipeline_staging.unsettled',),
-            reason='guarded scan (SCA-7909) pages the sole query through unsettled; rows run in transactions',
+            covered_by=('database.batch_pipeline_staging._due_page',),
+            reason='guarded scan (SCA-7909) pages the sole query through _due_page; rows run in transactions',
             expect_observed=False,
-            body_digest='4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
+            body_digest='efa75f78b948bb897e48b928aee29506a1ef8bf63b76cbf747d472cff737755c',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_staging._due_page',
+            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 14, tzinfo=timezone.utc), 'cursor')]},
+            neutrals={
+                'before': (datetime(2026, 10, 15, tzinfo=timezone.utc), 'timestamp operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
         ),
         DriverEntry(
             'database.batch_pipeline_staging.unsettled',
