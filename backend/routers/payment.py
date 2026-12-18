@@ -127,7 +127,7 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
@@ -1037,6 +1037,13 @@ def create_checkout_session_endpoint(
         if not promo_list.data:
             raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
         resolved_promotion = promo_list.data[0]
+        if monthly_coupon.requires_monthly_pro(resolved_promotion):
+            try:
+                price = stripe.Price.retrieve(request.price_id)
+            except stripe.StripeError as error:
+                raise HTTPException(status_code=503, detail="Could not load this price. Please try again.") from error
+            if not monthly_coupon.is_monthly_pro(price):
+                raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
         resolved_checkout_promo_id = resolved_promotion.id
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
@@ -1256,6 +1263,20 @@ def upgrade_subscription_endpoint(
         raise HTTPException(status_code=400, detail="Can only upgrade paid plan subscriptions.")
 
     try:
+        with subscription_mutation.exclusive(current_subscription.stripe_subscription_id):
+            return _change_plan(request, uid, http_request, current_subscription, currency_binding)
+    except subscription_mutation.Unavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def _change_plan(
+    request: UpgradeSubscriptionRequest,
+    uid: str,
+    http_request: Optional[Request],
+    current_subscription: Subscription,
+    currency_binding: Optional[tuple[PlanType, str, str]],
+):
+    try:
         # Retrieve current subscription to get current price ID
         stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()
         if prepaid_code_config.is_prepaid_subscription(stripe_sub):
@@ -1359,12 +1380,20 @@ def upgrade_subscription_endpoint(
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
 
         # Validate and resolve promotion code if provided
+        monthly_target = target_plan == PlanType.unlimited_v2 and monthly_coupon.is_monthly(target_price)
         resolved_promo_id = None
         if request.promotion_code:
             promo_list = stripe.PromotionCode.list(code=request.promotion_code, active=True, limit=1)
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
+            if not monthly_target and monthly_coupon.requires_monthly_pro(promo_list.data[0]):
+                raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
             resolved_promo_id = promo_list.data[0].id
+
+        # A subscription update can carry an existing discount onto the new price even
+        # when the request contains no code. Check before detaching any schedule.
+        if not monthly_target and monthly_coupon.has_monthly_coupon(stripe_sub):
+            raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
 
         # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
         trialing = stripe_sub.get('status') == 'trialing'
