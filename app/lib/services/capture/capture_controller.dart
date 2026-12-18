@@ -738,7 +738,7 @@ class CaptureController extends ChangeNotifier
     }
     _installIngressByteObserver();
     _installLiveRecovery();
-    unawaited(Future<void>(_reportButtonTapsBeforeEngine)
+    unawaited(Future<void>.microtask(_reportButtonTapsBeforeEngine)
         .catchError((Object e) => Logger.debug('[Capture] tap report before engine failed: $e')));
     final omiCall = _omiCallState;
     if (omiCall != null) {
