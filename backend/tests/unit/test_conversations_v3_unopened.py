@@ -132,13 +132,13 @@ def test_only_positive_credential_results_are_cached(account, reader):
     assert row.get('v3_unopened') is (None if reader else True)
 
 
-def test_hosted_mcp_auth_stamps_reader_without_touching_conversations(monkeypatch):
-    redis = Mock()
-    monkeypatch.setattr(agent_reader.redis_db, 'request_deadline_redis_client', lambda: redis)
+def test_hosted_mcp_auth_stamps_reader_without_touching_conversations(account, monkeypatch):
+    query, redis = account
     context = SimpleNamespace(uid='u')
     monkeypatch.setattr(mcp_auth, '_authenticate_mcp_token', lambda token, request: context)
     assert mcp_auth.authenticate_mcp_request('Bearer oauth-token') is context
     redis.set.assert_called_once_with('v3:agent_reader:u', '1', ex=agent_reader.READER_SECONDS)
+    query.stream.assert_not_called()
     redis.set.side_effect = ConnectionError()
     assert mcp_auth.authenticate_mcp_request('Bearer oauth-token') is context
 
@@ -241,35 +241,51 @@ def test_open_releases_latest_eligible_revision_once(strict, enqueue_summary, ch
         assert policy.processing_due(strict.rows[PATH], NOW)
 
 
+@pytest.fixture
+def deferred_route(monkeypatch):
+    row = candidate(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
+    prepare = AsyncMock(return_value=None)
+    monkeypatch.delenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT', raising=False)
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a, **kw: row)
+    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
+    monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
+    monkeypatch.setattr(routes.v3_summary, 'prepare', prepare)
+    return row, prepare
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize('entry', ['detail', 'stream'])
 @pytest.mark.parametrize(
     'intent,poll,opens', [(None, False, False), ('0', False, False), ('1', True, False), ('1', False, True)]
 )
-async def test_only_explicit_gui_detail_and_stream_promote(monkeypatch, intent, poll, opens):
-    row = candidate(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
+async def test_only_explicit_gui_detail_and_stream_promote(
+    deferred_route, strict, enqueue_summary, entry, intent, poll, opens
+):
+    row, prepare = deferred_route
+    strict.rows[PATH] = row.copy()
     request = SimpleNamespace(
         headers={'X-Omi-Recording-Detail': intent}, query_params={'status_poll': '1' if poll else '0'}
     )
-    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a, **kw: row)
-    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
-    monkeypatch.setattr(routes, 'live_recap_enabled', lambda uid: False)
-    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', lambda *a: {})
-    monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
-    promote = Mock()
-    monkeypatch.setattr(unopened, 'promote', promote)
-    prepare = AsyncMock(return_value=None)
-    monkeypatch.setattr(routes.v3_summary, 'prepare', prepare)
-    tasks = routes.BackgroundTasks()
-    detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
-    assert detail['transcript_segments'] == row['transcript_segments']
-    assert detail['tile_state'] == ('writing' if opens else 'done')
-    assert row['tile_state'] == 'done'
-    promote.assert_not_called()
-    await tasks()
-    assert promote.call_count == int(opens)
-    await routes.conversation_summary_stream('c', 'u', request=request)
-    assert promote.call_count == 2 * int(opens)
-    assert prepare.await_count == int(opens)
+    if entry == 'detail':
+        tasks = routes.BackgroundTasks()
+        detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
+        assert detail['transcript_segments'] == row['transcript_segments']
+        assert detail['tile_state'] == ('writing' if opens else 'done')
+        assert row['tile_state'] == 'done'
+        assert strict.rows[PATH]['v3_unopened']
+        enqueue_summary.assert_not_called()
+        await tasks()
+    else:
+        await routes.conversation_summary_stream('c', 'u', request=request)
+        assert prepare.await_count == int(opens)
+
+    stored = strict.rows[PATH]
+    assert stored['v3_unopened'] is not opens
+    assert stored['v3_process_pending'] is opens
+    if opens:
+        enqueue_summary.assert_called_once_with('u', stored, source='summary_open', user_ended=True)
+    else:
+        enqueue_summary.assert_not_called()
 
 
 def test_open_dispatch_failure_leaves_the_sweep_backstop(strict, enqueue_summary):
@@ -282,14 +298,11 @@ def test_open_dispatch_failure_leaves_the_sweep_backstop(strict, enqueue_summary
 
 
 @pytest.mark.asyncio
-async def test_failed_promotion_releases_writer_and_stops_stream(monkeypatch):
-    row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
+async def test_failed_promotion_releases_writer_and_stops_stream(deferred_route, monkeypatch):
+    _, prepare = deferred_route
+    prepare.return_value = 'token'
     request = SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'}, query_params={})
-    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
-    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
-    monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
     monkeypatch.setattr(unopened.store, 'get_firestore_client', Mock(side_effect=TimeoutError()))
-    monkeypatch.setattr(routes.v3_summary, 'prepare', AsyncMock(return_value='token'))
     release, stream = Mock(), Mock()
     monkeypatch.setattr(routes.v3_summary.leases, 'release', release)
     monkeypatch.setattr(routes.v3_summary, 'stream', stream)
