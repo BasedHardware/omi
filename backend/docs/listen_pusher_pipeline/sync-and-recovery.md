@@ -1491,7 +1491,9 @@ group skips admission entirely. Rollout order: [released batch speech stays tran
 
 ### One-shot phone WAL sample
 
-`BATCH_WAL_PAIR_SAMPLE_ENABLED` defaults off. Only literal `true` on the Python production owner drain permits
+`BATCH_WAL_PAIR_SAMPLE_ENABLED` is a live batch policy switch. It defaults off and is never saved on jobs.
+The drain checks it at each step and again before comparison so a rollback applies to work already admitted.
+Only literal `true` on the Python production owner drain permits
 [one sample](changes/2026-12-18-wal-pair-sample.md). Release uses one runtime and database. Creating
 `batch_pipeline_prod_maintenance/wal_pairs_sca9818` permanently spends the activation. Never delete or reset it.
 To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document.

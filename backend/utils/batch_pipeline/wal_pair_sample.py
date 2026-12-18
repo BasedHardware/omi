@@ -9,6 +9,7 @@ import re
 import threading
 import unicodedata
 
+from config.policy import kill_switch
 from utils.batch_pipeline.projection_parts import projection_part_id
 from utils.request_validation import parse_sync_filename_timestamp
 
@@ -19,8 +20,8 @@ KINDS = ('exact_short', 'exact_long', 'approximate')
 RPC = {'retry': None, 'timeout': 0.25}
 
 
-def enabled():
-    return os.getenv('BATCH_WAL_PAIR_SAMPLE_ENABLED') == 'true'
+def enabled() -> bool:
+    return kill_switch('BATCH_WAL_PAIR_SAMPLE_ENABLED', log=False)
 
 
 def _eligible(session, manifest, receipt, row):

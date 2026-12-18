@@ -118,6 +118,32 @@ def test_999_1000_1001_redaction_and_no_cross_conversation_pairs(active, caplog)
     assert 'sensitive' not in str(db.data) + caplog.text and 'SYNTHETIC' not in str(db.data) + caplog.text
 
 
+@pytest.mark.parametrize('value', [None, '', 'false', '1', 'on', 'TRUE', ' true ', 'true'])
+def test_live_opt_in_is_literal_even_in_serve_mode(monkeypatch, value):
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    if value is None:
+        monkeypatch.delenv(FLAG, raising=False)
+    else:
+        monkeypatch.setenv(FLAG, value)
+    assert sample.enabled() is (value == 'true')
+
+
+def test_switch_removed_during_control_read_stops_before_comparison(active, monkeypatch):
+    db = Control()
+    read = db.get
+
+    def disable(**kwargs):
+        monkeypatch.delenv(FLAG)
+        return read(**kwargs)
+
+    monkeypatch.setattr(db, 'get', disable)
+    compare = Mock()
+    monkeypatch.setattr(sample, '_compare', compare)
+    active.observe(db, [line('x')], 'first')
+    compare.assert_not_called()
+    assert active.stopped and db.data == {'activations': 1}
+
+
 def test_kill_and_control_failure(active, monkeypatch, caplog):
     db = Control()
     monkeypatch.delenv(FLAG)
