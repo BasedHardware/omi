@@ -38,3 +38,77 @@ tests:
       - expr: reservation:covered
         eval_time: 5m
         exp_samples: []
+  # Both children share the pod instance. Child 1 loses bind, then reports it twice.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_writer_expected{writer="batch-pipeline-worker",instance="pod",worker_process="0"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="bind"}'
+        values: '0+0x4'
+      - series: 'reservation_writer_expected{writer="batch-pipeline-worker",instance="pod",worker_process="1"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="bind"}'
+        values: '0+0x2 stale 0'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="bind",job="duplicate"}'
+        values: '_ _ _ _ 0 stale'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 1m
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: reservation:covered
+        eval_time: 1m30s
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 2m
+        exp_samples: []
+      # After the duplicate disappears, inventory reaches the 60s cutoff at 3m.
+      - expr: reservation:covered
+        eval_time: 2m30s
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: reservation:covered
+        eval_time: 3m
+        exp_samples: []
+  # An operator without counters must still block a healthy backend when inventory ages out.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '0+0x4'
+      - series: 'reservation_writer_expected{writer="operator",instance="script"}'
+        values: '1 _ _ _ _'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 1m
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 2m
+        exp_samples: []

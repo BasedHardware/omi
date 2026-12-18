@@ -33,10 +33,13 @@ Verify live queue overrides and revision routing. Check operator image digest ag
 checkout, merge ancestry, imported modules, pinned SDK and effective override state. Require a verified operator freeze
 or continuous export including start and exit. Exclude a role only after proving the code path unreachable.
 
-Supply `reservation_writer_expected{writer,instance}=1` every 30s from independent live orchestration and operator
-inventory. This PR does not provision that feed or deploy rules. Require complete inventory snapshots and reconcile
-revision and process counts independently. The reference checks all five initialized stages per target every 30s.
-It rejects missing, duplicate or unexpected active series, inventory older than 60s and samples aged 240s or more
+Supply `reservation_writer_expected{writer,instance,worker_process}=1` every 30s from independent live orchestration
+and operator inventory. For supervised pods, preserve the supervisor's `worker_process` label and expect one entry
+per configured child (currently `0` and `1` per production pod). Omit that label for targets without child labels.
+A vanished entry outside Prometheus lookback or marked stale requires external inventory reconciliation.
+This PR does not provision that feed or deploy rules. Require complete inventory snapshots and reconcile
+revision and process counts independently. The reference checks all five initialized stages per process every 30s.
+It rejects missing, duplicate or unexpected active series, inventory aged 60s or more and samples aged 240s or more
 (two configured Cloud Run intervals). Treat any lost-candidate warning, target health failure, missing inventory,
 unverified first/last scrape, unexplained reset, or rule evaluation gap as unavailable. Stop on
 `absent(reservation:covered)` or any of these external failures. Never substitute zero for missing evidence.
