@@ -1,0 +1,40 @@
+rule_files: [coverage.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '0+0x2880 stale 0 _x10'
+    promql_expr_test:
+      - expr: &gross sum by (writer) (increase(omi_batch_pipeline_result_reservation_candidates_total[24h])) and on () reservation:day_complete
+        eval_time: 24h
+        exp_samples:
+          - labels: '{writer="backend"}'
+            value: 0
+      - expr: *gross
+        eval_time: 24h30s
+        exp_samples: []
+      - expr: *gross
+        eval_time: 24h1m
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 24h5m
+        exp_samples: []
+  - interval: 30s
+    input_series:
+      - series: 'reservation_writer_expected{writer="worker",instance="missing"}'
+        values: '1+0x10'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 5m
+        exp_samples: []
