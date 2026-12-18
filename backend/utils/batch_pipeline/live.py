@@ -1141,12 +1141,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         failed = barrier_open = not_ready = False
         barrier_error = None
         try:
+            # Serving on keeps the call unchanged; only serving off adds the Python-admission refusal.
+            refuse = {} if python_admission else {'python_admission': False}
             if provider_outbox_factory is None:
-                await admit_recording(store, pending, python_admission=python_admission)
+                await admit_recording(store, pending, **refuse)
             else:
-                await admit_recording(
-                    store, pending, provider_outbox_factory=provider_outbox_factory, python_admission=python_admission
-                )
+                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory, **refuse)
         except BatchPrivacyBlocked as error:
             # Privacy cleanup owns erasure; an admission retry cannot bypass it.
             # These rows remain due, so a full page must keep the idle wait.
