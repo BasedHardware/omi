@@ -1544,7 +1544,7 @@ async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch, roll
         finalization_job_id='job-1',
         dispatch_generation=3,
         lease_epoch=7,
-        **({'background_structure': True} if rollover else {}),
+        background_structure=rollover,
         final_attempt=False,
     )
     completed.assert_called_once_with('job-1', 3, 7)

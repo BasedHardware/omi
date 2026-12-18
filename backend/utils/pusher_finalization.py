@@ -241,7 +241,7 @@ async def process_conversation_task(
                 finalization_job_id=job_id,
                 dispatch_generation=generation,
                 lease_epoch=lease_epoch,
-                **({'background_structure': True} if background_rollover and not byok_keys else {}),
+                background_structure=background_rollover and not byok_keys,
                 final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
             )
 
