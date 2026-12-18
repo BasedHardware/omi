@@ -30,13 +30,16 @@ def render_calendar_event(event: Dict[str, Any], index: int, clock: DisplayClock
 
     start = event.get('start', {})
     end = event.get('end', {})
-    if 'dateTime' in start:
+    unknown_time = "   When: unknown time (event timestamp could not be parsed)\n"
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        result += unknown_time
+    elif 'dateTime' in start:
         try:
             start_dt = datetime.fromisoformat(start['dateTime'].replace('Z', '+00:00'))
             end_dt = datetime.fromisoformat(end['dateTime'].replace('Z', '+00:00'))
             result += f"   When: {format_span(start_dt, end_dt, clock)}\n"
-        except (ValueError, TypeError, KeyError):
-            result += "   When: unknown time (event timestamp could not be parsed)\n"
+        except (ValueError, TypeError, KeyError, AttributeError):
+            result += unknown_time
     elif 'date' in start:
         start_day = all_day_date(start.get('date'), clock)
         end_day = all_day_date(end.get('date'), clock) if 'date' in end else None

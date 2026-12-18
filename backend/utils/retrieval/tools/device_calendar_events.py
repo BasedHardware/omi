@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import database.calendar_meetings as calendar_db
 import database.users as users_db
+from utils.conversations.calendar_utils import event_start_utc
 from utils.conversations.datetime_utils import coerce_utc_datetime
 
 logger = logging.getLogger(__name__)
@@ -101,9 +102,7 @@ def meeting_to_event(meeting: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def event_start(event: Dict[str, Any]) -> datetime:
-    start = event.get('start') or {}
-    parsed = coerce_utc_datetime(start.get('dateTime') or start.get('date'))
-    return parsed or datetime.min.replace(tzinfo=timezone.utc)
+    return event_start_utc(event) or datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _matching_events(

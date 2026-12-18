@@ -88,6 +88,10 @@ def _calendar_module():
             BACKEND_DIR / "utils" / "conversations" / "datetime_utils.py",
         )
         _load_module_from_file(
+            "utils.conversations.calendar_utils",
+            BACKEND_DIR / "utils" / "conversations" / "calendar_utils.py",
+        )
+        _load_module_from_file(
             "utils.retrieval.tools.calendar_render",
             BACKEND_DIR / "utils" / "retrieval" / "tools" / "calendar_render.py",
         )

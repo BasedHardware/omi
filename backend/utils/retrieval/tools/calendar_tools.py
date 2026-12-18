@@ -27,7 +27,7 @@ from models.calendar_mutation import (
     event_title as calendar_event_title,
     format_deleted_calendar_events,
 )
-from utils.conversations.datetime_utils import coerce_utc_datetime
+from utils.conversations.calendar_utils import event_start_utc
 from utils.executors import db_executor, run_blocking
 from utils.http_client import get_auth_client
 from utils.retrieval.tools.integration_base import (
@@ -530,10 +530,7 @@ async def _get_selected_calendar_events(
     if len(calendars) > 1:
 
         def starts_at(event: Dict[str, Any]) -> datetime:
-            start = event.get('start') or {}
-            return coerce_utc_datetime(start.get('dateTime') or start.get('date')) or datetime.max.replace(
-                tzinfo=timezone.utc
-            )
+            return event_start_utc(event) or datetime.max.replace(tzinfo=timezone.utc)
 
         collected.sort(key=starts_at)
     return collected[:max_results]
@@ -834,12 +831,11 @@ async def get_calendar_events_tool(
 
                 # Sort all events by start time (most recent first) and take max_results.
                 # Timestamps come back as naive (floating-time/ICS-imported) or aware strings;
-                # coerce_utc_datetime normalizes both so the sort below never compares
+                # event_start_utc normalizes both so the sort below never compares
                 # offset-naive against offset-aware datetimes.
                 events_with_time: List[Tuple[datetime, Dict[str, Any]]] = []
                 for event in all_events:
-                    start = event.get('start') or {}
-                    start_dt = coerce_utc_datetime(start.get('dateTime') or start.get('date'))
+                    start_dt = event_start_utc(event)
                     events_with_time.append((start_dt or datetime.min.replace(tzinfo=timezone.utc), event))
 
                 # Sort by start time descending (most recent first) and take max_results
