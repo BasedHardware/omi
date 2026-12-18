@@ -4673,6 +4673,7 @@ environments:
               category: reliability
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '0', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -5409,6 +5410,7 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '0', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6120,6 +6122,7 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '0', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6807,6 +6810,7 @@ environments:
             ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '0', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
