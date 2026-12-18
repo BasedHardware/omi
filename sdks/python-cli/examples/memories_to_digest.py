@@ -283,8 +283,8 @@ def build_digest(
             local_dt = dt + offset
             meta = CATEGORY_META.get(cat, {"label": cat.replace("_", " ").title(), "emoji": "📁"})
             clean_label = clean_markdown_cell(meta["label"])
-            clean_content = clean_markdown_cell(content)
-            preview = (clean_content[:117] + "...") if len(clean_content) > 120 else clean_content
+            # content was sanitized when the highlight row was recorded.
+            preview = (content[:117] + "...") if len(content) > 120 else content
             lines.append(
                 f"- **{meta['emoji']} {clean_label}**: {preview} "
                 f"· _({local_dt.strftime('%Y-%m-%d %H:%M')})_ · `{item_id}`"

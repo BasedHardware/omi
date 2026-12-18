@@ -154,6 +154,19 @@ class TestMemoriesToDigest(unittest.TestCase):
         self.assertIn("Spoke with design team about mobile UI refresh", md)
         self.assertIn("mem_04_untagged", md)
 
+    def test_highlight_content_is_escaped_once(self):
+        item = {
+            "id": "mem_pipe",
+            "content": "a|b",
+            "category": "work",
+            "created_at": "2026-10-01T16:00:00Z",
+        }
+        md = m2digest.build_digest({"mem_pipe": item}, now=self.now)
+        highlights = [line for line in md.splitlines() if line.startswith("- **")]
+        self.assertEqual(highlights, [
+            "- **💼 Work**: a\\|b · _(2026-10-01 16:00)_ · `mem_pipe`",
+        ])
+
     def test_unknown_category_and_highlight_truncation(self):
         long_content = "A" * 150
         item = {
