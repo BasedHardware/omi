@@ -287,6 +287,11 @@ class CaptureReplayWorld {
   final List<bool> localPreviewRequests = [];
   final List<String?> socketRecordingIds = [];
 
+  /// With custom STT on, wrap [socket] (the Omi leg) in a [CompositeTranscriptionSocket] whose
+  /// provider leg is [providerSocket], as production does.
+  bool customSttComposite = false;
+  ScriptedPureSocket? providerSocket;
+
   /// Every transcription socket the controller opened, in order, with the source it declared.
   final List<({String? source, ScriptedPureSocket transport})> sockets = [];
 
@@ -731,11 +736,18 @@ class _ReplayCaptureController extends CaptureController {
     world.socket = transport;
     world.socketCreates++;
     world.sockets.add((source: source, transport: transport));
+    IPureSocket wire = transport;
+    if (world.customSttComposite && (customSttConfig?.isEnabled ?? false)) {
+      final provider = ScriptedPureSocket()..connectAllowed = () => world.connected;
+      world.providerSocket = provider;
+      wire = CompositeTranscriptionSocket(
+          primarySocket: provider, secondarySocket: transport, keepPrimaryWhenSecondaryFails: true);
+    }
     final service = TranscriptSegmentSocketService.withSocket(
       sampleRate,
       codec,
       language,
-      transport,
+      wire,
       source: source,
       clientConversationId: clientConversationId,
       customSttMode: customSttConfig?.isEnabled ?? false,

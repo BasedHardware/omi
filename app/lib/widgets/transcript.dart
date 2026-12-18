@@ -78,6 +78,10 @@ class TranscriptWidget extends StatefulWidget {
   final Widget? trailingItem;
   final TranscriptSegmentBuilder? segmentBuilder;
 
+  /// Lines shown before the server has them (custom STT provider text): drawn faded and inert,
+  /// since they carry no server id for speaker or playback actions.
+  final bool Function(TranscriptSegment segment)? isProvisional;
+
   /// Counts render objects inspected by scroll geometry reporting in tests.
   @visibleForTesting
   final VoidCallback? onScrollGeometryProbe;
@@ -149,6 +153,7 @@ class TranscriptWidget extends StatefulWidget {
     this.leadingItemIds = const [],
     this.trailingItem,
     this.segmentBuilder,
+    this.isProvisional,
     this.onScrollGeometryProbe,
     this.onScrollRevealProbe,
     this.onConfirmSpeakerLabel,
@@ -202,6 +207,7 @@ class TranscriptWidget extends StatefulWidget {
 
   /// The clear space every transcript keeps under its last row, on top of [bottomMargin].
   static const double footerHeight = 120;
+  static const double provisionalOpacity = 0.6;
 
   @override
   State<TranscriptWidget> createState() => _TranscriptWidgetState();
@@ -1051,6 +1057,9 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       // Padding, not a Column: a Column centers by default and hands its child loose
       // width, so a line narrower than the list (a short reply without a name row)
       // rendered centered instead of at the start like every other line.
+      if (widget.isProvisional?.call(segment) ?? false) {
+        child = IgnorePointer(child: Opacity(opacity: TranscriptWidget.provisionalOpacity, child: child));
+      }
       if (widget.separator && segmentIndex > 0) {
         child = Padding(padding: const EdgeInsets.only(top: 4), child: child);
       }

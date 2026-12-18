@@ -29,6 +29,9 @@ extension _CaptureTranscriptSnapshot on CaptureController {
     final remainSegments = TranscriptSegment.updateSegments(segments, newSegments);
     segments.addAll(remainSegments);
     segments.sort((a, b) => a.start.compareTo(b.start));
+    final echoedIds = {for (final segment in newSegments) segment.id};
+    _providerLines.retireEchoed(
+        segments.where((segment) => echoedIds.contains(segment.id)), (id) => _segmentArrivals[id]);
 
     for (final segment in newSegments) {
       // A persisted manual positive label for an excluded speaker means the

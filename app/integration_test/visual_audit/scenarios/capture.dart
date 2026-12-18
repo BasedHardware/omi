@@ -171,6 +171,8 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   int get segmentsPhotosVersion => 1;
   @override
+  List<TranscriptSegment> get liveDisplaySegments => segments;
+  @override
   String? get topConversationId => null;
   @override
   List<Wal> get unsyncedSessionWals => const [];

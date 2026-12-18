@@ -13,6 +13,7 @@ import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/capture/live_held_audio_state.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/capture/provider_line_store.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
@@ -874,6 +875,20 @@ class CaptureController extends ChangeNotifier
   List<TranscriptSegment> segments = [];
   List<ConversationPhoto> photos = [];
 
+  /// Custom STT provider lines Omi has not echoed yet. Kept out of [segments] so their ids never
+  /// reach the server, the segment store or speaker actions.
+  final ProviderLineStore _providerLines = ProviderLineStore();
+
+  /// What the live screen lists: [segments] plus provider lines Omi has not echoed yet.
+  List<TranscriptSegment> get liveDisplaySegments =>
+      _providerLines.isEmpty ? segments : _providerLines.merge(segments, _segmentsPhotosVersion);
+
+  void _showProviderSegments(List<Map<String, dynamic>> raw) {
+    _providerLines.add(raw, now: _nowSeconds, after: segments.isEmpty ? 0 : segments.last.end);
+    _segmentsPhotosVersion++;
+    _publishCaptureChange();
+  }
+
   final liveHeldAudio = LiveHeldAudioState();
 
   /// Unix timestamp (seconds) when the current capture session started.
@@ -1653,6 +1668,7 @@ class CaptureController extends ChangeNotifier
     _systemSurfaceConversationRevision++;
     _stopInProgressConversationRefresh();
     segments = [];
+    _providerLines.clear();
     _segmentArrivals.clear();
     photos = [];
     hasTranscripts = false;
@@ -2128,6 +2144,12 @@ class CaptureController extends ChangeNotifier
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
+      final transport = socket.socket;
+      if (socket.customSttMode && transport is CompositeTranscriptionSocket) {
+        transport.onProviderSegments = (raw) {
+          if (identical(_socket, socket)) _showProviderSegments(raw);
+        };
+      }
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
       _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
@@ -3240,6 +3262,7 @@ class CaptureController extends ChangeNotifier
 
   void clearTranscripts() {
     segments = [];
+    _providerLines.clear();
     hasTranscripts = false;
     notifyListeners();
   }
@@ -3269,6 +3292,7 @@ class CaptureController extends ChangeNotifier
     }
     _captureEvidenceIdentity.reset();
     segments = [];
+    _providerLines.clear();
     photos = [];
     hasTranscripts = false;
     _transcriptionServiceStatuses = [];
@@ -3991,6 +4015,8 @@ class CaptureController extends ChangeNotifier
   void applyInProgressConversation(ServerConversation? nextConversation, {int? requestEpoch}) {
     final isSameConversation = _conversation?.id == nextConversation?.id;
     if (_conversation?.id != nextConversation?.id) {
+      // The first install (from none) keeps lines that arrived before the conversation loaded.
+      if (_conversation != null) _providerLines.clear();
       suggestionsBySegmentId.clear();
       _manualSpeakerDefaults.clear();
       _excludedSpeakers.clear();
