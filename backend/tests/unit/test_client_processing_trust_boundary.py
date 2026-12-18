@@ -623,6 +623,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'recorded_end',
         # Server-authored receipt-clock provenance, not client display projection.
         'capture_time_trust',
+        'batch_ambient_clock',
         # Source-clock timezone metadata, not client-authored display text.
         'capture_timezone',
         'arrival_at',

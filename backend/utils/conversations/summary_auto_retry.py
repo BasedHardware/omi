@@ -31,6 +31,7 @@ from utils.conversations import speaker_budget, transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
+from utils.observability import recovery
 from utils.observability.reasons import ReasonFamily, SummaryAutoRetryOutcome, reason_label
 from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, reset_request_deadline, set_request_deadline
 
@@ -174,7 +175,12 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
     now = now or datetime.now(timezone.utc)
     tally: Tally[str] = Tally()
     claimed: list[tuple[str, str | None, dict[str, Any]]] = []
-    scan = await run_blocking(db_executor, _claim_pass, now, tally, claimed)
+    try:
+        scan = await run_blocking(db_executor, _claim_pass, now, tally, claimed)
+    except Exception:
+        recovery.record('summary_auto_retry', 0, 1)
+        SUMMARY_AUTO_RETRY_TOTAL.labels(outcome='error').inc()
+        raise
     if scan is None:
         return {'disabled': 1}
     tally['candidates'] = scan.read
@@ -194,6 +200,7 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
             await tasks()  # Speaker learning and other post-retry effects, inside this request.
         except Exception as error:
             logger.warning('event=summary_auto_retry_effects outcome=error exception_type=%s', type(error).__name__)
+    recovery.record('summary_auto_retry', tally['succeeded'], tally['failed'] + tally['error'])
     for outcome, count in tally.items():
         if outcome in OUTCOMES:
             SUMMARY_AUTO_RETRY_TOTAL.labels(

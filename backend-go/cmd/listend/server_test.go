@@ -21,6 +21,11 @@ import (
 
 func testRelay(t *testing.T, upstream http.HandlerFunc, percent float64) (*httptest.Server, chan struct{}) {
 	t.Helper()
+	return testRelayWithModel(t, upstream, percent, "")
+}
+
+func testRelayWithModel(t *testing.T, upstream http.HandlerFunc, percent float64, modelPath string) (*httptest.Server, chan struct{}) {
+	t.Helper()
 	backend := httptest.NewServer(upstream)
 	t.Cleanup(backend.Close)
 	target, err := url.Parse(wsURL(backend.URL))
@@ -28,7 +33,11 @@ func testRelay(t *testing.T, upstream http.HandlerFunc, percent float64) (*httpt
 		t.Fatal(err)
 	}
 	drain := make(chan struct{})
-	s, _, err := newServer(config{upstream: *target}, drain)
+	cfg := config{upstream: *target, modelPath: modelPath}
+	if modelPath != "" {
+		cfg.percent = percent
+	}
+	s, _, err := newServer(cfg, drain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +47,9 @@ func testRelay(t *testing.T, upstream http.HandlerFunc, percent float64) (*httpt
 		s.startDrain()
 		server.Close()
 		s.sessions.Wait()
+		if s.model != nil {
+			s.model.Close()
+		}
 	})
 	t.Cleanup(func() {
 		select {

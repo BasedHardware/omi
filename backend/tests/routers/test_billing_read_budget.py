@@ -60,11 +60,6 @@ def _billing_client(monkeypatch, *, get_wall: float, budget_seconds: float):
     monkeypatch.setattr(users.play_subscriptions_db, 'is_play_customer', lambda _: False)
     monkeypatch.setattr(
         users,
-        'free_minutes_warning',
-        SimpleNamespace(attach=lambda *_: None, read_in_one_month=lambda read: (read(), None)),
-    )
-    monkeypatch.setattr(
-        users,
         'get_phone_call_quota_snapshot',
         lambda _: SimpleNamespace(to_client_dict=lambda: {'has_access': False, 'is_paid': False}),
     )

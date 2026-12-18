@@ -1,5 +1,6 @@
 """Homegate phase 1: API presentation cannot become lifecycle authority."""
 
+import asyncio
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -240,6 +241,7 @@ def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
     row['visibility'] = 'shared'
     monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'u')
     monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     result = client.get('/v1/conversations/capture/shared')
     assert result.status_code == 200, result.text
     assert result.headers['cache-control'] == 'no-store, private'
@@ -302,7 +304,7 @@ def test_mcp_list_requests_presentation_receipts_and_projects_title(monkeypatch)
     monkeypatch.setattr(mcp.mcp_conversation_handlers, 'conversation_cards_page_core', page)
     monkeypatch.setattr(mcp, 'rest_datetime_window', lambda *a: (None, None, None))
     monkeypatch.setattr(mcp, 'localize_timestamps', lambda row, zone: row)
-    result = mcp.get_conversations(Response(), uid='u')
+    result = asyncio.run(mcp.get_conversations(Response(), uid='u'))
     assert result[0].structured.title == 'Transcribing…'
     assert set(transcribing_hold.READ_FIELDS) <= set(fields)
 

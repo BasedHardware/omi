@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
@@ -46,6 +47,7 @@ from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATU
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
@@ -76,7 +78,7 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, free_minutes_warning, local_currency, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
 from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
@@ -904,7 +906,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
         memory = get_conversation(uid, memory_id)
-    if not memory or memory.get('deleted', False) or memory.get('recording'):
+    if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
@@ -1509,7 +1511,6 @@ def _attach_subscription_allowance(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
-    free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
 
 
 async def _subscription_screen_vectors(uid: str, already_read: dict[str, Any]) -> Optional[bool]:
@@ -1563,16 +1564,15 @@ def process_waiting_recordings(
     processing_backlog.choose(uid, request_key=idempotency_key)
     snapshot = processing_backlog.snapshot(uid)
     if snapshot is not None and snapshot.state == 'capped':
-        raise HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted', 'trigger': 'usage_budget'})
+        raise HTTPException(status_code=402, detail={'error': 'cloud_admission_refused', 'trigger': 'usage_budget'})
     return snapshot
 
 
-def _read_usage_with_period(uid: str, already_read: dict[str, Any]) -> Any:
-    """The month's usage; ``already_read['usage_period']`` is its UTC month, None when the read crossed one."""
+def _read_subscription_usage(uid: str, already_read: dict[str, Any]) -> Any:
     from utils.funded_processing import monthly_usage
 
     read = monthly_usage if funded_processing_enabled(uid) else get_monthly_usage_for_subscription
-    usage, already_read['usage_period'] = free_minutes_warning.read_in_one_month(lambda: read(uid))
+    usage = read(uid)
     already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
     return usage
 
@@ -1644,7 +1644,7 @@ async def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        usage = await read_billing_db(_read_usage_with_period, uid, already_read)
+        usage = await read_billing_db(_read_subscription_usage, uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(basic_limits.transcription_seconds),
@@ -1728,8 +1728,8 @@ async def _user_subscription_response(
     if not new_plans_enabled and subscription.plan == PlanType.operator:
         subscription.plan = PlanType.unlimited
 
-    # Get current usage, with the UTC month that read belongs to
-    usage = await read_billing_db(_read_usage_with_period, uid, already_read)
+    # Usage counters are still displayed on released clients.
+    usage = await read_billing_db(_read_subscription_usage, uid, already_read)
 
     # Calculate usage metrics
     transcription_seconds_used = usage.get('transcription_seconds', 0)
@@ -1872,13 +1872,8 @@ def get_user_chat_usage_quota(
     # Match enforce_desktop_chat_quota: only the provider actually used by
     # desktop chat can exempt it. Other enrolled keys still use managed chat.
     customer_client = get_customer_firestore_client()
-    from utils import ladder_v1
-
-    shared_budget = ladder_v1.budget_snapshot(uid, firestore_client=customer_client)
-    if (
-        shared_budget is None
-        and users_db.is_byok_active(uid, firestore_client=customer_client)
-        and request_has_byok_provider(DESKTOP_CHAT_BYOK_PROVIDER)
+    if users_db.is_byok_active(uid, firestore_client=customer_client) and request_has_byok_provider(
+        DESKTOP_CHAT_BYOK_PROVIDER
     ):
         return ChatUsageQuota(
             plan='Free (BYOK)',
@@ -3063,3 +3058,45 @@ async def report_surface_state(
 
     await run_blocking(db_executor, observe_surface, uid, body.session_id, body.model_dump())
     return {'status': 'ok'}
+
+
+class DevicePairingStateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_key: str = Field(..., min_length=1, max_length=256)
+    firmware_version: Optional[str] = Field(default=None, max_length=64)
+    mark_paired: bool = False
+
+    @field_validator('device_key')
+    @classmethod
+    def _validate_device_key(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError('device_key must not be blank')
+        return stripped
+
+
+class DevicePairingStateResponse(BaseModel):
+    previously_paired: bool
+    first_paired_at: Optional[str] = None
+    first_device_paired_at: Optional[str] = None
+    account_created_at: Optional[str] = None
+
+
+@router.post(
+    '/v1/users/devices/pairing-state',
+    tags=['users'],
+    response_model=DevicePairingStateResponse,
+)
+async def device_pairing_state(
+    body: DevicePairingStateRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Read or idempotently record server-side pairing state for a pendant device."""
+    return await run_blocking(
+        db_executor,
+        device_pairing_state_db.get_or_update_device_pairing_state,
+        uid,
+        body.device_key,
+        firmware_version=body.firmware_version,
+        mark_paired=body.mark_paired,
+    )

@@ -2037,16 +2037,16 @@ abstract class AppLocalizations {
   /// **'Display conversations shorter than the threshold'**
   String get showShortConversationsDesc;
 
-  /// No description provided for @showDiscardedConversations.
+  /// Conversation Display switch that includes filtered recordings on Home
   ///
   /// In en, this message translates to:
-  /// **'Show Discarded Conversations'**
+  /// **'Show Filtered Conversations'**
   String get showDiscardedConversations;
 
-  /// No description provided for @showDiscardedConversationsDesc.
+  /// Explains which conversations the Home visibility switch adds
   ///
   /// In en, this message translates to:
-  /// **'Include conversations marked as discarded'**
+  /// **'Include filtered and background-noise conversations on Home'**
   String get showDiscardedConversationsDesc;
 
   /// No description provided for @shortConversationThreshold.
@@ -14307,6 +14307,12 @@ abstract class AppLocalizations {
   /// **'{count} tools connected successfully'**
   String mcpServerConnected(int count);
 
+  /// On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working
+  ///
+  /// In en, this message translates to:
+  /// **'This connection needs a new sign-in.'**
+  String get mcpSignInNeeded;
+
   /// No description provided for @mcpConnectionFailed.
   ///
   /// In en, this message translates to:
@@ -22563,10 +22569,10 @@ abstract class AppLocalizations {
   /// **'No passes yet'**
   String get dreamReportEmptyTitle;
 
-  /// Empty state body.
+  /// Body of the Dream Report empty state, under the title 'No passes yet'. 'Run Now' is the label of the button above it.
   ///
   /// In en, this message translates to:
-  /// **'Dream looks at what changed in your account about once an hour.'**
+  /// **'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.'**
   String get dreamReportEmptyBody;
 
   /// Label for a run started by the hourly schedule.
@@ -27177,6 +27183,12 @@ abstract class AppLocalizations {
   /// **'Uploads waiting on the server'**
   String get deviceUploadsWaitingOnServer;
 
+  /// Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded'**
+  String get syncSectionUploaded;
+
   /// Subtitle under 'Uploads waiting on the server' in Device Settings: reassures that the recorded audio is still stored on the Omi device or the phone, so nothing is lost while the server catches up.
   ///
   /// In en, this message translates to:
@@ -28839,6 +28851,18 @@ abstract class AppLocalizations {
   /// **'End Conversation and Teach'**
   String get voiceProfileEndAndTeach;
 
+  /// Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is paused. Resume recording to teach Omi your voice.'**
+  String get voiceProfileOmiPaused;
+
+  /// Teach Omi your voice page: error toast when resuming a paused Omi failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t resume recording. Try again.'**
+  String get voiceProfileCouldNotResume;
+
   /// Teach Omi your voice page: error toast when ending the running conversation failed
   ///
   /// In en, this message translates to:
@@ -30500,6 +30524,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Project'**
   String get taskProjectPickerTitle;
+
+  /// Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to upload'**
+  String get syncDetailsWaitingToUpload;
+
+  /// Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device only'**
+  String get syncDetailsOnDeviceOnly;
+
+  /// Short explainer at the top of the Dream Report screen. 'Dream' is the product name of a background agent and is not translated.
+  ///
+  /// In en, this message translates to:
+  /// **'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.'**
+  String get dreamReportExplainer;
+
+  /// Second line of the Dream Report explainer: defines the word 'pass' used in the list of runs below it. 'Dream' is a product name; 'Recent Changes' is the name of another screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.'**
+  String get dreamReportPassExplainer;
+
+  /// Subtitle under 'Connected to Google Tasks' in the Google Tasks integration settings: explains that Google's API drops due times. 'Google Tasks' and 'Omi' are product names.
+  ///
+  /// In en, this message translates to:
+  /// **'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.'**
+  String get googleTasksDueDateOnly;
+
+  /// Title of the page listing recordings kept on this phone that were never transcribed, which the user can pick one by one to send for cloud transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device recordings'**
+  String get phoneRecordingsPickerTitle;
+
+  /// Short explanation at the top of the On-device recordings page. Nothing is selected by default.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.'**
+  String get phoneRecordingsPickerHint;
+
+  /// Placeholder of the search field on the On-device recordings page. Users type a date, weekday or time such as 'Dec 10', 'Tuesday' or '3:45'.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by day or time'**
+  String get phoneRecordingsSearch;
+
+  /// Small source label on a recording row: this audio was recorded by the Omi pendant and copied to the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'From Omi'**
+  String get phoneRecordingFromOmi;
+
+  /// Line above the Send button on the On-device recordings page: how many recordings the user picked. {count} is a number.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording selected} other{{count} recordings selected}}'**
+  String phoneRecordingsSelected(int count);
+
+  /// Button on the On-device recordings page that sends the picked recordings for cloud transcription. {duration} is the total length, like '4m' or '1h 5m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {duration} to Cloud'**
+  String phoneRecordingsSendDuration(String duration);
+
+  /// Title of the confirmation dialog before picked recordings are sent for cloud transcription. {count} is a number.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}'**
+  String phoneRecordingsSendTitle(int count);
+
+  /// Manage Storage section title: phone copies of audio whose conversations are already saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved conversation backups'**
+  String get storageSavedBackupsTitle;
+
+  /// Manage Storage explanation under 'Saved conversation backups'. Reassuring, not alarming.
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.'**
+  String get storageSavedBackupsSubtitle;
+
+  /// Manage Storage action that deletes the phone backup copies of already-saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete backups from this phone'**
+  String get storageDeleteBackups;
+
+  /// Confirmation dialog title before deleting phone backup copies of saved conversations. {duration} is the total length, like '36h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of conversation backups?'**
+  String storageDeleteBackupsTitle(String duration);
+
+  /// Confirmation dialog message before deleting phone backup copies of saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.'**
+  String get storageDeleteBackupsMessage;
+
+  /// Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.'**
+  String storageDeleteAllBackupsNote(String duration);
+
+  /// Device Diagnostics when connection history cannot be read or collection is disabled
+  ///
+  /// In en, this message translates to:
+  /// **'Connection history unavailable'**
+  String get diagnosticsHistoryUnavailable;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

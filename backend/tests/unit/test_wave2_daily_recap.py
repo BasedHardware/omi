@@ -221,7 +221,7 @@ def test_content_kind_change_invalidates_existing_recap(producer, monkeypatch):
 def test_budget_denied_day_records_not_generated_without_spending(producer, monkeypatch):
     monkeypatch.setattr(notif, 'generated_compute_allowed', lambda *_: False)
     result, created, declined = generate()
-    assert result is None and not created and declined == 'usage_budget_exhausted'
+    assert result is None and not created and declined == 'cloud_admission_refused'
     assert producer.store['day']['status'] == 'not_generated'
     assert producer.store['day']['generated_at'] is None
     producer.model.assert_not_called()

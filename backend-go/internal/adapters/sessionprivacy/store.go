@@ -29,6 +29,9 @@ var refusedStagingSchema string
 //go:embed migrations/006_publication.sql
 var publicationSchema string
 
+//go:embed migrations/007_publication_parked.sql
+var publicationParkedSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct{ pool *pgxpool.Pool }
 
@@ -41,7 +44,7 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema)
 		return err
 	})
 }

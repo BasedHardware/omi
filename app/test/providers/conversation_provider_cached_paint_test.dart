@@ -101,7 +101,7 @@ void main() {
     expect(await providerOf(isSignedIn: () => false).showCachedConversations(), isFalse, reason: 'signed out');
     expect(await (providerOf()..showStarredOnly = true).showCachedConversations(), isFalse,
         reason: 'a filter is active');
-    expect(await (providerOf()..showShortConversations = true).showCachedConversations(), isFalse,
+    expect(await (providerOf()..showDiscardedConversations = true).showCachedConversations(), isFalse,
         reason: 'a saved list preference filters Home');
     expect(await (providerOf()..conversations = [_row('listed')]).showCachedConversations(), isFalse,
         reason: 'rows are already up');

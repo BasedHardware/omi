@@ -65,14 +65,14 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend-sync'])),
                     {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': '2'},
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_BACKFILL_ORDER_UID_ALLOWLIST', 'value': 'sensitive-uid-123'},
                 ]
             },
             'backend-sync-backfill': {
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend-sync-backfill'])),
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                 ]
             },
             'backend-integration': {
@@ -97,7 +97,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
     )
     assert by_service['backend'].unallowlisted_live_only == ()
     assert by_service['backend-sync'].allowlisted_live_only == (
-        'FAIR_USE_EXEMPT_UIDS',
+        'DREAM_AGENT_FULL_CONTEXT_UIDS',
         'OMI_BACKEND_SYNC_WORKERS',
         'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
     )
@@ -159,7 +159,7 @@ def test_drift_check_catches_missing_sync_redrive_flags_and_redacts_values(check
             'backend-sync': {
                 'env': [
                     {'name': 'FIRST_SUMMARY_DEADLINE_ENABLED', 'value': 'true'},
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
                     {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
                 ]
@@ -167,7 +167,7 @@ def test_drift_check_catches_missing_sync_redrive_flags_and_redacts_values(check
             'backend-sync-backfill': {
                 'env': [
                     {'name': 'FIRST_SUMMARY_DEADLINE_ENABLED', 'value': 'true'},
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
                     {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
                 ]
@@ -303,7 +303,7 @@ def _sync_env(*, queue: str, repair: str, uid_allowlist: str = '') -> list[dict]
         {'name': 'DEMAND_PROCESSING_UID_ALLOWLIST', 'value': uid_allowlist},
         {'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://handler.example/run'},
         {'name': 'TYPESENSE_HOST', 'valueFrom': {'secretKeyRef': {'name': 'TYPESENSE_HOST', 'key': 'latest'}}},
-        {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': SENSITIVE_UID},
+        {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': SENSITIVE_UID},
     ]
 
 
@@ -356,7 +356,7 @@ def test_replay_2026_10_18_reads_serving_revision_not_template(checker, tmp_path
     assert mismatches['SYNC_TASKS_QUEUE'].expected_hash == checker.value_hash('value', 'sync-jobs')
     assert mismatches['SYNC_TASKS_QUEUE'].target == SERVING_REVISION
     assert sync.missing_from_live == ()
-    assert sync.allowlisted_live_only == ('FAIR_USE_EXEMPT_UIDS',)
+    assert sync.allowlisted_live_only == ('DREAM_AGENT_FULL_CONTEXT_UIDS',)
     assert sync.value_unchecked_keys == 1  # env_var binding without rendered state
     assert sync.status == 'DRIFT'
     # Published fingerprint is the redacted one (a sensitive key is present).
@@ -3829,7 +3829,7 @@ def test_cloud_run_secret_alias_resolves_through_annotation(checker, tmp_path: P
         {'name': 'DEMAND_PROCESSING_UID_ALLOWLIST', 'value': ''},
         {'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://handler.example/run'},
         {'name': 'TYPESENSE_HOST', 'valueFrom': {'secretKeyRef': {'name': 'SHARED_TOKEN', 'key': 'latest'}}},
-        {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': SENSITIVE_UID},
+        {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': SENSITIVE_UID},
     ]
     state = _replay_state(serving_env=serving_env)
     # Annotate both serving revision and template so fingerprints stay comparable.

@@ -57,8 +57,10 @@ carries only `action_id`; the audit document has the error type).
 at day 60: since 2026-12-09 objects move to COLDLINE at day 60 (STANDARD/REGIONAL,
 at least 128 KiB), but `session-staging/` keeps its 7-day Delete, and pipeline
 cleanup and erasure still delete objects
-(`deploy/storage-lifecycle/retention_contract.json`). A Firestore hold alone
-stops none of those object deletes. `hold place` therefore sets `temporary_hold` and
+(`deploy/storage-lifecycle/retention_contract.json`). Batch cleanup reads the
+active holds and skips a held account's objects and receipts (SCA-8001, re-dated a
+day at a time, `cleanup_hold=legal_hold`), but the lifecycle rules and other
+deleters do not read Firestore holds. `hold place` therefore also sets `temporary_hold` and
 `legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
 `legal_hold_placed_at`, `legal_hold_prior_temporary_hold` on every live object
 under the account's owner prefixes (`batch-pipeline/<ns>/owners/<sha256(uid)>/`

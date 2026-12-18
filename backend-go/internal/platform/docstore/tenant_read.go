@@ -2,6 +2,7 @@ package docstore
 
 import (
 	"context"
+	"strings"
 
 	"cloud.google.com/go/firestore"
 )
@@ -10,7 +11,7 @@ import (
 // pairs below users/{tenant}. An empty path selects the tenant root.
 type TenantReadTx struct {
 	tx            *Tx
-	countChildren func(Ref, string, ...Filter) (int64, error)
+	countChildren func(Ref, string, []ScanOrder, []Filter) (int64, error)
 }
 
 // tenantLive pins the owner while forwarding both liveness checks to Live.
@@ -21,13 +22,16 @@ type tenantLive struct {
 
 func (l tenantLive) Tenant() string { return l.owner }
 
+// AdmissionFenced forwards the shell's admission-only check (FencedRead).
+func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
+
 // ReadTenant runs fn in the snapshot that allowed this tenant's fenced read.
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
 		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, filters ...Filter) (int64, error) {
-			return tx.CountChildren(ctx, parent, collection, filters...)
+		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+			return tx.countOrdered(ctx, parent, collection, orders, filters)
 		}
 		return fn(TenantReadTx{tx: tx, countChildren: count})
 	})
@@ -36,6 +40,16 @@ func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx)
 // Get reads a tenant document into dst, reporting false for an absent document.
 func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
 	ref, err := Doc("users", t.tx.owner, path...)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
+// RolloutCohorts reads rollout_cohorts/{tenant}, the fenced owner's rollout membership (owner
+// data: account erasure deletes it), in the snapshot that passed the fence.
+func (t TenantReadTx) RolloutCohorts(dst any) (bool, error) {
+	ref, err := Doc("rollout_cohorts", t.tx.owner)
 	if err != nil {
 		return false, err
 	}
@@ -52,6 +66,15 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 	return t.tx.ScanChildren(ref, scan)
 }
 
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
+}
+
 // CountChildren counts documents matching every filter in a single direct
 // subcollection of users/{tenant}, in the snapshot that passed the fence.
 func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (int64, error) {
@@ -59,7 +82,57 @@ func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (in
 	if err != nil {
 		return 0, err
 	}
-	return t.countChildren(parent, subcollection, filters...)
+	return t.countChildren(parent, subcollection, nil, filters)
+}
+
+// CountChildrenOrdered is CountChildren with the orders a caller's index needs: Firestore
+// serves an ordered count from the index of the same query unordered would not use.
+func (t TenantReadTx) CountChildrenOrdered(subcollection string, orders []ScanOrder, filters ...Filter) (int64, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return 0, err
+	}
+	return t.countChildren(parent, subcollection, orders, filters)
+}
+
+// Stream is one query over a direct subcollection of users/{tenant}, built as Python builds
+// it: a projection, filters, explicit orders only (Firestore adds its own tie break) and a
+// limit when Limit is positive.
+type Stream struct {
+	Collection string
+	Fields     []string
+	Filters    []Filter
+	Orders     []ScanOrder
+	Limit      int
+}
+
+// StreamChildren streams the rows of one Stream query in the fenced snapshot, as Python's
+// query.stream() reads them, and stops the query at the first row fn stops at or fails on.
+func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) error {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return err
+	}
+	doc := t.tx.store.client.Doc(parent.path)
+	if doc == nil || len(q.Fields) == 0 || q.Limit < 0 || q.Collection == "" || strings.Contains(q.Collection, "/") ||
+		q.Collection == "." || q.Collection == ".." {
+		return ErrPath
+	}
+	query := doc.Collection(q.Collection).Select(q.Fields...)
+	for _, filter := range q.Filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	for _, order := range q.Orders {
+		direction := firestore.Asc
+		if order.Descending {
+			direction = firestore.Desc
+		}
+		query = query.OrderBy(order.Field, direction)
+	}
+	if q.Limit > 0 {
+		query = query.Limit(q.Limit)
+	}
+	return t.tx.each(query, fn)
 }
 
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting

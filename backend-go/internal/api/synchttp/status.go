@@ -10,8 +10,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+// The degraded answers Ports.Fallback counts (Python record_fallback reasons).
+const (
+	FallbackTransport = "transport"
+	FallbackLimiter   = "limiter"
+)
+
+func (p Ports) degraded(reason string) {
+	if p.Fallback != nil {
+		p.Fallback(reason)
+	}
+}
+
 func (p Ports) throttle(ctx context.Context, c apix.Call, message string, header bool) output {
 	ok, err := p.Cache.Poll(ctx, c)
+	if err != nil {
+		p.degraded(FallbackLimiter)
+	}
 	if err != nil || ok {
 		return output{}
 	}
@@ -32,7 +47,7 @@ func (p Ports) lookup(ctx context.Context, c apix.Call, q Probe) output {
 		}
 	}
 	id := "bp_" + p.identity(c.Tenant(), q.Files)
-	s, found, err := p.current(ctx, c, id, true)
+	s, found, err := p.readStatus(ctx, c, id, true, true)
 	if err != nil {
 		return workerError(err)
 	}
@@ -49,15 +64,27 @@ func held(reason string) bool {
 }
 
 func (p Ports) current(ctx context.Context, c apix.Call, id string, repair bool) (Status, bool, error) {
+	return p.readStatus(ctx, c, id, repair, false)
+}
+
+func (p Ports) readStatus(ctx context.Context, c apix.Call, id string, repair, byContent bool) (Status, bool, error) {
 	s, found, err := p.Processor.Lookup(ctx, c, id, repair)
 	if err != nil {
 		return Status{}, false, err
 	}
-	if !found && strings.HasPrefix(id, "bp_") {
+	if !found && strings.HasPrefix(id, "bp_") && !SessionHandle(id) {
 		var r receipt
 		found, err = p.Store.Load(ctx, c, "sync_http_jobs", id, &r)
 		if err != nil || !found || r.State == "staging" {
 			return Status{}, false, err
+		}
+		if SessionHandle(r.JobID) {
+			// Only a content lookup may follow a lease to a public handle.
+			// Direct status and wait requests must name the exact job.
+			if !byContent {
+				return Status{}, false, nil
+			}
+			return p.current(ctx, c, r.JobID, true)
 		}
 		s = r.status()
 	}
@@ -125,12 +152,15 @@ func backstop(version string) bool {
 	return err == nil && (a > 1 || a == 1 && (b > 0 || d >= 601))
 }
 
+// ReceiptLongPoll is the flag-store rule that opens receipts/wait for an account.
+const ReceiptLongPoll = "receipt_long_poll"
+
 func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 	requested, polls, o := waitFields(in.Body)
 	if o.Status != 0 {
 		return o
 	}
-	if !p.ReceiptWait {
+	if !p.ReceiptWait || p.Gate != nil && !p.Gate.Enabled(ctx, c, ReceiptLongPoll) {
 		return detail(404, "Not Found")
 	}
 	if o := p.throttle(ctx, c, "Receipt requests too frequent", true); o.Status != 0 {
@@ -144,6 +174,7 @@ func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 func (p Ports) collect(ctx context.Context, c apix.Call, ids []string, all bool) output {
 	ready, err := p.Receipts.Wait(ctx, c, ids)
 	if errors.Is(err, ErrTransportDown) {
+		p.degraded(FallbackTransport)
 		return p.receipts(ctx, c, []Status{}, ids)
 	}
 	if err != nil {

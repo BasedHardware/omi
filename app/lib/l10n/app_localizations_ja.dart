@@ -961,10 +961,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get showShortConversationsDesc => 'しきい値より短い会話を表示します';
 
   @override
-  String get showDiscardedConversations => '破棄した会話を表示';
+  String get showDiscardedConversations => 'フィルタリングされた会話を表示';
 
   @override
-  String get showDiscardedConversationsDesc => '破棄済みの会話を含めます';
+  String get showDiscardedConversationsDesc => 'フィルタリングされた会話と背景ノイズが含まれる会話をホームに表示します';
 
   @override
   String get shortConversationThreshold => '短い会話のしきい値';
@@ -7529,6 +7529,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'この接続には再度サインインが必要です。';
+
+  @override
   String get mcpConnectionFailed => 'MCPサーバーへの接続に失敗しました';
 
   @override
@@ -12388,7 +12391,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'まだ実行履歴がありません';
 
   @override
-  String get dreamReportEmptyBody => 'Dream は約 1 時間ごとにアカウントの変更を確認します。';
+  String get dreamReportEmptyBody => '新しいアクティビティが溜まったとき、または「今すぐ実行」をタップしたときに、Dreamがバックグラウンドでパスを実行します。';
 
   @override
   String get dreamReportScheduled => 'スケジュール';
@@ -15200,6 +15203,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'サーバーで待機中のアップロード';
 
   @override
+  String get syncSectionUploaded => 'アップロード済み';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '音声はデバイスまたはスマートフォンに安全に保存されています';
 
   @override
@@ -16152,6 +16158,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => '会話を終了して教える';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omiは一時停止中です。録音を再開してOmiにあなたの声を教えましょう。';
+
+  @override
+  String get voiceProfileCouldNotResume => '録音を再開できませんでした。もう一度お試しください。';
 
   @override
   String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';
@@ -17215,4 +17227,85 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'プロジェクト';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'アップロード待ち';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'デバイス内のみ';
+
+  @override
+  String get dreamReportExplainer => 'Dreamはバックグラウンドでアカウントを整理します。会話内の誤字や聞き間違えた名前を修正し、重複を統合し、話した内容を記憶や提案されたタスクに変換します。';
+
+  @override
+  String get dreamReportPassExplainer => '各実行は1回のパスで、前回以降にアカウントで変更された内容をチェックします。Dreamが行った変更は「最近の変更」で取り消せます。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。';
+
+  @override
+  String get phoneRecordingsPickerTitle => '端末内の録音';
+
+  @override
+  String get phoneRecordingsPickerHint => 'クラウドで文字起こしする録音を選択してください。確定するまで何も送信されません。';
+
+  @override
+  String get phoneRecordingsSearch => '日付や時刻で検索';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omiから';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音を選択中',
+      one: '1件の録音を選択中',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$durationをクラウドに送信';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音をクラウドに送信しますか？',
+      one: '1件の録音をクラウドに送信しますか？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '保存済み会話のバックアップ';
+
+  @override
+  String get storageSavedBackupsSubtitle => '会話はすでに保存されています。これらの端末内コピーを削除すると容量を解放できますが、端末内の文字起こしで取りこぼした短い区間は復元できません。';
+
+  @override
+  String get storageDeleteBackups => 'この端末からバックアップを削除';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '会話バックアップ（$duration）を削除しますか？';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      '保存済みの会話はそのまま残ります。端末内の文字起こしで取りこぼした短い区間は、削除後にこれらのコピーから復元できません。削除の間、同期は一時停止されます。';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '保存済み会話のバックアップ（$duration）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '接続履歴は利用できません';
 }

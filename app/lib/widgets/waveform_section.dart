@@ -133,9 +133,7 @@ class _WaveformSectionState extends State<WaveformSection> with WidgetsBindingOb
       builder: (context, constraints) {
         return GestureDetector(
           onTapDown: (details) => _handleWaveformTap(details, constraints),
-          child: Container(
-            width: double.infinity,
-            height: double.infinity,
+          child: SizedBox.expand(
             child: RepaintBoundary(
               child: CustomPaint(
                 painter: WaveformPainter(
@@ -152,23 +150,9 @@ class _WaveformSectionState extends State<WaveformSection> with WidgetsBindingOb
   }
 
   Widget _buildTimeIndicators(BuildContext context) {
-    final totalDur = Duration(seconds: widget.seconds);
-
-    // Always show 4 time markers like in ss1.jpeg (0:00, 0:01, 0:02, 0:03)
-    List<String> timeMarkers = [];
-    final intervalSeconds = (totalDur.inSeconds / 3).ceil(); // Divide into 3 intervals for 4 markers
-
-    for (int i = 0; i <= 3; i++) {
-      final seconds = i * intervalSeconds;
-      if (seconds <= totalDur.inSeconds) {
-        timeMarkers.add(_formatTimeMarker(Duration(seconds: seconds)));
-      }
-    }
-
-    // Ensure we always have exactly 4 markers
-    while (timeMarkers.length < 4) {
-      timeMarkers.add(_formatTimeMarker(totalDur));
-    }
+    final timeMarkers = {
+      for (var i = 0; i <= 3; i++) OmiDuration.offset((widget.seconds * i / 3).round()),
+    };
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -186,11 +170,5 @@ class _WaveformSectionState extends State<WaveformSection> with WidgetsBindingOb
             .toList(),
       ),
     );
-  }
-
-  String _formatTimeMarker(Duration duration) {
-    final minutes = duration.inMinutes.remainder(60);
-    final seconds = duration.inSeconds.remainder(60);
-    return '${minutes}:${seconds.toString().padLeft(2, '0')}';
   }
 }

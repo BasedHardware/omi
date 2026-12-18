@@ -71,6 +71,7 @@ type Integration struct {
 	ChatMessagesTarget                                                   string
 	ChatMessagesNotify                                                   bool
 	MCPServerURL                                                         *string
+	MCPSignInRequired                                                    bool
 	// AuthStepsNull and ActionsNull record a stored null, which the model keeps.
 	AuthStepsNull, ActionsNull bool
 }

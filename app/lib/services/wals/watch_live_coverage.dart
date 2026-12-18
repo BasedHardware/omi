@@ -20,8 +20,9 @@ class WatchLiveCoverage {
       final decoded =
           await offUiIsolate(() => jsonDecode(raw) as Map<String, dynamic>, size: raw.length, threshold: 16 * 1024);
       final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
-      // Version 1 counted transport sends as proof; never trust it for deletion.
-      if (decoded['version'] != 2) return {};
+      // Version 1 counted transport sends as proof; version 2 counted unconfirmed,
+      // refused, and transcript-only live WALs as server-reachable; never trust either for deletion.
+      if (decoded['version'] != 3) return {};
       final buckets = decoded[serverReachable ? 'reachable' : 'durable'] as Map<String, dynamic>;
       return buckets.map((owner, value) => MapEntry(
           owner,
@@ -38,13 +39,23 @@ class WatchLiveCoverage {
   Future<void> record(String owner, double start, double end, {required bool serverReachable}) =>
       recordMany([(owner, start, end, serverReachable)]);
 
-  Future<void> recordMany(List<(String, double, double, bool)> records) {
+  Future<void> recordMany(
+    List<(String, double, double, bool)> records, {
+    List<(String, double, double)> pruneDurable = const [],
+  }) {
     final work = _tail.then((_) async {
-      if (records.isEmpty) return;
-      final payload = <String, dynamic>{'version': 2};
+      if (records.isEmpty && pruneDurable.isEmpty) return;
+      final payload = <String, dynamic>{'version': 3};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
+        if (!reachable && pruneDurable.isNotEmpty) {
+          for (final prune in pruneDurable) {
+            final existing = all[prune.$1];
+            if (existing == null || existing.isEmpty || prune.$3 <= prune.$2) continue;
+            all[prune.$1] = _subtractInterval(existing, prune.$2, prune.$3);
+          }
+        }
         for (final record in records) {
           final (owner, start, end, canReachServer) = record;
           if (owner.isEmpty || end <= start || end <= cutoff || (reachable && !canReachServer)) continue;
@@ -61,7 +72,11 @@ class WatchLiveCoverage {
               merged.add(r);
             }
           }
-          all[owner] = merged;
+          if (merged.isEmpty) {
+            all.remove(owner);
+          } else {
+            all[owner] = merged;
+          }
         }
         payload[reachable ? 'reachable' : 'durable'] =
             all.map((k, v) => MapEntry(k, v.map((r) => [r.$1, r.$2]).toList()));
@@ -77,16 +92,35 @@ class WatchLiveCoverage {
     return work;
   }
 
+  static List<(double, double)> _subtractInterval(List<(double, double)> ranges, double pStart, double pEnd) {
+    final remaining = <(double, double)>[];
+    for (final r in ranges) {
+      if (r.$2 <= pStart || r.$1 >= pEnd) {
+        remaining.add(r);
+      } else {
+        if (r.$1 < pStart) remaining.add((r.$1, pStart));
+        if (r.$2 > pEnd) remaining.add((pEnd, r.$2));
+      }
+    }
+    return remaining;
+  }
+
   Future<bool> covers(String owner, double start, double end, {bool serverReachable = true}) async {
     await _tail;
     if (end <= start) return false;
     final ranges = (await _read(serverReachable: serverReachable))[owner] ?? [];
-    ranges.sort((a, b) => a.$1.compareTo(b.$1));
+    return intervalCovered(ranges, start, end);
+  }
+
+  /// Whether the union of [ranges] covers at least 95% of `[start, end]`.
+  static bool intervalCovered(List<(double, double)> ranges, double start, double end) {
+    if (end <= start || ranges.isEmpty) return false;
+    final sorted = List<(double, double)>.of(ranges)..sort((a, b) => a.$1.compareTo(b.$1));
     var covered = 0.0;
     // Re-union on read as well: even a duplicated persisted range cannot
     // manufacture coverage proof for missing audio.
     var frontier = start;
-    for (final r in ranges) {
+    for (final r in sorted) {
       final lo = max(frontier, max(start, r.$1));
       final hi = min(end, r.$2);
       if (hi > lo) {

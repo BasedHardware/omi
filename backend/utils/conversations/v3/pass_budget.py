@@ -15,6 +15,10 @@ PASS_SECONDS = 120
 class _Budget:
     deadline: float
     started_expensive_work: bool = False
+    # A conversation's owed summary settled in this delivery (``settled``).
+    progressed: bool = False
+    # Yielded while draining background (non-manual) work after any user-ended rows settled.
+    background_continuation: bool = False
 
 
 _budget: ContextVar[_Budget | None] = ContextVar('v3_pass_budget', default=None)
@@ -26,11 +30,26 @@ class PassBudgetSpent(RequestDeadlineExceeded):
 
 @contextmanager
 def limit():
-    token = _budget.set(_Budget(monotonic() + PASS_SECONDS))
+    budget = _Budget(monotonic() + PASS_SECONDS)
+    token = _budget.set(budget)
     try:
-        yield
+        yield budget
     finally:
         _budget.reset(token)
+
+
+def settled():
+    """A conversation's owed summary settled in this delivery, so a later yield made progress."""
+    budget = _budget.get()
+    if budget is not None:
+        budget.progressed = True
+
+
+def set_background_continuation(value: bool) -> None:
+    """Mark whether a budget yield from here is draining background (non-manual) work."""
+    budget = _budget.get()
+    if budget is not None:
+        budget.background_continuation = value
 
 
 def active() -> bool:

@@ -22,6 +22,7 @@ from database import home_visibility_index
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, has_created_calendar_events
+from database.owner_edit_fields import OWNER_EDIT_FIELDS as OWNER_EDIT_FIELDS
 from database.conversations_v3_undo_removals import removal_ref
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.recurring_voice_privacy import filter_processing_write
@@ -40,25 +41,6 @@ CLAIM_BYTES = 120
 def stored_bytes(value):
     """The projection's JSON size estimate (database.conversations_v3 size log) for a stored value."""
     return len(json.dumps(value, default=str).encode())
-
-
-# Fields whose presence means the owner acted on a row (or another conversation absorbed it).
-OWNER_EDIT_FIELDS = (
-    'user_title',
-    'user_overview',
-    'user_corrections',
-    'has_transcript_corrections',
-    'transcript_correction_overlay',
-    'manual_speaker_assignments',
-    'starred',
-    'folder_user_set',
-    'photos',
-    'has_photos',
-    'sync_relevance_user_kept',
-    'v3_claims_transferred_to',
-    ACTION_ITEMS_EDIT_REVISION,
-    EVENTS_EDIT_REVISION,
-)
 
 
 def live_row_protection(raw, *, since, until, run_id=None):

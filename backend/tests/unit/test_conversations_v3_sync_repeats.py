@@ -809,3 +809,239 @@ def test_uncorroborated_device_wal_copy_keeps_fuzzy_duplicate_rule(bridge):
     )
     card = planner.build('synthetic', window_of(live_row, wal_row), {'live': live_row, 'wal': wal_row})
     assert [s['text'] for s in card['transcript_segments']] == [live_text]
+
+
+def batch_sync_rec(*lines, rid='sync_copy', scope='final:batch:sync-seg-1', **extra):
+    defaults = {'record_lane_owner': None, 'sync_content_revision': 1, 'sync_live_target': False}
+    defaults.update(extra)
+    return rec(rid, *(seg(a, b, text, scope, i) for i, (a, b, text) in enumerate(lines)), **defaults)
+
+
+def batch_live_rec(*lines, rid='live', scope='final:batch:live-seg-1', **extra):
+    defaults = {'record_lane_owner': 'batch_live_v1', 'sync_live_target': True}
+    defaults.update(extra)
+    return rec(rid, *(seg(a, b, text, scope, i) for i, (a, b, text) in enumerate(lines)), **defaults)
+
+
+@pytest.mark.parametrize('malformed_shape', ['string-element', 'mapping-field'])
+def test_present_in_skips_malformed_recording_transcript_segments(malformed_shape):
+    sync_row = batch_sync_rec((0.0, 6.0, LIVE_LINE))
+    segment = sync_row['transcript_segments'][0]
+    recordings = {sync_row['id']: sync_row}
+    if malformed_shape == 'string-element':
+        sync_row['transcript_segments'].insert(0, 'invalid segment')
+    else:
+        recordings['malformed'] = {'transcript_segments': {'segment': segment}}
+
+    already_present = planner.present_in([segment], recordings=recordings)
+
+    # A changed span avoids the exact-match path. The batch scope needs recording context to count as sync.
+    assert already_present(dict(segment, end=5.0), compare_text=False)
+
+
+def test_batch_lane_device_sync_upload_is_hidden_against_socket_and_batch_live():
+    covered = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
+    continued = f'{covered} Remember to bring the signed contract tomorrow.'
+    split_a = 'We should move the planning meeting'
+    split_b = 'to Thursday because the venue is booked on Wednesday.'
+    for live_row in (
+        live((0.0, 6.0, covered)),
+        batch_live_rec((0.0, 6.0, covered)),
+        batch_live_rec((0.0, 6.0, covered), rid='desktop', record_lane_owner='batch_sync_v1', sync_live_target=False),
+    ):
+        for sync_row in (
+            batch_sync_rec((0.2, 3.0, split_a), (3.1, 6.2, split_b)),
+            batch_sync_rec((0.2, 8.0, continued), sync_live_target=None),
+        ):
+            visible = shown(live_row, sync_row)
+            if len(sync_row['transcript_segments']) == 2:
+                assert visible == [(live_row['id'], covered)]
+            else:
+                assert visible == [
+                    (live_row['id'], covered),
+                    ('sync_copy', 'Remember to bring the signed contract tomorrow.'),
+                ]
+
+
+def test_live_only_batch_recordings_do_not_hide_each_other_or_tokenize_cover(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError('Live final:batch recordings must not trigger Cover tokenization')
+
+    monkeypatch.setattr(sync_repeats, 'Cover', boom)
+    text = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
+    a = batch_live_rec((0.0, 6.0, text), rid='a', scope='final:batch:a-0')
+    b = batch_live_rec((25.0, 31.0, text), rid='b', scope='final:batch:b-0')
+    assert shown(a, b) == [('a', text), ('b', text)]
+
+    unmarked_a = rec('ua', seg(0.0, 6.0, text, 'final:batch:ua-0'))
+    unmarked_b = rec('ub', seg(25.0, 31.0, text, 'final:batch:ub-0'))
+    assert shown(unmarked_a, unmarked_b) == [('ua', text), ('ub', text)]
+
+
+def test_two_batch_lane_sync_uploads_do_not_cover_each_other():
+    text = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
+    part_a = 'We should move the planning meeting'
+    part_b = 'to Thursday because the venue is booked on Wednesday.'
+    first = batch_sync_rec((0.0, 6.0, text), rid='sync-a', scope='final:batch:sa-0')
+    second = batch_sync_rec((0.2, 3.0, part_a), (3.1, 6.2, part_b), rid='sync-b', scope='final:batch:sb-0')
+    assert shown(first, second) == [('sync-a', text), ('sync-b', part_a), ('sync-b', part_b)]
+    assert sync_repeats.is_sync(first['transcript_segments'][0], first)
+    assert not sync_repeats.covers(first['transcript_segments'][0], first)
+
+
+def test_mixed_live_row_hides_only_its_batch_sync_segments():
+    text = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
+    live_row = live((0.0, 6.0, text), sync_live_target=True)
+    mixed = rec(
+        'target',
+        seg(0.0, 6.0, text, 'socket:0', 0),
+        seg(25.0, 31.0, text, 'final:batch:synced-1', 1),
+        sync_live_target=True,
+        record_lane_owner=None,
+    )
+    assert shown(live_row, mixed) == [('live', text), ('target', text)]
+    # When the mixed sync segment falls inside the live span, only that batch-sync segment hides.
+    overlap_mixed = rec(
+        'target',
+        seg(0.0, 6.0, 'First distinct live sentence before the sync fragment.', 'socket:0', 0),
+        seg(1.0, 7.0, text, 'final:batch:synced-1', 1),
+        sync_live_target=True,
+        record_lane_owner=None,
+    )
+    assert shown(live_row, overlap_mixed) == [
+        ('live', text),
+        ('target', 'First distinct live sentence before the sync fragment.'),
+    ]
+
+
+@pytest.mark.parametrize('scope_mode', ['sync', 'batch'])
+def test_japanese_chinese_and_thai_repeats_hide_across_line_breaks_and_keep_new_tail(scope_mode):
+    samples = [
+        (
+            [
+                (
+                    60.0,
+                    67.28,
+                    '港の近くにある小さな灯台では毎朝みんなが集まって今日の天気と海の様子について話しています',
+                ),
+                (
+                    72.34,
+                    82.46,
+                    '来週の遠足では森の中をゆっくり歩いて途中の小川でお弁当を食べてから博物館へ行く予定です',
+                ),
+                (84.79, 89.72, '雨が降ったときは体育館で折り紙と歌の練習をすることにしましょう'),
+            ],
+            [
+                (60.39, 63.1, '港の近くにある小さな灯台では毎朝みんなが'),
+                (62.99, 73.01, '集まって今日の天気と海の様子について話しています。来週の遠足では'),
+                (74.79, 82.09, '森の中をゆっくり歩いて途中の小川でお弁当を食べてから博物館へ行く予定です。'),
+                (
+                    85.32,
+                    92.97,
+                    '雨が降ったときは体育館で折り紙と歌の練習をすることにしましょう。それから帰りのバスは五時に出ます',
+                ),
+            ],
+            'それから帰りのバスは五時に出ます',
+        ),
+        (
+            [
+                (60.0, 68.0, '明天上午我们在海边的小公园集合一起讨论下个季度的产品发布计划'),
+                (70.0, 79.0, '如果下雨的话大家就先回到公司三楼的会议室继续完成剩下的测试任务'),
+            ],
+            [
+                (60.4, 69.0, '明天上午我们在海边的小公园集合一起讨论下个季度的产品发布计划。'),
+                (70.2, 82.0, '如果下雨的话大家就先回到公司三楼的会议室继续完成剩下的测试任务。晚上再一起去吃晚饭吧'),
+            ],
+            '晚上再一起去吃晚饭吧',
+        ),
+        (
+            [
+                (
+                    60.0,
+                    68.0,
+                    'พรุ่งนี้ตอนเช้าพวกเราทุกคนจะไปพบกันที่ห้องประชุมชั้นสามเพื่อสรุปแผนงานทั้งหมดก่อนเริ่มงาน',
+                ),
+            ],
+            [
+                (
+                    60.5,
+                    72.0,
+                    'พรุ่งนี้ตอนเช้าพวกเราทุกคนจะไปพบกันที่ห้องประชุมชั้นสามเพื่อสรุปแผนงานทั้งหมดก่อนเริ่มงาน แล้วค่อยเดินทางไปเยี่ยมลูกค้า',
+                ),
+            ],
+            'แล้วค่อยเดินทางไปเยี่ยมลูกค้า',
+        ),
+    ]
+    for live_lines, sync_lines, expected_tail in samples:
+        live_row = live(*live_lines)
+        expected_copy_id = 'copy' if scope_mode == 'sync' else 'sync_copy'
+        sync_row = (
+            copy(*sync_lines) if scope_mode == 'sync' else batch_sync_rec(*sync_lines, scope='final:batch:unspaced-1')
+        )
+        result = shown(live_row, sync_row)
+        assert [cid for cid, _ in result] == ['live'] * len(live_lines) + [expected_copy_id]
+        assert result[-1] == (expected_copy_id, expected_tail)
+
+
+def test_unspaced_cutoff_and_thai_combining_marks_and_negative_controls():
+    # Five or more unspaced characters remain kept; four or fewer remaining characters are dropped.
+    ja_live = '雨が降ったときは体育館で折り紙と歌の練習をすることにしましょう'
+    short_tail_copy = copy((0.2, 6.2, f'{ja_live}。はい。'))
+    assert shown(live((0.0, 6.0, ja_live)), short_tail_copy) == [('live', ja_live)]
+
+    long_tail_copy = copy((0.2, 6.2, f'{ja_live}。五時に出発'))
+    assert shown(live((0.0, 6.0, ja_live)), long_tail_copy) == [('live', ja_live), ('copy', '五時に出発')]
+
+    # Thai combining marks stay attached to their base consonant when trimming before new words.
+    thai_live = 'วันนี้ตอนเช้าพวกเราทุกคนประชุมเรื่องแผนงานไตรมาสใหม่'
+    thai_kept = 'เพื่อเตรียมงานสัปดาห์หน้า'  # starts with เ-พ-ื-่-อ containing combining vowel+tone marks
+    thai_copy = batch_sync_rec((0.2, 7.0, f'{thai_live} {thai_kept}'))
+    assert shown(live((0.0, 5.5, thai_live)), thai_copy) == [('live', thai_live), ('sync_copy', thai_kept)]
+
+    # Common short unspaced greetings/clauses seconds apart do NOT falsely hide distinct sentences.
+    for live_text, copy_text in [
+        ('おはようございます。また明日話しましょう。', 'おはようございます。資料を確認しましたか。'),
+        ('ありがとうございます。次の議題に移ります。', 'ありがとうございます。午後から雨が降るそうです。'),
+        ('我觉得这个问题。还需要再仔细讨论一下。', '我觉得这个问题。其实早就已经解决了吧。'),
+        ('สวัสดีครับวันนี้สบายดีไหม', 'สวัสดีครับพรุ่งนี้เจอกันนะครับ'),
+    ]:
+        assert shown(live((0.0, 4.0, live_text)), copy((4.5, 8.5, copy_text))) == [
+            ('live', live_text),
+            ('copy', copy_text),
+        ]
+
+    # Speech only the batch/sync copy heard is always kept.
+    only_ja = '駅前の新しいパン屋さんは朝七時から開いているそうです'
+    assert shown(batch_sync_rec((0.0, 5.0, only_ja))) == [('sync_copy', only_ja)]
+
+
+def test_kill_switch_off_restores_batch_sync_and_unspaced_repeats_across_planner_build(monkeypatch):
+    ja_live = '港の近くにある小さな灯台では毎朝みんなが集まって今日の天気と海の様子について話しています'
+    ja_part_1 = '港の近くにある小さな灯台では毎朝みんなが'
+    ja_part_2 = '集まって今日の天気と海の様子について話しています'
+    live_row = live((0.0, 6.0, ja_live))
+    sync_row = batch_sync_rec((0.2, 3.0, ja_part_1), (3.1, 6.2, ja_part_2))
+    assert shown(live_row, sync_row) == [('live', ja_live)]
+
+    window = window_of(live_row, sync_row)
+    card = planner.build('synthetic', window, {'live': live_row, 'sync_copy': sync_row})
+    assert [s['text'] for s in card['transcript_segments']] == [ja_live]
+
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, 'off')
+    assert shown(live_row, sync_row) == [('live', ja_live), ('sync_copy', ja_part_1), ('sync_copy', ja_part_2)]
+
+    # Flipping off and rebuilding the finished card with a previously deduplicated batch-sync row appends cleanly.
+    rebuilt = planner.build(
+        'synthetic',
+        window_of(live_row, sync_row),
+        {'live': live_row, 'sync_copy': sync_row},
+        {
+            **card,
+            'id': card['id'],
+            'structured': ENTRY,
+            'v3_recording_ids': ['live', 'sync_copy'],
+            'v3_unlocked': False,
+            'status': 'completed',
+        },
+    )
+    assert [s['text'] for s in rebuilt['transcript_segments']] == [ja_live, ja_part_1, ja_part_2]

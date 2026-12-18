@@ -460,6 +460,24 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
         assert f"::error::{error}" in result.stdout
 
 
+def test_prod_http_guard_uses_managed_prometheus_after_rollout() -> None:
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    step = steps["Verify production Pusher HTTP rollout guard"]
+    command = step["run"]
+
+    assert "success()" in step["if"]
+    assert "pusher_helm_attempted" in step["if"]
+    assert "verify_pusher_http_guard.py" in command
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]["run"]
+    assert deploy.index("rollout status") < deploy.index("pusher_rollout_completed_at=")
+    assert step["env"]["PUSHER_ROLLOUT_COMPLETED_AT"] == "${{ steps.deploy-gke.outputs.pusher_rollout_completed_at }}"
+    assert '--rollout-completed-at "$PUSHER_ROLLOUT_COMPLETED_AT"' in command
+    assert "--deployment-receipt pusher-prod-deployment-receipt.json" in command
+    assert '--project "${{ vars.GCP_PROJECT_ID }}"' in command
+    assert "--max-5xx-rate 0.01" in command
+    assert MANUAL.count("verify_pusher_http_guard.py") == 1
+
+
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
     proposed = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
     canary = MANUAL.index("Create isolated production Pusher and listener canary")

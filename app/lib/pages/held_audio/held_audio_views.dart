@@ -7,12 +7,14 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/on_device/on_device_setup_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Contract v5 §5 (David 2026-12-01): cloud-held audio is processed free once its capture month has
 /// closed, that is from the 1st of the next UTC month, when the monthly minutes renew.
@@ -39,13 +41,17 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
 
 /// Unlock on held audio opens what the free-cap sheet's Upgrade opens: the router's paywall (the
 /// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
-void openHeldAudioPlans(BuildContext context) => unawaited(_openHeldAudioPlans(context));
+void openHeldAudioPlans(BuildContext context) => unawaited(openHeldAudioPlansAsync(context));
 
-Future<void> _openHeldAudioPlans(BuildContext context) async {
-  if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
-  if (!context.mounted) return;
-  await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
-}
+/// Async variant of [openHeldAudioPlans] for callers that await completion (e.g. double-tap guards).
+Future<void> openHeldAudioPlansAsync(BuildContext context) => FreemiumSwitchHandler.runGuardedUpgradeFlow(
+      context,
+      () async {
+        if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
+        if (!context.mounted) return;
+        await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
+      },
+    );
 
 /// The current Basic limit is useful for the Upgrade action on a confirmed hold.
 /// A recording stays held until its own admission changes, even when the plan has minutes again.
@@ -168,9 +174,8 @@ class SaveLiveHoursRow extends StatelessWidget {
                 key: const Key('held_audio_usage_toggle'),
                 title: l10n.onDeviceSaveLiveHours,
                 subtitle: l10n.onDeviceSaveLiveHoursSubtitle,
-                value: resolved.settings.saveLiveHours,
-                onChanged: onChanged ??
-                    (value) => unawaited(resolved.updateSettings(resolved.settings.copyWith(saveLiveHours: value))),
+                value: resolved.settings.enabled && resolved.settings.saveLiveHours,
+                onChanged: onChanged ?? (value) => unawaited(setSaveLiveHours(context, resolved, value)),
               ),
             ],
           ),

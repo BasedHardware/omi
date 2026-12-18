@@ -20,6 +20,7 @@
 #include "diagnostics.h"
 #include "lib/core/custody.h"
 #include "lib/core/sd_power_fsm.h"
+#include "lib/core/settings.h"
 #include "lib/core/storage.h"
 #include "rtc.h"
 #ifndef Z_STUB_KERNEL_H
@@ -1217,7 +1218,13 @@ static void process_write_data_req(const sd_req_t *req)
         return;
     }
 
-    uint32_t timestamp = omi_record_timestamp(rtc_is_valid(), get_utc_time(), k_uptime_get());
+    const bool rtc_valid = rtc_is_valid();
+    const uint32_t utc_s = get_utc_time();
+    if (!omi_should_write_ring_record(rtc_valid, utc_s, app_settings_get_ever_synced_time())) {
+        return;
+    }
+
+    uint32_t timestamp = omi_record_timestamp(rtc_valid, utc_s, k_uptime_get());
 
     if (!current_batch_loaded) {
         start_empty_batch(ring_state.write_seq);
