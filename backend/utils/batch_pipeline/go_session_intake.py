@@ -338,8 +338,8 @@ async def admit_session_upload(
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
-        if byok:
-            batch_rollout.go_byok_intake.inc()
+        if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
+            batch_rollout.observe_byok_intake('go', byok, user)
     finally:
         await run_blocking(sync_executor, upload.close)
     if evidence is not None and receipt['disposition'] == 'accepted':

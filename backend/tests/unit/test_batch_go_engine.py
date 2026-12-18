@@ -209,6 +209,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
             yield replace(unit, capture_at=100 + offset)
 
     funding = byok
+    cached = False
     byok_before = batch_rollout.go_byok_intake._value.get()
 
     def workerd(method, path, uid, body, *, byok, send_by=None):
@@ -223,7 +224,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
         handle = hashlib.sha256(''.join(envelope['chunk_keys']).encode()).hexdigest()
         return {
             'version': 1,
-            'disposition': 'accepted' if len(posts) == 1 else 'cache_hit',
+            'disposition': 'accepted' if len(posts) == 1 and not cached else 'cache_hit',
             'upload_id': 'bp_go_' + handle,
         }
 
@@ -255,6 +256,35 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     payload = json.loads(response.body)
     assert response.status_code == 202 and payload['total_segments'] == 2
     assert batch_rollout.go_byok_intake._value.get() - byok_before == int(byok)
+    # A retry whose every POST is a cache hit is not a new admission.
+    before = batch_rollout.go_byok_intake._value.get()
+    cached = True
+    posts.clear()
+    asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['two-hour.bin'],
+            decode,
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            record_owned=False,
+            user={},
+            byok=byok,
+        )
+    )
+    assert batch_rollout.go_byok_intake._value.get() == before
     assert len(posts) == 2 and posts[0][0] == posts[1][0]
     assert len(posts[0][0]['chunk_keys']) == 2
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]

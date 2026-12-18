@@ -1564,7 +1564,7 @@ async def accept_upload(
             if outcome.get('job_id') == public_job_id:
                 if evidence is not None:
                     evidence.batch_accepted = True
-                batch_rollout.observe_python_intake_byok(byok_enabled, user)
+                batch_rollout.observe_byok_intake('python', byok_enabled, user)
             phase = 'status_read'
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])

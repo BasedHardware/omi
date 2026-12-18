@@ -94,11 +94,11 @@ def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
     return engine, accepted
 
 
-def observe_python_intake_byok(request_keys: bool, user: Mapping[str, Any]) -> None:
-    """Count a fresh Python admission that the BYOK refusals kept off Go: request keys, or BYOK active or unknown."""
+def observe_byok_intake(engine: str, request_keys: bool, user: Mapping[str, Any]) -> None:
+    """Count a fresh admission in the BYOK refusals' population: request keys, or BYOK active or unknown."""
     byok = user.get('byok', {})
     if request_keys or not isinstance(byok, Mapping) or byok.get('active', False) is not False:
-        python_byok_intake.inc()
+        BYOK_INTAKE.labels(engine, _REVISION).inc()
 
 
 def observe_session(engine: str, outcome: str) -> None:

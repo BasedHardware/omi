@@ -156,5 +156,5 @@ def test_byok_switch_buckets_owners_monotonically(monkeypatch):
 )
 def test_python_byok_intake_counts_what_the_byok_refusals_keep_on_python(request_keys, user, counted):
     before = batch_rollout.python_byok_intake._value.get()
-    batch_rollout.observe_python_intake_byok(request_keys, user)
+    batch_rollout.observe_byok_intake('python', request_keys, user)
     assert batch_rollout.python_byok_intake._value.get() - before == counted
