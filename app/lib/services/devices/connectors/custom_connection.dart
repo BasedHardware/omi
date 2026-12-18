@@ -41,6 +41,8 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     // the previous session's listeners so each notification is handled once.
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    // Cleared so startAudioSubscription subscribes again on this connect.
+    _audioSub = null;
     _controlSub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       final response = parseResponse(data);
 
@@ -54,10 +56,30 @@ abstract class CustomDeviceConnection extends DeviceConnection {
       }
     });
 
+    if (subscribeAudioOnConnect) startAudioSubscription();
+  }
+
+  /// Subscribe to the audio characteristic as part of [connect]. A device that
+  /// must finish a handshake before audio flows (encrypted Bee firmware) returns
+  /// false and calls [startAudioSubscription] itself once it is ready.
+  bool get subscribeAudioOnConnect => true;
+
+  /// Turns one audio notification into zero or more payloads for listeners.
+  /// The default wraps [processAudioPacket], which yields at most one.
+  List<List<int>> processAudioFrames(List<int> data) {
+    final payload = processAudioPacket(data);
+    if (payload == null || payload.isEmpty) return const [];
+    return [payload];
+  }
+
+  /// Starts listening to the audio characteristic. Safe to call more than once.
+  void startAudioSubscription() {
+    if (_audioSub != null || _audioController.isClosed) return;
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
-      final payload = processAudioPacket(data);
-      if (payload != null && payload.isNotEmpty) {
-        _audioController.add(payload);
+      for (final payload in processAudioFrames(data)) {
+        if (payload.isNotEmpty && !_audioController.isClosed) {
+          _audioController.add(payload);
+        }
       }
     });
   }
@@ -71,6 +93,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     }
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    _audioSub = null;
     await _audioController.close();
     await super.disconnect();
   }

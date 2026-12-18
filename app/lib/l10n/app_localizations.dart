@@ -25173,6 +25173,18 @@ abstract class AppLocalizations {
   /// **'Getting speech ready · {percent}%'**
   String onDeviceGettingSpeechReady(int percent);
 
+  /// Body of the home card when recordings are saved and waiting for cloud transcription. date is a formatted date.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve reached this month\'s limit. Your recordings are saved and will be transcribed after your limit resets on {date}.'**
+  String heldAudioSavedBody(String date);
+
+  /// Body after the user chooses on-phone transcription. date is when recordings already waiting will be transcribed.
+  ///
+  /// In en, this message translates to:
+  /// **'New recordings will transcribe on this phone. Waiting recordings will be transcribed after your limit resets on {date}.'**
+  String heldAudioPhoneChosenBody(String date);
+
   /// Title of one held recording in the conversations list. time is a formatted clock time.
   ///
   /// In en, this message translates to:
@@ -25203,11 +25215,23 @@ abstract class AppLocalizations {
   /// **'{minutes} min recorded since the limit'**
   String heldAudioRecordedSinceLimit(int minutes);
 
+  /// Second line of the live transcript placeholder. date is a formatted date.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribes after your limit resets on {date}'**
+  String heldAudioTranscribesOn(String date);
+
   /// Settings usage row title. duration is a compact length of audio waiting to be transcribed.
   ///
   /// In en, this message translates to:
   /// **'{duration} waiting'**
   String heldAudioWaiting(String duration);
+
+  /// Settings usage row subtitle. date is when waiting audio is transcribed automatically.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribed after your limit resets on {date}'**
+  String heldAudioWaitingOn(String date);
 
   /// Title of the held-audio card. duration is a compact length such as 2m 30s, already including its unit.
   ///
@@ -27645,6 +27669,24 @@ abstract class AppLocalizations {
   /// **'Restart Omi to refresh'**
   String get batteryRestartToRefresh;
 
+  /// On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.
+  ///
+  /// In en, this message translates to:
+  /// **'Will process on {date} when your minutes renew'**
+  String onTheWayAllowanceHeldTitle(String date);
+
+  /// Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page.
+  ///
+  /// In en, this message translates to:
+  /// **'Or process them right away with a plan upgrade'**
+  String get onTheWayAllowanceHeldUpgrade;
+
+  /// Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes {date}'**
+  String onTheWayDayProcessesOn(String date);
+
   /// Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android.
   ///
   /// In en, this message translates to:
@@ -28976,6 +29018,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing is waiting to process'**
   String get heldProcessNothingWaiting;
+
+  /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}'**
+  String cloudHeldAudioStatus(String date);
+
+  /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}. Process it now with this month\'s minutes, or upgrade.'**
+  String heldConversationBody(String date);
+
+  /// Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after {date}, or upgrade to process it now'**
+  String onTheWayCloudHeldSubtitle(String date);
 
   /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
   ///
@@ -30578,6 +30638,318 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection history unavailable'**
   String get diagnosticsHistoryUnavailable;
+
+  /// Title of the settings row and page where the user manages the audio decryption key for a Bee bracelet (a wearable recorder).
+  ///
+  /// In en, this message translates to:
+  /// **'Bee audio key'**
+  String get beeAudioKeyTitle;
+
+  /// Explanation at the top of the Bee audio key page.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet\'s key. A bracelet that already has a key won\'t accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.'**
+  String get beeAudioKeyIntro;
+
+  /// Status line when no audio key is saved for the connected Bee bracelet.
+  ///
+  /// In en, this message translates to:
+  /// **'No key stored for this bracelet'**
+  String get beeAudioKeyStoredNone;
+
+  /// Status line when the full 108-byte signed key token from Bee is saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored: full Bee key token'**
+  String get beeAudioKeyStoredToken;
+
+  /// Status line when only the bare 16-byte AES audio key is saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored: 16-byte audio key'**
+  String get beeAudioKeyStoredBareKey;
+
+  /// Shows the result of the last encrypted-audio setup with the bracelet. {status} is one of the beeEncryption... messages.
+  ///
+  /// In en, this message translates to:
+  /// **'Last connection: {status}'**
+  String beeAudioKeyLastConnection(String status);
+
+  /// Section title for fetching the key from Bee's servers with the user's Bee account.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetch key with your Bee login'**
+  String get beeAudioKeyFetchTitle;
+
+  /// Explains the fetch section. Keep x-bee-token, x-bee-proof and x-bee-secret untranslated (they are HTTP header names).
+  ///
+  /// In en, this message translates to:
+  /// **'Omi makes the same requests the Bee app does. Paste your session token (the x-bee-token header from a Bee app request) and your recovery passphrase, or the x-bee-proof and x-bee-secret values from the same request. They go only to Bee\'s servers and are not saved. Only the fetched key is kept, in this phone\'s secure storage.'**
+  String get beeAudioKeyFetchBody;
+
+  /// Shown when the Bee bracelet must be connected before fetching its key.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect the bracelet first so Omi can read its device ID.'**
+  String get beeAudioKeyConnectFirst;
+
+  /// Text field label. Keep x-bee-token untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Session token (x-bee-token)'**
+  String get beeAudioKeySessionTokenLabel;
+
+  /// Text field label for the Bee account recovery passphrase (a list of words).
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery passphrase'**
+  String get beeAudioKeyPassphraseLabel;
+
+  /// Line above the proof and secret fields, an alternative to the recovery passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Or, instead of the passphrase:'**
+  String get beeAudioKeyOrProofSecret;
+
+  /// Text field label. Keep x-bee-proof untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Proof (x-bee-proof)'**
+  String get beeAudioKeyProofLabel;
+
+  /// Text field label. Keep x-bee-secret untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Secret (x-bee-secret)'**
+  String get beeAudioKeySecretLabel;
+
+  /// Button that fetches the audio key from Bee's servers.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetch key'**
+  String get beeAudioKeyFetchButton;
+
+  /// Button label while the key is being fetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetching...'**
+  String get beeAudioKeyFetching;
+
+  /// Section title for pasting an existing key.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste a key you already have'**
+  String get beeAudioKeyPasteTitle;
+
+  /// Explains what can be pasted. Keep 18 C0, hex and base64 as is.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the 16-byte audio key or the full 108-byte Bee key token, as hex or base64. A whole key install frame works too; the leading 18 C0 is removed for you.'**
+  String get beeAudioKeyPasteBody;
+
+  /// Text field label for pasting the key.
+  ///
+  /// In en, this message translates to:
+  /// **'Key or key token'**
+  String get beeAudioKeyPasteLabel;
+
+  /// Error under the paste field when the input is not a valid key.
+  ///
+  /// In en, this message translates to:
+  /// **'Expected a 16-byte key or a 108-byte Bee key token, as hex or base64.'**
+  String get beeAudioKeyInvalid;
+
+  /// Error when the key token belongs to another Bee bracelet.
+  ///
+  /// In en, this message translates to:
+  /// **'This key token was issued for a different bracelet.'**
+  String get beeAudioKeyWrongBracelet;
+
+  /// Button to save the pasted key.
+  ///
+  /// In en, this message translates to:
+  /// **'Save key'**
+  String get beeAudioKeySave;
+
+  /// Button to replace the stored key with the pasted one.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace key'**
+  String get beeAudioKeyReplace;
+
+  /// Button to copy the stored key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy key'**
+  String get beeAudioKeyCopy;
+
+  /// Button to delete the stored key from this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove key'**
+  String get beeAudioKeyRemove;
+
+  /// Confirmation dialog title.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove the Bee audio key?'**
+  String get beeAudioKeyRemoveTitle;
+
+  /// Confirmation dialog message.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi won\'t be able to decrypt audio from this bracelet until you add the key again. The key on the bracelet doesn\'t change. Copy the key first if you want to keep it.'**
+  String get beeAudioKeyRemoveBody;
+
+  /// Confirmation after a key is saved or fetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Key saved. Disconnect and reconnect the bracelet to use it.'**
+  String get beeAudioKeySaved;
+
+  /// Confirmation after the key is copied.
+  ///
+  /// In en, this message translates to:
+  /// **'Key copied. Keep it somewhere private.'**
+  String get beeAudioKeyCopied;
+
+  /// Error when saving the key to secure storage fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save the key.'**
+  String get beeAudioKeySaveFailed;
+
+  /// Generic error when fetching the key fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t fetch the key. Try again.'**
+  String get beeAudioKeyFetchFailed;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t accept the session token. Copy a fresh one and try again.'**
+  String get beeFetchSessionRejected;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t return a recovery key for this account.'**
+  String get beeFetchRecoveryNotFound;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'The recovery passphrase didn\'t match. Check the words and try again.'**
+  String get beeFetchWrongPassphrase;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t accept the proof and secret.'**
+  String get beeFetchCredentialsRejected;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee\'s reply didn\'t contain a key token for this bracelet.'**
+  String get beeFetchUnreadableResponse;
+
+  /// Key fetch error on network failure or timeout.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t reach Bee\'s servers. Check your connection and try again.'**
+  String get beeFetchNetwork;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee\'s server returned an error. Try again later.'**
+  String get beeFetchServerError;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted audio is working.'**
+  String get beeEncryptionReady;
+
+  /// Encrypted-audio setup result: the key and session are set, but no decrypted audio has been checked yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Key set. Waiting for audio from the bracelet to confirm it.'**
+  String get beeEncryptionAwaitingAudio;
+
+  /// Encrypted-audio setup result. Opus is an audio codec name.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet sends Opus audio, which Omi doesn\'t decode from Bee yet.'**
+  String get beeEncryptionOpus;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t answer the secure ID request.'**
+  String get beeEncryptionNoSecureIds;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet already has a key. Fetch or paste it here, then reconnect.'**
+  String get beeEncryptionSealedNoKey;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet has no key yet and needs the full 108-byte Bee key token. Fetch it with your Bee login.'**
+  String get beeEncryptionNeedsFullToken;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t answer the key install.'**
+  String get beeEncryptionInstallNoReply;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet refused the key token.'**
+  String get beeEncryptionInstallRejected;
+
+  /// Encrypted-audio setup result. A nonce is a one-time cryptographic number.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t send a session nonce.'**
+  String get beeEncryptionNoSessionNonce;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio arrives but doesn\'t decrypt. The stored key probably isn\'t this bracelet\'s.'**
+  String get beeEncryptionKeyDoesNotDecrypt;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted audio setup failed. Reconnect to try again.'**
+  String get beeEncryptionSetupFailed;
+
+  /// Pairing warning for a Bee bracelet on encrypted firmware without a key. {name} is the device name, {version} the firmware version. 'Bee audio key' is the settings row title.
+  ///
+  /// In en, this message translates to:
+  /// **'Your {name} is running firmware v{version}, which encrypts its audio.\n\nOmi can decode it once it has the bracelet\'s audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won\'t work with this firmware.'**
+  String beeFirmwareNeedsKey(String name, String version);
+
+  /// Confirmation dialog title before copying the Bee bracelet's audio key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the key?'**
+  String get beeAudioKeyCopyTitle;
+
+  /// Confirmation dialog message before copying the audio key. 'Omi' is the app name.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.'**
+  String get beeAudioKeyCopyBody;
 
   /// Restore Purchases empty result on the paywall.
   ///
