@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import hashlib
+import logging
 import re
 import time
 from typing import Any, TypeVar
@@ -28,6 +29,17 @@ RESULT_RESERVATION_METADATA = 'omi-result-reservation'
 RESULT_RESERVATION_READS = Counter(
     'omi_batch_pipeline_result_reservation_reads_total', 'Point reads attempted for result reservations', ['stage']
 )
+RESULT_RESERVATION_CANDIDATES = Counter(
+    'omi_batch_pipeline_result_reservation_candidates_total',
+    'Potential result receipt reads at disabled bind and attach sites',
+    ['stage'],
+)
+# Export idle stages too, so coverage checks can distinguish zero from a missing series.
+for _stage in ('bind', 'attach'):
+    RESULT_RESERVATION_READS.labels(_stage)
+for _stage in ('upload', 'recover', 'attach'):
+    RESULT_RESERVATION_CANDIDATES.labels(_stage)
+
 RESULT_RESERVATION_OUTCOMES = Counter(
     'omi_batch_pipeline_result_reservation_outcomes_total',
     'Result reservation operations by stage and outcome',
@@ -46,6 +58,7 @@ RESULT_UPLOAD_TO_ATTACH = Histogram(
 )
 RESULT_RESERVATION_COLLECTORS = (
     RESULT_RESERVATION_READS,
+    RESULT_RESERVATION_CANDIDATES,
     RESULT_RESERVATION_OUTCOMES,
     RESULT_ATTACH_DURATION,
     RESULT_ATTACH_OUTCOMES,
@@ -112,8 +125,20 @@ def check_result_generation(receipt: dict, uri: str) -> None:
         raise ResultReservationUnavailable('result reservation generation mismatch')
 
 
+def note_reservation_candidate(stage: str, uri: object) -> None:
+    try:
+        if isinstance(uri, str) and uri.startswith('gs://'):
+            RESULT_RESERVATION_CANDIDATES.labels(stage).inc()
+    except Exception:
+        # A metrics failure must never interrupt upload custody or transaction replay.
+        logging.getLogger(__name__).warning('event=result_reservation_candidate_lost stage=%s', stage)
+
+
 def retire_attached_result(tx: Transaction, job: dict, segment_id: str, uri: str, *, enabled: bool) -> None:
-    if not enabled or (job.get('shadow') and uri == f'shadow:{segment_id}'):
+    if not enabled:
+        note_reservation_candidate('attach', uri)
+        return
+    if job.get('shadow') and uri == f'shadow:{segment_id}':
         return
     if not uri.startswith('gs://'):
         raise ResultReservationUnavailable('result URI has no staged object')

@@ -2361,7 +2361,9 @@ enum PendantVoiceQuestionDroppedReason {
   tutorialConsumed("tutorial_consumed"),
   chatQuota("chat_quota"),
   sendFailed("send_failed"),
-  unknownButtonState("unknown_button_state");
+  unknownButtonState("unknown_button_state"),
+  noFlutterEngine("no_flutter_engine"),
+  noButtonListener("no_button_listener");
   const PendantVoiceQuestionDroppedReason(this.wireName);
   final String wireName;
 }

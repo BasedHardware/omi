@@ -4695,6 +4695,7 @@ environments:
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+            OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -5422,7 +5423,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
-            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
@@ -5535,6 +5536,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6251,6 +6255,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6944,6 +6951,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
