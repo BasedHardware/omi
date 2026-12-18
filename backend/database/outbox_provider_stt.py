@@ -34,8 +34,10 @@ Row = dict[str, Any]
 _ROW_ID = re.compile('[0-9a-f]{64}')
 _TOKEN = re.compile('[0-9a-f]{32}')
 OPEN, CLOSED = 'open', 'closed'
+TABLE = 'provider_stt_outbox'
 TASK_PREFIX = 'pst'
-OUTBOX_SUFFIX = '_provider_stt_outbox'
+OUTBOX_SUFFIX = f'_{TABLE}'
+CLOSED_RETENTION = timedelta(days=14)
 HOLD_REASONS = ('funding_hold', 'vendor_hold')
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
@@ -240,18 +242,38 @@ class FirestoreProviderSttOutbox:
             'state': CLOSED,
             'closed_reason': reason,
             'closed_at': now,
-            'expires_at': datetime.fromtimestamp(now, timezone.utc) + timedelta(days=14),
+            'expires_at': datetime.fromtimestamp(now, tz=timezone.utc) + CLOSED_RETENTION,
             'lease_token': None,
             'lease_until': 0.0,
         }
 
-    def _discard_blocked(self, row_id: str, now: float) -> bool:
-        def discard(old):
-            if not old or old.get('state') != OPEN:
+    def _discard_blocked(self, row_id: str, row: Row, now: float) -> bool:
+        def close(old: Row | None) -> tuple[Row | None, bool]:
+            if not old or old.get('state') != OPEN or old.get('task_token') != row.get('task_token'):
                 return old, False
             return self._close(old, 'privacy_blocked', now), True
 
-        return self._mutate(row_id, discard)
+        return self._mutate(row_id, close)
+
+    @staticmethod
+    def owns_claim_in_transaction(tx, claim: Claim, now: float) -> bool:
+        row = tx.get(TABLE, claim.row_id)
+        return _holds(row, claim) and row.get('owner_id') == claim.owner_id and row.get('lease_until', 0) > now
+
+    @classmethod
+    def park_in_transaction(cls, tx, claim: Claim, now: float) -> bool:
+        if not cls.owns_claim_in_transaction(tx, claim, now):
+            return False
+        row = tx.get(TABLE, claim.row_id)
+        tx.put(TABLE, claim.row_id, cls._close(row, 'allowance_held', now))
+        return True
+
+    @staticmethod
+    def reopen_in_transaction(tx, job: dict, now: float) -> str:
+        segment = job['segment_id']
+        row = _new_row(segment, job['owner_id'], now, (job.get('policy') or {}).get('policy_id'), now)
+        tx.put(TABLE, segment, row)
+        return row['task_token']
 
     # --- producers ------------------------------------------------------------------------------
     def enqueue(
@@ -316,7 +338,8 @@ class FirestoreProviderSttOutbox:
         snapshot = self._ref(row_id).get()
         current = snapshot.to_dict() if snapshot.exists else None
         if current and current.get('state') == OPEN and self._blocked(row_id, current['owner_id']):
-            return Outcome.DISCARDED if self._discard_blocked(row_id, now) else Outcome.STALE
+            discarded = self._discard_blocked(row_id, current, now)
+            return Outcome.DISCARDED if discarded else Outcome.STALE
         lease_token = uuid.uuid4().hex
 
         def claim(old: Row | None) -> tuple[Row | None, tuple[Outcome | None, Row | None]]:
@@ -436,7 +459,7 @@ class FirestoreProviderSttOutbox:
             row = snapshot.to_dict() or {}
             try:
                 if self._blocked(snapshot.id, row['owner_id']):
-                    discarded += int(self._discard_blocked(snapshot.id, now))
+                    discarded += int(self._discard_blocked(snapshot.id, row, now))
                     continue
                 if not _ready_to_rewake(row, now):
                     continue
@@ -452,7 +475,12 @@ class FirestoreProviderSttOutbox:
 
                 def rearm(old: Row | None) -> tuple[Row | None, Row | None]:
                     # The job-side sweep or a concurrent delivery may have already rearmed this row.
-                    if not old or old.get('state') != OPEN or not _ready_to_rewake(old, now):
+                    if (
+                        not old
+                        or old.get('state') != OPEN
+                        or old.get('task_token') != row['task_token']
+                        or not _ready_to_rewake(old, now)
+                    ):
                         return old, None
                     fresh = _rearm_wake(old, now)
                     return fresh, fresh

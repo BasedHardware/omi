@@ -37,6 +37,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
+from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
@@ -653,6 +654,12 @@ class PostgresStore:
                     # Terminal: every fenced unit leaves the owner's merge (Firestore parity).
                     'merge_pending': False,
                 }
+                if job['state'] == allowance_hold.STATE:
+                    key = job['owner_key']
+                    owner = tx.get(allowance_hold.OWNERS, key)
+                    if owner:
+                        allowance_hold.decrement(owner)
+                        tx.put(allowance_hold.OWNERS, key, owner)
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)
                 return True
             return False

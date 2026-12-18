@@ -27,6 +27,7 @@ const Kind = "batch_unit"
 const Format = 1
 
 const routedFormat = 2
+const dispatchFundingFormat = 3
 
 // The kind's steps.
 const (
@@ -50,7 +51,7 @@ const (
 // adapters passed to Service can return; the binary supplies them when it wires the kind.
 func Declaration(adapterCauses ...queue.Cause) queue.Kind {
 	return queue.Kind{
-		Name: Kind, PaidProcessing: true, Formats: []int{Format, routedFormat}, Steps: []string{StepSpeech, StepStored},
+		Name: Kind, PaidProcessing: true, Formats: []int{Format, routedFormat, dispatchFundingFormat}, Steps: []string{StepSpeech, StepStored},
 		Causes: slices.Concat([]queue.Cause{CauseInputUnreadable, CauseStepFailed}, adapterCauses),
 	}
 }
@@ -115,12 +116,18 @@ type routedInput struct {
 	Route       Route `json:"route,omitempty"`
 	BYOK        bool  `json:"byok,omitempty"`
 	AlreadyPaid bool  `json:"already_paid,omitempty"`
+	// Only format 3 stores the original retention deadline for a consumer hold.
+	FundingDeadline *time.Time `json:"funding_deadline,omitempty"`
 }
 
 // NewJob builds the queue job for a unit. key is the job's globally unique identity.
 // The owner is both the tenant and the ordered lane, so an owner's units run one at a time,
 // by OrderAt and then by unit id.
 func NewJob(key, owner string, u Unit) (queue.NewJob, error) {
+	return newJob(key, owner, u, false)
+}
+
+func newJob(key, owner string, u Unit, dispatchFunding bool) (queue.NewJob, error) {
 	if err := u.Validate(); err != nil {
 		return queue.NewJob{}, err
 	}
@@ -128,7 +135,12 @@ func NewJob(key, owner string, u Unit) (queue.NewJob, error) {
 	var input any = stored(u.Source)
 	if u.Route != "" || u.BYOK || u.AlreadyPaid || !u.CustodyDeadline.IsZero() {
 		format = routedFormat
-		input = routedInput{stored: stored(u.Source), Route: u.Route, BYOK: u.BYOK, AlreadyPaid: u.AlreadyPaid}
+		routed := routedInput{stored: stored(u.Source), Route: u.Route, BYOK: u.BYOK, AlreadyPaid: u.AlreadyPaid}
+		if dispatchFunding {
+			format = dispatchFundingFormat
+			routed.FundingDeadline = &u.CustodyDeadline
+		}
+		input = routed
 	}
 	meta, err := json.Marshal(input)
 	if err != nil {
@@ -137,7 +149,8 @@ func NewJob(key, owner string, u Unit) (queue.NewJob, error) {
 	return queue.NewJob{
 		Key: key, Tenant: owner, Kind: Kind, Format: format, Subject: u.ID, Step: StepSpeech, Meta: meta,
 		FundingExempt: u.BYOK || u.AlreadyPaid, CustodyDeadline: u.CustodyDeadline, AudioDuration: u.AudioDuration,
-		OrderKey: &owner, SortKey: u.ID, OrderAt: u.OrderAt, RunAt: u.RunAt,
+		FundingAtDispatch: dispatchFunding,
+		OrderKey:          &owner, SortKey: u.ID, OrderAt: u.OrderAt, RunAt: u.RunAt,
 	}, nil
 }
 

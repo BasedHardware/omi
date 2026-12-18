@@ -780,6 +780,13 @@ class RecoveryStore(RecoveryFence):
             segment_id, token, now, audio_uri=audio_uri, reason='invalid_retained_manifest'
         )
 
+    @staticmethod
+    def settle_failed_input(job: dict, now: float, reason: str) -> None:
+        job['recovery_state'] = 'failed_held'
+        if batch_held_dead_letter_enabled():
+            job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+        job['recovery'].update(settled_at=now, refusal={'reason': reason})
+
     def hold_input_missing(self, segment_id, token, now, *, audio_uri):
         return self._hold_unrecoverable_input(segment_id, token, now, audio_uri=audio_uri, reason='input_missing')
 
@@ -811,10 +818,7 @@ class RecoveryStore(RecoveryFence):
                 or job.get('merge_pending') is not False
             ):
                 return False
-            job['recovery_state'] = 'failed_held'
-            if batch_held_dead_letter_enabled():
-                job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
-            job['recovery'].update(settled_at=now, refusal={'reason': reason})
+            self.settle_failed_input(job, now, reason)
             tx.put('jobs', segment_id, job)
             return True
 

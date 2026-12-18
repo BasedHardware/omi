@@ -128,7 +128,8 @@ outcome=CASE WHEN custody_deadline<=statement_timestamp() THEN 'expired_unfunded
 ready_at=CASE WHEN custody_deadline>statement_timestamp() THEN greatest(run_at,statement_timestamp()) END,
 owed_since=statement_timestamp(),
 order_key=CASE WHEN custody_deadline>statement_timestamp() THEN held_order_key END,
-held_order_key=NULL,custody_deadline=NULL,updated_at=statement_timestamp()
+lease_token=CASE WHEN dispatch_hold THEN nextval('queue_lease_token') ELSE lease_token END,
+held_order_key=NULL,custody_deadline=NULL,dispatch_hold=false,updated_at=statement_timestamp()
 WHERE uid=$1 AND custody_deadline IS NOT NULL RETURNING state),
 tally AS (SELECT count(*) FILTER (WHERE state='ready') AS released,
                  count(*) FILTER (WHERE state='completed') AS expired FROM settled),
@@ -153,7 +154,7 @@ type EntitlementReader func(context.Context, Admitting, string) (EntitlementSnap
 // Claiming a check advances its timer before the external read so replicas share the work.
 func (s *Store) CheckEntitlements(ctx context.Context, read EntitlementReader) error {
 	if _, err := s.pool.Exec(ctx, `WITH expired AS (UPDATE queue_jobs SET state='completed',outcome='expired_unfunded',
-custody_deadline=NULL,held_order_key=NULL,order_key=NULL,timed_deadline=NULL,timed_generation=0,
+custody_deadline=NULL,held_order_key=NULL,order_key=NULL,timed_deadline=NULL,timed_generation=0,dispatch_hold=false,
 ready_at=NULL,lease_until=NULL,lane_head=false,updated_at=statement_timestamp()
 WHERE outcome IS NULL AND (custody_deadline<=statement_timestamp() OR timed_deadline<=statement_timestamp()) RETURNING 1),
 tally AS (SELECT count(*) AS n FROM expired)
@@ -161,7 +162,12 @@ UPDATE queue_settings SET expired_unfunded=expired_unfunded+tally.n FROM tally W
 		return fmt.Errorf("expire unfunded: %w", err)
 	}
 	if s.cfg.TimeOnlyEntitlementHold {
-		return s.restoreTimedHolds(ctx)
+		return s.restoreTimedHolds(ctx, false)
+	}
+	if !s.cfg.DispatchEntitlementHold {
+		if err := s.restoreTimedHolds(ctx, true); err != nil {
+			return err
+		}
 	}
 	rows, err := s.pool.Query(ctx, `UPDATE queue_tenants SET entitlement_check_at=statement_timestamp()+interval '1 hour'
 WHERE uid IN (SELECT uid FROM queue_tenants WHERE entitlement_check_at<=statement_timestamp()
@@ -192,11 +198,14 @@ ORDER BY entitlement_check_at LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING uid`)
 
 // Convert on every maintenance tick so a rolling switch also catches admissions
 // committed by the last condition-enabled replica. No funding revision is advanced.
-func (s *Store) restoreTimedHolds(ctx context.Context) error {
+func (s *Store) restoreTimedHolds(ctx context.Context, dispatchOnly bool) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE queue_jobs j SET timed_deadline=j.custody_deadline,
 timed_generation=t.entitlement_generation,custody_deadline=NULL,order_key=j.held_order_key,
-held_order_key=NULL,state='ready',ready_at=j.run_at,updated_at=statement_timestamp()
-FROM queue_tenants t WHERE t.uid=j.uid AND j.custody_deadline>statement_timestamp()`)
+lease_token=CASE WHEN j.dispatch_hold THEN nextval('queue_lease_token') ELSE j.lease_token END,
+held_order_key=NULL,dispatch_hold=false,state='ready',
+ready_at=CASE WHEN j.dispatch_hold THEN statement_timestamp() ELSE j.run_at END,updated_at=statement_timestamp()
+FROM queue_tenants t WHERE t.uid=j.uid AND j.custody_deadline>statement_timestamp()
+AND (NOT $1 OR j.dispatch_hold)`, dispatchOnly)
 	if err != nil {
 		return fmt.Errorf("restore timed funding holds: %w", err)
 	}

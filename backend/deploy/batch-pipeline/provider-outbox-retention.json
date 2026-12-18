@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "field": "expires_at",
+  "collection_groups": ["batch_pipeline_prod_provider_stt_outbox", "batch_pipeline_dev_provider_stt_outbox"],
+  "closed_retention_days": 14
+}

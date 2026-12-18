@@ -4,6 +4,7 @@ from typing import Any
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
+from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
@@ -25,8 +26,8 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     @track_queue_transaction(firestore.transactional)
     def revoke(transaction):
         job = reference.get(transaction=transaction).to_dict() or {}
-        if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
-            return False
+        if job.get('state') not in {'leased', 'retry', allowance_hold.STATE} | PROVIDER_STATES:
+            return None
         try:
             assert_batch_write_allowed(
                 client,
@@ -41,6 +42,14 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
 
                 check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
         except BatchPrivacyBlocked:
+            allowance_key = None
+            if job['state'] == allowance_hold.STATE:
+                allowance_key = job['owner_key']
+                owner_ref = client.collection(f'{namespace}_{allowance_hold.OWNERS}').document(allowance_key)
+                owner = owner_ref.get(transaction=transaction).to_dict()
+                if owner:
+                    allowance_hold.decrement(owner)
+                    transaction.set(owner_ref, owner)
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
@@ -55,13 +64,13 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
             }
             flow.stage_job(transaction, job, {**job, **update})
             transaction.update(reference, update)
-            return True
-        return False
+            return [('jobs', segment_id)] + ([(allowance_hold.OWNERS, allowance_key)] if allowance_key else [])
+        return None
 
-    revoked = revoke(client.transaction())
-    if revoked:
-        mirror_refresh(namespace, [('jobs', segment_id)])  # A2 shadow: no-op unless shadow mode
-    return revoked
+    touched = revoke(client.transaction())
+    if touched:
+        mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
+    return bool(touched)
 
 
 # The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:

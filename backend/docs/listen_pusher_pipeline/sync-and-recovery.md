@@ -1488,3 +1488,11 @@ This costs one masked read per distinct source in that group per attempted route
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
 group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+## Provider allowance holds
+
+`BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED` defaults to false. When enabled,
+the provider consumer can park an unattempted unit on an allowance denial.
+A later funded unit may merge first. Release opens a fresh provider wake
+in the same transaction and keeps the original capture time. A confirmed
+missing pinned input leaves merge as `failed_held` without a vendor intent.

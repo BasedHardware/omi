@@ -433,6 +433,8 @@ class SimStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Model of database/batch_pipeline_recovery.quarantine_fenced (fence recheck, revoke only)."""
+        from database import batch_pipeline_allowance_hold as allowance_hold
+
         job = self.rows.get(('jobs', segment_id), {})
         if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
             return False
@@ -450,6 +452,12 @@ class SimStore:
             'privacy_blocked_at': now,
             'merge_pending': False,
         }
+        if job['state'] == allowance_hold.STATE:
+            address = (allowance_hold.OWNERS, job['owner_key'])
+            owner = deepcopy(self.rows.get(address, {}))
+            if owner:
+                allowance_hold.decrement(owner)
+                self.apply(address, owner)
         self.apply(('jobs', segment_id), revoked)
         return True
 
