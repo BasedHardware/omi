@@ -971,10 +971,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get showShortConversationsDesc => 'نمایش گفتگوهای کوتاه‌تر از آستانه';
 
   @override
-  String get showDiscardedConversations => 'نمایش گفتگوهای کنار‌گذاشته‌شده';
+  String get showDiscardedConversations => 'نمایش گفتگوهای فیلترشده';
 
   @override
-  String get showDiscardedConversationsDesc => 'شامل‌کردن گفتگوهایی که علامت‌گذاری برای حذف شده‌اند';
+  String get showDiscardedConversationsDesc => 'نمایش گفتگوهای فیلترشده و نویز پس‌زمینه در صفحه اصلی';
 
   @override
   String get shortConversationThreshold => 'آستانه گفتگوی کوتاه';
@@ -12572,7 +12572,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'هنوز اجرایی انجام نشده';
 
   @override
-  String get dreamReportEmptyBody => 'Dream تقریباً هر ساعت تغییرات حساب شما را بررسی می‌کند.';
+  String get dreamReportEmptyBody =>
+      'Dream به‌محض جمع شدن فعالیت جدید در پس‌زمینه یک دور اجرا می‌کند، یا هر زمان که روی «هم‌اکنون اجرا کن» ضربه بزنید.';
 
   @override
   String get dreamReportScheduled => 'زمان‌بندی‌شده';
@@ -15429,6 +15430,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'بارگذاری‌های در انتظار در سرور';
 
   @override
+  String get syncSectionUploaded => 'بارگذاری‌شده';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'صدای شما روی دستگاه یا گوشی شما در امان است';
 
   @override
@@ -17491,4 +17495,83 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'فقط روی دستگاه';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream حساب شما را در پس‌زمینه مرتب می‌کند. در گفتگوهای شما غلط‌های تایپی و نام‌های اشتباه شنیده‌شده را اصلاح می‌کند، موارد تکراری را ادغام می‌کند و آنچه درباره آن صحبت می‌کنید را به خاطرات و وظایف پیشنهادی تبدیل می‌کند.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'هر اجرا یک دور است: یک بررسی از آنچه از دور قبل در حساب شما تغییر کرده است. می‌توانید هر تغییری را که Dream اعمال می‌کند در «تغییرات اخیر» واگرد کنید.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'وظایف شما با حساب Google Tasks شما همگام می‌شوند. Google Tasks تاریخ سررسید را نگه می‌دارد اما ساعت را نه؛ بنابراین یادآورهای خود Omi همچنان در زمانی که تعیین کرده‌اید به شما هشدار می‌دهند.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'ضبط‌های روی دستگاه';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'ضبط‌هایی را انتخاب کنید تا در فضای ابری رونویسی شوند. تا زمانی که تایید نکنید چیزی ارسال نمی‌شود.';
+
+  @override
+  String get phoneRecordingsSearch => 'جستجو بر اساس روز یا زمان';
+
+  @override
+  String get phoneRecordingFromOmi => 'از Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط انتخاب شد',
+      one: '1 ضبط انتخاب شد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ارسال $duration به فضای ابری';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط به فضای ابری ارسال شود؟',
+      one: '1 ضبط به فضای ابری ارسال شود؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'نسخه‌های پشتیبان گفتگوهای ذخیره‌شده';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'گفتگوهای شما از قبل ذخیره شده‌اند. حذف این نسخه‌های روی گوشی فضا را آزاد می‌کند، اما وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود قابل بازیابی نیستند.';
+
+  @override
+  String get storageDeleteBackups => 'حذف نسخه‌های پشتیبان از این گوشی';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'حذف $duration نسخه پشتیبان گفتگو؟';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'گفتگوهای ذخیره‌شده شما باقی می‌مانند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً از این نسخه‌ها قابل بازیابی نیستند. تا زمان حذف آن‌ها، همگام‌سازی متوقف می‌ماند.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'این عمل همچنین $duration نسخه پشتیبان گفتگوهای ذخیره‌شده را حذف می‌کند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً قابل بازیابی نیستند.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'سابقه اتصال در دسترس نیست';
 }

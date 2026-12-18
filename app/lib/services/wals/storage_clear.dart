@@ -47,11 +47,41 @@ enum StorageClearScope {
   /// Audio not uploaded yet that is still on the pendant. Lost for good.
   notUploadedOmi,
 
+  /// Phone copies of recordings whose conversation is already saved
+  /// ([walIsSavedConversationBackup]). Never part of [uploaded]: any gap
+  /// on-device transcription missed is lost with the copy.
+  savedBackups,
+
   /// All of the above, plus recordings that can no longer be uploaded.
   all;
 
   bool get isNotUploaded => this == notUploadedPhone || this == notUploadedOmi;
+
+  /// A row of this scope sits in the pending stores (`miss`).
+  bool get isPending => isNotUploaded || this == savedBackups;
+
+  bool get deletesUploaded => this == uploaded || this == all;
+  bool get deletesPending => isPending || this == all;
+
+  /// Which pending phone rows this clear removes: saved conversation backups and audio not
+  /// uploaded yet are separate rows on the phone. Null removes them all.
+  bool Function(Wal wal)? get phonePendingFilter => switch (this) {
+        savedBackups => walIsSavedConversationBackup,
+        notUploadedPhone => (w) => !walIsSavedConversationBackup(w),
+        _ => null,
+      };
 }
+
+/// A phone backup of a saved conversation that waits only for transcript coverage
+/// ([WalProcessing.phoneBackup] with a conversation). Recovery and recording-wait copies are
+/// excluded: they may still hold the only copy of speech the conversation lacks.
+bool walIsSavedConversationBackup(Wal wal) =>
+    wal.storage == WalStorage.disk &&
+    wal.status == WalStatus.miss &&
+    wal.conversationId != null &&
+    !wal.keptForTranscriptRecovery &&
+    !wal.recordWaitCopy &&
+    wal.processing == WalProcessing.phoneBackup;
 
 enum StorageClearPhase { stopping, deleting, verifying }
 
@@ -104,12 +134,15 @@ class StorageAmounts {
     required this.allSeconds,
     this.otherUnuploadedSeconds = 0,
     this.otherUnuploadedCount = 0,
+    this.savedBackupSeconds = 0,
+    this.savedBackupCount = 0,
   });
 
   factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds, int? nowSeconds}) {
     var uploadedSeconds = 0, uploadedCount = 0;
     var phonePending = 0, devicePending = 0, phonePendingCount = 0, devicePendingCount = 0;
     var allCount = 0, allSeconds = 0, otherUnuploadedSeconds = 0, otherUnuploadedCount = 0;
+    var backupSeconds = 0, backupCount = 0;
     for (final wal in wals) {
       final scope = storageClearScopeOf(wal, nowSeconds: nowSeconds);
       if (scope == null) continue;
@@ -125,6 +158,9 @@ class StorageAmounts {
       } else if (scope == StorageClearScope.notUploadedPhone) {
         phonePendingCount++;
         phonePending += seconds;
+      } else if (scope == StorageClearScope.savedBackups) {
+        backupCount++;
+        backupSeconds += seconds;
       } else if (wal.status != WalStatus.synced) {
         // Refused, out-of-window, corrupted or unsupported audio: only Delete
         // everything removes it, and it was never uploaded.
@@ -154,8 +190,24 @@ class StorageAmounts {
       allSeconds: allSeconds,
       otherUnuploadedSeconds: otherUnuploadedSeconds,
       otherUnuploadedCount: otherUnuploadedCount,
+      savedBackupSeconds: backupSeconds,
+      savedBackupCount: backupCount,
     );
   }
+
+  /// Both sets of rows together (the working set and cold history, SCA-6336).
+  StorageAmounts plus(StorageAmounts other) => StorageAmounts(
+        uploadedSeconds: uploadedSeconds + other.uploadedSeconds,
+        uploadedCount: uploadedCount + other.uploadedCount,
+        phonePendingSeconds: phonePendingSeconds + other.phonePendingSeconds,
+        devicePendingSeconds: devicePendingSeconds + other.devicePendingSeconds,
+        phonePendingCount: phonePendingCount + other.phonePendingCount,
+        devicePendingCount: devicePendingCount + other.devicePendingCount,
+        allCount: allCount + other.allCount,
+        allSeconds: allSeconds + other.allSeconds,
+        otherUnuploadedSeconds: otherUnuploadedSeconds + other.otherUnuploadedSeconds,
+        otherUnuploadedCount: otherUnuploadedCount + other.otherUnuploadedCount,
+      );
 
   final int uploadedSeconds;
   final int uploadedCount;
@@ -170,6 +222,10 @@ class StorageAmounts {
   /// outside the recovery window, corrupted, unsupported). Deleting it is final.
   final int otherUnuploadedSeconds;
   final int otherUnuploadedCount;
+
+  /// Phone copies of saved conversations ([StorageClearScope.savedBackups]).
+  final int savedBackupSeconds;
+  final int savedBackupCount;
 
   int get pendingSeconds => phonePendingSeconds + devicePendingSeconds;
   int get pendingCount => phonePendingCount + devicePendingCount;
@@ -193,7 +249,8 @@ StorageClearScope? storageClearScopeOf(Wal wal, {int? nowSeconds}) {
       if (isDeviceStoredWal(wal)) return StorageClearScope.all;
       return walSafeForFreeUpSpace(wal, nowSeconds: nowSeconds) ? StorageClearScope.uploaded : StorageClearScope.all;
     case WalStatus.miss:
-      return isDeviceStoredWal(wal) ? StorageClearScope.notUploadedOmi : StorageClearScope.notUploadedPhone;
+      if (isDeviceStoredWal(wal)) return StorageClearScope.notUploadedOmi;
+      return walIsSavedConversationBackup(wal) ? StorageClearScope.savedBackups : StorageClearScope.notUploadedPhone;
     case WalStatus.corrupted:
     case WalStatus.outsideRecoveryWindow:
     case WalStatus.unsupportedAudio:

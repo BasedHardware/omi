@@ -35,7 +35,31 @@ PAGE = 10
 class AttemptOutcome(Enum):
     COMPLETE = 'complete'
     DEFERRED = 'deferred'
+    SKIPPED = 'skipped'
     RETRY = 'retry'
+
+
+def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
+    """Clear a never-admitted reservation and restore its reserved choice and daily units atomically."""
+    updates: dict[str, Any] = {'reserved': {}}
+    units = item.get('units')
+    if isinstance(units, bool) or not isinstance(units, (int, float)) or not math.isfinite(units) or units <= 0:
+        return updates
+    remaining = job.get('remaining')
+    if (
+        remaining is not None
+        and not isinstance(remaining, bool)
+        and isinstance(remaining, (int, float))
+        and math.isfinite(remaining)
+    ):
+        updates['remaining'] = remaining + units
+    if job.get('automatic'):
+        today = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).strftime('%Y-%m-%d')
+        if job.get('release_day') == today:
+            day_units = job.get('release_day_units')
+            if not isinstance(day_units, bool) and isinstance(day_units, (int, float)) and math.isfinite(day_units):
+                updates['release_day_units'] = max(0.0, day_units - units)
+    return updates
 
 
 def _cursor_problem(cursor) -> str | None:
@@ -202,7 +226,16 @@ async def _process(uid, item) -> AttemptOutcome:
         # never takes the legacy route. The hold stays held for a manual choice.
         record_release('legacy_started')
         return AttemptOutcome.DEFERRED
-    recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    try:
+        recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    except cap_hold_recovery.HeldAdmissionDeferred as error:
+        logger.warning(
+            'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
+            uid,
+            item['id'],
+            error.reason,
+        )
+        return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
 
 
@@ -295,6 +328,10 @@ async def run(
         finally:
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
+        if outcome is AttemptOutcome.SKIPPED:
+            # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
+            # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
+            return await save(_skip_refund_updates(job, item))
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):
             # A returned deferred result is known complete, unlike a busy lease
             # or an ambiguous application failure. Its queue row stays waiting.

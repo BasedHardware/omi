@@ -1702,6 +1702,8 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
     assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
     assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    # SCA-8387: prod is held at zero by the last steady overlay; dropping it restores the HPA floor.
+    assert '--steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml' in helm_script
     assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")

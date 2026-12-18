@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-diagnostics-battery-day-dark.png",
+      "platform": "mobile-ios",
+      "description": "Device Diagnostics Battery Day view anchored to -24h..0h with 16h of samples (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-diagnostics-battery-week-dark.png",
+      "platform": "mobile-ios",
+      "description": "Device Diagnostics Battery Week view anchored to -7d..0d with distinct 7d..0d axis labels (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-diagnostics-battery-week-light.png",
+      "platform": "mobile-ios",
+      "description": "Device Diagnostics Battery Week view anchored to -7d..0d (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-conversation-display-dark.png",
+      "platform": "mobile-ios",
+      "description": "Conversation Display Settings collapsed to one Show Filtered Conversations switch (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-conversation-display-light.png",
+      "platform": "mobile-ios",
+      "description": "Conversation Display Settings collapsed to one Show Filtered Conversations switch (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-chat-charts-dark.png",
+      "platform": "mobile-ios",
+      "description": "Chat multi-series chart with signed negative Y bounds (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-chat-charts-light.png",
+      "platform": "mobile-ios",
+      "description": "Chat multi-series chart with signed negative Y bounds (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-integrations-filter-dark.png",
+      "platform": "mobile-ios",
+      "description": "Integrations filter sheet with local draft state until Apply/Reset (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-integrations-filter-light.png",
+      "platform": "mobile-ios",
+      "description": "Integrations filter sheet with local draft state until Apply/Reset (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

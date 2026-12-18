@@ -13,6 +13,7 @@ once a time_zone or preference write has run (and after the one-time backfill).
 Those two fields are the write-time form of the Python defaults True / 22.
 """
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -524,6 +525,62 @@ def get_users_for_daily_summary_indexed(
         )
 
 
+def _daily_summary_recipient(user_doc: Any) -> Optional[Tuple[str, DeferredTokens, Any]]:
+    uid = str(user_doc.id)
+    if account_deletion_blocks_user_work(uid):
+        return None
+    user_data = _typed_doc(user_doc)
+    legacy_value = user_data.get('fcm_token')
+    return uid, DeferredTokens(str(legacy_value) if legacy_value else None), user_data.get('time_zone')
+
+
+def get_daily_summary_recipients_page(
+    timezones: list[str], target_local_hour: int, start_uid: Optional[str], limit: int, *, firestore_client: Any = None
+) -> Tuple[List[Tuple[str, DeferredTokens, Any]], Optional[str]]:
+    """One uid-ordered page of a partition (at most 30 zones), from ``start_uid`` inclusive.
+
+    Returns ``(rows, next_uid)``: ``next_uid`` is the first uid of the next page, read as one
+    extra document, or None once the partition is walked. Same index as the full read.
+    """
+    if not timezones or len(timezones) > 30:
+        raise ValueError('daily summary page needs 1-30 time zones')
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = DAILY_SUMMARY_RECIPIENTS_QUERY.build(
+        client.collection('users'),
+        {'enabled': True, 'hour_local': target_local_hour, 'time_zones': timezones},
+        field_filter_factory=FieldFilter,
+    ).order_by('__name__')
+    if start_uid:
+        query = query.start_at({'__name__': start_uid})
+    docs = list(query.limit(limit + 1).stream())
+    next_uid = str(docs[limit].id) if len(docs) > limit else None
+    rows = [row for row in map(_daily_summary_recipient, docs[:limit]) if row is not None]
+    logger.info('daily_summary_recipient_reads user_docs_read=%d token_docs_read=0 queries=1 paged=true', len(docs))
+    return rows, next_uid
+
+
+def get_daily_summary_recipients_by_uid(
+    uids: list[str], timezones: list[str], target_local_hour: int, *, firestore_client: Any = None
+) -> List[Tuple[str, DeferredTokens, Any]]:
+    """Owed retries by id; a recipient who opted out or left the partition is no longer due."""
+    if not uids:
+        return []
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    users = client.collection('users')
+    rows = []
+    for doc in client.get_all([users.document(uid) for uid in uids]):
+        data = _typed_doc(doc) if doc.exists else {}
+        if (
+            data.get('daily_summary_enabled') is True
+            and data.get('daily_summary_hour_local') == target_local_hour
+            and data.get('time_zone') in timezones
+        ):
+            row = _daily_summary_recipient(doc)
+            if row is not None:
+                rows.append(row)
+    return sorted(rows, key=lambda row: row[0])
+
+
 # The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
 # single-field indexes, and none of them writes.
 _SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
@@ -587,11 +644,15 @@ _CONVERSATION_MARK_FIELDS = [
     'client_platform',
     'recording_pieces',
     'v3_recording_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
 ]
 
 
 def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
     """One conversation row as the silence pushes read it; None when it has no creation time."""
+    if is_pre_pairing_quarantined(fields):
+        return None
     created_at = fields.get('created_at')
     if not isinstance(created_at, datetime):
         return None

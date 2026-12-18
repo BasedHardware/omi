@@ -172,6 +172,22 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_MODE",
       "why": "Reviewed 2026-12-13 (SCA-8765, #27639 phase 2): only WriterConfig.from_env reads this key, and only the fenced backlog heartbeat writer uses it, which runs in the serving supervisor (serving._supervise_backlog_heartbeat) on the one writer-enabled role backend-integration. Gate readers take the mode from the stored gate row, not the env. The worker entrypoint runs Pump/Scheduler, never constructs HeartbeatAuthority, and keeps the writer-disabled default, as recorded for RATE_PER_HOUR, STATE and WRITER above."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED",
+      "why": "Reviewed 2026-12-16 (#28715 + #28809 / #28410 Stage 2 24h soak after clean 10/10 Stage 1b proof #28891): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader (BATCH_PIPELINE_SERVING_ENABLED=true, BATCH_PIPELINE_RECOVERY_MODE=on). The Helm GPU worker (diarizer.batch_pipeline_runtime) runs Pump/Scheduler, imports config transitively, never runs QuarantineRecovery, and keeps the switch off."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR",
+      "why": "Reviewed 2026-12-16 (#28715 + #28809 / #28410 Stage 2 24h soak after clean 10/10 Stage 1b proof #28891): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_max_per_hour(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the switch unset/off."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS",
+      "why": "Reviewed 2026-12-16 (#28715 + #28809 / #28410 Stage 2 24h soak after clean 10/10 Stage 1b proof #28891): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the owner scope unset."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED",
+      "why": "Reviewed 2026-12-17 (#28412 one-owner pilot, Chief of Staff acting for Nik): only QuarantineRecovery._recover_parked_language reads parked_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the switch off."
     }
   ]
 }

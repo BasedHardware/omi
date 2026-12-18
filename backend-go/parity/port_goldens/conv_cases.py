@@ -975,6 +975,15 @@ def poll_variant(item: dict) -> dict:
     return polled
 
 
+def open_variant(item: dict) -> dict:
+    """A recorded status poll again without status_poll: the plain detail read slice A serves."""
+    opened = copy.deepcopy(item)
+    opened['id'] = item['id'].replace(f'{UNIT}-detail-poll-', f'{UNIT}-detail-open-', 1)
+    opened['note'] = (item.get('note') + '; ' if item.get('note') else '') + 'without status_poll'
+    opened['when']['query'] = [pair for pair in item['when']['query'] if pair[0] != 'status_poll']
+    return opened
+
+
 def replant_part(owner: Owner, ident: str, index: int, encode) -> None:
     """Re-seal part `index` of a multipart row with Python's own part codec (_seal_part, part_id), its
     JSON re-encoded by `encode`. The write encoder only writes ASCII JSON, so a part in another
@@ -1102,6 +1111,19 @@ def detail_cases() -> list[dict]:
     owner.row('d-discarded', BASE - timedelta(minutes=8), discarded=True)
     owner.row('d-other-source', BASE - timedelta(minutes=9), source='friend')
     owner.row('d-photos', BASE - timedelta(minutes=10))
+    # Slice A (non-poll detail), on its own owner so the poll cases keep their seeds: a deferred
+    # row Python does not enrich on a plain open (idle backlog, already processing). The row it
+    # does enrich is not recordable (enrichment reaches Firebase Auth); Go's refusal of it is
+    # TestDetailOpenEnrichmentOwed.
+    opener = Owner('uid-test-conv-detail-open')
+    opener.row(
+        'o-deferred-idle',
+        BASE - timedelta(minutes=1),
+        deferred=True,
+        idle_backlog={'period': '2026-12-08', 'releases': 1, 'opened_at': None},
+    )
+    opener.row('o-deferred-processing', BASE - timedelta(minutes=2), deferred=True, processing_deferred=True)
+    opener.row('o-plain', BASE - timedelta(minutes=3))
     owner.put(
         f'users/{owner.uid}/conversations/d-photos/photos/p1',
         {
@@ -1131,6 +1153,17 @@ def detail_cases() -> list[dict]:
         detail('detail-source-omi-mismatch', owner, 'd-other-source', [['source', 'omi']]),
         detail('detail-source-other', owner, 'd-target', [['source', 'friend']]),
         detail('detail-poll-photos', owner, 'd-photos', poll),
+        detail(
+            'detail-open-deferred-idle', opener, 'o-deferred-idle', note='idle backlog: no enrichment on a plain open'
+        ),
+        detail('detail-open-deferred-processing', opener, 'o-deferred-processing', note='already enriching'),
+        detail(
+            'detail-open-explicit',
+            opener,
+            'o-plain',
+            headers=[['X-Omi-Recording-Detail', '1']],
+            note='explicit open (the phone app on a user tap): stays on Python by route rule',
+        ),
     ]
 
 
@@ -1171,6 +1204,7 @@ def main(argv: list[str]) -> int:
         + unprovable_cases()
         + voice_cases()
     )
+    cases += [open_variant(item) for item in cases if item['id'].startswith(f'{UNIT}-detail-poll-')]
     seen = set()
     written = 0
     for item in cases:

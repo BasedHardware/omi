@@ -153,6 +153,7 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['processing_tier'],
                 ['deleted'],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
@@ -215,6 +216,15 @@ class StrictFirestoreDocument:
                 ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                [
+                    'external_data',
+                    'created_at',
+                    'deleted',
+                    'sync_merged_from',
+                    'sync_merged_into',
+                    'status',
+                    'sync_batch_session_id',
+                ],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -687,13 +697,12 @@ class StrictFirestore:
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
+            ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
         ):
-            raise UnsupportedFirestoreOperationError(
-                'only whole-document, folder membership or v3_pending BatchGet is supported'
-            )
+            raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []
         for reference in reversed(references):
             if reference._database is not self:

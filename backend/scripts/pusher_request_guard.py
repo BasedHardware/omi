@@ -132,16 +132,20 @@ class Prometheus:
         return self.telemetry.request(self.url, {"query": expression, "time": end})
 
 
-def vector(payload):
+def query_rows(payload, result_type):
     data = payload["data"]
     if (
         payload["status"] != "success"
         or payload.get("warnings")
-        or data["resultType"] != "vector"
+        or data["resultType"] != result_type
         or not isinstance(data["result"], list)
     ):
         raise ValueError("Incomplete Pusher Managed Prometheus response")
     return data["result"]
+
+
+def vector(payload):
+    return query_rows(payload, "vector")
 
 
 class IncompletePodTelemetry(ValueError):
@@ -199,12 +203,104 @@ class Observation:
     p95_ms: float
 
 
+@dataclass(frozen=True)
+class CandidateObservation(Observation):
+    pod_template_hash: str
+    cohort_pods: int
+
+
 def observe(start, pods):
     """Read a settled production window from each full-window serving Pusher pod."""
     end = start + WINDOW_SECONDS
     prometheus = Prometheus()
     selector = selector_for(pods)
     rows = vector(prometheus.query(http_query(selector), end))
+    if rows:
+        scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
+    return summarize(prometheus, start, selector, pods, rows, success_count_query(selector))
+
+
+def candidate_selector(pod_hash):
+    # PodMonitoring exports pod names, not the pod-template-hash label.
+    if not re.fullmatch("[a-z0-9]+", pod_hash):
+        raise PodCohortError("Invalid candidate ReplicaSet hash")
+    return f'{SELECTOR},pod=~"{WORKLOAD}-{pod_hash}-[a-z0-9]+"'
+
+
+def candidate_counters(prometheus, window, end):
+    """Keep sample timestamps so a startup offset cannot hide an interior gap."""
+    counters = {}
+    buckets = {"+Inf"}
+    for metric, label in ((METRIC, "status_class"), (f"{LATENCY}_count", None), (f"{LATENCY}_bucket", "le")):
+        for row in query_rows(prometheus.query(metric + window, end), "matrix"):
+            pod = row["metric"]["pod"]
+            key = row["metric"][label] if label else None
+            if label == "le":
+                buckets.add(key)
+            series = counters.setdefault(pod, {})
+            if (label, key) in series:
+                raise IncompletePodTelemetry("Duplicate candidate counter series")
+            series[label, key] = [count(t) for t, _ in row["values"]]
+    expected = {(None, None)} | {("status_class", status) for status in STATUS_CLASSES} | {("le", le) for le in buckets}
+    for series in counters.values():
+        if series.keys() != expected or any(ts != series[None, None] for ts in series.values()):
+            raise IncompletePodTelemetry("Candidate status and histogram series do not align")
+    return {pod: series[None, None] for pod, series in counters.items()}
+
+
+def candidate_scrapes(rows, start, initial, survivors, counters):
+    """Keep departed targets in the cohort, even when their last scrape is stale."""
+    end = start + WINDOW_SECONDS
+    stable = initial & survivors
+    pods = set()
+    times = set()
+    for row in rows:
+        pod = row["metric"]["pod"]
+        successful = [count(t) for t, value in row["values"] if count(value) == 1]
+        if not successful:
+            continue
+        if pod in pods:
+            raise IncompletePodTelemetry("Duplicate candidate scrape series")
+        if pod in stable and (
+            len(successful) < MIN_WINDOW_SAMPLES
+            or len(successful) != len(row["values"])
+            or end - successful[-1] > MAX_SAMPLE_AGE_SECONDS
+        ):
+            raise IncompletePodTelemetry("Incomplete full-window candidate scrapes")
+        # Managed Prometheus can emit up before the first counter sample on
+        # a new target. Only that first successful scrape may be absent.
+        measured = counters.get(pod, [])
+        if len(measured) < 2:  # increase() would silently omit this pod.
+            raise IncompletePodTelemetry("Insufficient candidate counter samples")
+        if measured != successful and (pod in initial or measured != successful[1:]):
+            raise IncompletePodTelemetry("Candidate counters do not cover successful scrapes")
+        pods.add(pod)
+        times.update(measured)
+    boundaries = [start, *sorted(times), end]
+    if not stable.issubset(pods) or any(b - a > MAX_SAMPLE_AGE_SECONDS for a, b in zip(boundaries, boundaries[1:])):
+        raise IncompletePodTelemetry("Missing candidate cohort scrapes")
+    return pods
+
+
+def observe_candidate(start, pod_hash, initial, survivors):
+    end = start + WINDOW_SECONDS
+    prometheus = Prometheus()
+    selector = candidate_selector(pod_hash)
+    window = f"{{{selector}}}[{WINDOW_MINUTES}m]"
+    # Range vectors include historical samples from targets no longer present.
+    scrapes = query_rows(prometheus.query(f"up{window}", end), "matrix")
+    if not scrapes:
+        raise NoRequestRows("No candidate scrapes")
+    counters = candidate_counters(prometheus, window, end)
+    pods = candidate_scrapes(scrapes, start, initial, survivors, counters)
+    http = f"sum by (pod, status_class) (increase({METRIC}{window}))"
+    latency = f"sum by (pod) (increase({LATENCY}_count{window}))"
+    observation = summarize(prometheus, start, selector, pods, vector(prometheus.query(http, end)), latency)
+    return CandidateObservation(**asdict(observation), pod_template_hash=pod_hash, cohort_pods=len(pods))
+
+
+def summarize(prometheus, start, selector, pods, rows, latency_query):
+    end = start + WINDOW_SECONDS
     if not rows:
         raise NoRequestRows("No production Pusher request series in Managed Prometheus")
     by_class = status_counts(rows, pods)
@@ -213,8 +309,7 @@ def observe(start, pods):
     if requests < minimum:
         raise ValueError("Insufficient production Pusher request telemetry")
 
-    scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
-    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(selector), end)), pods).values())
+    latency_samples = sum(pod_values(vector(prometheus.query(latency_query, end)), pods).values())
     if latency_samples < minimum:
         raise ValueError("Insufficient production Pusher latency telemetry")
     p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector), end)))

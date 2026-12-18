@@ -64,6 +64,7 @@ class MemoryL1Reason(StrEnum):
     NOISE = 'noise'
     SHORT_OWNER_SPEECH = 'short_owner_speech'
     VOICE_WORK = 'voice_work'
+    INACTIVE_OWNER = 'inactive_owner'
     UNKNOWN = 'unknown'
 
 
@@ -85,6 +86,14 @@ class CalendarLinkReason(StrEnum):
     AMBIENT = 'ambient'
     REMOTE_UNRELATED = 'remote_unrelated'
     UNKNOWN = 'unknown'
+
+
+class HistoricalKeywordSearchOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    EMPTY = 'empty'
+    NO_MATCH = 'no_match'
+    MATCH = 'match'
+    ERROR = 'error'
 
 
 class NotesQualityRepairReason(StrEnum):
@@ -1154,6 +1163,33 @@ class BatchCleanupObjectOutcome(StrEnum):
     DELETED = 'deleted'
     GONE = 'gone'
     FAILED = 'failed'
+
+
+class SuperwallRevenueOutcome(StrEnum):
+    """``omi_superwall_revenue_events_total{outcome}``: what became of a custom store event of a
+    Superwall-sold Stripe subscription (utils/superwall_revenue.py)."""
+
+    UNKNOWN = 'unknown'
+    # Sent: Superwall's answer per event.
+    ACCEPTED = 'accepted'
+    REJECTED = 'rejected'
+    # A first report left to its Cloud Task, or sent at once because the task could not be scheduled.
+    HELD = 'held'
+    HOLD_UNAVAILABLE = 'hold_unavailable'
+    # Not sent.
+    SEND_FAILED = 'send_failed'
+    STRIPE_READ_FAILED = 'stripe_read_failed'
+    REPORT_ERROR = 'report_error'
+    # A marked event that builds no custom store event, and why.
+    NOT_REPORTED = 'not_reported'
+    UNMARKED = 'unmarked'
+    MISSING_UID = 'missing_uid'
+    UNKNOWN_PLAN = 'unknown_plan'
+    PARTIAL_REFUND = 'partial_refund'
+    REFUND_NOT_CURRENT_PERIOD = 'refund_not_current_period'
+    UNSUPPORTED_INVOICE = 'unsupported_invoice'
+    CONTEXT_MISSING = 'context_missing'
+    MALFORMED = 'malformed'
 
 
 class SummaryAutoRetryOutcome(StrEnum):

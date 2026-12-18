@@ -32,6 +32,33 @@ DISPATCH_RECHECK = Counter(
     'Dispatch admission rechecks per segment, by age against the proposed permit TTL',
     ['within_ttl'],
 )
+# Age of a unit's lease-time admission at each GPU submit decision, measured from just before
+# that admission request was sent (an upper bound on the decision's age). Observed at every N.
+DISPATCH_GRANT_AGE = Histogram(
+    'omi_batch_pipeline_dispatch_grant_age_seconds',
+    'Lease-time admission age at each GPU submit decision, from before the request was sent',
+    buckets=(1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0, 600.0),
+)
+# `unknown` (no recorded grant) and `lost` (lease lost at assembly) at every N; the rest only while
+# the window is on. `skipped` counts accepted model handoffs only; `launch_lost` is a row sampled at
+# assembly that lost its lease by the handoff (already in the age histogram).
+DISPATCH_GRANT_WINDOW_OUTCOMES = (
+    'skipped',
+    'too_old',
+    'unknown',
+    'lost',
+    'launch_lost',
+    'converted',
+    'left_context_sync',
+    'fallback',
+)
+DISPATCH_GRANT_WINDOW = Counter(
+    'omi_batch_pipeline_dispatch_grant_window_total',
+    'GPU submit decisions by lease-time grant window outcome, per segment',
+    ['outcome'],
+)
+for _outcome in DISPATCH_GRANT_WINDOW_OUTCOMES:
+    DISPATCH_GRANT_WINDOW.labels(_outcome)
 RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES = ('raw_live_wal', 'raw_live_frames', 'opus_chunk')
 RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
     'omi_batch_pipeline_retained_opus_pcm_digest_accepted_total',
@@ -47,6 +74,8 @@ COLLECTORS = (
     COMMIT_WAKE,
     DISPATCH_ADMISSION_WAIT,
     DISPATCH_RECHECK,
+    DISPATCH_GRANT_AGE,
+    DISPATCH_GRANT_WINDOW,
     RETAINED_OPUS_DIGEST_ACCEPTED,
 )
 
@@ -92,6 +121,23 @@ def dispatch_admission_wait(waits):
     try:
         for stage in DISPATCH_ADMISSION_STAGES:
             DISPATCH_ADMISSION_WAIT.labels(stage).observe(max(0.0, waits.get(stage, 0.0)))
+    except Exception:
+        pass
+
+
+def dispatch_grant_age(seconds):
+    try:
+        DISPATCH_GRANT_AGE.observe(max(0.0, seconds))
+    except Exception:
+        pass
+
+
+def dispatch_grant_window(outcome, amount=1):
+    if outcome not in DISPATCH_GRANT_WINDOW_OUTCOMES:
+        raise ValueError('invalid dispatch grant window outcome')
+    try:
+        if amount:
+            DISPATCH_GRANT_WINDOW.labels(outcome).inc(amount)
     except Exception:
         pass
 

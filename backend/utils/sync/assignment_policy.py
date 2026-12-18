@@ -2,7 +2,10 @@
 
 from typing import Optional
 
+from config import historical_tier
+from utils.sync import processing_hold
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
+from utils.conversations.historical_batch import stamp_batch
 from database.conversation_idle_policy import HOME_GATE_REASON as BELOW_WORD_MINIMUM, UNDO_HIDE_REASON
 from utils.conversations.relevance_rules import deterministic_relevance
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
@@ -72,6 +75,14 @@ def apply_idle_contribution(result: dict, incoming: dict, records: list[dict], s
     gate_placed_home(result)
     incoming_marker = incoming.get('_batch_idle_marker')
     result.pop('_batch_idle_marker', None)
+    result.pop('_batch_historical_only', None)
+    if (survivors and incoming.get('_batch_historical_only')) or any(
+        historical_tier.is_historical(row) and not row.get('idle_backlog') for row in records
+    ):
+        stamp_batch(result)
+        if processing_hold.FIELD in result:
+            result.update(processing_hold.settlement_patch(result, None))
+        return
     existing_marker = result.get('idle_backlog')
     if not existing_marker and not incoming_marker:
         return

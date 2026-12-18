@@ -965,10 +965,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get showShortConversationsDesc => 'عرض المحادثات الأقصر من الحد الأدنى';
 
   @override
-  String get showDiscardedConversations => 'إظهار المحادثات المهملة';
+  String get showDiscardedConversations => 'إظهار المحادثات المُفلترة';
 
   @override
-  String get showDiscardedConversationsDesc => 'تضمين المحادثات المميزة كمهملة';
+  String get showDiscardedConversationsDesc => 'تضمين المحادثات المُفلترة ومحادثات ضوضاء الخلفية في الصفحة الرئيسية';
 
   @override
   String get shortConversationThreshold => 'حد المحادثة القصيرة';
@@ -12502,7 +12502,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'لا توجد جولات بعد';
 
   @override
-  String get dreamReportEmptyBody => 'يراجع Dream ما تغيّر في حسابك مرة كل ساعة تقريبًا.';
+  String get dreamReportEmptyBody => 'يشغّل Dream دورة في الخلفية عند تراكم نشاط جديد، أو كلما ضغطت على تشغيل الآن.';
 
   @override
   String get dreamReportScheduled => 'مجدول';
@@ -15347,6 +15347,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'عمليات الرفع بانتظار الخادم';
 
   @override
+  String get syncSectionUploaded => 'تم الرفع';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'الصوت الخاص بك آمن على جهازك أو هاتفك';
 
   @override
@@ -17392,4 +17395,83 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'على الجهاز فقط';
+
+  @override
+  String get dreamReportExplainer =>
+      'يعمل Dream على ترتيب حسابك في الخلفية. يصحح الأخطاء المطبعية والأسماء التي سُمعت خطأً في محادثاتك، ويدمج التكرارات، ويحوّل ما تتحدث عنه إلى ذكريات ومهام مقترحة.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'كل تشغيل هو دورة: فحص واحد لما تغيّر في حسابك منذ الدورة السابقة. يمكنك التراجع عن أي تغيير يجريه Dream في التغييرات الأخيرة.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'التسجيلات على الجهاز';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'اختر التسجيلات التي تريد تفريغها نصيًا في السحابة. لن يُرسل أي شيء حتى تؤكد.';
+
+  @override
+  String get phoneRecordingsSearch => 'البحث حسب اليوم أو الوقت';
+
+  @override
+  String get phoneRecordingFromOmi => 'من Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تم تحديد $count من التسجيلات',
+      one: 'تم تحديد تسجيل واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'إرسال $duration إلى السحابة';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'هل تريد إرسال $count من التسجيلات إلى السحابة؟',
+      one: 'هل تريد إرسال تسجيل واحد إلى السحابة؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'النسخ الاحتياطية للمحادثات المحفوظة';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'محادثاتك محفوظة بالفعل. حذف هذه النسخ من الهاتف يوفر مساحة التخزين، لكن لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز.';
+
+  @override
+  String get storageDeleteBackups => 'حذف النسخ الاحتياطية من هذا الهاتف';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'حذف $duration من النسخ الاحتياطية للمحادثات؟';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'يؤدي هذا أيضًا إلى حذف $duration من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'سجل الاتصال غير متاح';
 }

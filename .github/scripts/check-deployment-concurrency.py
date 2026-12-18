@@ -24,6 +24,7 @@ if str(BACKEND_ROOT) not in sys.path:
 if str(ROOT / ".github" / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
+from check_admin_deploy_scope_admission import LOCK_GROUP as ADMIN_LOCK_GROUP  # noqa: E402
 from scripts.firestore_workflow_policy import (  # noqa: E402
     has_direct_firestore_mutation,
     reconciliation_invocations,
@@ -51,9 +52,7 @@ LOCK_CONTRACTS = {
     "desktop_backend_auto_dev.yml": LockContract("desktop-backend-auto-dev"),
     "desktop_backend_prod.yml": LockContract("desktop-backend-prod"),
     "desktop_backend_recover_prod.yml": LockContract("desktop-backend-prod"),
-    "gcp_admin.yml": LockContract(
-        "deploy-cloud-run-omi-admin-dashboard-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
-    ),
+    "gcp_admin.yml": LockContract(ADMIN_LOCK_GROUP),
     "gcp_app.yml": LockContract(
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
@@ -1052,6 +1051,17 @@ def check_repository() -> list[str]:
     }
     errors.extend(validate_firestore_schema_writers(workflow_text))
     errors.extend(validate_automatic_backend_stack_lifecycle(workflow_text))
+
+    # Store releases use a separate writer lock for the frequent iOS polls.
+    # A beta promotion or watch must not evict a pending production train.
+    for name, group in {
+        "mobile_daily_train.yml": "${{ github.event.schedule == '17,47 * * * *' && 'mobile-ios-cycle' || 'mobile-release-control-plane' }}",
+        "mobile_rollout_watch.yml": "mobile-release-control-plane",
+    }.items():
+        text = workflow_text.get(name, "")
+        errors.extend(validate_lock(name, text, LockContract(group)))
+        if (parse_top_level_concurrency(text) or {}).get("queue") != "max":
+            errors.append(f"{name}: mobile store workflows require queue: max")
 
     detected = {name for name, text in workflow_text.items() if is_persistent_writer(text)}
     expected = set(LOCK_CONTRACTS) | set(RUN_SCOPED_EXEMPTIONS) | set(READ_ONLY_WORKFLOW_EXEMPTIONS)

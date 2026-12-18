@@ -28,6 +28,19 @@ abstract final class LocalPlayback {
     }
   }
 
+  /// Cold history rows that could hold [conversation]'s audio (stamped with it,
+  /// or overlapping its window with [LocalConversationAudio.windowSlackSeconds]).
+  static Future<List<Wal>> coldCandidates(LocalWalSyncImpl ledger, ServerConversation conversation, String uid) {
+    if (!ledger.hasColdHistory) return Future.value(const []);
+    final start = (conversation.startedAt ?? conversation.createdAt).millisecondsSinceEpoch ~/ 1000;
+    final finished = conversation.finishedAt;
+    final segments = conversation.transcriptSegments;
+    final lastEnd = segments.isEmpty ? 0.0 : segments.map((s) => s.end).reduce((a, b) => a > b ? a : b);
+    final end = finished != null ? finished.millisecondsSinceEpoch ~/ 1000 : start + lastEnd.ceil();
+    const slack = LocalConversationAudio.windowSlackSeconds;
+    return ledger.coldPlaybackCandidates(conversation.id, uid, startSeconds: start - slack, endSeconds: end + slack);
+  }
+
   /// The signed-in account's ledger rows, matched by [LocalConversationAudio.match]. A matched file
   /// that is gone from disk (deleted, cleared by the OS) makes the match partial: the server plays.
   static Future<LocalConversationAudio> findInLedger(ServerConversation conversation) async {
@@ -35,8 +48,14 @@ abstract final class LocalPlayback {
       if (AnalyticsManager().isBooleanFeatureEnabledCached(offFlag)) return LocalConversationAudio.none;
       final uid = SharedPreferencesUtil().uid;
       if (uid.isEmpty) return LocalConversationAudio.none;
-      final wals = await ServiceManager.instance().wal.getSyncs().phone.getAllWals();
-      final audio = LocalConversationAudio.match(conversation, wals, ownerUid: uid);
+      final ledger = ServiceManager.instance().wal.getSyncs().phone;
+      final wals = await ledger.getAllWals();
+      var audio = LocalConversationAudio.match(conversation, wals, ownerUid: uid);
+      if (audio.coverage != LocalAudioCoverage.full) {
+        // Older audio can sit outside the ledger's RAM working set: wal_index.sqlite still knows it (SCA-6336).
+        final cold = await coldCandidates(ledger, conversation, uid);
+        if (cold.isNotEmpty) audio = LocalConversationAudio.match(conversation, [...wals, ...cold], ownerUid: uid);
+      }
       if (audio.coverage != LocalAudioCoverage.full) return audio;
       for (final part in audio.parts) {
         final path = await Wal.getFilePath(part.wal.filePath);

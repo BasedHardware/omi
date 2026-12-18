@@ -210,6 +210,73 @@ void main() {
     expect(ring.reads, readsBefore + 1, reason: 'the drain resumes after the clear');
   });
 
+  test('saved conversation backups are their own clear, apart from audio not uploaded yet and Free up space', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal phoneOnly(int ago, {String? conversation, bool recovery = false, bool recordWait = false}) => Wal(
+          timerStart: now - ago,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'phone',
+          onDeviceOnly: true,
+          capturedOnDeviceOnly: true,
+          conversationId: conversation,
+          keptForTranscriptRecovery: recovery,
+          recordWaitCopy: recordWait,
+        );
+    final backup = phoneOnly(900, conversation: 'saved');
+    // Copies that may still hold speech the conversation lacks stay with "Not uploaded yet".
+    final recovery = phoneOnly(840, conversation: 'partial', recovery: true);
+    final recordWait = phoneOnly(780, conversation: 'waiting', recordWait: true);
+    final untranscribed = phoneOnly(720);
+    final cloud = Wal(
+        timerStart: now - 660,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'phone');
+    final uploaded = Wal(
+        timerStart: now - 300,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'phone',
+        syncedAt: now - 300,
+        uploadedAt: now - 300,
+        audioEvidence: WalAudioEvidence.serverAudio);
+    expect(backup.processing, WalProcessing.phoneBackup);
+    expect([recovery, recordWait].map((w) => w.processing), everyElement(WalProcessing.phoneBackup));
+    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
+    phone.testWals = [backup, recovery, recordWait, untranscribed, cloud, uploaded];
+    final syncs = WalSyncs(_Listener(), phoneSync: phone);
+    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    final amounts = provider.storageAmounts;
+    expect(amounts.savedBackupSeconds, 60);
+    expect(amounts.savedBackupCount, 1);
+    expect(amounts.phonePendingCount, 4);
+    expect(amounts.uploadedCount, 1, reason: 'a backup never reads as already uploaded');
+    expect(amounts.allCount, 6);
+    expect(storageClearScopeOf(backup), StorageClearScope.savedBackups);
+    expect(storageClearTargets(provider.allWals, StorageClearScope.uploaded), [uploaded]);
+
+    final pending = await provider.clearStorage(StorageClearScope.notUploadedPhone);
+    expect(pending.complete, isTrue);
+    expect(pending.deletedSeconds, 240);
+    expect(provider.allWals, unorderedEquals([backup, uploaded]));
+
+    final backups = await provider.clearStorage(StorageClearScope.savedBackups);
+    expect(backups.complete, isTrue);
+    expect(backups.deletedSeconds, 60);
+    expect(provider.allWals, [uploaded]);
+    expect(syncs.transfersHeldForClear, isFalse);
+  });
+
   test('freeing space removes only uploaded copies and never stops the pendant read', () async {
     if (!ringDrainRecoveryEnabled) return;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

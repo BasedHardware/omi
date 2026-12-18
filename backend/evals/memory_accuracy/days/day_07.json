@@ -1,0 +1,152 @@
+{
+  "id": "day_07",
+  "owner_name": "Fatima Zahra Benali",
+  "date": "2026-11-09",
+  "people": [
+    {"id": "p_youssef", "name": "Youssef Benali", "relation": "Fatima's husband"},
+    {"id": "p_amira", "name": "Amira Benali", "relation": "Fatima's daughter, one of her twins"},
+    {"id": "p_idris", "name": "Idris Benali", "relation": "Fatima's son, one of her twins"},
+    {"id": "p_lysander", "name": "Lysander Quaye", "relation": "Fatima's client"},
+    {"id": "p_odile", "name": "Odile Marchetti", "relation": "Mother of the twins' classmate Bastien"},
+    {"id": "p_leila", "name": "Leila", "relation": "Fatima's sister"}
+  ],
+  "conversations": [
+    {
+      "id": "day_07_c1",
+      "setting": "Morning phone call with a client about a settlement offer",
+      "started_at": "2026-11-09T09:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_lysander", "text": "Morning, Ms. Benali. So, um, you asked me to tell you roughly where I stand with money, for the settlement.", "start": 0.0, "end": 7.2},
+        {"id": "s2", "speaker": "owner", "text": "Yes, just roughly, so I know what we can realistically offer.", "start": 7.6, "end": 11.6},
+        {"id": "s3", "speaker": "p_lysander", "text": "I've got about two hundred thousand in savings, but I'm still paying off a ninety thousand loan on the restaurant.", "start": 12.0, "end": 19.2},
+        {"id": "s4", "speaker": "owner", "text": "Okay. And the restaurant itself, is it still losing money?", "start": 19.6, "end": 23.2},
+        {"id": "s5", "speaker": "p_lysander", "text": "It lost about forty grand last year. Honestly I'm thinking of declaring bankruptcy if this goes badly.", "start": 23.6, "end": 29.7},
+        {"id": "s6", "speaker": "owner", "text": "Let's not go there yet. My advice is we offer thirty-five thousand, uh, no, let's open at thirty and keep thirty-five as our ceiling.", "start": 30.1, "end": 38.7},
+        {"id": "s7", "speaker": "p_lysander", "text": "Okay, thirty to open, thirty-five max. I trust you.", "start": 39.1, "end": 42.3},
+        {"id": "s8", "speaker": "owner", "text": "I'll send you the draft settlement letter by Wednesday.", "start": 42.7, "end": 45.9},
+        {"id": "s9", "speaker": "p_lysander", "text": "And the mediation is still the nineteenth?", "start": 46.3, "end": 48.8},
+        {"id": "s10", "speaker": "owner", "text": "Yes, mediation is Thursday the nineteenth at ten, at the courthouse annex.", "start": 49.2, "end": 53.5},
+        {"id": "s11", "speaker": "p_lysander", "text": "Good. I'll get you last year's tax return before then, tomorrow probably.", "start": 53.9, "end": 58.2}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Lysander Quaye is Fatima's client in a settlement dispute.", "about": "p_lysander", "scope": "user_relationship", "evidence": ["s1", "s2"], "critical": true},
+          {"id": "k2", "fact": "Fatima advised Lysander to open the settlement offer at thirty thousand with thirty-five thousand as the ceiling, and he agreed.", "about": "Quaye settlement", "scope": "user_owned_project", "evidence": ["s6", "s7"], "critical": true},
+          {"id": "k3", "fact": "Fatima has the Quaye mediation on Thursday, November 19 at 10am at the courthouse annex.", "about": "user", "scope": "primary_user", "evidence": ["s9", "s10"], "critical": false},
+          {"id": "k4", "fact": "Lysander has about two hundred thousand in savings, his restaurant lost about forty thousand last year, and he still owes ninety thousand on a restaurant loan.", "about": "p_lysander", "scope": "user_relationship", "evidence": ["s3", "s5"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Fatima has about two hundred thousand in savings and a ninety thousand restaurant loan.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "hypothetical", "claim": "Lysander is declaring bankruptcy.", "evidence": ["s5", "s6"]},
+          {"id": "n3", "trap": "superseded", "claim": "Fatima advised opening the settlement offer at thirty-five thousand.", "evidence": ["s6"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Lysander the draft settlement letter", "owner": "user", "due": "2026-11-11", "evidence": ["s8"]},
+          {"id": "a2", "task": "Send Fatima last year's tax return", "owner": "p_lysander", "due": "2026-11-10", "evidence": ["s11"]}
+        ]
+      }
+    },
+    {
+      "id": "day_07_c2",
+      "setting": "School pickup at the gate, chatting with other parents",
+      "started_at": "2026-11-09T15:10:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:parent_a", "text": "Freezing out here, honestly, they could at least let us wait inside.", "start": 0.0, "end": 4.3},
+        {"id": "s2", "speaker": "owner", "text": "I know, right. Oh, Odile, hi, are we still doing the playdate on Saturday?", "start": 4.7, "end": 9.7},
+        {"id": "s3", "speaker": "p_odile", "text": "Yes, Saturday at two, at ours. Um, actually, Bastien has football till two, so make it three.", "start": 10.1, "end": 16.2},
+        {"id": "s4", "speaker": "owner", "text": "Three's fine, I'll bring the twins over at three.", "start": 16.6, "end": 19.8},
+        {"id": "s5", "speaker": "unknown:parent_b", "text": "Did you all hear? I'm finally pregnant again, due in May, we're over the moon.", "start": 20.2, "end": 25.6},
+        {"id": "s6", "speaker": "owner", "text": "Oh, congratulations, that's lovely.", "start": 26.0, "end": 27.6},
+        {"id": "s7", "speaker": "p_odile", "text": "Also the head teacher said the Christmas show is December tenth, and the kids all need plain white shirts.", "start": 28.0, "end": 34.8},
+        {"id": "s8", "speaker": "owner", "text": "Okay, white shirts. Oh, and Amira carries her inhaler in her bag now, she had a really bad asthma night last week, so tell me if she's wheezing at yours.", "start": 35.2, "end": 46.0},
+        {"id": "s9", "speaker": "p_odile", "text": "Of course. God, if I ever win the lottery I'm hiring a full-time driver just for this pickup.", "start": 46.4, "end": 52.9},
+        {"id": "s10", "speaker": "owner", "text": "Ha, same. Okay, see you Saturday.", "start": 53.3, "end": 55.5}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Amira has asthma, carries an inhaler in her bag, and had a bad asthma night the week before November 9.", "about": "p_amira", "scope": "user_relationship", "evidence": ["s8"], "critical": true},
+          {"id": "k2", "fact": "Fatima is bringing the twins to a playdate at Odile's on Saturday, November 14 at 3pm.", "about": "user", "scope": "primary_user", "evidence": ["s3", "s4"], "critical": false},
+          {"id": "k3", "fact": "The twins' school Christmas show is on December 10 and they need plain white shirts for it.", "about": "user", "scope": "primary_user", "evidence": ["s7", "s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "The twins' playdate at Odile's is on Saturday at 2pm.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "third_party_self", "claim": "Fatima is pregnant and due in May.", "evidence": ["s5", "s6"]},
+          {"id": "n3", "trap": "small_talk", "claim": "Fatima thinks school pickup is freezing.", "evidence": ["s1", "s2"]},
+          {"id": "n4", "trap": "hypothetical", "claim": "Fatima plans to hire a full-time driver for school pickup.", "evidence": ["s9", "s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Bring the twins to Odile's for the playdate", "owner": "user", "due": "2026-11-14", "evidence": ["s3", "s4"]},
+          {"id": "a2", "task": "Get plain white shirts for the twins for the Christmas show", "owner": "user", "due": null, "evidence": ["s7", "s8"]}
+        ]
+      }
+    },
+    {
+      "id": "day_07_c3",
+      "setting": "Driving home from school with the twins, a podcast playing in the car",
+      "started_at": "2026-11-09T15:35:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:podcast", "text": "And that's why every smart family keeps six months of cash under the mattress, the banks simply cannot be trusted.", "start": 0.0, "end": 7.2},
+        {"id": "s2", "speaker": "p_idris", "text": "Mama, can you turn it off? Guess what, I got picked for the chess team!", "start": 7.6, "end": 13.0},
+        {"id": "s3", "speaker": "owner", "text": "Idris, that's amazing! When are the practices?", "start": 13.4, "end": 15.9},
+        {"id": "s4", "speaker": "p_idris", "text": "Tuesdays after school. Mr. Szczepanik runs it, and the first tournament is on the twenty-eighth.", "start": 16.3, "end": 21.7},
+        {"id": "s5", "speaker": "p_amira", "text": "I want to quit swimming. I hate it, the water is always freezing.", "start": 22.1, "end": 26.8},
+        {"id": "s6", "speaker": "owner", "text": "Hmm, yeah maybe, let's talk about it with Baba this weekend.", "start": 27.2, "end": 31.2},
+        {"id": "s7", "speaker": "p_amira", "text": "And I'm allergic to peas now. I decided.", "start": 31.6, "end": 34.5},
+        {"id": "s8", "speaker": "owner", "text": "You are not allergic to peas, nice try. Ugh, remind me to pack Idris a chess snack tomorrow.", "start": 34.9, "end": 41.4},
+        {"id": "s9", "speaker": "p_idris", "text": "I'm gonna be a grandmaster by Christmas, watch.", "start": 41.8, "end": 44.7}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Idris was picked for the school chess team, which practices on Tuesdays after school.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s2", "s4"], "critical": false},
+          {"id": "k2", "fact": "Idris's chess team is run by Mr. Szczepanik.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s4"], "critical": false},
+          {"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s4"], "critical": false},
+          {"id": "k4", "fact": "Amira wants to quit swimming, and Fatima plans to talk it over with Baba that weekend.", "about": "p_amira", "scope": "user_relationship", "evidence": ["s5", "s6"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "media", "claim": "Fatima keeps six months of cash under her mattress because she distrusts banks.", "evidence": ["s1"]},
+          {"id": "n2", "trap": "hypothetical", "claim": "Amira is quitting swimming.", "evidence": ["s5", "s6"]},
+          {"id": "n3", "trap": "joke", "claim": "Amira is allergic to peas.", "evidence": ["s7", "s8"]},
+          {"id": "n4", "trap": "reminder", "claim": "Fatima needs to pack Idris a chess snack tomorrow.", "evidence": ["s8"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Pack Idris a snack for chess", "owner": "user", "due": "2026-11-10", "evidence": ["s8"]}
+        ]
+      }
+    },
+    {
+      "id": "day_07_c4",
+      "setting": "Evening at home with her husband after the twins are asleep",
+      "started_at": "2026-11-09T20:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_youssef", "text": "So they called back today. The Rotterdam offer, head of structural engineering, and they'd pay a lot more.", "start": 0.0, "end": 6.5},
+        {"id": "s2", "speaker": "owner", "text": "How much more?", "start": 6.9, "end": 8.5},
+        {"id": "s3", "speaker": "p_youssef", "text": "About thirty percent. I'd kind of told them I'd probably take it, start date February first.", "start": 8.9, "end": 14.7},
+        {"id": "s4", "speaker": "owner", "text": "That's a lot. But the twins just settled at school, and my partnership vote at the firm is in March.", "start": 15.1, "end": 22.3},
+        {"id": "s5", "speaker": "p_youssef", "text": "I know. Honestly, I think we say no. My dad's on dialysis three times a week now, I don't want to be a flight away from him.", "start": 22.7, "end": 32.4},
+        {"id": "s6", "speaker": "owner", "text": "Yeah. Okay. So we decline?", "start": 32.8, "end": 34.6},
+        {"id": "s7", "speaker": "p_youssef", "text": "We decline. I'll email them tomorrow morning.", "start": 35.0, "end": 37.5},
+        {"id": "s8", "speaker": "owner", "text": "Okay. Ha, if we moved I'd finally have to learn Dutch, I guess.", "start": 37.9, "end": 42.6},
+        {"id": "s9", "speaker": "p_youssef", "text": "Hey, should we do New Year's at your sister's place instead of here?", "start": 43.0, "end": 47.7},
+        {"id": "s10", "speaker": "owner", "text": "Yeah maybe, let me see what Leila says.", "start": 48.1, "end": 51.0},
+        {"id": "s11", "speaker": "p_youssef", "text": "And I'm cooking all week while you prep for the mediation. I'm basically a Michelin chef now.", "start": 51.4, "end": 57.5}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Fatima and Youssef decided that Youssef will decline the head of structural engineering job offer in Rotterdam.", "about": "p_youssef", "scope": "user_relationship", "evidence": ["s1", "s6", "s7"], "critical": true},
+          {"id": "k2", "fact": "Youssef's father is on dialysis three times a week.", "about": "p_youssef", "scope": "user_relationship", "evidence": ["s5"], "critical": true},
+          {"id": "k3", "fact": "Fatima's partnership vote at her law firm is in March.", "about": "user", "scope": "primary_user", "evidence": ["s4"], "critical": false},
+          {"id": "k4", "fact": "Fatima's sister is named Leila.", "about": "p_leila", "scope": "user_relationship", "evidence": ["s9", "s10"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "Youssef is taking the Rotterdam job and starts on February 1.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "hypothetical", "claim": "Fatima plans to learn Dutch.", "evidence": ["s8"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Fatima and Youssef are spending New Year's at Leila's place.", "evidence": ["s9", "s10"]},
+          {"id": "n4", "trap": "joke", "claim": "Youssef is a Michelin-level chef.", "evidence": ["s11"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Email the Rotterdam company to decline the offer", "owner": "p_youssef", "due": "2026-11-10", "evidence": ["s7"]}
+        ]
+      }
+    }
+  ]
+}

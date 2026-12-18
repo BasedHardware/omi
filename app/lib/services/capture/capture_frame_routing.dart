@@ -3,6 +3,7 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  @hotPath
   void _consumeCaptureFrames({
     required String deviceId,
     required BleAudioCodec codec,
@@ -17,8 +18,19 @@ extension _CaptureFrameRouting on CaptureController {
     if (journalEligible) _captureFrameListeners.emit(payload, null);
     _checkLocalPreviewGate(codec);
 
+    // Keep pendant frames durable until a ConversationEvent confirms a
+    // transcript. In batch mode the native layer owns the file instead.
+    // Decided before Standard batch routing: a batch that owns every frame from
+    // the first must not leave WAL support unset (the park would never engage).
+    var checkWalSupported = !_preferences.batchModeEnabled &&
+        (microphone || _recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass) &&
+        codec.isOpusSupported();
+    if (checkWalSupported != _isWalSupported) {
+      setIsWalSupported(checkWalSupported);
+    }
+
     // Batch routing happens before either ordinary WAL or WS ownership.
-    // A visibility switch never replays previously batched frames live.
+    // A journal refusal leaves this frame on the normal capture path.
     if (journalEligible && _mobileStandardBatch != null) {
       final batched = _mobileStandardBatch!.route(
         payload,
@@ -63,15 +75,6 @@ extension _CaptureFrameRouting on CaptureController {
 
     // Local safety copy. A connected socket proves only that send() accepted
     // bytes locally; it does not prove the server produced a transcript.
-    // Keep pendant frames durable until a ConversationEvent confirms a
-    // transcript. In batch mode the native layer owns the file instead.
-    var checkWalSupported = !_preferences.batchModeEnabled &&
-        (microphone || _recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass) &&
-        codec.isOpusSupported();
-    if (checkWalSupported != _isWalSupported) {
-      setIsWalSupported(checkWalSupported);
-    }
-
     // Process bytes through audio source and feed to WAL
     WalFrame? positionedFrame;
     // Confirmed custody: only frames the safety WAL actually kept may be

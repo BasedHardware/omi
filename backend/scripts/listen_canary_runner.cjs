@@ -10,7 +10,7 @@ module.exports = function runWeightedListen() {
   const workspace = process.env.GITHUB_WORKSPACE;
   const argvFile = path.join(process.env.RUNNER_TEMP, "listen-weighted.argv");
   const prepare = spawnSync("python3", [
-    ".github/scripts/listen_overlay_evidence.py", "argv",
+    ".github/scripts/listen_helm_argv.py", "argv",
     "--root", workspace, "--output", argvFile,
     "--release", process.env.LISTEN_RELEASE,
     "--image-reference", process.env.LISTEN_WEIGHTED_IMAGE, "--environment", "prod",

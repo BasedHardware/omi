@@ -131,6 +131,48 @@ void main() {
     updates.pause();
   });
 
+  testWidgets('returning just before a check keeps the original deadline and cadence', (tester) async {
+    Future<void> advance(Duration duration) async {
+      now = now.add(duration);
+      await tester.pump(duration);
+    }
+
+    updates.resume();
+    await tester.pump();
+    const remaining = Duration(minutes: 1);
+    for (var i = 0; i < 2; i++) {
+      updates.pause();
+      await advance(PatchUpdates.interval - remaining);
+      updates.resume();
+      updates.resume();
+      await tester.pump();
+      expect(updater.checks, i);
+      await advance(remaining);
+      expect(updater.downloads, i + 1);
+    }
+    await advance(PatchUpdates.interval);
+    expect(updater.checks, 3);
+    expect(updater.downloads, 3);
+    expect(patches, [0]);
+    updates.pause();
+  });
+
+  testWidgets('a second pause cancels the remaining delay and a late resume checks once', (tester) async {
+    updates.resume();
+    await tester.pump();
+    updates.pause();
+    now = now.add(const Duration(minutes: 14));
+    updates.resume();
+    updates.pause();
+    now = now.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(minutes: 2));
+    expect(updater.checks, 0);
+    updates.resume();
+    await tester.pump();
+    expect(updater.downloads, 1);
+    updates.pause();
+  });
+
   testWidgets('one check at a time and a pending answer cannot start a background download', (tester) async {
     final pending = Completer<UpdateStatus>();
     updater.check = () => pending.future;

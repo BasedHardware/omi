@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"sync"
@@ -62,6 +64,11 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
+	if s.cfg.mode == modeShadow {
+		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
+			s.listen(lifetime, w, r)
+		})
+	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
 	})
@@ -114,8 +121,24 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	params, err := pushd.ParseParams(r.URL.Query())
+	query := r.URL.Query()
+	if r.URL.Path == mirrorPath {
+		// Keep owner identity out of access-log URLs.
+		query.Set("uid", r.Header.Get("X-Mirror-Owner"))
+	}
+	params, err := pushd.ParseParams(query)
 	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var mirror *custodyMirror
+	if r.URL.Path == mirrorPath {
+		mirror = newMirror(r, params.SampleRate)
+		if mirror == nil || params.UID == "" || s.cfg.mode != modeShadow {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	} else if r.URL.Query().Has("mirror_id") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -138,7 +161,7 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		s.closeSocket(ws, admission.Close, admission.Reason)
 		return
 	}
-	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
+	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2}
 	if code, reason, metricReason := s.register(c); code != 0 {
 		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
 		s.closeSocket(ws, code, reason)
@@ -196,26 +219,13 @@ func (s *server) sessions() int {
 	return len(s.conns)
 }
 
-// shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
-// shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
-// queues drain, and closed private-cloud sockets get custodyDrainGrace to release their
-// producer tokens before each settled one is abandoned (drain_registry.go).
+// shutdown refuses new sockets before staggering restart frames. Queue and custody
+// drains keep their separate budgets after the last restart (drain_registry.go).
 func (s *server) shutdown(ctx context.Context) error {
 	s.beginDrain()
-	if s.cfg.shutdownGrace > 0 {
-		grace, cancel := context.WithTimeout(ctx, s.cfg.shutdownGrace)
-		waitUntil(grace, func() bool { return s.sessions() == 0 })
-		cancel()
-	}
-	s.mu.Lock()
-	open := make([]*connection, 0, len(s.conns))
-	for c := range s.conns {
-		open = append(open, c)
-	}
-	s.mu.Unlock()
-	for _, c := range open {
+	s.restartSockets(ctx, func(c *connection) {
 		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
-	}
+	})
 	waitUntil(ctx, func() bool { return s.sessions() == 0 })
 	var errs []error
 	if s.sessions() != 0 {
@@ -224,6 +234,54 @@ func (s *server) shutdown(ctx context.Context) error {
 	}
 	errs = append(errs, s.drains.shutdown(ctx, s.cfg.custodyDrainGrace))
 	return errors.Join(errs...)
+}
+
+// restartSockets gives peers at least half the grace to leave on their own. Put
+// one restart in each slot of the final five seconds (or less) so even a full pod
+// cannot randomly bunch all its reconnects together. Absolute times keep a slow
+// scheduler from adding one delay per socket. Cancellation flushes all slots.
+func (s *server) restartSockets(ctx context.Context, restart func(*connection)) {
+	grace := s.cfg.shutdownGrace
+	if deadline, ok := ctx.Deadline(); ok {
+		// Even a shortened shutdown must leave time for the close handshakes.
+		grace = min(grace, max(0, time.Until(deadline)/2))
+	}
+	window := min(grace/2, 5*time.Second)
+	start := time.Now().Add(grace - window)
+	if grace > 0 {
+		quiet, cancel := context.WithDeadline(ctx, start)
+		waitUntil(quiet, func() bool { return s.sessions() == 0 })
+		cancel()
+	}
+	s.mu.Lock()
+	open := make([]*connection, 0, len(s.conns))
+	for c := range s.conns {
+		open = append(open, c)
+	}
+	s.mu.Unlock()
+	if len(open) == 0 {
+		return
+	}
+	slot := window / time.Duration(len(open))
+	// Randomize the phase across pods, then pace each pod evenly.
+	if slot > 0 {
+		if offset, err := rand.Int(rand.Reader, big.NewInt(int64(slot))); err == nil {
+			start = start.Add(time.Duration(offset.Int64()))
+		}
+	}
+	for _, c := range open {
+		if s.sessions() == 0 {
+			return
+		}
+		if delay := time.Until(start); delay > 0 && ctx.Err() == nil {
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+			}
+		}
+		restart(c)
+		start = start.Add(slot)
+	}
 }
 
 func waitUntil(ctx context.Context, done func() bool) {

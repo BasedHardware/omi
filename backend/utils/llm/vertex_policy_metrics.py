@@ -24,8 +24,14 @@ for _lane in INACTIVE_DESTINATIONS:
     UNEXPECTED_25_PAYGO.labels(lane=_lane)
     for _capacity in ('dedicated', 'shared'):
         MANAGED_25_ATTEMPTS.labels(lane=_lane, traffic_type=_capacity)
-        for _model in ('gemini-2.5-flash', 'gemini-3.8-flash', 'other_flash'):
-            NON_DREAM_FLASH_AFTER_CUTOVER.labels(lane=_lane, model=_model, traffic_type=_capacity)
+
+
+def initialize_forbidden_flash_children() -> None:
+    """Only the gateway can fire the cutover alert. Keep its first increase visible."""
+    for _lane in INACTIVE_DESTINATIONS:
+        for _capacity in ('dedicated', 'shared'):
+            for _model in ('gemini-2.5-flash', 'gemini-3.8-flash', 'other_flash'):
+                NON_DREAM_FLASH_AFTER_CUTOVER.labels(lane=_lane, model=_model, traffic_type=_capacity)
 
 
 def observe_forbidden_flash(model: str, capacity: str, lane: str) -> None:

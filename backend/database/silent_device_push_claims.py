@@ -60,3 +60,43 @@ def reserve_daily_slot(day: str, cap: int) -> bool:
 def daily_count(day: str) -> int:
     """How many of the day's pushes are taken. Read-only."""
     return int(redis_db.r.get(_day_key(day)) or 0)
+
+
+def _assigned_key(uid: str, experiment: str) -> str:
+    return f'{experiment}:assigned:{uid}'
+
+
+def morning_assigned(uid: str, experiment: str) -> bool:
+    """Whether PostHog took this account's exposure for the trial experiment it is measured under."""
+    return bool(redis_db.r.exists(_assigned_key(uid, experiment)))
+
+
+def mark_morning_assigned(uid: str, arm: str, experiment: str) -> None:
+    redis_db.r.set(_assigned_key(uid, experiment), arm, ex=90 * 86400, nx=True)
+
+
+def claim_morning(uid: str, local_day: str, utc_day: str, cap: int) -> bool:
+    """Consume a separate daily trial slot, plus the existing seven-day silence hold.
+
+    Declined when the account's gap started under 20 hours ago (any wear push went today), when
+    this local day's lesson is taken, or when the UTC day has had ``cap`` lessons.
+    """
+    return bool(
+        redis_db.r.eval(
+            """
+        local ttl = redis.call('TTL', KEYS[1])
+        if ttl == -1 or ttl > 604800-72000 or redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+        if tonumber(redis.call('GET', KEYS[3]) or '0') >= tonumber(ARGV[1]) then return 0 end
+        redis.call('INCR', KEYS[3])
+        redis.call('EXPIRE', KEYS[3], 172800)
+        redis.call('SET', KEYS[2], '1', 'EX', 172800)
+        redis.call('SET', KEYS[1], '1', 'EX', 604800)
+        return 1
+        """,
+            3,
+            _account_key(uid),
+            f'wear-trial-morning-v1:{uid}:{local_day}',
+            f'wear-trial-morning-v1:day:{utc_day}',
+            cap,
+        )
+    )

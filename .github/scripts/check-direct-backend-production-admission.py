@@ -35,9 +35,8 @@ CONTROL_CHECKOUT = (
 GATEWAY_WORKFLOW = Path(".github/workflows/gcp_llm_gateway.yml")
 LISTEN_WORKFLOW = Path(".github/workflows/gcp_backend_listen_helm.yml")
 LISTEN_PINNED_CHECKOUT = (
-    "ref: ${{ inputs.control_sha != '' && github.sha || "
-    "(inputs.mode == 'evidence' && inputs.expected_sha || "
-    "(github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch)) }}"
+    "ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || "
+    "github.event.inputs.branch }}"
 )
 LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
         if: ${{ inputs.control_sha != '' }}
@@ -55,7 +54,6 @@ LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
             exit 1
           fi"""
 LISTEN_LEGACY_ANCESTRY = 'if ! git merge-base --is-ancestor "$EXPECTED_SHA" "$CHECKED_OUT_SHA"; then'
-LISTEN_EVIDENCE_CONTROL = CONTROL_CHECKOUT.replace('.github/firestore-workflow', '.github/listen-evidence-control')
 LISTEN_EXPORTER_CHECKOUT = "ref: ${{ needs.helm-upgrade.outputs.checked_out_sha }}"
 GATEWAY_RELEASE_SHA_INPUT = (
     "      release_sha:\n"
@@ -252,10 +250,8 @@ def checkout_inventory(text: str) -> tuple[str, int, bool]:
     return normalized, len(checkouts), any(value not in CHECKOUT_ACTIONS for value in checkouts)
 
 
-def isolated_checkout_count(text: str, contract: str) -> int:
-    target = (
-        '.github/listen-evidence-control' if 'listen-evidence-control' in contract else '.github/firestore-workflow'
-    )
+def firestore_checkout_count(text: str) -> int:
+    target = '.github/firestore-workflow'
     return sum(
         step.get('uses') in CHECKOUT_ACTIONS
         and step.get('with', {}).get('ref') == '${{ github.workflow_sha }}'
@@ -263,12 +259,6 @@ def isolated_checkout_count(text: str, contract: str) -> int:
         and step.get('with', {}).get('persist-credentials') == 'false'
         for step in workflow_steps(text)
     )
-
-
-BOOTSTRAP_RUN = 'python3 -I -B .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"\necho "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"\n'
-
-
-PRODUCER_RUN = 'set -euo pipefail\numask 077\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\nunset LD_PRELOAD PYTHONHOME PYTHONPATH\n"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job \\\n  --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/listen-overlay-receipt.json"\n'
 
 
 PUSHER_DISPATCH = "github.event_name == 'workflow_dispatch' && "
@@ -406,58 +396,6 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
     )
 
 
-def evidence_commands_bound(text: str) -> bool:
-    steps = workflow_steps(text)
-    controls = [step for step in steps if step.get('with', {}).get('path') == '.github/listen-evidence-control']
-    protected = "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
-    image_only = "${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}"
-    if len(controls) != 1 or controls[0]['job'] != 'helm-upgrade' or controls[0].get('if') != protected:
-        return False
-    expected = {
-        'Reconstruct evidence runtime before credentials': (BOOTSTRAP_RUN, protected, {}),
-        'Produce private-overlay effect receipt without mutation': (
-            PRODUCER_RUN, "${{ inputs.mode == 'evidence' }}",
-            {'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
-                                          "fromJSON(inputs.evidence_request).overlay_state != 'references' "
-                                          "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}")}),
-    }
-    image_command = (
-        'set -euo pipefail\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\n'
-        'unset LD_PRELOAD PYTHONHOME PYTHONPATH\n'
-        '"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B '
-        '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py '
-    )
-    image_env = {'IMAGE_ONLY_PROOF': '${{ inputs.evidence_request }}', 'EXPECTED_SHA': '${{ inputs.expected_sha }}'}
-    for name, operation in (('Replace only the admitted Listen image', 'apply-image-only'),
-                            ('Verify admitted Listen digest on every serving pod', 'verify-image-only')):
-        expected[name] = (image_command + operation + '\n', image_only, image_env)
-    indices = [controls[0]['index']]
-    for name, (run, condition, env) in expected.items():
-        matches = [step for step in steps if step.get('name') == name]
-        if len(matches) != 1:
-            return False
-        step = matches[0]
-        if (
-            step['job'] != 'helm-upgrade'
-            or step.get('run') != run
-            or step.get('if') != condition
-            or step.get('env', {}) != env
-            or any(key in step for key in ('uses', 'working-directory', 'shell', 'continue-on-error'))
-        ):
-            return False
-        indices.append(step['index'])
-    guard = [step for step in steps if step.get('name') == 'Verify staged evidence scripts before Python']
-    return (
-        len(guard) == 1
-        and guard[0]['job'] == 'helm-upgrade'
-        and guard[0].get('if') == protected
-        and guard[0].get('working-directory') == '.github/listen-evidence-control'
-        and 'continue-on-error' not in guard[0]
-        and indices[0] < guard[0]['index'] < indices[1]
-        and indices == sorted(set(indices))
-    )
-
-
 def validate(root: Path) -> list[str]:
     errors: list[str] = []
     for relative in WORKFLOWS:
@@ -478,9 +416,7 @@ def validate(root: Path) -> list[str]:
             errors.append(f"{relative} must not label built source with GITHUB_SHA")
         try:
             checkout_text, checkout_count, unknown_checkout = checkout_inventory(text)
-            firestore_controls = isolated_checkout_count(checkout_text, CONTROL_CHECKOUT)
-            evidence_controls = isolated_checkout_count(checkout_text, LISTEN_EVIDENCE_CONTROL)
-            commands_bound = evidence_commands_bound(text) if relative == LISTEN_WORKFLOW else True
+            firestore_controls = firestore_checkout_count(checkout_text)
             canary_controls = relative == LISTEN_WORKFLOW and listen_canary_checkout_is_bound(text)
             dark_controls = relative == LISTEN_WORKFLOW and listend_dark_checkouts_are_bound(text)
             image_only_controls = relative == PUSHER_WORKFLOW and pusher_image_only_checkout_is_bound(text)
@@ -488,8 +424,7 @@ def validate(root: Path) -> list[str]:
         except (ValueError, KeyError, TypeError, yaml.YAMLError):
             errors.append(f"{relative} must have unambiguous real workflow steps")
             checkout_count, unknown_checkout = -100, True
-            firestore_controls = evidence_controls = 0
-            commands_bound = False
+            firestore_controls = 0
             image_only_controls = verify_controls = False
             canary_controls = False
             dark_controls = False
@@ -499,11 +434,7 @@ def validate(root: Path) -> list[str]:
         if relative == LISTEN_WORKFLOW:
             # A separate immutable control checkout is not an application source.
             # Recognize only the exact path/ref/nonpersistent-credentials contract.
-            source_checkouts -= evidence_controls + int(canary_controls) + 2 * int(dark_controls)
-            if evidence_controls != 1:
-                errors.append(f"{relative} evidence controls must use immutable workflow source in their isolated path")
-            if not commands_bound:
-                errors.append(f"{relative} evidence commands must execute isolated immutable controls in order")
+            source_checkouts -= int(canary_controls) + 2 * int(dark_controls)
         expected_checkouts = 2 if relative == LISTEN_WORKFLOW else 1
         if source_checkouts != expected_checkouts:
             errors.append(f"{relative} must not check out a second source after production admission")
