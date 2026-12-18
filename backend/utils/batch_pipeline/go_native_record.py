@@ -593,7 +593,8 @@ async def settle_page(store, pending, now):
     if state not in {'completed', 'failed', 'partial_failure'}:
         _observe('stalled' if _stalled(fence, now) else 'pending', content)
         return
-    await run_blocking(db_executor, release, store, pending, content, fence['claim_token'], now, status=status)
+    if await run_blocking(db_executor, release, store, pending, content, fence['claim_token'], now, status=status):
+        _observe('completed_partial' if status.get('failed_page_keys') else 'completed', content)
 
 
 async def resume(store, pending, current, *, now=None):
@@ -810,7 +811,8 @@ async def route(
             if page is not None:
                 from utils.batch_pipeline.go_partial_record import release
 
-                await run_blocking(db_executor, release, store, pending, content, token, now, refused=True)
+                if await run_blocking(db_executor, release, store, pending, content, token, now, refused=True):
+                    _observe('fallback_refused', content)
                 return {'outcome': 'partial'}
             result = await run_blocking(
                 db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True

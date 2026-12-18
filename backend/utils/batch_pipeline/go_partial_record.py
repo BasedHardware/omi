@@ -104,5 +104,6 @@ def release(store, pending, content, token, now, *, refused=False, status=None):
         else:
             tx.put('content', key, {**fence, 'status': 'completed'})
         tx.put('jobs', segment, job)
+        return True
 
-    store.run(body)
+    return store.run(body)

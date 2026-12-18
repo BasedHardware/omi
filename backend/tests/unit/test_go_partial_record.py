@@ -4,11 +4,16 @@ import hashlib
 import json
 
 import pytest
+from prometheus_client import REGISTRY
 
 from config import go_batch
 from tests.unit.test_record_partial import NOW, ROW, audio as audio, finish, pending, source as source
 from utils.batch_pipeline import go_native_record, go_session, record_partial
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
+
+
+def observed(outcome):
+    return REGISTRY.get_sample_value('omi_batch_pipeline_go_native_record_total', {'outcome': outcome}) or 0
 
 
 @pytest.fixture
@@ -79,8 +84,10 @@ async def test_partial_page_and_late_uncovered_audio(source, audio, edge, monkey
         successful_segments=1,
         failed_segments=0,
     )
+    before = observed('completed')
     await audio.drain()
     await audio.drain()
+    assert observed('completed') == before + 1
     assert len(posts) == 1
     job = pending(source)
     assert job['state'] == 'record_pending'
@@ -116,7 +123,11 @@ async def test_python_fallback_keeps_original_indices(source, audio, edge, monke
             failed_segments=1,
             failed_page_keys=[fence['page_keys'][1]],
         )
+        snapshot = pending(source)
+        before = observed('completed_partial')
         await audio.drain()
+        await go_native_record.settle_page(source[0], snapshot, NOW)
+        assert observed('completed_partial') == before + 1
     if mode != 'off':
         await audio.drain()
     assert len(posts) == int(mode != 'off')
