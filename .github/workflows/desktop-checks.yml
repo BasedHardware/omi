@@ -114,7 +114,7 @@ jobs:
           retry_deadline=$(( SECONDS + 480 ))
           attempt=0
           retry_delay=10
-          while (( SECONDS < retry_deadline )); do
+          while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
             # A failed checkout can leave its index lock behind; no git process
@@ -135,8 +135,13 @@ jobs:
               break
             fi
             sleep_for=$retry_delay
-            if (( sleep_for > remaining )); then
-              sleep_for=$remaining
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
             fi
             echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
             sleep "$sleep_for"

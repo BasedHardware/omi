@@ -332,7 +332,8 @@ def test_sparse_checkouts_retry_lazy_blob_hydration() -> None:
         deadline = re.search(r'retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)', run)
         assert deadline is not None, job_name
         assert int(deadline.group(1)) >= 240, job_name
-        assert 'while (( SECONDS < retry_deadline )); do' in run, job_name
+        assert 'while :; do' in run, job_name
+        assert 'sleep_for=$(( remaining / 2 ))' in run, job_name
         assert '--filter=blob:none --depth=1 origin "$TARGET_SHA"' in run, job_name
         assert 'git sparse-checkout set "${sparse_paths[@]}"' in run, job_name
         assert 'git checkout --progress --force "$TARGET_SHA"' in run, job_name

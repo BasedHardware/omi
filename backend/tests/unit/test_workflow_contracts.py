@@ -3515,8 +3515,10 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
                     gaps.append(
                         f"{where} recovery retries for only {retry_seconds}s, shorter than {MIN_CHECKOUT_RETRY_SECONDS}s"
                     )
-                if "while (( SECONDS < retry_deadline )); do" not in script:
+                if "while :; do" not in script:
                     gaps.append(f"{where} recovery defines a deadline it never enforces")
+                if "sleep_for=$(( remaining / 2 ))" not in script:
+                    gaps.append(f"{where} recovery can sleep its remaining budget away instead of retrying")
                 ceiling = recovery.get("timeout-minutes")
                 if not isinstance(ceiling, int) or ceiling * 60 - retry_seconds < MIN_CHECKOUT_RETRY_MARGIN_SECONDS:
                     gaps.append(
@@ -3621,12 +3623,54 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         ("SPARSE_PATTERNS: /", "SPARSE_IGNORED: /"),
         ("git sparse-checkout set --no-cone", "true"),
         ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
-        ("while (( SECONDS < retry_deadline )); do", "for attempt in 1 2 3; do"),
+        ("while :; do", "for attempt in 1 2 3; do"),
+        ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
         ("exit 1", "exit 0"),
     ):
         assert tamper in text, tamper
         with_gap = yaml.safe_load(text.replace(tamper, replacement))
         assert _blobless_checkout_recovery_gaps(with_gap), tamper
+
+
+def test_checkout_recovery_uses_its_deadline_instead_of_sleeping_it_away(tmp_path):
+    """A final partial backoff must not consume the last attempts.
+
+    Panel review-20261218t204917-9652 F1: with 50s left and a 60s backoff the
+    loop slept all 50s and exited without another attempt, cutting the retry
+    window short. Run the real recovery script with a stubbed clock and git so
+    the last attempt lands at the deadline.
+    """
+    workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
+    document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    recovery = next(
+        step
+        for step in document["jobs"]["changes"]["steps"]
+        if step.get("name") == "Recover checkout after a truncated blob fetch"
+    )
+    script = recovery["run"]
+    deadline_match = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+    assert deadline_match is not None
+    deadline = int(deadline_match.group(1))
+    attempt_log = tmp_path / "attempts.log"
+    harness = (
+        "SECONDS=0\n"
+        'git() { printf "%s\\n" "$SECONDS" >> "$ATTEMPT_LOG"; return 1; }\n'
+        'sleep() { SECONDS=$(( SECONDS + $1 )); }\n'
+        f"{script}\n"
+    )
+    env = dict(os.environ, TARGET_SHA="0" * 40, SPARSE_PATTERNS=".github", ATTEMPT_LOG=str(attempt_log))
+    result = subprocess.run(
+        ["bash", "-e", "-c", harness],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1, result.stderr
+    attempts = [int(line) for line in attempt_log.read_text(encoding="utf-8").splitlines()]
+    assert len(attempts) > 3
+    assert deadline - 1 <= attempts[-1] <= deadline + 2, attempts
 
 
 def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):
