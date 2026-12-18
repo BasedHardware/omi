@@ -9,6 +9,16 @@
 # from Hygiene job logs (97 PR runs up to 2026-12-09). run_checks.py rejects a
 # fast check without that value or over 3 s. Whole-repo scans stay `local: ci`.
 checks:
+  - id: backend-test-imports-prod
+    command: ["python3", "scripts/check_backend_test_imports_prod.py"]
+    triggers: ["backend/tests/unit/test_*.py", "scripts/backend_test_imports_prod_baseline.txt", "scripts/check_backend_test_imports_prod.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Reject new backend unit files without production imports and stale baseline entries"
+  - id: backend-test-imports-prod-tests
+    command: ["python3", "scripts/test_check_backend_test_imports_prod.py"]
+    triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify the import check against a copied endpoint and real backend tests"
   - id: openai-gateway-boundary
     command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
     triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
