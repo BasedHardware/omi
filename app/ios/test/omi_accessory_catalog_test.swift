@@ -167,6 +167,9 @@ func testEmptyPickDescriptorMapsByItsFind() {
     precondition(pick(pickedId, "Renamed", rows) == nil)
     precondition(pick(pickedId, "Pendant", []) == nil)
     precondition(pick(pickedId, "Pendant", [Row(id: nil, name: "Pendant", number: nil, entry: nil)]) == nil)
+    // An unclassified row has a vote: an Omi beside it does not decide what was picked.
+    let unclassified = Row(id: nil, name: "Gadget", number: nil, entry: nil)
+    precondition(pick(pickedId, "Renamed", [rows[0], unclassified]) == nil)
 
     let empty: [String: Any] = ["bluetoothId": pickedId.uuidString, "name": "Pendant", "state": "authorized"]
     let filled = OmiAccessoryCatalog.describing(empty, fallback: limitless)

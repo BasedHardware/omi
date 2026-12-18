@@ -136,7 +136,8 @@ enum OmiAccessoryCatalog {
     }
 
     /// The entry the picked accessory's row was classified as: the row with its identifier, else the
-    /// row with its name, else any row the sheet listed, when those rows agree on one device type.
+    /// row with its name, else any row the sheet listed, when every one of those rows was classified as
+    /// one device type.
     static func entry(picked id: UUID?, displayName: String, rows: [PickedRow]) -> Entry? {
         let byId = id.map { id in rows.filter { $0.id == id } } ?? []
         let byName = rows.filter { row in
@@ -144,7 +145,9 @@ enum OmiAccessoryCatalog {
         }
         let candidates = !byId.isEmpty ? byId : !byName.isEmpty ? byName : rows
         let entries = candidates.compactMap(\.entry)
-        guard let first = entries.first, entries.allSatisfy({ $0.deviceType == first.deviceType }) else { return nil }
+        guard let first = entries.first, entries.count == candidates.count,
+              entries.allSatisfy({ $0.deviceType == first.deviceType })
+        else { return nil }
         return first
     }
 
