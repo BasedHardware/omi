@@ -1491,12 +1491,8 @@ group skips admission entirely. Rollout order: [released batch speech stays tran
 
 ### V3 paid outline replay
 
-`OMI_V3_OUTLINE_REPLAY` defaults on under the live `key` and `key_np` policies. After ordinary reuse
-misses, the builder checks displaced paid outlines against the owner, source revisions, rendered messages,
-language, policy and model contract. Replay rows share the encrypted lease and its 128-row limit. They
-come first for eviction and are capped at 16 rows and 32 KiB of JSON. Set the switch to `off` to skip
-replay and discard its rows on the next successful pass. No migration is required.
-
-A lookup includes the [pinned output language](changes/2026-12-09-v3-outline-output-language.md).
-Count hits separately from [outline call attribution](changes/2026-12-10-v3-outline-call-attribution.md),
-which records model dispatches only. A replay miss can still stop at the attempt or lease fence.
+`OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
+source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-language.md), policy and model contract.
+Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
+`off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
+[model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.
