@@ -202,3 +202,28 @@ describe('ConversationDetail — note citation contract', () => {
     expect(getByDisplayValue('Planning sync [s01234]')).toBeTruthy()
   })
 })
+
+it('does not claim an unmarked detail navigation', async () => {
+  render(
+    <MemoryRouter>
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
+})
+
+it('opens a completed outline once and receives notes on a read-only poll', async () => {
+  getMock.mockResolvedValueOnce({ data: { ...CONVERSATION, tile_state: 'writing' } })
+  const { findByText } = render(
+    <MemoryRouter
+      initialEntries={[{ pathname: '/conversations/conv1', state: { userOpen: 'conv1' } }]}
+    >
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', { headers: { 'X-Omi-Recording-Detail': '1' } }],
+    ['/v1/conversations/conv1', { params: { status_poll: 1 } }]
+  ])
+})
