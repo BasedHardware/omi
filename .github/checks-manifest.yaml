@@ -199,7 +199,7 @@ checks:
     reason: "2026-10-18 policy-window incident: obligations admitted at first-summary percent zero were graded under another revision's policy; fail reads of snapshot-owned batch keys outside the immutable resolver; keep live switches behind their helper and warn on unowned E1b worker/process keys"
   - id: record-token-lease-promql
     command: ["bash", "scripts/dev-harness/run-python.sh", "backend/scripts/check_record_token_lease_promql.py"]
-    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/tests/promql/oldest_finalization_job.py", "backend/tests/promql/queue_flow.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/tests/promql/oldest_finalization_job.py", "backend/tests/promql/queue_flow.py", "backend/tests/promql/batch_gpu_stage_busy.py", "backend/scripts/diff_prod_adapter.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "#25018 pre-review: prove the actual lease backlog warning across CronJob replacement, invalid clocks and release gaps with real PromQL instead of uncaught manual-only backtests; include census snapshot missing/stale and 900/901 boundary fixtures"
@@ -1153,6 +1153,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "native pendant capture recovery must preserve its transaction trace across health, session, manager, and connection policy changes"
+  - id: ios-pending-voice-question
+    command: ["ruby", "app/ios/test/omi_pending_voice_question_test.rb"]
+    triggers: ["app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/test/omi_pending_voice_question_test.rb", "app/ios/test/omi_pending_voice_question_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "a pendant tap while iOS has no Flutter engine must keep the question audio in Dart's frame format instead of dropping it"
   - id: ios-capture-health
     command: ["ruby", "app/ios/test/omi_capture_health_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiCaptureHealth.swift", "app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/test/omi_capture_health_test.rb", ".github/checks-manifest.yaml"]

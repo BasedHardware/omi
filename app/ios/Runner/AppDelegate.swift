@@ -1716,8 +1716,9 @@ enum OmiBluetoothLaunchDiagnostics {
     log("audio_dropped_before_flutter")
   }
 
-  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene, so
-  /// a pendant single tap cannot start a voice question; Dart reports the count once its engine runs.
+  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
+  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
+  /// reports the count once its engine runs.
   static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
 
   static func recordButtonTapBeforeFlutter() {

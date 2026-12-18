@@ -1276,6 +1276,7 @@ class CaptureController extends ChangeNotifier
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
+  bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
   Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
@@ -2349,6 +2350,7 @@ class CaptureController extends ChangeNotifier
       'subscribed': _bleButtonStream != null,
       'retained': listener == null && previous != null,
     }));
+    if (_bleButtonStream != null) unawaited(_sendNativeVoiceQuestions(deviceId));
   }
 
   @visibleForTesting
