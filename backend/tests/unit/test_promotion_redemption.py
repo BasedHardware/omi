@@ -131,6 +131,28 @@ def test_trial_subscription_gets_the_coupon_and_the_code_is_used_up():
     assert env.sub_modify.call_args.kwargs['discounts'] == [{'coupon': 'coupon_full'}]
 
 
+@pytest.mark.parametrize('currency,amount', [('usd', 2999), ('gbp', 2299), ('eur', 2699), ('jpy', 4750)])
+@pytest.mark.parametrize(
+    'coupon_id,months',
+    [
+        ('omi_shopify_pro_month_20261217', 1),
+        ('omi_late_ship_month_20261217', 1),
+        ('omi_shopify_pro_3month_20261217', 3),
+    ],
+)
+def test_monthly_code_applies_to_the_billed_currency_option(currency, amount, coupon_id, months):
+    price = {**MONTHLY, 'currency_options': {currency: {'unit_amount': amount}}}
+    sub = _subscription(price=price, currency=currency)
+    coupon = {**COUPON, 'id': coupon_id, 'duration': 'repeating', 'duration_in_months': months}
+    promo = _promo(coupon=coupon, restrictions={})
+    with _Env(subscription=sub, promos=[promo], coupon=coupon) as env:
+        result = redeem_promotion_code('uid_1', 'LOCAL-TEST')
+    assert result['status'] == 'applied' and result['percent_off'] == 100
+    assert result['applies_at'] == sub['trial_end']
+    assert env.sub_modify.call_args.kwargs['discounts'] == [{'coupon': coupon_id}]
+    assert env.promo_modify.call_args.kwargs['active'] is False
+
+
 def test_monthly_plan_is_below_the_code_minimum():
     with _Env(subscription=_subscription(price=MONTHLY)) as env:
         with pytest.raises(RedemptionError) as excinfo:
