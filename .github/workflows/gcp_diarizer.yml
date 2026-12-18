@@ -1088,3 +1088,4 @@ jobs:
       - uses: ./.github/actions/side-service-image
         with:
           enabled: ${{ vars.RECORD_SEAL_IMAGE_ENABLED }}
+          project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}

@@ -61,6 +61,7 @@ class Contract(Fixture):
             self.assertEqual(job["environment"], "prod")
             self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
             self.assertEqual(job["steps"][1]["uses"], "./.github/actions/side-service-image")
+            self.assertEqual(job["steps"][1]["with"]["project_id"], "${{ vars.RUNTIME_GCP_PROJECT_ID }}")
             self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
             if seal:
                 for other in ("batch-worker-provenance", "deploy"):
@@ -121,6 +122,8 @@ class Contract(Fixture):
         readiness = next(
             step for step in action["runs"]["steps"] if step.get("uses", "").endswith("/firestore-readiness")
         )
+        self.assertTrue(action["inputs"]["project_id"]["required"])
+        self.assertEqual(readiness["with"]["project_id"], "${{ inputs.project_id }}")
         self.assertEqual(readiness["with"]["source_sha"], "${{ steps.admission.outputs.destination_sha }}")
         forward = dict(
             path=roll.workflow, run_attempt=1, event="workflow_dispatch", head_branch="main",

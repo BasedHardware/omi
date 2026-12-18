@@ -4,6 +4,9 @@ inputs:
   enabled:
     description: Per-service production enable switch
     required: true
+  project_id:
+    description: Runtime project for Firestore readiness
+    required: true
 runs:
   using: composite
   steps:
@@ -32,7 +35,7 @@ runs:
       uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
       with:
         source_sha: ${{ steps.admission.outputs.destination_sha }}
-        project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+        project_id: ${{ inputs.project_id }}
         database: omi-uc1
         workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
         service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
