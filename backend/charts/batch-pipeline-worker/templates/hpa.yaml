@@ -52,7 +52,9 @@ spec:
     - type: External
       external:
         metric:
-          name: omi_batch_pipeline_gpu_chain_busy_seconds
+          # useGpuStageBusy (SCA-5987): GPU leaf stage time with a lock
+          # backstop; false = worker_flight lock-held wall time (rollback).
+          name: {{ ternary "omi_batch_pipeline_gpu_stage_busy_seconds" "omi_batch_pipeline_gpu_chain_busy_seconds" .Values.autoscaling.useGpuStageBusy }}
           selector:
             # Stage timers carry only the stage label (no worker_release), so
             # the rule scopes by namespace and gates freshness per pod; a
@@ -60,9 +62,10 @@ spec:
             matchLabels:
               namespace: {{ .Release.Namespace }}
         target:
-          # Fleet worker_flight wall seconds/second, including host-side chain
-          # work; this is not GPU utilization. The target must preserve the
-          # zero-starvation replay at the measured 0.56 per-worker ceiling.
+          # worker_flight: fleet lock-held wall seconds/second, including
+          # host-side chain work. gpu_stage: vad+asr+diarize seconds/second
+          # of non-deep flights, never below 0.66 x worker_flight. The same
+          # 0.56 target covers both (replay: docs/batch-pipeline-hpa-frontier.md).
           type: AverageValue
           averageValue: {{ .instance.chainTarget | quote }}
 {{- end }}
