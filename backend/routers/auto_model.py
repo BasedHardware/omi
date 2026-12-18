@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import time
+from time import monotonic
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -33,16 +34,17 @@ QUALITY_WEIGHT = 0.65
 SPEED_WEIGHT = 0.35
 SPEED_CAP = 250.0  # tokens/sec, for normalization
 TTL_SECONDS = 24 * 3600
+REFRESH_FAILURE_BACKOFF_SECONDS = 60
 AA_URL = "https://artificialanalysis.ai/api/v2/data/llms/models"
 
-_cache: Dict[str, Any] = {"provider": None, "ts": 0.0, "detail": {}}
+_cache: Dict[str, Any] = {"provider": None, "ts": 0.0, "detail": {}, "retry_at": 0.0}
 _cache_lock = asyncio.Lock()
 
 
 def _reset_cache() -> None:
     """Testing helper to clear cached model pick."""
     global _cache_lock
-    _cache.update(provider=None, ts=0.0, detail={})
+    _cache.update(provider=None, ts=0.0, detail={}, retry_at=0.0)
     _cache_lock = asyncio.Lock()
 
 
@@ -96,6 +98,10 @@ async def _fetch_and_score() -> Tuple[str, Dict[str, Any]]:
     return pick, {"scores": valid_scores}
 
 
+def _refresh_needed(now: float) -> bool:
+    return monotonic() >= _cache["retry_at"] and (_cache["provider"] is None or now - _cache["ts"] > TTL_SECONDS)
+
+
 @router.get("/v1/auto/model-pick", response_model=AutoModelPick)
 async def auto_model_pick(uid: str = Depends(get_current_user_uid)):
     """Current best realtime-voice provider for 'Auto' users (daily-cached)."""
@@ -103,15 +109,16 @@ async def auto_model_pick(uid: str = Depends(get_current_user_uid)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     now = time.time()
-    if _cache["provider"] is None or (now - _cache["ts"]) > TTL_SECONDS:
+    if _refresh_needed(now):
         # Serialize concurrent refreshes so a cache miss fires only one AA fetch.
         async with _cache_lock:
             now = time.time()  # re-check after acquiring the lock
-            if _cache["provider"] is None or (now - _cache["ts"]) > TTL_SECONDS:
+            if _refresh_needed(now):
                 try:
                     provider, detail = await _fetch_and_score()
-                    _cache.update(provider=provider, ts=now, detail=detail)
+                    _cache.update(provider=provider, ts=now, detail=detail, retry_at=0.0)
                 except Exception as e:
+                    _cache["retry_at"] = monotonic() + REFRESH_FAILURE_BACKOFF_SECONDS
                     logger.error("auto model-pick fetch failed: %s", sanitize(str(e)), exc_info=True)
                     if _cache["provider"] is None:
                         _cache.update(
