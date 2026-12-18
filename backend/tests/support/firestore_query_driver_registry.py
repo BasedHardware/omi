@@ -451,13 +451,6 @@ for _entry in task_filter_entries():
     _add(_entry)
 
 
-_add(
-    DriverEntry(
-        'database._client.delete_collection_recursive',
-        base={'collection_ref': ref_collection('users/shape-user/trash')},
-        neutrals={'batch_size': _PAGE},
-    )
-)
 _add(DriverEntry('database._client.get_users_uid'))
 _add(
     DriverEntry(
