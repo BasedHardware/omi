@@ -713,6 +713,7 @@ and an explicit empty literal renders as `''`.
 | `MEMORY_CLAIM_DEDUPE_ENABLED` | Default on; an unstructured memory candidate whose first clause restates, or changes only the number in, a claim of the same subject among the owner's 200 most recent memories (or an earlier sibling) is dropped; structured memories are untouched; false restores those writes | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `MEMORY_IMPORT_WRITE_BLOCK_MODE` | Block memory import writes during incident | backend | env | inverted | — | — | — | — | keep | keep | — | unowned |
 | `MEMORY_L1_PROMPT_SCHEMA_TRIM_ENABLED` | Default on; omit five server-derived fields from the generation-only L1 schema. Original parsing and deterministic policy/id derivation remain unchanged; false restores the complete legacy schema. | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `MEMORY_MODEL_CALL_REUSE_ENABLED` | Default on. Skip L1 replays after display translations, identical unedited profile merges and validated L2 retry partitions. Set false to restore those calls. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
 | `MEMORY_OBSERVATION_INTAKE_ENABLED` | Default on; route ordinary captured observations inline and in maintenance independently of Dream | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `MEMORY_RELEASED_PROJECTION` | Default on; reuse exact raw released-memory queries only under current atomic writer heads and proven fleet coverage | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `MEMORY_REQUIRED_INTAKE_ENABLED` | Default on; one bounded Flex normalization after required capture commits, with retries owned by the existing Dream sweep | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
@@ -1791,6 +1792,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `MEMORY_IMPORT_BODY_STORAGE_MODE` — Select memory import body storage mode (fail: closed)
 - `MEMORY_IMPORT_WRITE_BLOCK_MODE` — Block memory import writes during incident (fail: inverted)
 - `MEMORY_L1_PROMPT_SCHEMA_TRIM_ENABLED` — Default on; omit five server-derived fields from the generation-only L1 schema. Original parsing and deterministic policy/id derivation remain unchanged; false restores the complete legacy schema. (fail: open)
+- `MEMORY_MODEL_CALL_REUSE_ENABLED` — Default on. Skip L1 replays after display translations, identical unedited profile merges and validated L2 retry partitions. Set false to restore those calls. (fail: open)
 - `MEMORY_OBSERVATION_INTAKE_ENABLED` — Default on; route ordinary captured observations inline and in maintenance independently of Dream (fail: open)
 - `MEMORY_RELEASED_PROJECTION` — Default on; reuse exact raw released-memory queries only under current atomic writer heads and proven fleet coverage (fail: open)
 - `MEMORY_RELEASED_WRITERS_COVERED` — Initially absent; v2:<unique-epoch> attests every released-memory writer atomically advances a retry-safe server generation (fail: closed)
