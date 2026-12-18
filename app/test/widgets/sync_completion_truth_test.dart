@@ -848,12 +848,27 @@ void main() {
       expect(lines, contains('${l.syncDetailsAudioFiles}: 4'));
     });
 
+    testWidgets('the status card counts corrupt files separately across a waiting bridge', (tester) async {
+      final files = [failed(240)..markCorrupted(), failed(120)..retryCount = 0, failed(0)..markCorrupted()];
+      await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}'), findsOneWidget);
+      expect(find.textContaining('· 3m'), findsOneWidget);
+      expect(find.text(l.tryAgain), findsNothing);
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pumpAndSettle();
+      final lines = await copyDetails(tester, l);
+      expect(lines.where((line) => line.startsWith(l.activityNeedsAttention)), isEmpty);
+      expect(find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(l.activityNeedsAttention)),
+          findsNothing);
+    });
+
     testWidgets('Sync details groups a waiting bridge before counting retryable failures', (tester) async {
       final bridge = failed(120)..retryCount = 0;
       final files = [failed(240), bridge, failed(0)];
       final sync = await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
       final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
-      expect(find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(1)}'), findsOneWidget);
+      expect(find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}'), findsOneWidget);
       expect(find.textContaining('· 3m'), findsOneWidget);
       expect(find.text(l.syncStatusFailed), findsOneWidget);
       final groupings = groupRecordingBlocksCallsForTesting;

@@ -173,9 +173,19 @@ class PendingRecordingBlocks {
   void update(WalDerivedViews views, List<Wal> Function() newestFirst, String uid) {
     final key = (views, views.recordingRevision, views.sortRevision, uid);
     if (_key == key) return;
-    rows = _memo.of(offlineSyncListWals(newestFirst()));
-    // The card also names terminal recordings with a Delete or Download action. The sheet
-    // discloses only failures the owner can retry, never a hold or a backup.
+    final pending = offlineSyncListWals(newestFirst());
+    rows = _memo.of(pending);
+
+    // The card groups only attention files. A waiting file can join them in the list and sheet,
+    // but must not merge two failures on the card. Reuse the rows when every file needs attention.
+    final attention = views.attention;
+    attentionCount = attention.isEmpty
+        ? 0
+        : attention.length == pending.length
+            ? rows.length
+            : groupRecordingBlocks(attention).length;
+
+    // The sheet discloses only failures the owner can retry, never a hold or a backup.
     bool canRetry(Wal w) {
       final owner = w.ownerUid;
       if (owner != null && owner != 'legacy' && owner != uid) return false;
@@ -183,7 +193,6 @@ class PendingRecordingBlocks {
       return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
     }
 
-    attentionCount = rows.where((row) => row.wals.any((w) => isAttentionSyncState(w.syncDisplayState))).length;
     retryableCount = rows.where((row) => row.wals.any(canRetry)).length;
     _key = key;
   }
