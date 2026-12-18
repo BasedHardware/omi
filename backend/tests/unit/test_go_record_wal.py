@@ -42,6 +42,12 @@ class SyntheticStore(FirestoreStore):
         return self.run(body)
 
 
+def _install_store(monkeypatch, module, client):
+    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
+    monkeypatch.setattr(module, 'FirestoreStore', lambda namespace: store)
+    return store
+
+
 @pytest.fixture
 def reads(monkeypatch):
     seen = []
@@ -94,7 +100,7 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
             ('users', UID, 'conversations', CID): target,
         }
     )
-    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
+    _install_store(monkeypatch, intake, client)
     content = 'a' * 64
     calls = []
 
@@ -116,7 +122,6 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
         assert content_id == content and uid == UID and kind == 'enroll'
         return PIN
 
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', enroll)
     monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda *a, **kw: iter([UNIT]))
@@ -234,8 +239,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
             ),
         }
     )
-    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
-    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    store = _install_store(monkeypatch, live_upload, client)
     leases = {'self': True}
     if fault in ('own_lease', 'other_lease'):
         monkeypatch.setattr('utils.sync.record_token_lease.upload_session', lambda uid, cid: 'self')
@@ -414,8 +418,7 @@ async def test_projected_go_receipt_checks_current_target(monkeypatch, enabled, 
     elif case == 'tombstone':
         rows['users', UID, 'deleted_conversations', CID] = {'deleted': True}
     client = StrictFirestore(rows)
-    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    _install_store(monkeypatch, intake, client)
     calls = []
 
     def status(uid, job):
