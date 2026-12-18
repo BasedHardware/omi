@@ -141,6 +141,8 @@ def _build_env(
         (payment.action_items_db, 'unlock_all_action_items'),
     ]:
         monkeypatch.setattr(owner, name, Mock())
+    redemption_claims = {}
+    monkeypatch.setattr(payment.redemptions_db, 'get', lambda promo_id: redemption_claims.get(promo_id))
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.paywall_tests, 'monthly_trial_refused', lambda *a, **kw: False)
 
@@ -153,6 +155,7 @@ def _build_env(
     return SimpleNamespace(
         client=client,
         obj=obj,
+        redemption_claims=redemption_claims,
         period_start=period_start,
         period_end=period_end,
         retrieve_calls=retrieve_calls,
@@ -785,3 +788,23 @@ def test_verify_schedule_phase1_discounts_catches_dropped_phase_1_discount(monke
 
     assert response.status_code == 500
     env.schedule_release.assert_called_once_with('sched_new')
+
+
+def test_plan_switch_refuses_a_code_omi_already_redeemed(monkeypatch):
+    env = _build_env(
+        monkeypatch,
+        plan=PlanType.plus,
+        current_price_id=PLUS_MONTH,
+        promos={'EXTRA10': 'promo_extra_10'},
+    )
+    env.redemption_claims['promo_extra_10'] = {'uid': 'someone', 'subscription_id': 'sub_other'}
+
+    response = env.client.post(
+        '/v1/payments/upgrade-subscription',
+        json={'price_id': PRO_MONTH, 'promotion_code': 'EXTRA10'},
+    )
+
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'This code has already been used.'
+    env.sub_modify.assert_not_called()
+    env.schedule_release.assert_not_called()

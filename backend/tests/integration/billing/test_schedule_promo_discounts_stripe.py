@@ -115,7 +115,7 @@ def test_redeem_then_switch_to_annual_preserves_discount_on_both_phases(monkeypa
         stripe.Customer.delete(customer.id)
 
 
-def test_switch_to_annual_then_redeem_attaches_coupon_to_phase_1(monkeypatch, sandbox_env):
+def test_switch_to_annual_then_redeem_is_refused_and_leaves_the_code_active(monkeypatch, sandbox_env):
     customer = stripe.Customer.create(
         payment_method='pm_card_visa',
         invoice_settings={'default_payment_method': 'pm_card_visa'},
@@ -137,11 +137,12 @@ def test_switch_to_annual_then_redeem_attaches_coupon_to_phase_1(monkeypatch, sa
         assert resp.status_code == 200, resp.text
         sched_id = resp.json()['schedule_id']
 
-        res = promotion_redemption.redeem_promotion_code('sandbox-uid', promo.code)
-        assert res['status'] == 'applied'
+        with pytest.raises(promotion_redemption.RedemptionError) as excinfo:
+            promotion_redemption.redeem_promotion_code('sandbox-uid', promo.code)
+        assert excinfo.value.status_code == 409
         sched = stripe.SubscriptionSchedule.retrieve(sched_id)
-        assert sched.phases[1].get('discounts')
-        assert stripe.PromotionCode.retrieve(promo.id).active is False
+        assert not sched.phases[1].get('discounts')
+        assert stripe.PromotionCode.retrieve(promo.id).active is True
     finally:
         stripe.Subscription.cancel(sub.id)
         stripe.Customer.delete(customer.id)

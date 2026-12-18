@@ -434,85 +434,17 @@ def test_persistent_deactivation_failure_keeps_attached_discount_and_claim():
     env.release.assert_not_called()
 
 
-def test_scheduled_monthly_to_annual_redemption_attaches_coupon_to_phase_1():
-    order = []
-    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_796_600_000, schedule='sub_sched_1')
+def _one_phase_schedule():
     schedule = _two_phase_schedule()
-    with _Env(subscription=sub, schedule=schedule) as env:
-
-        def record_schedule(sched_id, **kw):
-            order.append('schedule_modify')
-            return _obj({**schedule, 'phases': kw['phases']})
-
-        def record_promo(promo_id, **kw):
-            order.append('promo_modify')
-
-        env.schedule_modify.side_effect = record_schedule
-        env.promo_modify.side_effect = record_promo
-        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
-
-    assert result == {
-        'status': 'applied',
-        'percent_off': 100.0,
-        'amount_off': None,
-        'currency': None,
-        'applies_at': 1_796_600_000,
+    phase = {**schedule['phases'][1], 'start_date': 1_794_000_000}
+    return {
+        **schedule,
+        'current_phase': {'start_date': 1_794_000_000, 'end_date': 1_828_136_000},
+        'phases': [phase],
     }
-    assert order == ['schedule_modify', 'promo_modify']
-    phases = env.schedule_modify.call_args.kwargs['phases']
-    assert len(phases) == 2
-    assert 'discounts' not in phases[0]
-    assert phases[0]['start_date'] == 1_794_000_000
-    assert phases[0]['end_date'] == 1_796_600_000
-    assert phases[0]['items'] == [{'price': MONTHLY['id'], 'quantity': 1}]
-    assert 'start_date' not in phases[1]
-    assert phases[1]['discounts'] == [{'coupon': 'coupon_full'}]
-    assert phases[1]['end_date'] == 1_828_136_000
-    assert phases[1]['items'] == [{'price': YEARLY['id'], 'quantity': 1}]
-    assert env.sub_modify.call_args.kwargs == {'metadata': {'redeemed_promotion_code_id': 'promo_1'}}
-    assert env.promo_modify.call_args.kwargs['active'] is False
 
 
-def test_scheduled_redemption_merges_promo_id_and_attribution_into_single_metadata_write():
-    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_796_600_000, schedule='sub_sched_1')
-    with _Env(subscription=sub, promos=[_promo(metadata=ISSUANCE)], schedule=_two_phase_schedule()) as env:
-        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
-
-    assert result['status'] == 'applied'
-    assert env.sub_modify.call_count == 1
-    assert env.sub_modify.call_args.kwargs == {'metadata': {'redeemed_promotion_code_id': 'promo_1', **ATTRIBUTION}}
-
-
-def test_not_started_single_phase_schedule_targets_phase_0_and_sets_applies_at():
-    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_795_000_000, schedule='sub_sched_future')
-    not_started = {
-        'id': 'sub_sched_future',
-        'status': 'not_started',
-        'subscription': 'sub_1',
-        'current_phase': None,
-        'phases': [
-            {
-                'start_date': 1_796_600_000,
-                'end_date': 1_828_136_000,
-                'currency': 'usd',
-                'discounts': [],
-                'items': [{'price': YEARLY['id'], 'quantity': 1, 'discounts': []}],
-            }
-        ],
-    }
-    with _Env(subscription=sub, schedule=not_started) as env:
-        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
-
-    assert result['status'] == 'applied'
-    assert result['applies_at'] == 1_796_600_000
-    phases = env.schedule_modify.call_args.kwargs['phases']
-    assert phases[0]['start_date'] == 1_796_600_000
-    assert phases[0]['discounts'] == [{'coupon': 'coupon_full'}]
-
-
-@pytest.mark.parametrize('status,phase_count', [('active', 3), ('not_started', 2)])
-def test_multi_phase_schedule_beyond_two_active_or_multi_not_started_fails_closed(status, phase_count):
-    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_multi')
+def _schedule_with_unstarted_phase(status, phase_count):
     phases = [
         {
             'start_date': 1_794_000_000 + i * 2_600_000,
@@ -523,21 +455,48 @@ def test_multi_phase_schedule_beyond_two_active_or_multi_not_started_fails_close
         }
         for i in range(phase_count)
     ]
-    schedule = {
-        'id': 'sub_sched_multi',
+    return {
+        'id': 'sub_sched_1',
         'status': status,
         'subscription': 'sub_1',
         'current_phase': {'start_date': phases[0]['start_date']} if status == 'active' else None,
         'phases': phases,
     }
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        _two_phase_schedule(),
+        _schedule_with_unstarted_phase('not_started', 1),
+        _schedule_with_unstarted_phase('active', 3),
+        _schedule_with_unstarted_phase('not_started', 2),
+    ],
+    ids=['monthly_to_annual', 'not_started', 'active_3_phases', 'not_started_2_phases'],
+)
+def test_schedule_with_an_unstarted_phase_refuses_the_code_with_no_stripe_write(schedule):
+    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_796_600_000, schedule='sub_sched_1')
     with _Env(subscription=sub, schedule=schedule) as env:
         with pytest.raises(RedemptionError) as excinfo:
             redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
 
     assert excinfo.value.status_code == 409
+    assert excinfo.value.detail == redemption.SCHEDULED_CHANGE_REFUSAL
     env.claim.assert_not_called()
     env.schedule_modify.assert_not_called()
+    env.sub_modify.assert_not_called()
     env.promo_modify.assert_not_called()
+
+
+def test_scheduled_redemption_merges_promo_id_and_attribution_into_single_metadata_write():
+    sub = _subscription(price=YEARLY, status='active', current_period_end=1_828_136_000, schedule='sub_sched_1')
+    with _Env(subscription=sub, promos=[_promo(metadata=ISSUANCE)], schedule=_one_phase_schedule()) as env:
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert env.schedule_modify.call_args.kwargs['phases'][0]['discounts'] == [{'coupon': 'coupon_full'}]
+    assert env.sub_modify.call_count == 1
+    assert env.sub_modify.call_args.kwargs == {'metadata': {'redeemed_promotion_code_id': 'promo_1', **ATTRIBUTION}}
 
 
 def test_direct_sub_modify_missing_discount_on_readback_rechecks_and_never_deactivates_code():
@@ -701,8 +660,8 @@ def test_scheduled_subscription_with_existing_phase_discount_is_refused(schedule
 
 
 def test_scheduled_subscription_modify_failure_never_deactivates_promo_code():
-    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_1')
-    with _Env(subscription=sub, schedule=_two_phase_schedule()) as env:
+    sub = _subscription(price=YEARLY, status='active', schedule='sub_sched_1')
+    with _Env(subscription=sub, schedule=_one_phase_schedule()) as env:
         env.schedule_modify.side_effect = redemption.stripe.error.InvalidRequestError('phase error', None)
         with pytest.raises(RedemptionError) as excinfo:
             redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
@@ -712,11 +671,11 @@ def test_scheduled_subscription_modify_failure_never_deactivates_promo_code():
     env.release.assert_called_once_with('promo_1')
 
 
-def test_scheduled_subscription_missing_phase_1_coupon_on_readback_never_deactivates_code():
-    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_1')
-    schedule = _two_phase_schedule()
+def test_scheduled_subscription_missing_phase_coupon_on_readback_never_deactivates_code():
+    sub = _subscription(price=YEARLY, status='active', schedule='sub_sched_1')
+    schedule = _one_phase_schedule()
     with _Env(subscription=sub, schedule=schedule) as env:
-        # Simulate Stripe dropping Phase 1 discounts on readback
+        # Simulate Stripe dropping the phase discount on readback
         env.schedule_modify.side_effect = lambda sched_id, **kw: _obj(schedule)
         with pytest.raises(RedemptionError) as excinfo:
             redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')

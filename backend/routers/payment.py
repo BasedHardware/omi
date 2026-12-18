@@ -38,6 +38,7 @@ from database import (
     conversations as conversations_db,
     memories as memories_db,
     action_items as action_items_db,
+    promotion_redemptions as redemptions_db,
 )
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
@@ -997,6 +998,8 @@ def create_checkout_session_endpoint(
             raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
         resolved_promotion = promo_list.data[0]
         resolved_checkout_promo_id = resolved_promotion.id
+        if redemptions_db.get(resolved_checkout_promo_id) is not None:  # used even if deactivation failed; fails closed
+            raise HTTPException(status_code=409, detail="This code has already been used.")
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
     # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
@@ -1300,6 +1303,8 @@ def upgrade_subscription_endpoint(
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             resolved_promo_id = promo_list.data[0].id
+            if redemptions_db.get(resolved_promo_id) is not None:  # Omi already redeemed it; fails closed
+                raise HTTPException(status_code=409, detail="This code has already been used.")
             # One discount per plan, as on the redemption endpoint: never stack or replace one.
             if schedule_discounts.has_existing_discount(stripe_sub, stripe_module=stripe):
                 raise HTTPException(status_code=409, detail="A discount is already applied to your plan.")

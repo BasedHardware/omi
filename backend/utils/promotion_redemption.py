@@ -4,7 +4,7 @@ Stripe checks a promotion code's minimum amount against what is due today, which
 zero during a free trial, so a code with a minimum can never be entered at a trial
 checkout. Stripe also refuses such codes on subscription updates. Omi checks the
 code's restrictions against the plan price itself and attaches the code's coupon to
-the subscription (or to the upcoming phase of an attached SubscriptionSchedule), so
+the subscription (or to the current phase of its attached one-phase SubscriptionSchedule), so
 the discount lands on the next invoice and the single-use code is deactivated only
 after Stripe confirms the discount is attached.
 """
@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 REDEEMABLE_STATUSES = ('trialing', 'active')
 ACTIVE_SCHEDULE_STATUSES = schedule_discounts.ACTIVE_SCHEDULE_STATUSES
+SCHEDULED_CHANGE_REFUSAL = (
+    'This code cannot be applied while a plan change is scheduled. Use it after your new plan starts.'
+)
 
 
 class RedemptionError(Exception):
@@ -130,11 +133,10 @@ def _check_local_currency_eligible(restrictions: dict, coupon: dict, price: dict
 def _load_active_schedule(subscription: Mapping) -> Optional[tuple[str, str, list[dict], int]]:
     """Return ``(schedule_id, schedule_status, active_phases, target_index)`` for a schedule-managed subscription.
 
-    - ``active`` 1-phase schedule -> target phase 0 (current phase).
-    - ``active`` 2-phase schedule (e.g. monthly -> annual) -> target phase 1 (upcoming renewal phase).
-    - ``not_started`` 1-phase schedule -> target phase 0 (unstarted phase).
-    - Multi-phase schedules with 3+ active phases (or 2+ unstarted phases on ``not_started``) fail closed
-      with 409 so we never mis-target a phase or silently drop the discount on a later transition.
+    Only an ``active`` 1-phase schedule is redeemable (target phase 0, the current phase). A schedule
+    with an unstarted phase (``not_started``, or ``active`` with an upcoming phase such as
+    monthly -> annual) fails closed with 409: a coupon on a future phase is invisible to the
+    subscription's own discount, so prepaid-year cancel protection could not see it.
     """
     schedule_ref = subscription.get('schedule')
     schedule_id = schedule_ref.get('id') if isinstance(schedule_ref, Mapping) else schedule_ref
@@ -149,14 +151,9 @@ def _load_active_schedule(subscription: Mapping) -> Optional[tuple[str, str, lis
         return None
     if any(schedule_discounts.phase_has_discount(phase) for phase in active_phases):
         raise RedemptionError(409, 'A discount is already applied to your plan.')
-    if status == 'not_started':
-        if len(active_phases) != 1:
-            raise RedemptionError(409, 'This code cannot be applied to your scheduled plan changes.')
-        return schedule_id, status, active_phases, 0
-    if len(active_phases) > 2:
-        raise RedemptionError(409, 'This code cannot be applied to your scheduled plan changes.')
-    target_index = 1 if len(active_phases) == 2 else 0
-    return schedule_id, status, active_phases, target_index
+    if status == 'not_started' or len(active_phases) > 1:
+        raise RedemptionError(409, SCHEDULED_CHANGE_REFUSAL)
+    return schedule_id, status, active_phases, 0
 
 
 def _eligibility_subscription_for_phase(subscription: dict, phase: Mapping) -> dict:
@@ -291,7 +288,6 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
     # Attach the discount in Stripe BEFORE deactivating the promotion code so a failed Stripe
     # write can never leave the promotion code deactivated with no discount attached.
     updated: dict = subscription
-    applies_at: Optional[int] = None
     try:
         if schedule_target is not None:
             schedule_id, schedule_status, active_phases, target_index = schedule_target
@@ -314,8 +310,6 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
                 allow_existing_discount=(target_index == 0 and schedule_status == 'active'),
             ):
                 raise RedemptionError(502, 'Could not apply this code. Please try again.')
-            if target_index > 0 or schedule_status == 'not_started':
-                applies_at = active_phases[target_index].get('start_date')
         else:
             updated = stripe.Subscription.modify(
                 subscription_id,
@@ -341,10 +335,6 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
         if recheck is not None and recheck[0]:
             if recheck[1] is not None:
                 updated = recheck[1]
-            if schedule_target is not None:
-                _, schedule_status, active_phases, target_index = schedule_target
-                if target_index > 0 or schedule_status == 'not_started':
-                    applies_at = active_phases[target_index].get('start_date')
             logger.warning(
                 f"Promotion code {promo['id']} confirmed attached to {subscription_id} on recheck after error"
             )
@@ -381,11 +371,10 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
             logger.warning('Optional promotion attribution update failed')
 
     logger.info(f"Redeemed promotion code {promo['id']} onto {subscription_id} for {uid}")
-    if applies_at is None:
-        if updated.get('status') == 'trialing':
-            applies_at = updated.get('trial_end')
-        else:
-            applies_at = updated.get('current_period_end') or updated['items']['data'][0].get('current_period_end')
+    if updated.get('status') == 'trialing':
+        applies_at = updated.get('trial_end')
+    else:
+        applies_at = updated.get('current_period_end') or updated['items']['data'][0].get('current_period_end')
     return {
         'status': 'applied',
         'percent_off': coupon.get('percent_off'),
