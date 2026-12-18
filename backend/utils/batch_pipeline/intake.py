@@ -1614,7 +1614,7 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 if restored.get('status') == 'owner_cancelled':
                     return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored)
+                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()
@@ -1653,11 +1653,8 @@ async def _existing_upload_response(
     store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
-        cid = binding.get('conversation_id')
-        if cid and previous.get('status') == 'go_session_receipt':
-            await run_blocking(db_executor, go_session_intake.check_replay_target, store, uid, cid)
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous)
+        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)

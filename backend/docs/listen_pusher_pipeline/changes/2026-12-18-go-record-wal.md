@@ -29,15 +29,23 @@ polls. The synthetic tests use strict read-before-write transactions.
 | Native miss after handle comparison | 9 | 0 |
 | Replay of that alias under external pin | 14 | 0 |
 | Generic targeted Go receipt replay in intake, external settlement on / off | 7 / 6 | 0 |
+| Targeted HTTP or mid-admission handback replay, additional privacy check | 5 | 0 |
 | Existing receipt repair, incremental over Python repair | 0 | 0 |
 | New coalescing hold, incremental | 1 | 0 |
 | Existing coalescing drain, incremental | 0 | 0 |
 
 Projected journal receipts omit the Record binding. Before generic status lookup,
-intake reads the original target and account in a five-document privacy snapshot
+the HTTP, restored and existing receipt paths read the requested target and
+account in a five-document privacy snapshot
 even after WAL rollback. A missing, deleted, redirected or private target cannot
 acknowledge the old handle. The ledger lookup adds one read. External settlement
 also reads the target once to select the Record handler.
+
+Live Record replay requires the canonical Record content ID and current
+privacy generation, including after rollback. An ordinary projected receipt
+alone cannot prove live custody. Ordinary sync receipts still identify the
+owner and file bundle, so the snapshot verifies the requested target's current
+state without establishing historical conversation identity.
 
 The 8 reads include the initial ledger lookup and a second snapshot of the
 pin, ledger and five privacy documents. The shared initial authorization and

@@ -440,9 +440,8 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
     if prior.get('engine') == 'go':
         handle = prior.get('job_id')
-        if prior.get('record_content_id') and (
-            prior['record_content_id'] != content or prior.get('privacy_generation') != generation
-        ):
+        # A projected sync receipt identifies the file bundle, not this live recording.
+        if prior.get('record_content_id') != content or prior.get('privacy_generation') != generation:
             return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
         if prior.get('status') == 'go_session_receipt' and isinstance(handle, str) and go_session.is_handle(handle):
             status = await run_blocking(sync_executor, go_session.status, uid, handle)

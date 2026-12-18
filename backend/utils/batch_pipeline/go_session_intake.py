@@ -20,6 +20,7 @@ from config.go_batch import (
     step0_session_cohort_contains,
 )
 from config.policy import BatchUnitPolicy, kill_switch
+from config.record_audio import record_identity
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import (
     EnginePin,
@@ -43,7 +44,7 @@ from utils.batch_pipeline.intake_support import (
 from utils.capture.batch_coverage import covered_response
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.record_token_lease import receipt_replayed
 
@@ -188,12 +189,12 @@ def pin_unavailable_response(error, *, handback=False):
     return sync_unavailable_response('go_handback_unavailable' if handback else 'go_pin_unavailable')
 
 
-def check_replay_target(store, uid, cid):
+def check_replay_target(store, uid, cid, receipt):
     """Projected Go receipts lack a Record binding. Check the original target even after rollback."""
 
     def read(tx):
         snapshots = {}
-        read_batch_owner_snapshot(
+        generation = read_batch_owner_snapshot(
             tx.client,
             tx.transaction,
             uid,
@@ -211,13 +212,25 @@ def check_replay_target(store, uid, cid):
         if target.get('private_cloud_sync_enabled') is False:
             raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)
 
-    store.run_read_only(read)
+        binding = receipt.get('record_content_id')
+        if binding or target.get('record_lane_owner') == 'batch_live_v1':
+            if binding != record_identity(uid, cid)[0] or receipt.get('privacy_generation') != generation:
+                raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)
+
+    (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous):
+async def prior_go_response(uid, previous, cid, *, store=None):
     """Preserve the original Go handle after crossing the Python custody fence."""
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
+    if cid:
+        try:
+            await run_blocking(db_executor, check_replay_target, store, uid, cid, previous)
+        except BatchPrivacyBlocked as error:
+            return privacy_blocked_response(error)
+    elif previous.get('record_content_id'):
+        return sync_unavailable_response('go_record_target')
     handle = previous.get('job_id')
     if not isinstance(handle, str) or not go_session.is_handle(handle):
         return sync_unavailable_response('go_status_missing')

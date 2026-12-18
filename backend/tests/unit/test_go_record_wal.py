@@ -126,7 +126,7 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
             TARGET, deleted=True, sync_merged_into='replacement' if kind == 'merged' else None
         )
 
-        async def stale_status(uid, previous):
+        async def stale_status(uid, previous, cid, **kwargs):
             calls.append('generic status')
             return JSONResponse({}, status_code=200)
 
@@ -186,6 +186,7 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
         'partial',
         'missing',
         'prior',
+        'unbound',
         'failed',
         'off',
     ],
@@ -243,6 +244,8 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         client.rows[target]['record_upload_sessions'] = leases.copy()
     if fault == 'off':
         monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
+    if fault == 'unbound':
+        client.rows[alias] = dict(engine='go', status='go_session_receipt', job_id=handle, engine_epoch=2)
     if fault == 'prior':
         client.rows[alias] = {'job_id': 'other', 'status': 'owner_cancelled'}
 
@@ -255,7 +258,10 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
 
     monkeypatch.setattr(go_record_wal, 'decode_units', decode)
 
+    status_calls = []
+
     def status(uid, job):
+        status_calls.append(job)
         assert uid == UID and job == handle
         if fault == 'revision':
             client.rows[target]['record_upload_revision'] += 1
@@ -289,6 +295,8 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
     )
     result = await live_upload.registered_record_response(**args)
     assert isinstance(result, JSONResponse)
+    if fault == 'unbound':
+        assert not status_calls
     if fault in ('own_lease', 'other_lease'):
         assert client.rows[target]['record_upload_sessions'] == leases
     if fault in ('none', 'packed', 'finish', 'own_lease'):
@@ -299,8 +307,16 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         again = await live_upload.registered_record_response(**args)
         assert len(reads) == 32
         assert isinstance(again, JSONResponse) and again.body == result.body
-        assert (await go_session_intake.prior_go_response(UID, client.rows[alias])).body == result.body
+        assert (
+            await go_session_intake.prior_go_response(UID, client.rows[alias], CID, store=store)
+        ).body == result.body
         assert sum(len(tx.sets) for tx in client.transactions) == 1
+        status_calls.clear()
+        for changes in ({'record_content_id': None}, {'record_content_id': 'other'}, {'privacy_generation': 1}):
+            stale = dict(client.rows[alias], **changes)
+            assert (await go_session_intake.prior_go_response(UID, stale, CID, store=store)).status_code == 409
+        assert (await go_session_intake.prior_go_response(UID, client.rows[alias], None)).status_code == 503
+        assert not status_calls
     else:
         if fault == 'off':
             assert len(reads) == 7

@@ -305,7 +305,7 @@ async def test_verified_go_replay_releases_lease_without_append(monkeypatch):
     async def replay():
         await lease.begin_upload(OWNER, 'conversation', 'retry')
         return await go_session_intake.prior_go_response(
-            OWNER, {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}
+            OWNER, {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}, None
         )
 
     assert json.loads(bytes((await replay()).body)) == status
