@@ -1906,7 +1906,7 @@ async def test_company_paid_generate_content_hops_the_gateway_never_vertex_direc
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "gateway answer"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(
             body=json.loads(body),
             model=model,
@@ -1966,7 +1966,7 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "Luna answer"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(model=model, action=action, uid=uid)
         return FakeResult()
 
@@ -2124,7 +2124,7 @@ async def test_explicit_luna_model_is_omi_paid_even_with_gemini_byok_key(monkeyp
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "Luna"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(model=model, action=action)
         return FakeResult()
 
@@ -2162,7 +2162,7 @@ async def test_gateway_error_maps_to_the_retryable_proxy_envelope(monkeypatch):
     monkeypatch.delenv("OMI_LLM_GATEWAY_FEATURE_MODE", raising=False)
     _install_gateway_doubles(monkeypatch)
 
-    async def failing_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def failing_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         raise DesktopGeminiGatewayError(
             status_code=503, code="provider_unavailable", message="Gemini gateway is temporarily unavailable"
         )

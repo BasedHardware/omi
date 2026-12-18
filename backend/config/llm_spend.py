@@ -13,6 +13,11 @@ _FALSE_WORDS = frozenset({'false', '0', 'off', 'no'})
 _TRUE_WORDS = frozenset({'true', '1', 'on', 'yes'})
 
 
+def memory_model_call_reuse_enabled() -> bool:
+    """Rollback only redundant memory calls, leaving routing and exact checkpoints intact."""
+    return os.getenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'true').strip().lower() not in _FALSE_WORDS
+
+
 def memory_l1_prompt_schema_trim_enabled() -> bool:
     """Omit only fields recomputed by the server from the generation schema."""
     return os.getenv('MEMORY_L1_PROMPT_SCHEMA_TRIM_ENABLED', 'true').strip().lower() not in _FALSE_WORDS
@@ -73,3 +78,8 @@ def v3_outline_compact_reuse_enabled() -> bool:
 
 def outline_replay_enabled() -> bool:
     return os.getenv('OMI_V3_OUTLINE_REPLAY', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def v3_unopened_delay_enabled() -> bool:
+    """Admit new automatic conversations to the bounded first-open delay."""
+    return os.getenv('OMI_V3_UNOPENED_DELAY', '').strip().lower() in _TRUE_WORDS

@@ -33,6 +33,9 @@
 #                       Run the protected owner custody operation in the serving Sync image.
 #   plan-pipeline-ledger-ttl  Show the exact production TTL target without Google credentials.
 #   enable-pipeline-ledger-ttl  Enable that policy after the protected prod approval.
+#   db-resize           Change the Cloud SQL tier of prod-jobs (restarts Postgres, ~1-3 min).
+#                       release_version=<instance>:<tier>: prod-jobs with db-custom-2-8192,
+#                       db-custom-4-16384 or db-custom-8-32768. No other job runs.
 
 name: Deploy Backend to Cloud RUN
 
@@ -86,7 +89,7 @@ on:
         required: false
         default: ''
       release_version:
-        description: 'Release version (optional)'
+        description: 'Release version (optional). db-resize: <instance>:<tier>, e.g. prod-jobs:db-custom-4-16384'
         required: false
         default: ''
       mode:
@@ -112,6 +115,7 @@ on:
           - probe-app-icon
           - go-batch-step0-handoff
           - go-batch-step0-handback
+          - db-resize
           - plan-pipeline-ledger-ttl
           - enable-pipeline-ledger-ttl
       deploy_targets:
@@ -348,6 +352,65 @@ jobs:
               .name == "projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at" and
               .ttlConfig.state == "ACTIVE"
             ) | [.name, .ttlConfig.state] | @tsv' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  db-resize:
+    # Inputs are capped at 25, so the target rides release_version as <instance>:<tier>.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BasedHardware/omi' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'db-resize'
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    steps:
+      - name: Reject anything off the prod-jobs tier allowlist before auth
+        env:
+          TARGET: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            prod-jobs:db-custom-2-8192 | prod-jobs:db-custom-4-16384 | prod-jobs:db-custom-8-32768) ;;
+            *)
+              echo '::error::db-resize takes release_version=prod-jobs:<db-custom-2-8192|db-custom-4-16384|db-custom-8-32768>.'
+              exit 1
+              ;;
+          esac
+          jq -e '.inputs |
+            .environment == "prod" and .deploy_targets == "cloud-run-only" and .cloud_run_service == "all" and
+            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and
+            .deploy_gateway == "false" and
+            ([.release_branch, .service_images, .break_glass_confirm, .break_glass_reason]
+              | all(. == "" or . == null)) and
+            (.requested_by | test("[^[:space:]]"))' "$GITHUB_EVENT_PATH" >/dev/null
+      - name: Authenticate with the existing production deploy identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+          create_credentials_file: false
+          token_format: access_token
+        id: auth
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Patch the prod-jobs tier
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          TARGET: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          instance="${TARGET%%:*}"
+          tier="${TARGET#*:}"
+          target=("$instance" --project=based-hardware)
+          before="$(gcloud sql instances describe "${target[@]}" --format='value(settings.tier)')"
+          echo "before: $instance $before"
+          gcloud sql instances patch "${target[@]}" --tier="$tier" --quiet
+          after="$(gcloud sql instances describe "${target[@]}" --format='value(settings.tier)')"
+          echo "after: $instance $after"
+          printf -- '- %s tier: %s -> %s\n' "$instance" "$before" "$after" >> "$GITHUB_STEP_SUMMARY"
+          test "$after" = "$tier"
 
   validate-production-boundary:
     permissions:

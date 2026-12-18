@@ -476,11 +476,13 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
         later(tomorrow)
         return 'already_today'
     history = reactivation_db.get_pendant_history(uid, PENDANT_ROWS)
-    if history is None:
+    stored = state.owner(uid)
+    if history is None and stored.lapse is None:
         state.forget(uid)
         return 'no_pendant_row'
-    stored = state.owner(uid)
-    last_end = int(history.last_end.timestamp())
+    # An owner indexed with no pendant conversation (one who paired a pendant and never recorded
+    # with it, or whose conversations are gone) keeps their place: their silence has not ended.
+    last_end = int(history.last_end.timestamp()) if history is not None else int(stored.lapse or 0)
     if stored.lapse is None or last_end > stored.lapse:
         # Wearing again: the sequence ends here and starts over from this recording.
         return _observe(uid, str(time_zone), stored, last_end)

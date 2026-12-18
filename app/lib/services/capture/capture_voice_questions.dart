@@ -89,6 +89,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       finish(result);
     } catch (error) {
       Logger.warning('Pendant voice question failed: ${error.runtimeType}');
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.sendFailed);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
     }
   }
