@@ -405,8 +405,9 @@ returns an item. An unserved External metric leaves the HPA at FailedGetExternal
 holding its current replica count in both directions.
 Rollback: `autoscaling.claimableExcludesDeep=false`, an HPA-only Helm update with zero
 pod restarts. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
-and the deep ready age: a DEEP stock that no longer reaches zero once foreground work
-calms is the falsifier.
+and the deep ready age. The falsifier: the DEEP stock does not return to its daytime
+plateau (about 933 units on 12-17) by 13Z, or the RECENT ready age, excluding the
+privacy-parked floor, rises.
 
 Before applying the production values, verify the sampler, adapter ConfigMap
 (including the Rev 30 surge fallback), and continuous freshness on
