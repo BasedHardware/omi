@@ -233,12 +233,7 @@ sys.modules["utils.log_sanitizer"].sanitize_pii = MagicMock(side_effect=lambda x
 
 # Stub proactive_notification named imports
 _proactive_mod = sys.modules["utils.llm.proactive_notification"]
-_proactive_mod.evaluate_relevance = MagicMock(return_value=0.0)
-_proactive_mod.generate_notification = MagicMock(return_value="")
-_proactive_mod.validate_notification = MagicMock(return_value=False)
-_proactive_mod.FREQUENCY_TO_BASE_THRESHOLD = {1: 0.5, 2: 0.4, 3: 0.3}
 _proactive_mod.MAX_DAILY_NOTIFICATIONS = 10
-_proactive_mod.Record = MagicMock
 
 # Stub the current-date helper imported by utils.app_integrations. Keeping it
 # inside this harness avoids pulling the real timezone/database path into this

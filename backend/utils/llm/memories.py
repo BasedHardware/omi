@@ -20,7 +20,6 @@ from utils.conversations.owner_attribution import (
 )
 from config.conversations_v3 import quality_guards_enabled
 from utils.prompts import (
-    extract_learnings_prompt,
     extract_memories_prompt,
     extract_memories_prompt_guarded,
     extract_memories_text_content_prompt,
@@ -458,51 +457,6 @@ def extract_memories_from_text(
             raise
         if strict:
             raise MemoryExtractionError("external_text_memory_extractor") from e
-        return []
-
-
-class Learnings(BaseModel):
-    result: List[str] = Field(
-        min_length=0,
-        max_length=2,
-        description="List of **new** learnings. If any",
-        default=[],
-    )
-
-
-def new_learnings_extractor(
-    uid: str,
-    segments: List[TranscriptSegment],
-    user_name: Optional[str] = None,
-    learnings_str: Optional[str] = None,
-    language: Optional[str] = None,
-) -> List[Memory]:
-    if user_name is None or learnings_str is None:
-        user_name, learnings_str = get_prompt_memories(uid)
-
-    person_ids = list(set([s.person_id for s in segments if s.person_id]))
-    people = Person.deserialize_many_safe(users_db.get_people_by_ids(uid, person_ids)) if person_ids else []
-    content = TranscriptSegment.segments_as_string(segments, user_name=user_name, people=people)
-    if not content or len(content) < 100:
-        return []
-
-    try:
-        language_instruction = _get_language_instruction(uid, language)
-        parser = PydanticOutputParser(pydantic_object=Learnings)
-        with track_usage(uid, Features.MEMORIES):
-            chain = extract_learnings_prompt | get_llm('learnings') | parser
-            response: Learnings = chain.invoke(
-                {
-                    'user_name': user_name,
-                    'conversation': content,
-                    'learnings_str': learnings_str,
-                    'language_instruction': language_instruction,
-                    'format_instructions': parser.get_format_instructions(),
-                }
-            )
-        return list(map(lambda x: Memory(content=x, category=MemoryCategory.interesting), response.result))
-    except Exception as e:
-        logger.error(f'Error extracting new facts: {e}')
         return []
 
 

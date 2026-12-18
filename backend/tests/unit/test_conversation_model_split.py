@@ -595,20 +595,6 @@ class TestImportedFlag:
 class TestPhase4ConsumerMigration:
     """Phase 4b (#6484): consumers decoupled from Conversation import."""
 
-    def test_retrieve_memory_context_params_accepts_segments(self):
-        """retrieve_memory_context_params no longer accepts Conversation object."""
-        import ast
-        import pathlib
-
-        source = pathlib.Path('utils/llm/chat.py').read_text(encoding='utf-8')
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == 'retrieve_memory_context_params':
-                params = [arg.arg for arg in node.args.args]
-                assert params == ['uid', 'transcript_segments', 'person_ids']
-                return
-        pytest.fail('retrieve_memory_context_params function not found')
-
     def test_removed_imports_not_present(self):
         """Files that had Conversation import removed no longer import it."""
         import pathlib

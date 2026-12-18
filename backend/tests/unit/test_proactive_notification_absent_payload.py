@@ -298,10 +298,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.llm.proactive_notification': _auto_module(
             'utils.llm.proactive_notification',
-            evaluate_relevance=MagicMock(),
-            generate_notification=MagicMock(),
-            validate_notification=MagicMock(),
-            FREQUENCY_TO_BASE_THRESHOLD={1: 0.5, 2: 0.4, 3: 0.3},
             MAX_DAILY_NOTIFICATIONS=10,
         ),
         'utils.llm.temporal': _auto_module(

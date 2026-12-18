@@ -68,7 +68,6 @@ def _make_chat_client():
     graph = harness.install_module('utils.retrieval.graph', ModuleType('utils.retrieval.graph'))
     graph.execute_chat_stream = MagicMock()
     graph.execute_graph = MagicMock()
-    graph.execute_persona_chat_stream = MagicMock()
 
     sys.modules.pop('routers.chat', None)
     module = harness.load_real_module('routers.chat', BACKEND_DIR / 'routers' / 'chat.py')
