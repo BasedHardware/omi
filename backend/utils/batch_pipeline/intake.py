@@ -1089,9 +1089,7 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if (previous or decode is not None or admission_store is not None) and python_intake_refused():
-            # Go never adopts content a prior owner holds; held and journal audio stays server-side
-            # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
+        if _refuses_python_intake(previous, decode, admission_store):
             return _python_intake_refusal()
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
@@ -2013,6 +2011,13 @@ async def _repair_prior_upload(
         repair_artifacts = await run_blocking(storage_executor, artifacts_for, store)
         await restore_upload(store, uid, content_id, paths, artifacts=repair_artifacts, decode=decode, **binding)
     return None
+
+
+def _refuses_python_intake(previous, decode, admission_store) -> bool:
+    # Go never adopts content a prior owner holds; held and journal audio stays server-side
+    # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
+    # A helper keeps accept_upload under Pyright's code-flow complexity limit.
+    return bool(previous or decode is not None or admission_store is not None) and python_intake_refused()
 
 
 def _python_intake_refusal() -> JSONResponse:
