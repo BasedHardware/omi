@@ -111,7 +111,7 @@ from models.sync_contract import SYNC_LOCAL_FILES_V2_RESPONSES
 from models.geolocation import geolocation_from_private_header
 from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
-from config.go_batch import session_log_configured
+from config.go_batch import byok_held_on_python, session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
@@ -1354,7 +1354,7 @@ async def sync_local_files_v2(
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
-        if session_pin is not None and (byok_enabled or not session_log_configured()):
+        if session_pin is not None and (byok_held_on_python(uid, byok_enabled) or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
