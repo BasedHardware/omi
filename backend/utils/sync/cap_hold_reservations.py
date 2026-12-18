@@ -30,6 +30,7 @@ from prometheus_client import Counter
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import external_write_fence
+from utils.sync.cap_hold import RETAINED_NEXT_ATTEMPT_AT
 from utils.sync.stage import current_stage
 
 COLLECTION = 'stt_cap_hold_reservations'
@@ -307,7 +308,10 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
             queue_increment(tx, owner, hour, updates)
         del entries[snapshot.id]
         tx.set(ref, {'entries': entries})
-        tx.update(snapshot.reference, {'go_usage_job': handle})
+        update: dict[str, Any] = {'go_usage_job': handle}
+        if receipt.get('cancelled') and not receipt['projected']:
+            update.update(state='retained', next_attempt_at=RETAINED_NEXT_ATTEMPT_AT)
+        tx.update(snapshot.reference, update)
         return True
 
     return publish(client, uid, commit)

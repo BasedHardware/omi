@@ -290,7 +290,8 @@ def test_owner_who_enters_the_go_cohort_after_enrolling_is_held_over_http_and_we
 
 
 @pytest.mark.asyncio
-async def test_go_staging_registers_erasure_before_send_and_acknowledges_original(serving, monkeypatch):
+@pytest.mark.parametrize('purge_seconds', [None, 0, 3.25])
+async def test_go_staging_registers_erasure_before_send_and_acknowledges_original(serving, monkeypatch, purge_seconds):
     from database import pendant_journal_erasure
     from database.batch_pipeline_privacy import privacy_owner_key
     from utils.batch_pipeline import intake
@@ -322,14 +323,14 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
 
     from database import llm_usage, fsr_read_cache
     from utils import fair_use
-    from utils.batch_pipeline import go_backfill
+    from utils.batch_pipeline import go_session
 
     monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
     monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: None)
     owner = client.collection('users').document(uid)
-    receipt = {'job_id': handle}
-    monkeypatch.setattr(go_backfill, 'receipt', lambda *args: receipt.copy())
+    receipt = dict(found=True, job_id=handle, content_id=pending.id, cancelled=purge_seconds is not None)
+    monkeypatch.setattr(go_session, 'backfill_receipt', lambda *args: receipt.copy())
     attempts = []
 
     def speech(principal, ms, **kw):
@@ -345,12 +346,18 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
 
     await poll()
     assert 'usage_committed_at' not in work.get().to_dict()
-    receipt['journal_seconds'] = 3.25
+    receipt['journal_seconds'] = 3.25 if purge_seconds is None else purge_seconds
     root.update({'generation': gen + 1})
     with pytest.raises(IntakeDenied):
         await poll()
     root.update({'generation': gen})
     assert not list(owner.collection('hourly_usage').stream())
+    if purge_seconds == 0:
+        await poll()
+        assert not pending.reference.get().exists
+        assert not attempts and not list(owner.collection('hourly_usage').stream())
+        assert work.get().get('allowance_billed_seconds') == 0
+        return
     with pytest.raises(TimeoutError):
         await poll()
     assert pending.reference.get().exists
@@ -391,3 +398,51 @@ def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkey
     assert not owner.collection(reservations.COLLECTION).document('current').get().get('entries')
     assert owner.collection('hourly_usage').document('2025-10-31-23').get().get('transcription_seconds') == 2
     assert owner.collection('monthly_usage_totals').document('2025-10').get().get('totals.transcription_seconds') == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('projected,seconds', [(False, 0), (False, 2), (True, 2)])
+async def test_purged_hold_releases_once_after_rollback(serving, monkeypatch, projected, seconds):
+    from contextlib import nullcontext
+    from database import llm_usage, fsr_read_cache
+    from utils.batch_pipeline import cap_hold_admission, go_session
+    from utils.sync import cap_hold_recovery, cap_hold_reservations as reservations
+
+    uid, _, client, _ = serving
+    monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
+    monkeypatch.setattr(reservations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(reservations, 'external_write_fence', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
+    monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: None)
+    owner = client.collection('users').document(uid)
+    ref = owner.collection('holds').document('purged')
+    handle = 'bp_go_' + 'c' * 64
+    ref.set({'state': 'batch_admitted', 'batch_job_id': handle})
+    reservations.reserve(uid, ref.id, units=2, period='2025-10', batch_job_id=handle)
+    entries = owner.collection(reservations.COLLECTION).document('current')
+    receipt = dict(
+        content_id=cap_hold_admission.held_content_id(uid, ref.id),
+        job_id=handle,
+        found=True,
+        cancelled=True,
+        projected=projected,
+        seconds=seconds,
+    )
+    erased = []
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: erased.append(args[1].id))
+    monkeypatch.setattr(go_session, 'backfill_receipt', lambda *args: receipt.copy())
+    assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
+    assert entries.get().get('entries') and not erased
+    receipt['purge_terminal'] = True
+    owner.delete()
+    assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
+    assert entries.get().get('entries') and not erased
+    owner.set({'active': True})
+    for _ in range(2):
+        assert await cap_hold_recovery.finish_handoff(uid, ref.get()) is projected
+    assert not entries.get().get('entries')
+    assert erased == ([ref.id] * 2 if projected else [])
+    if not projected:
+        assert ref.get().get('state') == 'retained'
+    month = owner.collection('monthly_usage_totals').document('2025-10').get()
+    assert (month.get('totals.speech_seconds') if month.exists else 0) == seconds

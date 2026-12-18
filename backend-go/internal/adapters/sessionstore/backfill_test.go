@@ -183,3 +183,46 @@ func TestJournalUsageOnlyChargesInsertingWorkAfterProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	const uid = "purged"
+	err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('purged');
+ INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys,cancelled,purged_count,purged_journal_seconds)
+ VALUES ('purged',repeat('a',64),1,'handle',true,ARRAY['gone','other'],true,1,3.25);`); err != nil {
+			return err
+		}
+		read := func() BackfillReceipt {
+			row, err := s.Backfill(ctx, sc.Admitting(), strings.Repeat("a", 64))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		if row := read(); row.PurgeTerminal || row.JournalSeconds != nil {
+			t.Fatalf("missing survivor %+v", row)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_count=2 WHERE uid='purged'`); err != nil {
+			return err
+		}
+		for range 2 {
+			row := read()
+			if !row.PurgeTerminal || !row.Projected || row.Failed || row.JournalSeconds == nil || *row.JournalSeconds != 3.25 {
+				t.Fatalf("projected %+v", row)
+			}
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_unprojected=true,purged_journal_seconds=0 WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !row.PurgeTerminal || row.Projected || row.Failed || *row.JournalSeconds != 0 {
+			t.Fatalf("unprojected %+v", row)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

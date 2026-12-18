@@ -16,6 +16,7 @@ import (
 type BackfillReceipt struct {
 	Content        string   `json:"content_id"`
 	Cancelled      bool     `json:"cancelled"`
+	PurgeTerminal  bool     `json:"purge_terminal,omitempty"`
 	Found          bool     `json:"found"`
 	Handle         string   `json:"job_id"`
 	Segments       int      `json:"segments"`
@@ -34,25 +35,30 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
 		return out, err
 	}
 	err := s.pool.QueryRow(ctx, `WITH r AS (
- SELECT uid,handle,keys,cancelled FROM session_external_receipts
+ SELECT uid,handle,keys,cancelled,purged_count,purged_unprojected,purged_hold_seconds,purged_journal_seconds FROM session_external_receipts
  WHERE uid=$1 AND content_id=$2 AND committed ORDER BY epoch DESC LIMIT 1), manifest AS (
- SELECT r.handle,r.keys,r.cancelled,c.chunk_key,c.state,c.metadata,c.speech_seconds,
+ SELECT r.handle,r.keys,r.cancelled,r.purged_count,r.purged_unprojected,r.purged_hold_seconds,r.purged_journal_seconds,
+ c.chunk_key,c.state,c.metadata,c.speech_seconds,
  s.deleted_at IS NULL AND (c.state='silent' OR
- (c.state='complete' AND (c.result IS NULL OR (s.flushed=s.revision AND s.conversation_id IS NOT NULL)))) AS projected
+ (c.state='complete' AND (c.result IS NULL OR (s.flushed>=COALESCE(c.backfill_revision,s.revision) AND s.conversation_id IS NOT NULL)))) AS projected
  FROM r LEFT JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=ANY(r.keys) AND r.handle=ANY(c.upload_ids)
  LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id)
- SELECT handle,cardinality(keys),cancelled, NOT cancelled AND count(chunk_key)=cardinality(keys) AND bool_and(projected),
- count(chunk_key)=cardinality(keys) AND bool_and(state='failed'),
- COALESCE(sum(speech_seconds) FILTER(WHERE metadata->>'hold_content'=$2),0),
+ SELECT handle,cardinality(keys),cancelled,
+ NOT purged_unprojected AND count(chunk_key)+purged_count=cardinality(keys)
+ AND COALESCE(bool_and(projected) FILTER(WHERE chunk_key IS NOT NULL),true),
+ NOT cancelled AND count(chunk_key)=cardinality(keys) AND bool_and(state='failed'),
+ purged_hold_seconds+COALESCE(sum(speech_seconds) FILTER(WHERE projected AND metadata->>'hold_content'=$2),0),
  COALESCE(max(metadata->>'hold_period') FILTER(WHERE metadata->>'hold_content'=$2),''),
- CASE WHEN NOT cancelled AND count(chunk_key)=cardinality(keys) AND bool_and(projected OR state='failed')
- THEN COALESCE(sum(speech_seconds) FILTER(WHERE projected AND metadata->>'journal_content'=$2),0) END
+ CASE WHEN count(chunk_key)+purged_count=cardinality(keys)
+ AND COALESCE(bool_and(projected OR state='failed') FILTER(WHERE chunk_key IS NOT NULL),true)
+ THEN purged_journal_seconds+COALESCE(sum(speech_seconds) FILTER(WHERE projected AND metadata->>'journal_content'=$2),0) END
  FROM manifest r
- GROUP BY r.handle,r.keys,r.cancelled`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period, &out.JournalSeconds)
+ GROUP BY r.handle,r.keys,r.cancelled,purged_count,purged_unprojected,purged_hold_seconds,purged_journal_seconds`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period, &out.JournalSeconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
 	out.Found = err == nil
+	out.PurgeTerminal = out.Cancelled && out.JournalSeconds != nil
 	return out, err
 }
 

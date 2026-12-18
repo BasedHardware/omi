@@ -61,9 +61,9 @@ def receipt(uid, content_id):
     row = go_session.backfill_receipt(uid, content_id)
     if not row or row.get('content_id') != content_id:
         raise GoAdmissionUnavailable('backfill receipt unavailable')
-    if row.get('cancelled'):
-        raise GoAdmissionUnavailable('backfill receipt cancelled')
-    if row.get('found') is False:
+    # A committed, purged manifest still owns the original handle. Never
+    # resubmit it after a lost admission response, including during rollback.
+    if row.get('found') is False and not row.get('cancelled'):
         return row
     handle = row.get('job_id')
     if row.get('found') is not True or not isinstance(handle, str) or not go_session.is_handle(handle):
@@ -74,9 +74,14 @@ def receipt(uid, content_id):
 def terminal_hold(uid, content_id, handle):
     row = receipt(uid, content_id)
     seconds = row.get('seconds')
+    if row.get('cancelled') is True:
+        terminal = row.get('purge_terminal') is True and type(row.get('projected')) is bool
+    else:
+        terminal = row.get('projected') is True or (row.get('failed') is True and seconds == 0)
     if (
-        row.get('job_id') == handle
-        and (row.get('projected') is True or (row.get('failed') is True and seconds == 0))
+        row.get('found') is True
+        and row.get('job_id') == handle
+        and terminal
         and type(seconds) in (int, float)
         and math.isfinite(seconds)
         and 0 <= seconds <= 128 * 7200
