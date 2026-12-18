@@ -369,6 +369,11 @@ final class OmiBleManager: NSObject {
     private static let diagnosticsCharUuid = CBUUID(string: "19B10041-E8F2-537E-4F6C-D104768A1214")
     private static let audioCharUuid = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
     private static let buttonCharUuid = CBUUID(string: "23BA7925-0000-1000-7450-346EAC492E92")
+    private static let speakerServiceUuid = "cab1ab95-2ea5-4f4d-bb56-874b72cfc984"
+    private static let speakerCharUuid = "cab1ab96-2ea5-4f4d-bb56-874b72cfc984"
+    /// A voice question native records because no Flutter engine runs (see OmiPendingVoiceQuestion).
+    private var pendingVoiceQuestion: OmiPendingVoiceQuestion?
+    private var pendingVoiceQuestionRevision = 0
     private static let plaudNotify = "00002bb0-0000-1000-8000-00805f9b34fb"
     private static let liveAudioCharacteristics: Set<CBUUID> = [
         audioCharUuid,
@@ -557,6 +562,8 @@ final class OmiBleManager: NSObject {
     }
 
     func setFlutterApi(_ api: BleFlutterApi) {
+        // Dart takes the next tap: save what native heard so far so Dart can send it.
+        finishVoiceQuestionBeforeFlutter()
         if OmiBatchAudioWriter.shared.lockedParkActive { _ = OmiBatchAudioWriter.shared.exitLockedPark() }
         audioBatches.flushAll()
         flutterApi = api
@@ -2475,6 +2482,7 @@ extension OmiBleManager: CBPeripheralDelegate {
         if characteristic.uuid == Self.audioCharUuid {
             guard route.isCurrentOmiAudio else { return }
             recordAudioPacket(uuid: uuid, value: data)
+            if pendingVoiceQuestion?.peripheralUuid == uuid { pendingVoiceQuestion?.append(packet: data) }
             if data.count > 3 { captureSessions[uuid]?.audio() }
         }
 
@@ -2512,8 +2520,8 @@ extension OmiBleManager: CBPeripheralDelegate {
         guard let flutterApi else {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
-            } else if characteristic.uuid == Self.buttonCharUuid, data.starts(with: [1, 0, 0, 0]) {
-                OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
+            } else if characteristic.uuid == Self.buttonCharUuid, OmiPendingVoiceQuestion.isSingleTap(data) {
+                voiceQuestionTapBeforeFlutter(uuid: uuid)
             }
             return
         }
@@ -2575,6 +2583,38 @@ extension OmiBleManager: CBPeripheralDelegate {
         } else {
             NSLog("[OmiBle] Notification state updated for \(charUuid): isNotifying=\(characteristic.isNotifying)")
         }
+    }
+
+    /// Dart's single-tap toggle, kept natively while no Flutter engine runs: the first tap starts a
+    /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
+    private func voiceQuestionTapBeforeFlutter(uuid: String) {
+        guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
+        writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
+                            characteristicUuid: Self.speakerCharUuid,
+                            data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
+        if pendingVoiceQuestion != nil {
+            finishVoiceQuestionBeforeFlutter()
+            return
+        }
+        pendingVoiceQuestion = OmiPendingVoiceQuestion(peripheralUuid: uuid, startedAt: Date())
+        pendingVoiceQuestionRevision &+= 1
+        let revision = pendingVoiceQuestionRevision
+        logBle(uuid: uuid, event: "voice_question_before_flutter", detail: "started")
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiPendingVoiceQuestion.maxSeconds) { [weak self] in
+            guard let self, self.pendingVoiceQuestionRevision == revision else { return }
+            self.finishVoiceQuestionBeforeFlutter()
+        }
+    }
+
+    private func finishVoiceQuestionBeforeFlutter() {
+        guard let question = pendingVoiceQuestion else { return }
+        pendingVoiceQuestion = nil
+        pendingVoiceQuestionRevision &+= 1
+        let saved = question.save(in: OmiPendingVoiceQuestion.directory())
+        // Dart reports a tap it never received as a no_flutter_engine drop.
+        if !saved { OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter() }
+        logBle(uuid: question.peripheralUuid, event: "voice_question_before_flutter",
+               detail: saved ? "saved:\(question.frames.count)" : "not_saved:\(question.frames.count)")
     }
 
     private func beginPairingRecovery(for peripheral: CBPeripheral, uuid: String) {
