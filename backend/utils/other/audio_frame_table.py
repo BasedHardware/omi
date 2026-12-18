@@ -71,7 +71,7 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     delivers packets faster than their duration. Only clamp an overlap that
     would fail ``validate_frames``; tolerated overlap keeps its exact position.
     """
-    if previous_end is not None and start < previous_end - AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
+    if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
         return previous_end
     return start
 

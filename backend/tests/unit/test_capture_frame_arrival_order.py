@@ -32,6 +32,19 @@ def test_monotonic_frame_start_clamps_only_invalid_overlap():
     assert monotonic_frame_start(1000.009, 1000.01) == 1000.009  # 1 ms is tolerated
     assert monotonic_frame_start(1000.005, 1000.01) == 1000.01
     assert monotonic_frame_start(1003.01, 1000.01) == 1003.01
+    # 99.999 - 100.0 rounds just past the tolerance; validation uses the subtraction.
+    assert monotonic_frame_start(99.999, 100.0) == 100.0
+
+
+def test_monotonic_frame_start_boundary_passes_validation():
+    frames = [
+        {'sequence': 0, 'start': 99.5, 'samples': 8000, 'gap_before': False},
+        {'sequence': 1, 'start': 99.999, 'samples': 16, 'gap_before': True},
+    ]
+    assert frames[0]['start'] + frames[0]['samples'] / 16000 == 100.0
+    frames[1]['start'] = monotonic_frame_start(frames[1]['start'], 100.0)
+    frames[1]['gap_before'] = abs(frames[1]['start'] - 100.0) > 0.002
+    assert validate_frames(frames, 16000) == 8016
 
 
 def _enable_regional_route(remote, monkeypatch):
