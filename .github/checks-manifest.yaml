@@ -806,6 +806,8 @@ checks:
     command: ["python3", ".github/scripts/check-mobile-changelog.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["app/**"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.05
     reason: "user-facing app changes require a durable mobile fragment on PR and main push"
   - id: android-gradle-r8-heap-contract
     command: ["python3", ".github/scripts/test_android_gradle_heap.py"]
