@@ -8,7 +8,6 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
@@ -17,7 +16,8 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Opens [SyncDetailsSheet]. [onHowSyncingWorks] opens the explainer that used
 /// to sit behind the app bar's info button.
-Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback onHowSyncingWorks}) {
+Future<void> showSyncDetailsSheet(BuildContext context,
+    {required PendingRecordingBlocks pending, required VoidCallback onHowSyncingWorks}) {
   final sync = context.read<SyncProvider>();
   final device = context.read<DeviceProvider>();
   return showOmiSheet<void>(
@@ -27,7 +27,8 @@ Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback o
     // The page's providers, not a lookup from the sheet's own route.
     builder: (sheetContext) => ListenableBuilder(
       listenable: Listenable.merge([sync, device]),
-      builder: (_, __) => SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: onHowSyncingWorks),
+      builder: (_, __) =>
+          SyncDetailsSheet(sync: sync, pending: pending, device: device, onHowSyncingWorks: onHowSyncingWorks),
     ),
   );
 }
@@ -35,7 +36,15 @@ Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback o
 /// Where unsynced audio is right now. The copy button includes diagnostics
 /// for support: transfer speed, file counts, and the firmware version.
 class SyncDetailsSheet extends StatefulWidget {
-  const SyncDetailsSheet({super.key, required this.sync, required this.device, required this.onHowSyncingWorks});
+  SyncDetailsSheet(
+      {super.key,
+      required this.sync,
+      required this.device,
+      required this.onHowSyncingWorks,
+      PendingRecordingBlocks? pending})
+      : pending = pending ?? PendingRecordingBlocks();
+
+  final PendingRecordingBlocks pending;
 
   final SyncProvider sync;
   final DeviceProvider device;
@@ -49,23 +58,6 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
   Timer? _freshness;
   // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
   late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
-
-  // The newest-first attention view changes identity when membership or recording boundaries change.
-  (List<Wal>, String)? _attentionKey;
-  int _attentionCount = 0;
-
-  int _attentionRecordings(List<Wal> attention, String uid) {
-    final key = (attention, uid);
-    if (_attentionKey == key) return _attentionCount;
-    _attentionKey = key;
-    final files = attention.where((w) {
-      final owner = w.ownerUid;
-      if (owner != null && owner != 'legacy' && owner != uid) return false;
-      if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
-      return !w.onDeviceOnly && !w.playbackCopy && !walIsConversationCopy(w);
-    }).toList();
-    return _attentionCount = files.isEmpty ? 0 : groupRecordingBlocks(files).length;
-  }
 
   @override
   void initState() {
@@ -111,7 +103,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
     final views = sync.derivedWals;
     final uid = SharedPreferencesUtil().uid;
     final stalledCount = _stalledRecordings.of(views, (uid: uid, heldRevision: views.heldRevision));
-    final attentionCount = _attentionRecordings(views.attention, uid);
+    widget.pending.update(views, () => sync.displaySortedWals, uid);
+    final attentionCount = widget.pending.retryableCount;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
