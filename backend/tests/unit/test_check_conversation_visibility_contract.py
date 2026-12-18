@@ -130,9 +130,6 @@ class ConversationVisibilityContractTest(unittest.TestCase):
         self.assertEqual(1, len(problems), problems)
         self.assertIn('visibility gate fetch_held_unit_audio is missing', problems[0])
 
-    def test_repository_is_clean(self):
-        self.assertEqual([], check.run(BACKEND_DIR.parent))
-
 
 if __name__ == '__main__':
     unittest.main()

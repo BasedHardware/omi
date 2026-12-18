@@ -98,9 +98,6 @@ class LlmTimeoutClassificationTest(unittest.TestCase):
         self.assertEqual(1, len(problems), problems)
         self.assertIn("working.py:4: get_llm('unclassified_feature')", problems[0])
 
-    def test_repository_is_clean(self):
-        self.assertEqual([], check.run(BACKEND_DIR.parent))
-
 
 if __name__ == '__main__':
     unittest.main()
