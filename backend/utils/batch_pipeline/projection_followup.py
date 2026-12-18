@@ -433,7 +433,7 @@ class ProjectionFollowups:
                     hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {})
         return candidates
 
-    async def schedule(self, priority=(), *, tail=(), discover=True, recent=False):
+    async def schedule(self, priority=(), *, tail=(), discover=True, recent=False, lead=True):
         # ``recent``: this is the serving process's periodic pass, the only caller that may make the
         # read of recently committed rows (rule batch_followup_recent_read). Request paths and walks
         # reach the scheduler too; none of them starts that read.
@@ -492,6 +492,13 @@ class ProjectionFollowups:
                 await self.offer_recent(recent)
                 return
         if not discover:
+            return
+        if not lead:
+            # BATCH_PIPELINE_SWEEP_LEADER_ONLY: only the sweep lease holder reads discovery pages. Rows this
+            # process already knows start as on a paced pass; the recent read keeps its own leader.
+            OUTCOMES.labels('leader_skip').inc()
+            self.launch_owed()
+            await self.offer_recent(recent)
             return
         # Pace only the periodic sweep (SCA-3120). Targeted wakes and queued rows
         # were handled above. Owed rows are already known to this process, so a
