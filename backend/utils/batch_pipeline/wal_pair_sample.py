@@ -205,6 +205,11 @@ class Sample:
 _SAMPLE = Sample()
 
 
+def observe_commit(hint, context, session, manifest, receipt, assigned, entry):
+    if hint is not None and hint.wal_step is not None and context.target_id is None:
+        hint.wal_step.committed(session, manifest, receipt, assigned, entry)
+
+
 class Step:
     """Only a count crosses one adjacent link in the existing owner walk."""
 

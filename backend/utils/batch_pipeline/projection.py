@@ -1327,8 +1327,7 @@ class Projector:
                         )
                         receipt = receipt_box[0]
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
-                        if hint is not None and hint.wal_step is not None and context.target_id is None:
-                            hint.wal_step.committed(session, manifest, receipt, assigned, entry)
+                        wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the
