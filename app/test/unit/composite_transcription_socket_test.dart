@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
@@ -613,6 +614,250 @@ void main() {
       expect(service.deliversToOmi, isTrue);
     });
   });
+
+  group('CompositeTranscriptionSocket when Omi stops answering transcripts', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+
+    CompositeTranscriptionSocket connect(
+      FakeAsync async,
+      _ScriptedSocket primary,
+      _ScriptedSocket secondary, {
+      bool keepPrimary = true,
+      IPureSocketListener? listener,
+    }) {
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        sttProvider: SttProvider.deepgramLive.name,
+        keepPrimaryWhenSecondaryFails: keepPrimary,
+        secondaryRetryInitialDelay: const Duration(milliseconds: 10),
+        secondaryRetryMaxDelay: const Duration(milliseconds: 40),
+      );
+      if (listener != null) socket.setListener(listener);
+      unawaited(socket.connect());
+      async.flushMicrotasks();
+      expect(socket.status, PureSocketStatus.connected);
+      return socket;
+    }
+
+    void speak(_ScriptedSocket primary, String text) => primary.emitMessage(
+          jsonEncode([
+            {'text': text},
+          ]),
+        );
+
+    void omiAnswers(_ScriptedSocket secondary, String text) => secondary.emitMessage(
+          jsonEncode([
+            {'text': text, 'speaker': 'SPEAKER_00'},
+          ]),
+        );
+
+    test('restarts only the Omi socket after two sends go unanswered for 30 s', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket(notifyOnDisconnect: true);
+        final listener = _RecordingListener();
+        final socket = connect(async, primary, secondary, listener: listener);
+
+        speak(primary, 'turn on the lights');
+        async.elapse(const Duration(seconds: 10));
+        speak(primary, 'turn on the lights please');
+        async.elapse(const Duration(seconds: 19));
+        expect(secondary.disconnectCalls, 0);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(secondary.disconnectCalls, 1);
+        expect(socket.secondaryDegraded, isTrue);
+
+        async.elapse(const Duration(milliseconds: 20));
+        expect(secondary.connectCalls, 2);
+        expect(socket.secondaryDegraded, isFalse);
+
+        expect(primary.disconnectCalls, 0);
+        expect(primary.status, PureSocketStatus.connected);
+        expect(socket.status, PureSocketStatus.connected);
+        expect(listener.closed, isEmpty);
+
+        // The reconnected Omi leg still feeds the composite listener.
+        omiAnswers(secondary, 'turn on the lights');
+        expect(listener.messages, hasLength(1));
+
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('does not restart when only one send is unanswered', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'hello');
+        async.elapse(const Duration(minutes: 2));
+
+        expect(secondary.disconnectCalls, 0);
+        expect(socket.secondaryDegraded, isFalse);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('does not restart when Omi answers with segments', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'one');
+        speak(primary, 'two');
+        async.elapse(const Duration(seconds: 5));
+        omiAnswers(secondary, 'one two');
+        async.elapse(const Duration(minutes: 2));
+
+        expect(secondary.disconnectCalls, 0);
+        expect(socket.secondaryDegraded, isFalse);
+        expect(async.nonPeriodicTimerCount, 0);
+
+        // The answer restarted the count: two new sends need their own 30 s.
+        speak(primary, 'three');
+        speak(primary, 'four');
+        async.elapse(const Duration(seconds: 25));
+        expect(secondary.disconnectCalls, 0);
+        async.elapse(const Duration(seconds: 5));
+        expect(secondary.disconnectCalls, 1);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('gives a send after a long quiet gap time to be answered', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'a segment Omi drops');
+        async.elapse(const Duration(minutes: 2));
+        speak(primary, 'hello again');
+        async.elapse(const Duration(seconds: 5));
+        expect(secondary.disconnectCalls, 0);
+
+        async.elapse(const Duration(seconds: 5));
+        expect(secondary.disconnectCalls, 1);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('transcripts flushed after an Omi reconnect are watched too', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = CompositeTranscriptionSocket(
+          primarySocket: primary,
+          secondarySocket: secondary,
+          forwardRawAudioToSecondary: false,
+          keepPrimaryWhenSecondaryFails: true,
+          secondaryRetryInitialDelay: const Duration(milliseconds: 10),
+        );
+        unawaited(socket.connect());
+        async.flushMicrotasks();
+
+        secondary.emitClosed(1006);
+        speak(primary, 'one');
+        speak(primary, 'two');
+        async.elapse(const Duration(milliseconds: 20));
+        expect(socket.secondaryDegraded, isFalse);
+        expect(secondary.sent, hasLength(2));
+
+        async.elapse(const Duration(seconds: 30));
+        expect(secondary.disconnectCalls, 1);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a non-segment message from Omi does not count as an answer', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'one');
+        speak(primary, 'two');
+        async.elapse(const Duration(seconds: 5));
+        secondary.emitMessage(jsonEncode({'type': 'service_status', 'status': 'ready'}));
+        async.elapse(const Duration(seconds: 30));
+
+        expect(secondary.disconnectCalls, 1);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('keeps restarts at least 60 s apart', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket(notifyOnDisconnect: true);
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'one');
+        speak(primary, 'two');
+        async.elapse(const Duration(seconds: 30));
+        expect(secondary.disconnectCalls, 1);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(socket.secondaryDegraded, isFalse);
+        speak(primary, 'three');
+        speak(primary, 'four');
+        async.elapse(const Duration(seconds: 55));
+        expect(secondary.disconnectCalls, 1);
+
+        async.elapse(const Duration(seconds: 5));
+        expect(secondary.disconnectCalls, 2);
+        expect(primary.disconnectCalls, 0);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a composite without Omi-only recovery never restarts the Omi socket', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary, keepPrimary: false);
+
+        speak(primary, 'one');
+        speak(primary, 'two');
+        async.elapse(const Duration(minutes: 2));
+
+        expect(secondary.disconnectCalls, 0);
+        expect(async.nonPeriodicTimerCount, 0);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('stopping the composite cancels the answer watch', () {
+      fakeAsync((async) {
+        final primary = _ScriptedSocket();
+        final secondary = _ScriptedSocket();
+        final socket = connect(async, primary, secondary);
+
+        speak(primary, 'one');
+        speak(primary, 'two');
+        expect(async.nonPeriodicTimerCount, 1);
+        unawaited(socket.stop());
+        async.flushMicrotasks();
+
+        expect(async.nonPeriodicTimerCount, 0);
+      });
+    });
+  });
 }
 
 class _TestEnvFields implements EnvFields {
@@ -692,12 +937,13 @@ class _FakeSocket implements IPureSocket {
 class _RecordingListener implements IPureSocketListener {
   int connected = 0;
   final List<int?> closed = [];
+  final List<dynamic> messages = [];
 
   @override
   void onConnected() => connected++;
 
   @override
-  void onMessage(dynamic message) {}
+  void onMessage(dynamic message) => messages.add(message);
 
   @override
   void onClosed([int? closeCode]) => closed.add(closeCode);
@@ -709,14 +955,18 @@ class _RecordingListener implements IPureSocketListener {
 /// Fake socket whose successive connect() calls return [connectResults]
 /// (true once the list is exhausted).
 class _ScriptedSocket implements IPureSocket {
-  _ScriptedSocket({List<bool>? connectResults, List<Object>? connectErrors})
+  _ScriptedSocket({List<bool>? connectResults, List<Object>? connectErrors, this.notifyOnDisconnect = false})
       : _connectResults = [...?connectResults],
         _connectErrors = [...?connectErrors];
 
   final List<bool> _connectResults;
   final List<Object> _connectErrors;
+
+  /// Like PureSocket, report the close to the listener on disconnect().
+  final bool notifyOnDisconnect;
   final List<dynamic> sent = [];
   int connectCalls = 0;
+  int disconnectCalls = 0;
   IPureSocketListener? _listener;
   PureSocketStatus _status = PureSocketStatus.notConnected;
 
@@ -738,7 +988,9 @@ class _ScriptedSocket implements IPureSocket {
 
   @override
   Future<void> disconnect() async {
+    disconnectCalls++;
     _status = PureSocketStatus.disconnected;
+    if (notifyOnDisconnect) _listener?.onClosed(1000);
   }
 
   @override
