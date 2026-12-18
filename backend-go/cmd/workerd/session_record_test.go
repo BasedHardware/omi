@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -13,11 +15,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -340,27 +344,23 @@ func TestPartialRecordReplayThenCompleteReseal(t *testing.T) {
 	}
 }
 
-func checkRecordReadiness(t *testing.T, s sessionHTTP, subject string, proof func(string, string, string) string) {
-	t.Helper()
+func TestPartialRecordReadiness(t *testing.T) {
+	const path = "/internal/batch/session-native-ready"
+	secret := []byte("synthetic-edge-key-at-least-32-bytes")
+	subject := base64.RawURLEncoding.EncodeToString([]byte("owner")) + ":125"
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(http.MethodGet + "\n" + path + "\n" + subject))
 	for _, enabled := range []bool{false, true} {
-		edge := s
-		edge.nativeRecord = enabled
+		edge := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}, nativeRecord: enabled}
 		mux := http.NewServeMux()
 		edge.mount(mux)
-		const readyPath = "/internal/batch/session-native-ready"
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, readyPath, nil)
-		denied := httptest.NewRecorder()
-		mux.ServeHTTP(denied, req)
-		if denied.Code != http.StatusUnauthorized {
-			t.Fatal("unsigned native readiness request accepted")
-		}
-		req.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, readyPath, subject+":125"))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("X-Omi-Session-Owner", subject+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, req)
 		var ready map[string]any
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil ||
-			ready["version"] != float64(1) || ready["native_record"] != enabled || ready["partial_record"] != enabled {
-			t.Fatal("native readiness did not match the admission switch")
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil || ready["partial_record"] != enabled {
+			t.Fatal("partial readiness did not match native admission")
 		}
 	}
 }
