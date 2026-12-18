@@ -52,6 +52,7 @@ def test_stale_refresh_and_missing_attempts_reset_recovery(monkeypatch):
 
 @pytest.fixture
 def redis_client(monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', 'prod')
     client = fakeredis.FakeRedis()
     monkeypatch.setattr(admission, 'create_bounded_redis_client', lambda _: client)
     return client
@@ -63,12 +64,36 @@ def test_exchange_requires_complete_buckets(redis_client):
         admission.exchange('b', tick, 2, 1)
     # Current reports are incomplete until the next interval.
     assert admission.exchange('a', 91, 5, 1) == ([12] * 90, [1] * 90)
-    ttl = redis_client.ttl('gateway:flex:v2:91')
+    ttl = redis_client.ttl('gateway:flex:v2:prod:91')
     assert isinstance(ttl, int) and 0 < ttl <= 920
     admission.exchange('b', 91, 7, 2)
     assert admission.exchange('a', 92, 2, 0) == ([12] * 90, [3] + [1] * 89)
-    redis_client.delete('gateway:flex:v2:91')
+    redis_client.delete('gateway:flex:v2:prod:91')
     assert admission.exchange('b', 92, 1, 0) == ([], [])
+
+
+def test_dev_cannot_fill_prod_gap_or_change_prod_counts(redis_client, monkeypatch):
+    for tick in range(90):
+        admission.exchange('a', tick, 20, 1)
+
+    monkeypatch.setenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', 'dev')
+    # Even an identical worker ID cannot supply a missing production report.
+    admission.exchange('a', 90, 1000, 0)
+
+    monkeypatch.setenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', 'prod')
+    assert admission.exchange('a', 91, 20, 1) == ([], [])
+    admission.exchange('a', 90, 20, 1)
+
+    monkeypatch.setenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', 'dev')
+    admission.exchange('dev-worker', 89, 1000, 200)
+    monkeypatch.setenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', 'prod')
+    assert admission.exchange('a', 91, 20, 1) == ([20] * 90, [1] * 90)
+
+
+def test_missing_environment_holds_expansion(redis_client, monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT')
+    assert admission.exchange('a', 91, 20, 0) == ([], [])
+    assert redis_client.dbsize() == 0
 
 
 @pytest.mark.parametrize('resumes', [True, False])
@@ -76,7 +101,11 @@ def test_peer_cannot_mask_failed_worker_refresh(redis_client, monkeypatch, resum
     clock = MagicMock()
     monkeypatch.setattr(admission, 'time', clock)
     gate = admission.Gate()
-    for tick in range(197):
+    # Seed the complete history before the first admission check. Exercise
+    # both workers through the failure, the full rolling window and recovery.
+    for tick in range(91):
+        redis_client.hset(f'gateway:flex:v2:prod:{tick}', mapping={'a': '10 0', 'b': '10 0'})
+    for tick in range(91, 197):
         clock.monotonic.return_value = tick * 10
         counts, errors = admission.exchange('a', tick, 10, 0)
         # B fails before committing tick 98. A fills every bucket.

@@ -1,6 +1,7 @@
 """Fleet-wide background Flex expansion gate. All request-side work is local."""
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass
 from uuid import uuid4
@@ -60,12 +61,17 @@ gate = Gate()
 def exchange(worker: str, tick: int, attempts: int, fallbacks: int) -> tuple[list[int], list[int]]:
     # Each field is one worker's complete report, including idle ticks. Read
     # only closed ticks so the first publisher never sees a partial fleet.
+    # Dev shares Redis with production. Use the stage pinned by the gateway charts.
+    stage = os.getenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', '').strip()
+    if stage not in {'dev', 'prod', 'local'}:
+        return [], []
+    prefix = f'gateway:flex:v2:{stage}'
     pipe = create_bounded_redis_client(0.2).pipeline(transaction=True)
-    key = f'gateway:flex:v2:{tick}'
+    key = f'{prefix}:{tick}'
     pipe.hset(key, worker, f'{attempts} {fallbacks}')
     pipe.expire(key, WINDOW + 2 * INTERVAL)
     for offset in range(1, WINDOW // INTERVAL + 2):
-        pipe.hgetall(f'gateway:flex:v2:{tick - offset}')
+        pipe.hgetall(f'{prefix}:{tick - offset}')
     _, _, *reports = pipe.execute()
 
     # Anchor membership one tick before the window. A disappearing worker
