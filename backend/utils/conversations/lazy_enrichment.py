@@ -54,7 +54,7 @@ def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
     if row.get(CHECKPOINT) == digest:
         return
     # Durable background work: memory extraction may try Flex first (gateway Standard reserve on fallback).
-    with background_flex(conversation.finished_at, features=MEMORY_FEATURES, after_deadline=True):
+    with background_flex(getattr(conversation, 'finished_at', None), features=MEMORY_FEATURES, after_deadline=True):
         apply_settled_enrichment(uid, conversation)
     # Existing writer applies deletion/privacy fences. A concurrent revision gets
     # its own dirty outbox version and a different input hash on the next run.
