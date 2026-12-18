@@ -526,10 +526,10 @@ func TestRelayNegotiatesCompressionOnBothLegs(t *testing.T) {
 		t.Fatalf("upstream leg did not offer compression: %q", ext)
 	}
 	text := []byte(strings.Repeat(`{"type":"segment","text":"hello"}`, 64))
-	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+	if err = conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.WriteMessage(websocket.TextMessage, text); err != nil {
+	if err = conn.WriteMessage(websocket.TextMessage, text); err != nil {
 		t.Fatal(err)
 	}
 	kind, body, err := conn.ReadMessage()

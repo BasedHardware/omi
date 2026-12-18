@@ -242,7 +242,11 @@ func TestCompressedMessageOverLimitIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = client.Close() }()
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	if err := client.WriteMessage(websocket.BinaryMessage, make([]byte, MessageLimit+1)); err != nil {
 		t.Fatal(err)
 	}
