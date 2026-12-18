@@ -9,12 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
-
-from database import redis_connection, support_actions
+from database import support_actions
 from database.support_actions import ActionContext, ActionRecord
 from utils.support import dsar_export
 
@@ -131,32 +126,11 @@ def _data_plane_clients(project="based-hardware", database="omi-uc1"):
     return {"default": client, "customer": client, "data_plane": client}
 
 
-def _synthetic_ca_pem() -> str:
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "synthetic-memorystore-ca")])
-    now = datetime.now(timezone.utc)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(days=1))
-        .not_valid_after(now + timedelta(days=1))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
-        .sign(key, hashes.SHA256())
-    )
-    return cert.public_bytes(serialization.Encoding.PEM).decode()
-
-
 @pytest.fixture
 def seams(monkeypatch):
     monkeypatch.setenv("REDIS_DB_HOST", dsar_export.PROD_REDIS_DB_HOST)
     monkeypatch.setenv("REDIS_DB_PORT", dsar_export.PROD_REDIS_DB_PORT)
     monkeypatch.setenv("REDIS_DB_PASSWORD", "synthetic-test-password")
-    monkeypatch.setenv("REDIS_DB_TLS", "true")
-    monkeypatch.setenv("REDIS_DB_TLS_CA_CERT", _synthetic_ca_pem())
-    redis_connection._ca_kwargs.cache_clear()
     client = FakeClient(dict(AUDIO))
     with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
         dsar_export, "_credentials", return_value=FakeCredentials()
@@ -417,23 +391,13 @@ def test_unresolvable_data_plane_refuses_before_any_read(seams):
     export_chunks.assert_not_called()
 
 
-def test_production_memorystore_over_tls_is_the_customer_data_plane(seams):
-    assert (dsar_export.PROD_REDIS_DB_HOST, dsar_export.PROD_REDIS_DB_PORT) == ("172.25.30.4", "6378")
-    assert dsar_export.assert_customer_data_plane()
-
-
 @pytest.mark.parametrize(
     "host, port",
     [
-        ("", "6378"),
+        ("", "13151"),
         ("localhost", "6379"),
-        ("127.0.0.1", "6378"),
         ("redis-10797.c62.us-east-1-4.ec2.redns.redis-cloud.com", "10797"),
-        ("staging-redis.internal", "6379"),
-        ("172.25.30.5", "6378"),
         (dsar_export.PROD_REDIS_DB_HOST, "6379"),
-        # Legacy Redis Cloud is stale after the Memorystore cutover: refuse it.
-        ("redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com", "13151"),
     ],
 )
 @pytest.mark.parametrize("apply", [False, True])
@@ -444,37 +408,6 @@ def test_export_refuses_nonproduction_redis_target(seams, monkeypatch, host, por
     with patch.object(dsar_export, "_export_chunks") as export_chunks, patch.object(
         dsar_export, "_storage_client"
     ) as storage_client, pytest.raises(dsar_export.DsarExportError, match="production plugins Redis"):
-        dsar_export.export(_args(audio=False), _ctx(apply), ActionRecord(action_id="a"))
-    export_chunks.assert_not_called()
-    storage_client.assert_not_called()
-    assert seams.created == []
-
-
-@pytest.mark.parametrize(
-    "tls, ca",
-    [
-        (None, "keep"),
-        ("false", "keep"),
-        ("off", "keep"),
-        ("true", None),
-        ("true", "not-a-readable-ca"),
-        ("treu", "keep"),
-    ],
-)
-@pytest.mark.parametrize("apply", [False, True])
-def test_export_refuses_production_memorystore_without_verified_tls(seams, monkeypatch, tls, ca, apply):
-    # Memorystore only serves TLS with its own server CA: plain TCP or an unverified CA fails closed.
-    if tls is None:
-        monkeypatch.delenv("REDIS_DB_TLS")
-    else:
-        monkeypatch.setenv("REDIS_DB_TLS", tls)
-    if ca is None:
-        monkeypatch.delenv("REDIS_DB_TLS_CA_CERT")
-    elif ca != "keep":
-        monkeypatch.setenv("REDIS_DB_TLS_CA_CERT", ca)
-    with patch.object(dsar_export, "_export_chunks") as export_chunks, patch.object(
-        dsar_export, "_storage_client"
-    ) as storage_client, pytest.raises(dsar_export.DsarExportError, match="requires REDIS_DB_TLS on"):
         dsar_export.export(_args(audio=False), _ctx(apply), ActionRecord(action_id="a"))
     export_chunks.assert_not_called()
     storage_client.assert_not_called()

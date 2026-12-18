@@ -45,8 +45,7 @@ after those readbacks are recorded.
   audio per socket. At 512Mi set `maxSessions: 13` or lower. The shadow default of
   1000 fails live validation.
 - **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
-  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values, plus
-  `REDIS_DB_TLS` and `REDIS_DB_TLS_CA_CERT` for Memorystore; those two are optional) and,
+  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and,
   with custody off, `firestoreServiceAccount` (a read-only Firestore identity). Each socket costs the
   reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
   issue before enabling it.

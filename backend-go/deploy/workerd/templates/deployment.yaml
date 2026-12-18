@@ -82,15 +82,10 @@ spec:
             - name: REDIS_DB_HOST
               valueFrom:
                 configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
-            # Memorystore Standard HA over TLS (its AUTH string and server CA).
-            - {name: REDIS_DB_PORT, value: "6378"}
+            - {name: REDIS_DB_PORT, value: "13151"}
             - name: REDIS_DB_PASSWORD
               valueFrom:
-                secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_AUTH}
-            - {name: REDIS_DB_TLS, value: "true"}
-            - name: REDIS_DB_TLS_CA_CERT
-              valueFrom:
-                secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_CA_CERT}
+                secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ include "workerd.project" . | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"}
             - {name: INTAKE_PORT, value: "10443"}

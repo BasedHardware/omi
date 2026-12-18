@@ -174,9 +174,7 @@ def gateway_reservation_redis_contract():
         shared_config = f'{environment}-omi-backend-config'
         shared_secret = f'{environment}-omi-backend-secrets'
 
-        # Prod serves Memorystore (its AUTH key); dev keeps the Redis Cloud password.
-        password_key = 'REDIS_MEMORYSTORE_AUTH' if environment == 'prod' else 'REDIS_DB_PASSWORD'
-        expected_password_ref = {'name': shared_secret, 'key': password_key}
+        expected_password_ref = {'name': shared_secret, 'key': 'REDIS_DB_PASSWORD'}
         contracts[environment] = {
             'namespace': namespace,
             'listen_config': listen['envFrom'][0]['configMapRef']['name'],
@@ -185,11 +183,6 @@ def gateway_reservation_redis_contract():
             'gateway_port': gateway_env['REDIS_DB_PORT']['value'],
             'listen_password': listen_env['REDIS_DB_PASSWORD']['valueFrom']['secretKeyRef'],
             'gateway_password': gateway_env['REDIS_DB_PASSWORD']['valueFrom']['secretKeyRef'],
-            'password_key': password_key,
-            'listen_tls': listen_env.get('REDIS_DB_TLS', {}).get('value'),
-            'gateway_tls': gateway_env.get('REDIS_DB_TLS', {}).get('value'),
-            'listen_ca': listen_env.get('REDIS_DB_TLS_CA_CERT', {}).get('valueFrom', {}).get('secretKeyRef'),
-            'gateway_ca': gateway_env.get('REDIS_DB_TLS_CA_CERT', {}).get('valueFrom', {}).get('secretKeyRef'),
             'secret_keys': _secret_keys(secrets),
             'expected_password': expected_password_ref,
         }
@@ -208,13 +201,10 @@ def test_gateway_reservation_state_uses_the_shared_backend_redis(environment, ga
     assert contract['namespace'] == f'{environment}-omi-backend'
     assert contract['listen_config'] == shared_config
     assert contract['gateway_host'] == {'name': shared_config, 'key': 'REDIS_DB_HOST'}
-    assert contract['listen_port'] == contract['gateway_port'] == ('6378' if environment == 'prod' else '13151')
+    assert contract['listen_port'] == contract['gateway_port'] == '13151'
     assert contract['listen_password'] == contract['gateway_password'] == contract['expected_password']
-    assert contract['listen_tls'] == contract['gateway_tls'] == ('true' if environment == 'prod' else None)
-    assert contract['listen_ca'] == contract['gateway_ca']
-    # The Redis Cloud password stays in the shared secret for rollback.
-    assert {'REDIS_DB_PASSWORD', contract['password_key']} <= contract['secret_keys']
-    assert contract['password_key'] in gateway_reservation_redis_contract['classification']['kinds']['secret']
+    assert 'REDIS_DB_PASSWORD' in contract['secret_keys']
+    assert 'REDIS_DB_PASSWORD' in gateway_reservation_redis_contract['classification']['kinds']['secret']
     assert {'REDIS_DB_HOST', 'REDIS_DB_PORT'} <= set(
         gateway_reservation_redis_contract['classification']['kinds']['config']
     )

@@ -416,22 +416,13 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: REDIS_DB_HOST
-  # Memorystore Standard HA (TLS with its server CA). An explicit PROACTIVITY_REDIS_HOST reads only
-  # the PROACTIVITY_REDIS_TLS* keys. Keep in sync with backend/deploy/runtime_env/prod.overlay.yaml.
   - name: PROACTIVITY_REDIS_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_AUTH
+        key: REDIS_DB_PASSWORD
   - name: PROACTIVITY_REDIS_PORT
-    value: "6378"
-  - name: PROACTIVITY_REDIS_TLS
-    value: "true"
-  - name: PROACTIVITY_REDIS_TLS_CA_CERT
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_CA_CERT
+    value: "13151"
   - name: MENTOR_PIPELINE
     value: cohort
   - name: POSTHOG_HOST
@@ -643,19 +634,12 @@ env:
   - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
     value: "off"
   - name: REDIS_DB_PORT
-    value: "6378"
+    value: "13151"
   - name: REDIS_DB_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_AUTH
-  - name: REDIS_DB_TLS
-    value: "true"
-  - name: REDIS_DB_TLS_CA_CERT
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_CA_CERT
+        key: REDIS_DB_PASSWORD
   - name: ADMIN_KEY
     valueFrom:
       secretKeyRef:

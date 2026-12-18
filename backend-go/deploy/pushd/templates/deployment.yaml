@@ -79,12 +79,6 @@ spec:
               valueFrom:
                 secretKeyRef: {name: {{ $.Values.redisSecret | quote }}, key: {{ $key }}}
             {{- end }}
-            {{- /* TLS (Memorystore) when the Secret carries it; absent keys keep plain TCP. */}}
-            {{- range $key := list "REDIS_DB_TLS" "REDIS_DB_TLS_CA_CERT" }}
-            - name: {{ $key }}
-              valueFrom:
-                secretKeyRef: {name: {{ $.Values.redisSecret | quote }}, key: {{ $key }}, optional: true}
-            {{- end }}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

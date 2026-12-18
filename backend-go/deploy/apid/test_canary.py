@@ -30,13 +30,6 @@ ENABLED = [
 ]
 REDIS_HOST = {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}
 REDIS_PASSWORD = {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}
-# Prod: Memorystore over TLS, its AUTH string and server CA from the shared secret.
-MEMORYSTORE_ENV = {
-    "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "6378",
-    "REDIS_DB_PASSWORD": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_MEMORYSTORE_AUTH"}},
-    "REDIS_DB_TLS": "true",
-    "REDIS_DB_TLS_CA_CERT": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_MEMORYSTORE_CA_CERT"}},
-}
 
 
 def env_of(objects):
@@ -134,25 +127,6 @@ def test_refuses_malformed_redis_wiring(option):
     assert refuses(*ENABLED, "--set-string", option)
 
 
-def test_redis_tls_renders_only_when_enabled():
-    plain = env_of(render())
-    assert "REDIS_DB_TLS" not in plain and "REDIS_DB_TLS_CA_CERT" not in plain
-    tls = env_of(render("--set", "redisTLS=true"))
-    assert tls["REDIS_DB_TLS"] == "true" and "REDIS_DB_TLS_CA_CERT" not in tls
-    pinned = env_of(render("--set", "redisTLS=true,redisCACertSecret.name=prod-omi-backend-secrets",
-                           "--set-string", "redisCACertSecret.key=REDIS_MEMORYSTORE_CA_CERT"))
-    assert pinned["REDIS_DB_TLS_CA_CERT"] == MEMORYSTORE_ENV["REDIS_DB_TLS_CA_CERT"]
-
-
-@pytest.mark.parametrize("option", [
-    ["--set-string", "redisTLS=true"],  # a string, not a switch
-    ["--set", "redisCACertSecret.name=prod-omi-backend-secrets"],  # a CA without TLS
-    ["--set", "redisTLS=true,redisCACertSecret.name=prod-omi-backend-secrets", "--set-string", "redisCACertSecret.key="],
-])
-def test_refuses_malformed_redis_tls_wiring(option):
-    assert refuses(*option)
-
-
 def test_dark_chart_can_use_the_shared_redis_without_the_canary():
     env = env_of(render("--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
                         "--set", "redisPort=13151"))
@@ -203,7 +177,7 @@ def test_prod_values_render_the_weight_zero_release():
     # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
     assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
-        "OMI_ENV_STAGE": "prod", **MEMORYSTORE_ENV,
+        "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
         # Keep the secret references fixed and match all literals through status-poll.

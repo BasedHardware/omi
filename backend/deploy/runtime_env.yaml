@@ -3036,33 +3036,12 @@ environments:
             name: prod-omi-backend-config
             key: REDIS_DB_HOST
         PROACTIVITY_REDIS_PORT:
-          value: '6378'
-          category: service_discovery
-        PROACTIVITY_REDIS_TLS:
-          value: 'true'
+          value: '13151'
           category: service_discovery
         PROACTIVITY_REDIS_PASSWORD:
           secret:
             name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        PROACTIVITY_REDIS_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
-        REDIS_DB_PORT:
-          value: '6378'
-          category: service_discovery
-        REDIS_DB_TLS:
-          value: 'true'
-          category: service_discovery
-        REDIS_DB_PASSWORD:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        REDIS_DB_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
+            key: REDIS_DB_PASSWORD
         LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
         OMI_CUSTOMER_DATA_PROJECT:
           value: based-hardware
@@ -3595,33 +3574,12 @@ environments:
               name: prod-omi-backend-config
               key: REDIS_DB_HOST
           PROACTIVITY_REDIS_PORT:
-            value: '6378'
-            category: service_discovery
-          PROACTIVITY_REDIS_TLS:
-            value: 'true'
+            value: '13151'
             category: service_discovery
           PROACTIVITY_REDIS_PASSWORD:
             secret:
               name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_AUTH
-          PROACTIVITY_REDIS_TLS_CA_CERT:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_CA_CERT
-          REDIS_DB_PORT:
-            value: '6378'
-            category: service_discovery
-          REDIS_DB_TLS:
-            value: 'true'
-            category: service_discovery
-          REDIS_DB_PASSWORD:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_AUTH
-          REDIS_DB_TLS_CA_CERT:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_CA_CERT
+              key: REDIS_DB_PASSWORD
           POSTHOG_HOST:
             value: https://us.posthog.com
             category: telemetry
@@ -3984,33 +3942,12 @@ environments:
               name: prod-omi-backend-config
               key: REDIS_DB_HOST
           PROACTIVITY_REDIS_PORT:
-            value: '6378'
-            category: service_discovery
-          PROACTIVITY_REDIS_TLS:
-            value: 'true'
+            value: '13151'
             category: service_discovery
           PROACTIVITY_REDIS_PASSWORD:
             secret:
               name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_AUTH
-          PROACTIVITY_REDIS_TLS_CA_CERT:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_CA_CERT
-          REDIS_DB_PORT:
-            value: '6378'
-            category: service_discovery
-          REDIS_DB_TLS:
-            value: 'true'
-            category: service_discovery
-          REDIS_DB_PASSWORD:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_AUTH
-          REDIS_DB_TLS_CA_CERT:
-            secret:
-              name: prod-omi-backend-secrets
-              key: REDIS_MEMORYSTORE_CA_CERT
+              key: REDIS_DB_PASSWORD
           POSTHOG_HOST:
             value: https://us.posthog.com
             category: telemetry
@@ -4325,15 +4262,6 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
-            REDIS_DB_HOST:
-              secret: REDIS_MEMORYSTORE_HOST
-              version: latest
-            REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
-              version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
@@ -4556,7 +4484,7 @@ environments:
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
-              value: '6378'
+              value: '13151'
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -4728,9 +4656,6 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
             SUPERWALL_FIRST_REPORT_TASKS_QUEUE:
               value: superwall-first-report
               category: reliability
@@ -5118,15 +5043,6 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
-            REDIS_DB_HOST:
-              secret: REDIS_MEMORYSTORE_HOST
-              version: latest
-            REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
-              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -5299,7 +5215,7 @@ environments:
               value: '443'
               category: service_discovery
             REDIS_DB_PORT:
-              value: '6378'
+              value: '13151'
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -5477,9 +5393,6 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -5869,15 +5782,6 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
-            REDIS_DB_HOST:
-              secret: REDIS_MEMORYSTORE_HOST
-              version: latest
-            REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
-              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -6041,7 +5945,7 @@ environments:
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
-              value: '6378'
+              value: '13151'
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -6193,9 +6097,6 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -6571,15 +6472,6 @@ environments:
             MEMORY_V3_CURSOR_SECRET:
               secret: MEMORY_V3_CURSOR_SECRET
               version: latest
-            REDIS_DB_HOST:
-              secret: REDIS_MEMORYSTORE_HOST
-              version: latest
-            REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
-              version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
@@ -6748,7 +6640,7 @@ environments:
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
-              value: '6378'
+              value: '13151'
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
@@ -6877,9 +6769,6 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
             SUPERWALL_FIRST_REPORT_TASKS_QUEUE:
               value: superwall-first-report
               category: reliability
@@ -7282,10 +7171,7 @@ environments:
               secret: LANGCHAIN_API_KEY
               version: latest
             REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
+              secret: REDIS_DB_PASSWORD
               version: latest
           env:
             FIRESTORE_READ_LEDGER:
@@ -7353,13 +7239,9 @@ environments:
               category: integrations
             LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
             REDIS_DB_HOST:
-              value: 172.25.30.4
+              value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
-              value: '6378'
-              category: service_discovery
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
+              value: '13151'
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             OMI_FLAGS_FIRESTORE_PROJECT:
@@ -7402,10 +7284,7 @@ environments:
               secret: RAPID_API_KEY
               version: latest
             REDIS_DB_PASSWORD:
-              secret: REDIS_MEMORYSTORE_AUTH
-              version: latest
-            REDIS_DB_TLS_CA_CERT:
-              secret: REDIS_MEMORYSTORE_CA_CERT
+              secret: REDIS_DB_PASSWORD
               version: latest
           env:
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -7456,13 +7335,9 @@ environments:
               value: 'false'
               category: ops_kill
             REDIS_DB_HOST:
-              value: 172.25.30.4
+              value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
-              value: '6378'
-              category: service_discovery
-            REDIS_DB_TLS:
-              value: 'true'
-              category: service_discovery
+              value: '13151'
             MEMORY_ENABLED:
               value: 'on'
             OMI_CUSTOMER_DATA_PROJECT:

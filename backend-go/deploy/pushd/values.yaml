@@ -28,8 +28,7 @@ appIntegrations:
 shadowSettings:
   audioApps: false
   webhookSeconds: ""
-# A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings,
-# and optionally REDIS_DB_TLS and REDIS_DB_TLS_CA_CERT (Memorystore serves TLS only).
+# A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
 redisSecret: ""
 # Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""
