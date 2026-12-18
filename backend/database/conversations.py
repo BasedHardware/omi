@@ -1818,6 +1818,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
+        if conversation_headroom.enabled():
+            conversation_headroom.check_owner(transaction, db, uid)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
@@ -1900,6 +1902,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
             _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
             stamped = home_visibility_index.stamp(write_data, existing)
+            if not multipart:
+                conversation_headroom.make_space(transaction, conversation_ref, uid, existing, stamped)
             if masked_writes_enabled():
                 # The row exists in this transaction's read; a masked update of
                 # unchanged authority fields keeps the privacy token (SCA-3508).
@@ -1924,7 +1928,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             transaction, uid, conversation_data['id'], {}, write_data, firestore_client=db
         )
         terminal_settled.stamp({}, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
-        transaction.set(conversation_ref, home_visibility_index.stamp(with_creation_scope_index(write_data)))
+        stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
+        conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
+        transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
     if ledger_stages:
@@ -2105,12 +2111,13 @@ def persist_processing_result_with_lifecycle(
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
         handback = current_handback()
-        if handback is not None:
+        if handback is not None or (not multipart and conversation_headroom.enabled()):
             marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
             if account_deletion_marker_blocks_access(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
+        if handback is not None:
             if (
                 user_ref.collection('deleted_conversations')
                 .document(conversation_data['id'])
@@ -2373,6 +2380,8 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        if not multipart:
+            conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.

@@ -158,6 +158,7 @@ def check_speech(user, ref):
         got = conversations_v3.decode_row(user.id, ref.get())
         assert got is not None
         assert got['transcript_segments'][0]['text'] == long_turn()['text']
+        return got
 
 
 def speech_source_probe(client, user):
@@ -271,6 +272,40 @@ def notes_probe(client, user, speech=False):
     assert not ref.get().get('v3_created_pending')
 
 
+def lifecycle_probe(client, user):
+    for mode in ('reprocess', 'finalize', 'create'):
+        ref = user.collection('conversations').document(mode)
+        row = {
+            'id': ref.id,
+            'source': 'external_integration',
+            'status': 'completed' if mode == 'reprocess' else 'processing',
+            'created_at': AT,
+            'started_at': AT,
+            'finished_at': AT + timedelta(seconds=1),
+            'data_protection_level': 'enhanced',
+            'transcript_segments': [long_turn()],
+        }
+        if mode != 'create':
+            seed = conversations.encode_conversation_for_write(user.id, row, 'enhanced', allow_offload=False)
+            assert LIMIT - 32768 < estimate_firestore_document_bytes(seed, ref.path) < LIMIT
+            ref.set(seed)
+
+        overview = 'x' * 40000
+        row.update(status='completed', structured={'title': 'Synthetic notes', 'overview': overview})
+        with (
+            patch.object(transcript_pointer.config, 'write_admitted', return_value=False),
+            patch.object(conversations, '_sync_conversation_search_index'),
+            patch.object(conversations, 'stop_quiet_check_for_conversation'),
+            patch.object(conversations.summary_delivery, 'emit_result'),
+        ):
+            if mode == 'reprocess':
+                assert conversations.persist_processing_result_with_lifecycle(user.id, row)
+            else:
+                conversations.upsert_conversation_with_lifecycle(user.id, row)
+        got = check_speech(user, ref)
+        assert got['structured']['overview'] == overview
+
+
 def oversized_turn_probe(client, user):
     ref = user.collection('conversations').document('single-turn')
     token = conversations_v3_leases.acquire(user.id, 'builder', firestore_client=client)
@@ -317,6 +352,7 @@ def check_metadata(user, ref, before):
         speech_source_probe,
         notes_probe,
         speech_notes_probe,
+        lifecycle_probe,
         oversized_turn_probe,
     ],
 )
