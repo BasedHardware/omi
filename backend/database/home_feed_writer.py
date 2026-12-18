@@ -14,7 +14,8 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Mapping
 import weakref
 
-from config.home import home_receipt_known_dirty_skip_enabled
+from config.home import home_producer_lease_skip_enabled, home_receipt_known_dirty_skip_enabled
+from config.listen_reconnect import FIELD as PRODUCER_FIELD
 from database.batch_account_authority_schema import USER_POLICY_FIELDS
 
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION as LIST_SOURCE_VERSION
@@ -71,6 +72,10 @@ SAFE_FIELDS = frozenset(
         'v3_live_title_state',
     }
 )
+
+
+# listen_batch_reconnect.renew rewrites only this nested lease every RENEW_SECONDS; it carries no Home content.
+PRODUCER_LEASE_PATH = f'{PRODUCER_FIELD}.lease_expires_at'
 
 
 # Firestore transaction id -> the Transaction whose callback recorded receipt hints. Weak: a hint lives
@@ -181,7 +186,10 @@ def affects_home(write):
         return False
     if write.delete or not Write.pb(write).HasField('update_mask'):
         return True
-    fields = {p.split('.', 1)[0].strip('`') for p in write.update_mask.field_paths}
+    paths = list(write.update_mask.field_paths)
+    if parts[7] == 'conversations' and home_producer_lease_skip_enabled():
+        paths = [p for p in paths if p != PRODUCER_LEASE_PATH]
+    fields = {p.split('.', 1)[0].strip('`') for p in paths}
     fields.update(t.field_path.split('.', 1)[0] for t in write.update_transforms)
     if parts[7] == 'conversations':
         # Nested lease and receipt updates carry no Home content. Mixed
