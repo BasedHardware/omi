@@ -5,7 +5,10 @@ database.helpers.with_photos skips the photos subcollection query only when the 
 """
 
 from database import conversations_v3 as store
-from tests.unit.test_conversations_v3_commit_readback import UID, commit, planned, strict  # noqa: F401
+from tests.unit import test_conversations_v3_commit_readback as readback
+
+# Shared fixture and helpers from the commit readback suite (pytest finds fixtures by module attribute).
+strict, UID, commit, planned = readback.strict, readback.UID, readback.commit, readback.planned
 
 
 def stored(client, cid):

@@ -8,23 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.unit.test_batch_vendor_overflow_pump import (  # noqa: F401  # fixtures and helpers
-    NOW,
-    ENTER,
-    OWNERS,
-    Clock,
-    NoAudio,
-    Outbox,
-    _env,
-    gpu_unit,
-    health,
-    run,
-    store,
-)
+from tests.unit import test_batch_vendor_overflow_pump as pump_tests
 from database.outbox_provider_stt import _claim
 from utils.batch_pipeline import provider_stt as stt
 from utils.batch_pipeline import vendor_health as vh
 from utils.batch_pipeline.provider_stt import SLOT_RETRY_SECONDS, SLOT_WAIT_CAUSE, ProviderSttStage
+
+# Shared fixtures and helpers from the overflow pump suite (pytest finds fixtures by module attribute).
+_env, store = pump_tests._env, pump_tests.store
+NOW, ENTER, OWNERS = pump_tests.NOW, pump_tests.ENTER, pump_tests.OWNERS
+Clock, NoAudio, Outbox = pump_tests.Clock, pump_tests.NoAudio, pump_tests.Outbox
+gpu_unit, health, run = pump_tests.gpu_unit, pump_tests.health, pump_tests.run
 
 
 def waiting_unit(store, h):
