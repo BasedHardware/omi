@@ -35,9 +35,11 @@ from config.batch_pipeline_coverage_wait import (
     record_wait_memo_first_enabled,
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
+from database import record_wal_duplicate as duplicate_ledger
 from database.conversations import claim_record_lane_owner
+from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_store import FirestoreStore
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_capacity import CapacityExceeded
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.record_custody_append import resolve_target
@@ -56,6 +58,7 @@ from utils.batch_pipeline.live import OWNER, record_identity
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
+from utils.batch_pipeline import go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.batch_pipeline import record_wal_packet_diff
@@ -65,7 +68,7 @@ from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync import capture_receipt_telemetry, designed_refusal
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
-from utils.sync.record_token_lease import handoff_committed
+from utils.sync.record_token_lease import handoff_committed, receipt_replayed
 from utils.sync.legacy_dark import LegacySyncMode
 
 
@@ -379,6 +382,104 @@ async def _language_exclusion(store, uid, conversation):
     return reason, conversation.get('language') or user.get('language')
 
 
+async def _external_replay(store, pin, uid, cid, content_id, paths, source, device, session, claims, recovery):
+    """Read existing custody only. A miss must never reach archive, alias, handoff or Go admission."""
+    content, _ = record_identity(uid, cid)
+    job = 'bp_' + content
+
+    def read(tx):
+        snapshots = {}
+        generation = read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=None,
+            snapshots=snapshots,
+            read_budget=tx.read_budget,
+        )
+        row = snapshots['conversations'][cid]
+        owner = tx.get('owners', privacy_owner_key(uid))
+        if (
+            owner.get(EXTERNAL_PIN) is not True
+            or read_pin(owner) != pin
+            or requires_python_byok(snapshots['user'])
+            or row.get('record_lane_owner') != OWNER
+            or row.get('deleted')
+            or row.get('sync_merged_into')
+            or row.get('source') != source
+            or row.get('client_device_id') != device
+            or row.get('uses_custom_stt')
+            or not row.get('private_cloud_sync_enabled')
+            or session
+            and (row.get('external_data') or {}).get('recording_session_id') != session
+        ):
+            return None
+        prior = tx.get('content', f'{uid}/{content_id}')
+        revision = row.get('record_upload_revision')
+        alias = None
+        if prior and RECEIPT_FIELD not in prior and prior.get('engine') != 'go':
+            intake = tx.get('intakes', job)
+            if not revision or not _current_attestation(intake, row):
+                return None
+            # Polling durable_status can redrive work. Only read a completed canonical receipt.
+            alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
+        return prior, generation, revision, bool(row.get('record_wal_handoff_present')), alias
+
+    first = await run_blocking(db_executor, store.run_read_only, read)
+    if first is None:
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    prior, generation, revision, held, alias = first
+    status = None
+    if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
+        return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
+    if prior.get('engine') == 'go':
+        handle = prior.get('job_id')
+        if prior.get('status') == 'go_session_receipt' and isinstance(handle, str) and go_session.is_handle(handle):
+            status = await run_blocking(sync_executor, go_session.status, uid, handle)
+            if status and (status.get('job_id') != handle or status.get('total_files') != len(paths)):
+                status = None
+    elif prior:
+        if (
+            prior.get('dispatch_protocol') != 'batch_v1'
+            or prior.get('job_id') != job
+            or prior.get('record_content_id') != content
+        ):
+            return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
+        if RECEIPT_FIELD in prior:
+            if len(prior[RECEIPT_FIELD]['file_ids']) == len(paths):
+                status = await record_wal_duplicate.replay(store, uid, cid, source, device, content_id, session, claims)
+        else:
+            status = alias
+    elif held:
+        files = await run_blocking(sync_executor, record_wal_handoff.inspect_files, paths)
+        if files:
+            status = await run_blocking(
+                db_executor,
+                store.run_read_only,
+                lambda tx: record_wal_handoff.receipts.accepted_bundle(
+                    tx, uid, cid, files, generation, revision, source, device
+                ),
+            )
+    if status and status.get('status') in ('queued', 'processing', 'completed'):
+        # Status/proof can span several reads. Discard it if deletion, repin,
+        # revision or the exact content receipt changed while it was in flight.
+        if await run_blocking(db_executor, store.run_read_only, read) == first:
+            response = start_response(status)
+            receipt_replayed()
+            return response
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    if prior:
+        return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
+    # A signed recovery grant cannot create new custody across engines. Keep
+    # retrying: "retain" permanently parks this WAL on the released client.
+    if recovery and not verify_coverage_recovery_handle(recovery, uid, device, cid, content_id):
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, path='coverage')
+    response.coverage_wait_conversation = cid
+    return response
+
+
 async def registered_record_response(
     *,
     uid,
@@ -396,7 +497,36 @@ async def registered_record_response(
     before_coverage=None,
     capture_claims=None,
     coverage_recovery_handle: str | None = None,
+    replay_pin=None,
 ) -> JSONResponse | RecordUploadRoute | None:
+    if replay_pin is not None:
+        owner = (loaded_conversation or {}).get('record_lane_owner')
+        if owner != OWNER or not conversation_id or not client_device_id or byok_enabled:
+            response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+        else:
+            try:
+                store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
+                response = await _external_replay(
+                    store,
+                    replay_pin,
+                    uid,
+                    conversation_id,
+                    content_id,
+                    paths,
+                    source,
+                    client_device_id,
+                    recording_session_id,
+                    capture_claims or {},
+                    coverage_recovery_handle,
+                )
+            except BatchPrivacyBlocked:
+                response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            except Exception:
+                response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
+        if response.status_code == 503:
+            go_session_intake.count_record_refusal(owner)
+        return response
+
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
         return None
@@ -864,9 +994,13 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
+            if not record_wal_handoff.receipts.python_owns_wal(tx, uid):
+                return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')
             tx.check_privacy(uid, (conversation_id,))
+            if original.get('dispatch_protocol') != 'batch_v1' or original.get('job_id') != 'bp_' + content:
+                return False
             if RECEIPT_FIELD in current:
                 # A concurrent settlement owns this alias. Retry reads its receipt.
                 return False

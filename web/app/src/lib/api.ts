@@ -2073,13 +2073,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;

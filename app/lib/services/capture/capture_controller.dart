@@ -738,6 +738,8 @@ class CaptureController extends ChangeNotifier
     }
     _installIngressByteObserver();
     _installLiveRecovery();
+    unawaited(Future<void>.microtask(_reportButtonTapsBeforeEngine)
+        .catchError((Object e) => Logger.debug('[Capture] tap report before engine failed: $e')));
     final omiCall = _omiCallState;
     if (omiCall != null) {
       omiCall.addListener(_onOmiCallStateChanged);
@@ -2364,6 +2366,7 @@ class CaptureController extends ChangeNotifier
     final tutorial = deviceOnboardingProvider;
     if (tutorial?.isOnboardingActive == true) {
       if (tutorial!.currentStep != DeviceOnboardingProvider.askQuestionStep) {
+        if (buttonState == 1) _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.tutorialConsumed);
         tutorial.onButtonEvent(buttonState);
         return;
       }
@@ -2376,6 +2379,11 @@ class CaptureController extends ChangeNotifier
     // onboarding (handled above) still receives button events regardless.
     if (_omiButtonActionsDisabled && deviceOnboardingProvider?.isOnboardingActive != true) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.actionsDisabled);
+      return;
+    }
+
+    if (buttonState < 1 || buttonState > 5) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.unknownButtonState);
       return;
     }
 

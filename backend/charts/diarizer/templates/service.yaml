@@ -26,10 +26,24 @@ metadata:
   {{- end }}
 spec:
   type: {{ .Values.service.type }}
+  {{- $l4 := .Values.liveEmbeddingL4 | default dict }}
+  {{- $allL4 := ge (int ($l4.percent | default 0)) 100 }}
   ports:
     - port: {{ .Values.service.port }}
+      {{- if $allL4 }}
+      # SCA-5987: in-cluster callers reach the batch L4 embedding clients.
+      targetPort: {{ required "liveEmbeddingL4.targetPort is required at percent 100" $l4.targetPort }}
+      {{- else }}
       targetPort: {{ .Values.service.port }}
+      {{- end }}
       protocol: TCP
       name: http
   selector:
+    {{- if $allL4 }}
+    {{- if not $l4.podSelector }}
+    {{- fail "liveEmbeddingL4.podSelector is required at percent 100" }}
+    {{- end }}
+    {{- toYaml $l4.podSelector | nindent 4 }}
+    {{- else }}
     {{- include "diarizer.serviceSelectorLabels" . | nindent 4 }}
+    {{- end }}

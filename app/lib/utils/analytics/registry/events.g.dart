@@ -2357,7 +2357,13 @@ enum PendantVoiceQuestionDroppedReason {
   sendInFlight("send_in_flight"),
   audioSaveFailed("audio_save_failed"),
   autoEndGrace("auto_end_grace"),
-  codecLookupFailed("codec_lookup_failed");
+  codecLookupFailed("codec_lookup_failed"),
+  tutorialConsumed("tutorial_consumed"),
+  chatQuota("chat_quota"),
+  sendFailed("send_failed"),
+  unknownButtonState("unknown_button_state"),
+  noFlutterEngine("no_flutter_engine"),
+  noButtonListener("no_button_listener");
   const PendantVoiceQuestionDroppedReason(this.wireName);
   final String wireName;
 }

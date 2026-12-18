@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-light-device-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Initial light view, main on the left and the change on the right.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-dark-device-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Initial dark view, main on the left and the change on the right.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-xxxl-device-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Largest Dynamic Type, initial viewport on main and with the change. Both start above the message.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-xxxl-action-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Largest Dynamic Type scrolled to Connect Device, before and after.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-bottom-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Bottom of disconnected Device Settings before and after. Forget stays here.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-disconnect-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Simulated connected state before and after. Disconnect stays above Forget.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-connect-flow.png",
+      "platform": "mobile-ios",
+      "description": "The existing Connect page at default size and after scrolling at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

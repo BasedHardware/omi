@@ -58,7 +58,11 @@ REMOVED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
 }
-ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
+ADDED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"main-push-manifest"},
+    # SCA-9202: the proof job became a scope job, three shards and a slim gate.
+    "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
@@ -281,7 +285,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('--provision-missing', text)
 
     def test_nightly_does_not_implement_tests_or_inherit_secrets(self):
-        self.assertIn("cron: '7 3 * * *'", self.nightly)
+        self.assertIn("cron: '7 11 * * *'", self.nightly)
         self.assertIn("  workflow_dispatch:", self.nightly)
         self.assertIn("  cancel-in-progress: true", self.nightly)
         self.assertNotIn("secrets:", self.nightly)

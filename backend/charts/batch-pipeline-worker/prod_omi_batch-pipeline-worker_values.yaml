@@ -64,6 +64,9 @@ autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
   useClaimableReady: true
+  # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
+  # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
+  claimableExcludesDeep: true
   minReplicas: 6
   maxReplicas: 12
   balancedPools:
@@ -99,6 +102,15 @@ t4Fallback:
     - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
+# SCA-5987 (David, 2026-12-17): every primary worker also serves live
+# /v2/embedding as a third MPS client, capped at 2560M (dev L4 Bench B: batch
+# -0.90%, p95 125-128 ms at 6 req/s on one L4, VRAM 9.5 of 22.5 GiB). With the
+# floor of 6 pods across zones a/b/c, the 7-day 5-minute peak of 16.06 req/s is
+# at most 2.7 req/s per pod. Serving it moves no traffic: the diarizer release's
+# liveEmbeddingL4.percent does. Needs a full Helm roll of this release (image-only
+# rolls keep the live pod template). Rollback: percent 0 there first, then false.
+liveEmbedding:
+  enabled: true
 tolerations:
   - key: omi.ai/batch-pipeline
     operator: Equal
