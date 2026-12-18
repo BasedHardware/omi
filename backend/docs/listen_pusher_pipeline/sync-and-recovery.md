@@ -1488,3 +1488,11 @@ This costs one masked read per distinct source in that group per attempted route
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
 group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### V3 paid outline replay
+
+`OMI_V3_OUTLINE_REPLAY` defaults on under the live `key` and `key_np` policies. After ordinary reuse
+misses, the builder checks displaced paid outlines against the owner, source revisions, rendered messages,
+language, policy and model contract. Replay rows share the encrypted lease and its 128-row limit. They
+come first for eviction and are capped at 16 rows and 32 KiB of JSON. Set the switch to `off` to skip
+replay and discard its rows on the next successful pass. No migration is required.

@@ -69,3 +69,7 @@ def v3_outline_compact_reuse_enabled() -> bool:
 
     OMI_V3_OUTLINE_COMPACT_REUSE=off restores the previous outline prompt, cache request and cache lookup."""
     return os.getenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def outline_replay_enabled() -> bool:
+    return os.getenv('OMI_V3_OUTLINE_REPLAY', 'on').strip().lower() not in _FALSE_WORDS
