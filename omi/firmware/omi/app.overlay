@@ -16,6 +16,7 @@
 &i2s0 { zephyr,deferred-init; };
 &adc { zephyr,deferred-init; };
 &i2c2 { zephyr,deferred-init; };
+&lsm6dsl_en_pin { zephyr,deferred-init; };
 &lsm6ds3tr_c { zephyr,deferred-init; };
 &sdhc0 {
     zephyr,deferred-init;
@@ -26,5 +27,14 @@
     safe_mode_fault: safe-mode-fault {
         compatible = "omi,safe-mode-fault";
         zephyr,deferred-init;
+    };
+
+    /* App only: charger 5 V divider sense (R39/R38 10k/10k -> P1.06).
+     * Keep outside the shared board DTS so MCUboot's DTS stays unchanged.
+     * No internal pull: the external 10k/10k divider sets the idle level. */
+    vin_detect_pin: vin_detect_pin {
+        compatible = "nordic,gpio-pins";
+        gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
+        status = "okay";
     };
 };

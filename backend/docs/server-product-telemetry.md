@@ -25,11 +25,35 @@ present invalid value such as `disabled` keeps the mark off even where a product
 key exists. GKE listen and pusher need no new setting: they admit the mark
 through their product token.
 
+Server experiments use `POSTHOG_EXPERIMENT_CAPTURE_TOKEN` ahead of product keys.
+On the Cloud Run `backend` service it admits only the five `Subscription Auto Monthly`
+events below. The notifications job uses the same experiment transport for deferred
+notices and skips. It also records `$feature_flag_called`, `First Week Silence Day Recorded`,
+`First Week Recording Days`, `Skip Day Silence Day Recorded`, `Skip Day Recording Days`,
+`Wear Morning Push Experiment Result`, `Wear Reactivation Push Result` and
+`Wear Reactivation Recorded`. PostHog keeps `$feature_flag_called` in full; an event that is
+not on the keep list of `contracts/analytics/posthog.json` (the three `Wear` events are not) is
+stored for the stable 2% per-account sample only, so their full counts are read from the job's
+pass lines.
+The silence experiments require successful synchronous capture before sending a push.
+The yearly decline experiment never gates payment or notice behavior on analytics.
+
+| Event suffix | Properties | Source |
+|---|---|---|
+| Assigned | arm | First successful arm write for either group. Stable event UUID per account and experiment. |
+| Notice Sent | deferred | Accepted notification, immediate or deferred. |
+| Paid | attempt | Confirmed monthly move. |
+| Declined | decline_class | Declined monthly move. |
+| Skipped | reason | Skipped move or unavailable notice. |
+
+These five events carry `experiment=yearly-decline-step-down`. Only the app reports
+the payment row impression. See the [experiment protocol](../../product/experiments/yearly-decline-step-down.md).
+
 Each SDK retains its own construction-time key; no capture mutates credentials
 or holds a process-wide lock over network I/O. Key rotation requires a process
 restart. Flag SDKs stay read-only with their separate admission contracts.
-Billing alone uses synchronous capture, in its existing post-response worker:
-its durable webhook delivery record must observe capture acceptance/failure
+Billing uses synchronous capture in its existing post-response worker.
+Its durable webhook delivery record must observe capture acceptance/failure
 before settling or retrying. Its deterministic insert ID and timestamp remain
 unchanged. Product and MCP queued acceptance is not proof of ingestion; queues
 are best effort and can lose pending events on process termination.

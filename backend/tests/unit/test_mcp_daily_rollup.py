@@ -6,6 +6,8 @@ from unittest.mock import Mock
 import fakeredis
 import pytest
 
+from utils.mcp_server.handlers import other
+
 from utils import mcp_analytics as analytics
 from utils import mcp_daily_rollup as rollup
 
@@ -139,6 +141,7 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
         'initiator': 'user',
         'now': kwargs['now'],
         'agent': 'unknown',
+        'plan_tier': 'unknown',
     }
     # The UTC day comes from the success time, not from when the queued task runs.
     assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
@@ -275,3 +278,87 @@ def test_success_path_passes_a_bounded_agent_to_the_rollup(monkeypatch):
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='muse')
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='Muse!')
     assert [kw['agent'] for kw in queued] == ['muse', 'unknown']
+
+
+def test_snapshot_carries_bounded_plan_tier(redis):
+    def record_plan(at, plan_tier):
+        return rollup.record_success(
+            uid='u1',
+            client='codex',
+            tool='get_memories',
+            initiator='user',
+            now=DAY + timedelta(seconds=at),
+            redis=redis,
+            clock_s=T0 + at,
+            plan_tier=plan_tier,
+        )
+
+    assert record_plan(0, 'plus')
+    # An unresolved later call (cap off, legacy account) keeps the known tier.
+    assert record_plan(10, 'unknown')
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'plus'
+
+
+def test_snapshot_without_plan_reads_unknown_and_unbounded_values_are_dropped(redis):
+    assert record(redis, 0)
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'unknown'
+    assert rollup.snapshot_properties('20261123', 'codex', {b'plan': b'enterprise'})['plan_tier'] == 'unknown'
+    assert [rollup.plan_tier_enum(v) for v in ('basic', 'architect', 'unlimited', None, 7)] == [
+        'basic',
+        'architect',
+        'unlimited',
+        'unknown',
+        'unknown',
+    ]
+
+
+def test_success_path_passes_plan_tier_without_reading_a_subscription(monkeypatch):
+    from database import users as users_db
+
+    queued = []
+    monkeypatch.setattr(analytics, 'emit_product_event', Mock(return_value=True))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append(kw))
+    monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    # Any subscription read on this path is a regression: 0 extra Firestore reads per call.
+    for name in ('get_user_valid_subscription', 'get_existing_user_subscription', 'get_user_subscription'):
+        monkeypatch.setattr(users_db, name, Mock(side_effect=AssertionError(f'{name} read on the MCP success path')))
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='plus')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='vip')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex')
+    assert [kw['plan_tier'] for kw in queued] == ['plus', 'unknown', 'unknown']
+
+
+def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 10, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(other, 'datetime', FixedDatetime)
+    recap = {
+        'date': '2026-12-08',
+        'window_start': '2026-12-06T01:00:00+00:00',
+        'stats': {'total_conversations': 132, 'watching_minutes': 1440},
+    }
+    monkeypatch.setattr(
+        other.daily_summaries_db,
+        'get_daily_summary_by_date',
+        lambda uid, date: recap if date == recap['date'] else None,
+    )
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_generation_status', lambda *args: None)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *args: 91)
+    ahead = Mock(return_value=[])
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', ahead)
+
+    page = other.get_daily_summaries('synthetic-owner', {'start_date': '2026-12-01', 'end_date': '2026-12-09'})
+    rows = {row['date']: row for row in page['daily_summaries']}
+    assert rows['2026-12-08']['stats']['total_conversations'] == 132
+    assert rows['2026-12-08']['stats']['conversations_started_in_local_day'] == 91
+    assert 'Includes idle time' in rows['2026-12-08']['stats']['reported_device_watching_minutes_basis']
+    assert rows['2026-12-07']['status'] == 'covered_by_later_recap'
+    assert rows['2026-12-07']['covered_by_date'] == '2026-12-08'
+    assert rows['2026-12-09']['status'] == 'pending_next_recap'
+    assert rows['2026-12-01']['status'] == 'not_generated'
+    ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')

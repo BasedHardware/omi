@@ -107,6 +107,27 @@ def test_empty_meeting_context_means_no_key(monkeypatch):
     assert 'meeting_context' not in packet
 
 
+@pytest.mark.parametrize('packet_mode, rich_sections', [('off', False), ('serve', True)])
+def test_workerd_prompt_reports_the_rendered_section_schema(monkeypatch, packet_mode, rich_sections):
+    from utils.llm.conversation_processing import one_shot_notes_prompt
+
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', packet_mode)
+    prompt = one_shot_notes_prompt(
+        ConversationPromptPrefix(conversation_id='conv-one-shot', context='FULL TRANSCRIPT\nhello there'),
+        'synthetic-owner',
+        started_at=_STARTED,
+        language_code='en',
+        tz='UTC',
+        task_intelligence_capture=False,
+    )
+
+    assert prompt is not None
+    system, _ = prompt.messages
+    assert prompt.rich_sections is rich_sections
+    assert ('"#/$defs/ExtractedRichSection"' in system['text']) is rich_sections
+    assert ('"#/$defs/ExtractedSection"' in system['text']) is not rich_sections
+
+
 @pytest.mark.parametrize('packet_mode', ['off', 'serve'])
 @pytest.mark.parametrize('agent_path', ['disabled', 'fallback', 'enriched_fallback'])
 def test_one_shot_receives_explicit_screen_binding(monkeypatch, packet_mode, agent_path):

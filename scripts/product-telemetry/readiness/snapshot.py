@@ -12,11 +12,11 @@ import conversation_text_latency as report
 def connection_args(parser):
     parser.add_argument("--project", required=True)
     parser.add_argument("--gcloud-configuration")
-    parser.add_argument("--database", default="(default)", help="Firestore database ID that serves production")
+    parser.add_argument("--database", help="Firestore database ID that serves production")
 
 
 class Snapshot(report.Firestore):
-    def __init__(self, read_at, start, cutoff, *, project, configuration, database="(default)"):
+    def __init__(self, read_at, start, cutoff, *, project, configuration, database=None):
         super().__init__(project, report.token_source(configuration), database=database)
         self.start = start
         self.cutoff = cutoff

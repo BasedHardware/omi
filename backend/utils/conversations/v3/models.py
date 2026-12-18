@@ -5,9 +5,10 @@ import json
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
+from zoneinfo import ZoneInfo
 
 from google.cloud import firestore
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
@@ -15,7 +16,10 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 
-from config.llm_spend import v3_summary_first_open_gating_enabled
+from config.llm_spend import (
+    background_outline_flex_enabled,
+    v3_outline_compact_reuse_enabled,
+)
 from database import conversations_v3_leases as leases
 from utils.executors import db_executor, run_blocking
 from utils.llm import background_flex
@@ -23,13 +27,20 @@ from utils.llm.gateway_client import feature_auto_lane_id
 from utils.llm.usage_tracker import track_usage
 from utils.generated_compute import require_current_generated_compute
 from utils.conversations.v3 import metrics, pass_budget
-from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX
+from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX, OUTLINE_CACHE_PREFIX_COMPACT
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
 from utils.conversations.admission import blocks_personal_extraction
+from utils.llm.action_item_normalization import normalize_action_item_due_dates
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
+# A background summary may wait out the gateway's whole Flex budget (SUMMARY_FLEX_MAX_SECONDS), as outline does.
+BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS = 115
+# llm_gateway BACKGROUND_FLEX_MAX_BUDGET_MS; a larger budget is ignored there.
+SUMMARY_FLEX_MAX_SECONDS = 110
+# Gateway transport left inside the pass after the summary's Flex budget.
+SUMMARY_FLEX_PASS_RESERVE_SECONDS = 5
 # Leave room to commit even under Firestore's 20-second transaction lock deadline.
 BACKFILL_NOTES_BUDGET_SECONDS = 12
 BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS = 8
@@ -161,7 +172,11 @@ def notes_client():
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
     require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
     options = {
-        'request_timeout': BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS if backfilled else SUMMARY_REQUEST_TIMEOUT_SECONDS,
+        'request_timeout': (
+            BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
+            if backfilled
+            else SUMMARY_REQUEST_TIMEOUT_SECONDS if foreground else BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS
+        ),
         'max_retries': 0,
     }
     model = get_or_create_omi_gateway_llm(
@@ -186,12 +201,28 @@ async def summary_model_attempt():
     if foreground or background_lease is None:
         yield
         return
+    # Only authenticated, bounded Cloud Tasks deliveries can opt in.
+    if not (background_outline_flex_enabled() and pass_budget.active()):
+        yield
+        return
     cid, token, closed_at = background_lease
     feature = 'conversation_v3_summary'
     key = 'summary-' + cid
-    with background_flex.background_flex(closed_at, features=frozenset({feature})):
+    # A Cloud Tasks pass already bounds this call (pass_budget.PASS_SECONDS), so its budget spans the rest of
+    # the pass instead of the 57s shared-worker window: Flex then gets what the 42s Standard reserve leaves.
+    pass_deadline = pass_budget.deadline()
+    window = (
+        {}
+        if pass_deadline is None
+        else {
+            'max_seconds': min(
+                SUMMARY_FLEX_MAX_SECONDS, pass_deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS
+            )
+        }
+    )
+    with background_flex.background_flex(closed_at, features=frozenset({feature}), after_deadline=True, **window):
         # The gateway needs 42s Standard reserve plus 12s of Flex headroom.
-        if not v3_summary_first_open_gating_enabled() or background_flex.budget_ms(feature) <= 54_000:
+        if background_flex.budget_ms(feature) <= 54_000:
             yield
             return
         await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, True)
@@ -263,23 +294,50 @@ async def background_outline(uid, messages, *, claim):
         return response.content
 
 
+# OMI_V3_OUTLINE_COMPACT_REUSE: a growing stretch's transcript is an append, so a breakpoint at a whole multiple of
+# this many characters (on a line end) lets the next growth pass read the earlier transcript from the cache.
+TRANSCRIPT_BREAKPOINT_CHARS = 4096
+
+
+def _transcript_breakpoint(message):
+    """The transcript message split into a cached head and the rest, or the message unchanged."""
+    role, text = message
+    if role != 'human' or not isinstance(text, str) or len(text) < TRANSCRIPT_BREAKPOINT_CHARS:
+        return message
+    cut = text.rfind('\n', 0, (len(text) // TRANSCRIPT_BREAKPOINT_CHARS) * TRANSCRIPT_BREAKPOINT_CHARS) + 1
+    if cut <= 0:
+        return message
+    return {
+        'role': 'user',
+        'content': [
+            {'type': 'text', 'text': text[:cut], 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT)},
+            {'type': 'text', 'text': text[cut:]},
+        ],
+    }
+
+
 def _outline_cache_request(uid: str, messages) -> tuple[Any, dict[str, Any]]:
-    if not messages or messages[0] != ('system', OUTLINE_CACHE_PREFIX):
+    compact = v3_outline_compact_reuse_enabled()
+    cached_prefix = OUTLINE_CACHE_PREFIX_COMPACT if compact else OUTLINE_CACHE_PREFIX
+    if not messages or messages[0] != ('system', cached_prefix):
         return messages, {}
     prefix = {
         'role': 'system',
         'content': [
             {
                 'type': 'text',
-                'text': OUTLINE_CACHE_PREFIX,
+                'text': cached_prefix,
                 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT),
             }
         ],
     }
-    return [prefix, *messages[1:]], {
+    rest = list(messages[1:])
+    if compact and len(rest) >= 2:
+        rest[1] = _transcript_breakpoint(rest[1])
+    return [prefix, *rest], {
         'extra_body': {
             'prompt_cache_options': dict(EXPLICIT_CACHE_OPTIONS),
-            'prompt_cache_key': prefix_cache_key('v3-outline', OUTLINE_CACHE_PREFIX, owner_uid=uid),
+            'prompt_cache_key': prefix_cache_key('v3-outline', cached_prefix, owner_uid=uid),
         }
     }
 
@@ -344,9 +402,28 @@ def foreground():
     return bool(mode and mode[1])
 
 
-def short_tasks(uid, conversation):
-    """Keep the existing task extraction rules without buying a short summary."""
-    from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES
+def _user_zone(tz):
+    try:
+        return ZoneInfo(tz) if tz else timezone.utc
+    except (ValueError, KeyError):
+        return timezone.utc
+
+
+def _local_start(conversation, zone):
+    started = getattr(conversation, 'started_at', None) or getattr(conversation, 'created_at', None)
+    if not isinstance(started, datetime):
+        return ''
+    aware = started if started.tzinfo else started.replace(tzinfo=timezone.utc)
+    return aware.astimezone(zone).replace(tzinfo=None).isoformat(timespec='minutes')
+
+
+def short_tasks(uid, conversation, tz=None):
+    """Keep the existing task extraction rules without buying a short summary.
+
+    The transcript carries only offsets, so the model gets the capture's local start time and timezone to turn
+    "tomorrow at 9" into ``due_at``; the reply's due times are normalized to UTC as the full notes path does.
+    """
+    from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, VOICE_WORK_ACTION_ITEM_RULE
     from utils.llm.notes_observability import mark_notes_stage
     from models.structured_extraction import ExtractedActionItem
 
@@ -362,13 +439,18 @@ def short_tasks(uid, conversation):
     from utils.speakers.display import display_participants
 
     participants = display_participants(conversation.transcript_segments)
+    zone = _user_zone(tz)
     transcript = '\n'.join(
         f'{s.start:.1f} {participants.for_segment(s).label}: {s.text}' for s in conversation.transcript_segments
     )
+    if started := _local_start(conversation, zone):
+        # Segment times are seconds from this local start; due_at is local wall time in this timezone.
+        transcript = f'Conversation started at {started} local time ({getattr(zone, "key", "UTC")}).\n' + transcript
     messages = [
         (
             'system',
             ACTION_ITEM_EXTRACTION_RULES
+            + ('\n- ' + VOICE_WORK_ACTION_ITEM_RULE if getattr(conversation, 'kind', None) == 'voice_work' else '')
             + '\nReturn JSON {"action_items": [...]} with items conforming to: '
             + json.dumps(ExtractedActionItem.model_json_schema()),
         ),
@@ -402,6 +484,9 @@ def short_tasks(uid, conversation):
     structured.action_items = [
         ExtractedActionItem.model_validate(item).to_action_item() for item in _action_items(response.content)
     ]
+    normalize_action_item_due_dates(
+        structured.action_items, user_tz=zone, now=datetime.now(timezone.utc), log_past_due_clears=False
+    )
     return structured
 
 

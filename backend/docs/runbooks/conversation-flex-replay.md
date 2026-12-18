@@ -4,8 +4,7 @@ SCA-4247 uses the existing Luna lanes.
 Cloud Tasks CAPTURE_END structure and L1 fanout opt in using the recording
 close time. An admitted phase has at most 57 seconds of gateway time, with
 Standard reserves of 40 seconds for structure and 24 for L1. A phase with a
-positive budget too short for Flex uses Standard within that budget. V3 summary
-uses Standard by default, following main commit `8b3cc87cef7`.
+positive budget too short for Flex uses Standard within that budget.
 With the default-on switch, interactive, catch-up, pusher socket, sync
 finalization, silent backfill, server recovery and derive calls use Standard
 unless they enter an eligible durable scope with time remaining. Tool turns,
@@ -14,10 +13,13 @@ Flex. The gateway can retry one receipt-free upstream Flex HTTP 429 when another
 useful attempt fits. In scoped mode, only a confirmed receipt-free 429 can use
 the Standard reserve. Any other Flex failure ends scoped dispatch. Standard
 retries and failover share the caller's original deadline. Flex timeouts end
-dispatch in both modes because the provider may bill the timed-out call.
+dispatch in both modes because the provider may bill the timed-out call. The
+exception is the background V3 summary lane, which spends its Standard reserve
+after a Flex timeout so the summary still publishes.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
-non-manual outline with headroom before close + 2 hours. It reserves 45 seconds
+non-manual outline with headroom before close + 2 hours, or one already past it
+(nothing is left to protect there). It reserves 45 seconds
 for Standard and 15 for publication, with at most 110 seconds of gateway time
 per builder pass. A foreground open can take the existing lease during the
 background model call. The old token cannot publish, although a provider call
@@ -31,21 +33,43 @@ scoped Flex and use legacy Flex-first for configured lanes. Legacy Flex-first
 can fall back to Standard on non-timeout failures. To roll a lane back to
 Standard, exclude it from `LLM_GATEWAY_FLEX_FIRST_LANES`. Set the lane list to
 `off` to disable every listed lane and turn off the separate outline Flex arm
-for an all-Standard rollback. The outline experiments default off.
-Release owns enabling `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=on` in the backend and
-gateway and `OMI_OUTLINE_CACHE_PREFIX=on` in the backend after Margin GO and the
-paired replay. Enable each arm independently, starting on the approved replay
-cohort. Before expanding to eligible live outlines, confirm foreground p95/p99,
-the close + 2h deadline, and net spend against matched Standard traffic. Margin
-checks the first full 24-hour cohort window before authorizing expansion.
-Set either key to `off` to roll its arm back.
+for an all-Standard rollback. `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` (backend and
+gateway) and `OMI_OUTLINE_CACHE_PREFIX` (backend) served on in production and
+graduated to a code default of on on 2026-12-17 (David approval). Set either key
+to `off` to roll its arm back without a redeploy.
+
+V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX`
+(SCA-6906). It defaults off, so turning outline Flex on in the gateway leaves
+summaries on Standard. The backend still sends the summary budget while
+`LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` is on in the backend; only the gateway
+summary switch spends it on Flex. The paired replay turns both gateway switches on.
+The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
+Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
+counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins `LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1`,
+which keeps conv-structure Standard-only (Margin, 2026-12-10). The v3 memory stage opens the
+`memory_l1` budget when its pass can wait the full 57 seconds; a Flex timeout there leaves the
+memory marker owed for the stage's retry. Only eligible
+finished background summaries in bounded Cloud Tasks deliveries can send a
+Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
+An explicit recording detail open can take over the model lease and use the
+Standard summary-open lane. The previous token cannot persist a result. The gateway requires the
+summary-specific budget header, which old backends do not send. Roll the
+foreground backend services to the preemption-capable revision before the
+background task handler starts sending the new header.
+`LLM_GATEWAY_FLEX_FIRST_LANES` does not admit either V3 summary lane.
+First-open generation gating is independent. Set the gateway summary switch off to
+roll back summary Flex alone. Keep the backend and both gateway Flex switches off
+to roll back scoped V3 summary and outline dispatch.
 
 The gateway now applies an explicit cache policy to
 `omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
 whatever `OMI_OUTLINE_CACHE_PREFIX` says. That key still controls only the
 backend's stable outline prompt and its caller-supplied cache fields. To roll
-back gateway outline caching, set `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the
-gateway; the lane then uses implicit caching. No redeploy of new code is needed.
+back all outline explicit caching, set `OMI_OUTLINE_CACHE_PREFIX=off` in the
+backend and `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the gateway.
+Both V3 summary lanes use explicit caching for the system instructions and
+schema. The user transcript follows the cache breakpoint. Restore their previous implicit mode by reverting the two lane
+entries in `cache_policies.yaml` and rolling the gateway.
 
 ## Offline gate
 
@@ -78,6 +102,44 @@ overlap. It reports the counts, checks the paired noninferiority bound at one
 percentage point, and prints weighted cache hit shares for both arms. Compare repriced cache reads and writes separately over
 matched traffic at the same rate card before booking savings. The Nov 24 baseline
 in SCA-4247 was 9.05% of outline input tokens reported as cache hits.
+
+### Synthetic transport replay
+
+Run from `backend/` using the backend Python environment. Use a fresh
+output directory outside the checkout.
+
+```sh
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/replay-conversation-flex.py conversation-v3-outline "$out/outline.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/replay-conversation-flex.py conversation-v3-summary "$out/summary.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/evaluate-conversation-flex.py conversation-v3-outline "$out/outline.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/evaluate-conversation-flex.py conversation-v3-summary "$out/summary.jsonl"
+```
+
+The replay exercises the gateway's request shaping and scoped dispatch
+with an in-memory upstream. It uses scripted outputs, a virtual clock,
+and modeled publication events. Each arm has its own in-memory state.
+The grader receives only the fixture, output and source revision.
+Receipts include an attempt record even when usage is absent. The aggregate
+includes reported synthetic usage only, and `usage_complete` records gaps.
+Model-quality, live latency, extraction freshness and cost still require
+an authorized provider-backed replay.
+
+The replay models an explicit recording-detail open after a terminal
+background outline timeout. The builder publishes a deterministic fallback
+outside the result cache. A later explicit open runs Standard in a separate
+request. The route probe covers both
+the detail GET and the summary stream. It verifies that Standard fills the
+outline cache, retains the conversation ID and projected title, and rearms
+notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
+in `tests/unit/test_conversations_v3_review.py`.
+
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` is retired (2026-12-17): the backend no longer
+reads it, and setting it has no effect. `OMI_V3_UNOPENED_DELAY` (SCA-3655) replaces
+it. Ignore any later instruction in this runbook to enable it.
+
+The summary timeout cases spend the Standard reserve after the timed-out Flex
+attempt and publish the Standard answer. The timed-out Flex attempt stays in the
+record with indeterminate usage.
 
 ## Gateway readback
 

@@ -34,6 +34,7 @@ const (
 const (
 	CauseInvalid         queue.Cause = "finalization_invalid"
 	CauseStore           queue.Cause = "finalization_store"
+	CauseUnreadable      queue.Cause = "conversation_unreadable"
 	CauseStale           queue.Cause = "finalization_stale"
 	CauseChanged         queue.Cause = "finalization_source_changed"
 	CauseArchiveOpen     queue.Cause = "finalization_archive_open"
@@ -92,12 +93,20 @@ type AdmissionRequest struct {
 	DispatchAvailable       bool
 	PendingOwnerEpoch       int64
 	ExpectedSourceRevision  int64
+	OutboxWake              string
+	OutboxSnapshot          OutboxSnapshot
 	RecoveryCutoff          time.Time
 	QuietGeneration         int64
 	RequireExpiredLease     bool
 	BackfillRunID           string
 	ExpectedUpdateTime      time.Time
 	ExpectedSessionRevision string
+}
+
+// OutboxSnapshot describes the exact ordinary held wake read by the producer.
+type OutboxSnapshot struct {
+	UpdateTime time.Time `json:"update_time"`
+	DueAt      float64   `json:"due_at"`
 }
 
 // JobID is the stable Firestore id for a conversation's immutable revision. The

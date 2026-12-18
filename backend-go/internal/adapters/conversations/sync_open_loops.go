@@ -12,6 +12,9 @@ func (s Store) stageSyncFields(owner string, fields, row map[string]any, patch F
 	if patch.SyncSpeakerScopes != nil {
 		fields["recording_speaker_scopes"] = patch.SyncSpeakerScopes
 	}
+	if err := s.stageLegacySyncTranscript(owner, fields, row); err != nil {
+		return err
+	}
 	if err := s.stageUserCorrections(owner, fields, row); err != nil {
 		return err
 	}

@@ -30,6 +30,7 @@ on:
       - '.github/workflows/desktop-windows-ci.yml'
       - '.github/workflows/desktop_windows_release.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'desktop/windows/**'
@@ -47,6 +48,13 @@ defaults:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the same pull request supersedes this run; main pushes,
+  # dispatches and nightly calls never cancel. The literal prefix keeps this
+  # workflow's group its own when called (github.workflow names the caller).
+  group: desktop-windows-ci-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -55,6 +63,8 @@ env:
 
 jobs:
   checks:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Typecheck · Lint · Test
     runs-on: ubuntu-latest
     steps:
@@ -85,6 +95,8 @@ jobs:
         run: pnpm test
 
   build-windows:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Windows build smoke
     runs-on: windows-latest
     steps:
@@ -132,6 +144,8 @@ jobs:
           retention-days: 7
 
   build-linux:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Linux package · helper smoke
     runs-on: ubuntu-latest
     # A successful run finishes in ~10 minutes. The budget must also cover

@@ -6,8 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -108,14 +109,17 @@ def validate_entry(entry: object, source: str) -> dict[str, object] | str:
 
 
 def read_unreleased_fragment(path: Path) -> list[dict[str, object] | str]:
-    data = read_json(path)
+    return parse_unreleased_fragment(read_json(path), str(path))
+
+
+def parse_unreleased_fragment(data: object, source: str) -> list[dict[str, object] | str]:
     if is_none_kind_fragment(data):
         return []
     if isinstance(data, dict):
         if set(data) - {"change", "platforms", "kind"}:
-            raise ChangelogError(f"{path} accepts only 'change', 'platforms' and 'kind'")
-        return [validate_entry(data, str(path))]
-    raise ChangelogError(f"{path} must contain a non-empty 'change' string or 'kind': '{NONE_KIND}'")
+            raise ChangelogError(f"{source} accepts only 'change', 'platforms' and 'kind'")
+        return [validate_entry(data, source)]
+    raise ChangelogError(f"{source} must contain a non-empty 'change' string or 'kind': '{NONE_KIND}'")
 
 
 def read_release_file(path: Path) -> dict[str, object]:
@@ -162,6 +166,117 @@ def validate() -> None:
         seen_versions.add(version)
         if path.stem != version:
             raise ChangelogError(f"{path} filename must match its version field")
+
+
+def fragments_added_after(cutoff: datetime, source_commit: str = "HEAD") -> set[str]:
+    """Names of unreleased fragments that reached main after `cutoff`.
+
+    Uses first-parent history, so a fragment dates from the merge that put it
+    on main, not from its branch commit. Returns nothing when history cannot
+    answer: a cutoff in the future, no git, or a checkout too shallow to reach
+    the cutoff (every fragment would then look new and old notes would repeat).
+    """
+    if cutoff.tzinfo is None:
+        raise ChangelogError("fragment cutoff must be timezone-aware")
+    if cutoff >= datetime.now(timezone.utc):
+        return set()
+    git = ["git", "-C", str(ROOT)]
+    try:
+        reaches_cutoff = subprocess.run(
+            [*git, "log", "--first-parent", "-1", "--format=%H", f"--until={cutoff.isoformat()}", source_commit],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        if not reaches_cutoff:
+            return set()
+        log_output = subprocess.run(
+            [*git, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
+             f"--since={cutoff.isoformat()}", "--format=%x00%cI", "--name-only", source_commit, "--",
+             str(UNRELEASED_DIR.relative_to(ROOT))],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return set()
+    names: set[str] = set()
+    for block in log_output.split("\0")[1:]:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if lines and datetime.fromisoformat(lines[0]) > cutoff:
+            names.update(Path(line).name for line in lines[1:])
+    return names
+
+
+def source_commit_for_build(version: str, build: str, store: str) -> str | None:
+    """Resolve the existing strict release-tag identity; never infer source from main.
+
+    Automatic builds without a version/build tag have no source receipt available
+    to this script. Conflicting legacy/mobile and platform tags are also unknown.
+    """
+    version = require_version(version)
+    if store not in STORES or not re.fullmatch(r"[1-9][0-9]*", build):
+        return None
+    git = ["git", "-C", str(ROOT)]
+    sources = set()
+    try:
+        for platform in (store, "mobile"):
+            tag = f"refs/tags/v{version}+{build}-{platform}-cm"
+            result = subprocess.run([*git, "rev-parse", "--verify", f"{tag}^{{commit}}"],
+                                    capture_output=True, text=True)
+            if result.returncode == 0:
+                sources.add(result.stdout.strip())
+        if len(sources) != 1:
+            return None
+        source = sources.pop()
+        main_history = subprocess.run([*git, "rev-list", "--first-parent", "HEAD"],
+                                      check=True, capture_output=True, text=True).stdout.splitlines()
+        return source if source in main_history else None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def source_commit_time(source_commit: str | None) -> datetime | None:
+    if source_commit is None or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        return None
+    try:
+        value = subprocess.run(
+            ["git", "-C", str(ROOT), "show", "-s", "--format=%cI", source_commit],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        stamp = datetime.fromisoformat(value)
+        return stamp if stamp.tzinfo is not None else None
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+
+
+def release_since(
+    version: str, release_date: str, added_after: datetime | None, *, source_commit: str | None = None
+) -> dict[str, object]:
+    """Build a read-only snapshot of the candidate, independently for each store.
+
+    Both fragment history and contents come from that exact build's source, never
+    the newer train checkout. Missing source/boundary produces generic notes.
+    Manual collect() remains the explicit, durable release-file workflow.
+    """
+    release = {"version": require_version(version), "date": require_date(release_date), "changes": []}
+    source_time = source_commit_time(source_commit)
+    if source_time is None:
+        return release
+    release["notes_source_time"] = source_time.isoformat()
+    if added_after is None:
+        return release
+    changes = []
+    for name in sorted(fragments_added_after(added_after, source_commit)):
+        fragment = UNRELEASED_DIR.relative_to(ROOT) / name
+        result = subprocess.run(["git", "-C", str(ROOT), "show", f"{source_commit}:{fragment}"],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            # A manually collected/removed fragment has no candidate snapshot.
+            # Do not replace it with potentially changed text from the checkout.
+            return release
+        try:
+            changes.extend(parse_unreleased_fragment(json.loads(result.stdout), str(fragment)))
+        except json.JSONDecodeError as exc:
+            raise ChangelogError(f"{fragment} is not valid JSON at the candidate source") from exc
+    release["changes"] = changes
+    return release
 
 
 def collect(version: str, release_date: str) -> dict[str, object]:
@@ -278,7 +393,7 @@ def android_notes(entries: list[dict[str, object] | str]) -> str:
     return text
 
 
-def store_notes(version: str, platform: str) -> str:
+def store_notes(version: str, platform: str, *, release_path: Path | None = None) -> str:
     """Derive the store submission text for an already-collected release.
 
     This is the only place authored lines are fitted to a store character
@@ -291,14 +406,14 @@ def store_notes(version: str, platform: str) -> str:
     version = require_version(version)
     if platform not in STORES:
         raise ChangelogError(f"store must be one of: {', '.join(STORES)}")
-    release_path = RELEASES_DIR / f"{version}.json"
+    release_path = release_path or RELEASES_DIR / f"{version}.json"
     if not release_path.is_file():
         raise ChangelogError(f"missing release file: {release_path}")
     release = read_release_file(release_path)
     if str(release["version"]) != version:
         raise ChangelogError(f"{release_path} version field does not match {version}")
     entries = list(release["changes"])
-    if not entries:
+    if not entries_for_store(entries, platform):
         return EMPTY_RELEASE_NOTES
     if platform == "ios":
         return ios_notes(entries)

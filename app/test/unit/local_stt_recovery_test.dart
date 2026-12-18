@@ -44,7 +44,7 @@ class SpeechThenSilence extends OnDeviceWhisperProvider {
   final offsets = <double>[];
   @override
   Future<SttTranscriptionResult?> transcribeChunk(Uint8List bytes,
-      {double audioOffsetSeconds = 0, String? language}) async {
+      {double audioOffsetSeconds = 0, String? language, int threads = OnDeviceWhisperProvider.decodeThreads}) async {
     offsets.add(audioOffsetSeconds);
     return offsets.length == 1
         ? SttTranscriptionResult(
@@ -137,14 +137,12 @@ void main() {
       expect(socket.bufferedBytes, pcm.length * 2);
       ready = true;
       await socket.retryLocalTranscription();
-      expect(submittedPcm, [
-        pcm,
-        [...pcm, ...pcm]
-      ]);
+      // The failed request goes again exactly as it was; the audio captured while paused follows.
+      expect(submittedPcm, [pcm, pcm, pcm]);
       expect(socket.localFailure, isNull);
       expect(socket.bufferedBytes, 0);
       expect(socket.audioOffset, 2);
-      expect(listener.messages, hasLength(1));
+      expect(listener.messages, hasLength(2));
       expect(await recognitionTemp.list().toList(), isEmpty);
       expect(await savedAudio.readAsBytes(), pcm, reason: 'only disposable recognition WAVs may be deleted');
     } finally {
@@ -317,8 +315,8 @@ void main() {
         await socket.retryLocalTranscription();
         expect(socket.localFailure, isNull);
         expect(socket.bufferedBytes, 0);
-        expect(listener.messages, hasLength(1));
-        expect(calls, 2);
+        expect(listener.messages, hasLength(2), reason: 'the kept request, then the audio captured while paused');
+        expect(calls, 3);
       } finally {
         debugDefaultTargetPlatformOverride = null;
         socket.stop();

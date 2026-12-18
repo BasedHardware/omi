@@ -154,6 +154,52 @@ class ScreenActivityBatchResilienceTests(unittest.TestCase):
         self.assertEqual(batches[2].set.call_count, 2)
         batches[2].commit.assert_called_once()
 
+    def test_upsert_screen_activity_skips_rows_already_stored_unchanged(self):
+        """A re-sent row whose replace would change nothing is not written; changed and new rows are."""
+        mock_batch = MagicMock()
+        self.mock_db.batch.return_value = mock_batch
+        mock_collection = MagicMock()
+        mock_collection.document.side_effect = lambda doc_id: MagicMock(id=doc_id)
+        self.mock_db.collection.return_value.document.return_value.collection.return_value = mock_collection
+
+        def stored(doc_id, **data):
+            snapshot = MagicMock(id=doc_id, exists=True)
+            snapshot.to_dict.return_value = {
+                'timestamp': '2026-09-27T12:00:00Z',
+                'appName': '',
+                'windowTitle': 'Same',
+                'ocrText': '',
+                'localScreenshotId': doc_id,
+                'captureEligible': False,
+                'accountGeneration': 0,
+                **data,
+            }
+            return snapshot
+
+        self.mock_db.get_all.return_value = [
+            stored('same'),
+            stored('changed', windowTitle='Old'),
+            stored('retyped', accountGeneration=False),
+            MagicMock(id='new', exists=False),
+        ]
+        rows = [
+            {'id': doc_id, 'timestamp': '2026-09-27T12:00:00Z', 'windowTitle': 'Same'}
+            for doc_id in ('same', 'changed', 'retyped', 'new')
+        ]
+
+        written = screen_activity.upsert_screen_activity('user-1', rows)
+
+        self.assertEqual(written, 4)
+        self.mock_db.get_all.assert_called_once()
+        self.assertEqual([call.args[0].id for call in mock_batch.set.call_args_list], ['changed', 'retyped', 'new'])
+        mock_batch.commit.assert_called_once()
+
+        mock_batch.reset_mock()
+        self.mock_db.get_all.return_value = [stored('same')]
+        self.assertEqual(screen_activity.upsert_screen_activity('user-1', rows[:1]), 1)
+        mock_batch.set.assert_not_called()
+        mock_batch.commit.assert_not_called()
+
     def test_upsert_screen_activity_skips_malformed_and_invalid_ids(self):
         mock_batch = MagicMock()
         self.mock_db.batch.return_value = mock_batch

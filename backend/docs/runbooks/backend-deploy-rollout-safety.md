@@ -56,6 +56,46 @@ python3 backend/scripts/deploy_status_report.py \
 
 The command fails if the expected revision is not both latest ready and serving 100% traffic.
 
+## Redis connection headroom during cutover
+
+`backend`, `backend-integration`, `backend-sync`, and `notifications-job`
+use the shared Redis connection code for request work, worker tasks and scheduled
+work. Use these ceilings when sizing revision overlap. A process opens sockets
+on demand and reuses them within each pool.
+
+| Pools that may connect to the same Redis server | One process | Each supervised sync worker |
+| --- | ---: | ---: |
+| Sync primary, shared with translation | 32 | 16 |
+| Async primary, including Pub/Sub subscriptions | 32 | 16 |
+| Sync timeout profiles (0.05, 0.1, 0.2, 0.25, 0.5, 1 and 2 seconds) | 7 × 4 | 7 × 2 |
+| Separate proactivity and privacy-write bindings, if configured | 2 × 4 | 2 × 2 |
+| Dedicated async pools for Vertex reservations, STT health and demand presence | 3 × 4 | 3 × 2 |
+| Conservative ceiling | 112 | 56 |
+
+The API and integration services each have one application process per instance.
+Sync has one process by default or two with the supervised worker option, so
+its ceiling is 112 per instance either way. The notifications job has one
+process per task and uses a subset of the same pools. Budget up to 112 per
+simultaneous task. Other Redis consumers and the old revision's live sockets
+contribute to the server total. An old revision without this fix can exceed
+the table's limits.
+
+1. Record the provider's peak connected-client count at normal peak traffic
+   and the server's effective `maxclients`. Use the observed baseline, expected
+   new instances/tasks and shared consumers when planning overlap.
+2. On the normal release train, capture the provider peak during the four-service
+   cutover with the canary at 10% or more and the previous revision still serving.
+   Record the old/new revision traffic, job execution and the peak
+   `connected_clients / maxclients` ratio. Require that ratio to be at most 70%.
+3. At the end of the cutover, check the cutover hour in Error Reporting for
+   group `CJrCpNiQ-bKMhQE`. Require zero events and confirm the fixed revision
+   served at 100% through the full cutover without an event from the group.
+
+Short connection-refusal bursts get jittered retries during connection setup.
+Persistent refusals surface through the caller's existing failure handling. If
+the cutover fails the headroom or error check, leave traffic on the previous
+revision and use the normal rollback procedure.
+
 ## Development post-deploy acceptance
 
 After a successful Auto Deploy Backend to Development run, Verify Development
@@ -104,7 +144,7 @@ Interpretation:
 - Output contains key names, counts and value hashes only; literal values and Secret Manager payloads are never printed. Hashes of sensitive-looking keys (UIDs, allowlists, secrets, tokens) print as `redacted`.
 - `Template = serving: no` means `spec.template` (or the Deployment template) differs from what serves traffic. Never conclude a deploy reset or restored a value from the template (10-18 23:50Z).
 - `Value mismatches` are keys whose serving value hash differs from the manifest: operator-owned values set out of band, or a deploy that did not apply. `Missing live` are manifest keys absent from the serving env. Keys bound at deploy time (`env_var`) are compared by name only unless `--rendered-state` is passed.
-- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `FAIR_USE_EXEMPT_UIDS`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
+- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
 - `Unallowlisted live keys missing from manifest` lists keys surviving on the live service only because Cloud Run deploys merge env vars. Promote active runtime config into `backend/deploy/runtime_env/{_base,dev.overlay,prod.overlay}.yaml` (and regenerate `backend/deploy/runtime_env.yaml` with `python3 backend/deploy/compose_runtime_env.py`), or retire dead keys via `forbidden_env` / `--remove-env-vars`.
 - GKE expected env comes from `helm template` when `helm` is on PATH (`--gke-render auto`, the default), else from the chart values `env` list; `batch-pipeline-worker` builds its env in the template, so values mode reports it as `INVENTORY`.
 - `.github/actions/deploy-backend-stack/action.yml` runs `check_cloud_run_env_drift.py` as a non-blocking report step after post-deploy runtime env validation and appends the table to `$GITHUB_STEP_SUMMARY`; that step runs before the traffic shift, so it reports the pre-promotion serving revisions. Pass `--strict` when running as an enforcing gate after a train: exit 1 on drift, 2 on fetch or render errors.

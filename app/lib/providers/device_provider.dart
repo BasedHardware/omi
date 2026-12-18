@@ -37,9 +37,11 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -120,6 +122,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final BleDiagnosticsLoader _bleDiagnosticsLoader;
   final FindDeviceRunner _findDeviceRunner;
   final Future<DeviceConnection?> Function(String) _chargingConnectionLoader;
+  final DeviceConnection? Function(String) _diagnosticsConnectionLookup;
   final CaptureWedgeMonitor _wedgeMonitor;
   final Set<String> _intentionalDisconnectDevices = {};
 
@@ -227,6 +230,17 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   // Latest stable firmware version (for rollback comparison)
   String _latestStableFirmwareVersion = '';
   String get latestStableFirmwareVersion => _latestStableFirmwareVersion;
+  String _latestStableFirmwareMinVersion = '';
+
+  /// Rollback is offered only when the stable release differs from the pendant's firmware and its
+  /// declared minimum lets it install there.
+  bool get offersStableFirmwareRollback {
+    final current = pairedDevice?.firmwareRevision ?? '';
+    return latestStableFirmwareVersion.isNotEmpty &&
+        DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
+            FirmwareFloor.met;
+  }
 
   // OmiGlass firmware update details from GitHub releases
   Map<String, dynamic> _latestOmiGlassFirmwareDetails = {};
@@ -276,6 +290,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     CaptureWedgeMonitor? captureWedgeMonitor,
     Future<DeviceConnection?> Function(String)? chargingConnectionLoader,
     Future<DeviceConnection?> Function(String)? deviceInfoConnectionLoader,
+    DeviceConnection? Function(String)? diagnosticsConnectionLookup,
     DateTime Function()? clock,
     Duration Function()? monotonicNow,
     Duration? fullyChargedMinimumDwell,
@@ -290,6 +305,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         _bleDiagnosticsLoader = bleDiagnosticsLoader ?? BleHostApi().getDeviceDiagnostics,
         _findDeviceRunner = findDeviceRunner ?? _defaultFindDeviceRunner,
         _deviceInfoConnectionLoader = deviceInfoConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
+        _diagnosticsConnectionLookup =
+            diagnosticsConnectionLookup ?? ((deviceId) => ServiceManager.instance().device.connectionFor(deviceId)),
         _chargingConnectionLoader = chargingConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
         _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance {
     _fullyChargedAlert = FullyChargedAlertGate(
@@ -381,6 +398,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _havingNewFirmware = false;
     _latestFirmwareVersion = '';
     _latestStableFirmwareVersion = '';
+    _latestStableFirmwareMinVersion = '';
     _latestOmiGlassFirmwareDetails = {};
     _ringStatus = null;
     _resetOfflineStorageCapability();
@@ -494,6 +512,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       PlatformManager.instance.analytics.deviceConnected(pairedDevice ?? device);
     }
     if (device != null) {
+      if (isNewConnection) {
+        final prefs = SharedPreferencesUtil();
+        final uid = prefs.uid;
+        if (uid.isNotEmpty &&
+            prefs.getStringList('pairedDeviceIds:$uid').any((id) => id.toUpperCase() == device.id.toUpperCase())) {
+          DevicePairingStateTracker.shared.noteLocallyPairedBeforeConnect(uid: uid, deviceId: device.id);
+        }
+      }
       final firstPairedAt = await _markDevicePaired(device.id, generation);
       if (!_isCurrent(generation)) return;
       if (firstPairedAt != null) {
@@ -578,6 +604,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final _firmwareRevisions = StreamController<FirmwareRevisionObservation>.broadcast(sync: true);
 
   Stream<FirmwareRevisionObservation> get firmwareRevisions => _firmwareRevisions.stream;
+
+  Future<String?> readFirmwareForDiagnostics(String deviceId) async {
+    final generation = _sessionGeneration;
+    if (!isConnected || connectedDevice?.id != deviceId) return null;
+    final version = await readConnectedFirmwareRevision(deviceId, _diagnosticsConnectionLookup);
+    return _isCurrent(generation) && isConnected && connectedDevice?.id == deviceId ? version : null;
+  }
 
   Future getDeviceInfo({bool forceRefresh = false}) async {
     final generation = _sessionGeneration;
@@ -1284,10 +1317,16 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// A reconnect the reader asked for (the phone mic sheet's Connect). The saved-pendant reconnect
   /// has no connecting state of its own, so its attempt shows as [isConnecting] on the header pill
   /// until it ends, connected or not. Completes when the attempt has ended.
+  ///
+  /// Under AccessorySetupKit a saved pendant the app was never given (from before the update, its
+  /// migration declined or refused) cannot reconnect at all, so Connect first offers Apple's picker
+  /// for it; picking it authorizes the saved identifier and the reconnect below then reaches it
+  /// (SCA-6563).
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
     updateConnectingStatus(true);
     try {
-      await ServiceManager.instance().device.reconnectSavedDevice(trigger);
+      await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
+      await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
       updateConnectingStatus(false);
     }
@@ -1839,6 +1878,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
         // Fetch latest stable version for rollback comparison
         String? latestStableFirmwareVersion;
+        String latestStableFirmwareMinVersion = '';
         try {
           var stableDetails = await getStableFirmwareVersion(
                   deviceModelNumber: pairedDevice?.modelNumber ?? '',
@@ -1848,9 +1888,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             Logger.debug('Discarding stable firmware result from a stale device session');
             return false;
           }
-          var stableVersion = stableDetails['version']?.toString() ?? '';
-          if (stableVersion.startsWith('v')) stableVersion = stableVersion.substring(1);
-          latestStableFirmwareVersion = stableVersion;
+          latestStableFirmwareVersion = DeviceUtils.normalizeFirmwareVersion(stableDetails['version']);
+          latestStableFirmwareMinVersion = stableDetails['min_version']?.toString() ?? '';
         } catch (e) {
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding firmware update result from a stale device session');
@@ -1874,6 +1913,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         }
         if (latestStableFirmwareVersion != null) {
           _latestStableFirmwareVersion = latestStableFirmwareVersion;
+          _latestStableFirmwareMinVersion = latestStableFirmwareMinVersion;
         }
         notifyListeners();
         return hasUpdate;

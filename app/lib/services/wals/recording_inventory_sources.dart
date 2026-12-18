@@ -98,6 +98,8 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
     ], null,
         invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
         indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return _Decoded([], 'unreadable');
   }
@@ -105,16 +107,62 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
 
 // Optional legacy storage defaults to mem, exactly as Wal.fromJson. Present
 // unknown storage or path types cannot prove the absence of a file reference.
+bool _reclaimed(Map row) =>
+    row['audio_reclaimed'] == true &&
+    row['file_path'] == null &&
+    row['status'] == 'synced' &&
+    (_integer(row['synced_at']) ?? 0) > 0;
+
 bool _validWalReferenceRow(Object? value) {
   if (value is! Map || value['timer_start'] is! int || value['codec'] is! String) return false;
   final storage = value['storage'], file = value['file_path'];
   if (storage != null && !const {'mem', 'disk', 'sdcard', 'flashPage'}.contains(storage)) return false;
   if (file != null && file is! String) return false;
-  if (storage == 'disk' && (file is! String || file.isEmpty)) return false;
+  if (storage == 'disk' && !_reclaimed(value) && (file is! String || file.isEmpty)) return false;
   return true;
 }
 
+// Every row and every checkpoint in wal_index.sqlite is a reference, whether or
+// not the store is authoritative now: a stale reference only keeps a file.
+_Decoded _decodeSqlite(String file, String kind) {
+  try {
+    final store = WalSqliteStore.openInventory(file);
+    try {
+      return store.snapshot(() {
+        if (kind == 'ring_custody') {
+          final rows = <RecordingInventoryRow>[];
+          for (final checkpoint in store.allCustodyCheckpoints().values) {
+            final decoded = _decodeRingReferences(checkpoint);
+            if (decoded.error != null) return _Decoded([], decoded.error);
+            rows.addAll(decoded.rows);
+          }
+          return _Decoded(rows, null);
+        }
+        final rows = store.allRows();
+        return _Decoded([for (final row in rows) _row(row)], null,
+            invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+      });
+    } finally {
+      store.dispose();
+    }
+  } catch (_) {
+    return _Decoded([], 'unreadable');
+  }
+}
+
 String? _kind(String name) {
+  if (name == WalSqliteStore.fileName) return 'sqlite_index';
+  // PendantJournalStore stores both active and STORED packets inline as
+  // BLOBs, never by .bin path. Its database and SQLite companions are
+  // custody, not audio. Fence them if they share a scanned directory.
+  if (name == 'omi-pendant-v1.sqlite' ||
+      name.startsWith('omi-pendant-v1.sqlite-') ||
+      // SQLite readers themselves update -shm. Only the database and
+      // write-ahead/rollback logs carry committed or recovering data.
+      name == '${WalSqliteStore.fileName}-wal' ||
+      name == '${WalSqliteStore.fileName}-journal') {
+    return 'sqlite_companion';
+  }
   if (name == 'wals.json') return 'main_index';
   if (name == 'wals_backup.json') return 'backup_index';
   if (name == 'wals.json.tmp' || name == 'wals_backup.json.tmp') return 'temporary_index';

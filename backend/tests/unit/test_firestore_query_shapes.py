@@ -30,7 +30,7 @@ import socket
 import sys
 import textwrap
 import types
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -139,7 +139,8 @@ def test_new_batch_selector_needs_a_due_bound_even_with_a_cursor():
     reviewed = shape([state, chronology], calling_function=name, limit=1)
     assert selector_violation(reviewed, today) is None
     assert selector_violation(replace(reviewed, limit=None), today)
-    assert selector_violation(reviewed, date(2026, 12, 19))
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry) is None
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry + timedelta(days=1))
 
 
 @pytest.fixture(scope='module')
@@ -511,6 +512,37 @@ def test_swallowed_socket_attempt_still_fails(monkeypatch):
     result = run_driver(DriverEntry('driver_fixtures_mutating.networky'))
     assert result.shapes
     assert any('network connection attempt' in error.error for error in result.errors)
+
+
+def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(driver_results):
+    # Include operator-only queries. In particular, enrichment redrive needs a job binding subfield.
+    manifest = export_mod.load_manifest(MANIFEST_PATH)
+    exempt = {
+        ('batch_pipeline_prod_jobs', 'policy'),
+        ('batch_pipeline_prod_jobs', 'policy_parts'),
+        ('batch_pipeline_prod_results', 'projection'),
+        ('transcript_parts', 'blob'),
+    }
+    for group, field in exempt:
+        assert {'collectionGroup': group, 'fieldPath': field, 'ttl': False, 'indexes': []} in manifest['fieldOverrides']
+    for index in manifest['indexes']:
+        for field in index['fields']:
+            assert (index['collectionGroup'], field['fieldPath'].split('.')[0]) not in exempt
+
+    redrive_seen = False
+    for result in driver_results.values():
+        for shape in result.shapes:
+            fields = {f.field for f in shape.filters} | {name for name, _ in shape.orders}
+            fields.update(a.field for a in shape.aggregations if a.field)
+            for field in fields:
+                assert (shape.collection_group, field.split('.')[0]) not in exempt, (shape.calling_function, field)
+            if (
+                shape.collection_group == 'batch_pipeline_prod_jobs'
+                and 'projection_binding.target_conversation_id' in fields
+            ):
+                redrive_seen = True
+                assert is_served(shape, manifest)
+    assert redrive_seen
 
 
 def test_export_has_zero_serving_debt(export_payload):

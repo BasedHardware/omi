@@ -78,6 +78,9 @@ final class RayBanMetaHostApiImpl: NSObject, RayBanMetaHostAPI {
         audioCapture.stop()
     }
 
+    /// True while glasses capture owns the shared AVAudioSession; other owners must not deactivate it.
+    var isAudioCaptureRunning: Bool { audioCapture.running }
+
     func isGlassesAudioRouteActive() throws -> Bool {
         return audioCapture.isSelectedRouteActive
     }

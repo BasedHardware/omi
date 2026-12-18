@@ -13,7 +13,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import destructive_operation_gate
 from models.sync_job_status import SyncJobCancelResponse
 from utils.batch_pipeline import owner_cancel
-from utils.batch_pipeline.intake import privacy_blocked_response
+from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
 from utils.sync.stage import current_stage
@@ -86,8 +86,8 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
             )
     except owner_cancel.CancelDisabled:
         return _disabled()
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     except RuntimeError as error:
         if type(error).__name__ not in _GATE_ERRORS:
             raise

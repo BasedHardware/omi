@@ -104,7 +104,9 @@ class _ClipSearch extends GlobalSearchSource {
   }
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (items: const <ServerConversation>[], nextOffset: null, nextCursor: null);
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => const ApiSuccess(<DailySummary>[]);
   @override

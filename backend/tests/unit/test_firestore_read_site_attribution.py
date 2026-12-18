@@ -72,6 +72,7 @@ def test_record_document_read_swallows_internal_error(monkeypatch):
 class _Snapshot:
     def __init__(self, data: Optional[Dict[str, Any]]):
         self._data = data
+        self.exists = data is not None
         self.update_time = None
 
     def to_dict(self):

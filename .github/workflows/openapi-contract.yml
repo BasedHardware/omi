@@ -9,27 +9,8 @@ on:
         type: string
         required: false
         default: ''
-  push:
-    branches:
-      - main
-    paths:
-      - 'backend/**'
-      - 'docs/api-reference/openapi.json'
-      - 'docs/api-reference/app-client-openapi.json'
-      - 'docs/api-reference/integration-public-openapi.json'
-      - 'app/lib/backend/http/api/**'
-      - 'app/lib/backend/schema/**'
-      - 'app/lib/backend/schema/gen/**'
-      - 'app/lib/models/announcement.dart'
-      - 'app/lib/models/subscription.dart'
-      - 'app/lib/models/user_usage.dart'
-      - 'desktop/windows/src/renderer/src/lib/omiApi.generated.ts'
-      - 'web/app/src/lib/omiApi.generated.ts'
-      - 'web/admin/lib/services/omi-api/omiApi.generated.ts'
-      - 'web/personas-open-source/src/lib/omiApi.generated.ts'
-      - 'docs/docs.json'
-      - '.github/workflows/openapi-contract.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'backend/**'
       - 'docs/api-reference/openapi.json'
@@ -53,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Preserve every main/manual compatibility result while cancelling obsolete
+  # Preserve every manual compatibility result while cancelling obsolete
   # PR revisions that can no longer merge.
   group: openapi-contract-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: true
@@ -71,6 +52,8 @@ env:
 
 jobs:
   openapi-contract:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Public Developer API contract
     runs-on: ubuntu-latest
     timeout-minutes: 15

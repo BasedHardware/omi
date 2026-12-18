@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-unlock-opens-free-cap-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Free owner past the 300-minute cloud cap on iOS simulator (light, default text). Left (main): tapping Unlock on Home opens the trial paywall directly, hiding Transcribe on this phone. Right (this PR): tapping Unlock opens the unified FreeCapSheet aligned to the 16pt outer grid with Choose how to keep transcribing in the header, no bordered slab box, Try for US$0.00 above 7 days free, then US$269.91/year, and Transcribe on this phone aligned below.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-free-cap-sheet-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "FreeCapSheet in dark mode on iOS simulator. Left (main): orphan blank row above the title, 2pt bordered Omi Pro box, and Upgrade to Omi Pro above a 7-day trial line. Right (this PR): title aligned next to the close button, quiet surface hierarchy, OmiSettingsGroup aligned full-bleed to the 16pt grid (x=18 icon, x=366 chevron), and Try for US$0.00.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-cap-home-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Home locked waiting row at largest accessibility text (AX5) on iOS simulator. Left (main): Unlock crushes title and subtitle to 94pt width ('1 re c...', 'Kep t s...') and clips its own label at 44pt height. Right (this PR, scrolled cleanly above Ask Omi): Unlock stacks below the subtitle at 160x56 (y=570, above Ask Omi at y=785) so '1 recording waiting' (y=259) and 'Kept safe · unlock to read' (y=382) render at full 294pt width.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-free-cap-sheet-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "FreeCapSheet at largest accessibility text (AX5) on iOS simulator. Left (main): orphan close row and oversized title2 push Omi Pro to y=696 and clip benefits inside a bordered box. Right (this PR): header title wraps beside the close button with zero truncation (y=118, h=189) and lifts Omi Pro 221pt to y=475 so benefits stay readable.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-cap-sheet-xxxl-scrolled.png",
+      "platform": "mobile-ios",
+      "description": "FreeCapSheet at largest accessibility text (AX5) on iOS simulator (left: initial view; right: scrolled view). Scrolling frames Try for US$0.00 (322x120 at 40,382), 7 days free, then US$269.91/year, and Transcribe on this phone (306x189 at 56,650) with full contrast and zero truncation.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

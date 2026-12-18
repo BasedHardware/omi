@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/wal_item_detail/wal_item_detail_page.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/widgets/waveform_section.dart';
 
@@ -62,11 +63,30 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   Duration get totalDuration => const Duration(seconds: 30);
   @override
   double get playbackProgress => 0;
+  Wal? candidate;
+  PhoneRecordingReview? review;
+  final reviewed = <List<Wal>>[];
+  final confirmed = <PhoneRecordingReview>[];
+  @override
+  Wal? phoneReviewCandidate(String id) => candidate?.id == id ? candidate : null;
+  @override
+  PhoneRecordingReview? reviewPhoneRecordings(Iterable<Wal> selected) {
+    reviewed.add(selected.toList());
+    return review;
+  }
+
+  @override
+  Future<bool> confirmPhoneRecordings(PhoneRecordingReview review) async {
+    confirmed.add(review);
+    return true;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk, int timerStart = 1700000000}) async {
+Future<_Sync> _open(WidgetTester tester,
+    {WalStorage storage = WalStorage.disk, int timerStart = 1700000000, Wal? wal}) async {
   final sync = _Sync();
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
@@ -77,20 +97,89 @@ Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk, 
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: WalItemDetailPage(
-          wal: Wal(
-        timerStart: timerStart,
-        codec: BleAudioCodec.opus,
-        seconds: 30,
-        status: WalStatus.miss,
-        storage: storage,
-        device: 'synthetic-pendant',
-      )),
+          wal: wal ??
+              Wal(
+                timerStart: timerStart,
+                codec: BleAudioCodec.opus,
+                seconds: 30,
+                status: WalStatus.miss,
+                storage: storage,
+                device: 'synthetic-pendant',
+              )),
     ),
   ));
   return sync;
 }
 
+class _Review extends Fake implements PhoneRecordingReview {
+  @override
+  int get seconds => 240;
+  @override
+  int get count => 1;
+}
+
 void main() {
+  testWidgets('an eligible on-device recording can be sent on its own after listening', (tester) async {
+    final wal = Wal(
+      timerStart: 1700000000,
+      codec: BleAudioCodec.opus,
+      seconds: 240,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'phone',
+      onDeviceOnly: true,
+      capturedOnDeviceOnly: true,
+    );
+    final sync = await _open(tester, wal: wal);
+    sync.requests.single.complete([0.1, 0.4]);
+    await tester.pump();
+    expect(find.byKey(const Key('wal_send_to_cloud')), findsNothing, reason: 'not eligible: no button');
+
+    sync
+      ..candidate = wal
+      ..review = _Review()
+      ..notifyListeners();
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('wal_send_to_cloud')));
+    await tester.pumpAndSettle();
+    expect(find.text('Send 1 recording to the cloud?'), findsOneWidget);
+    expect(find.textContaining('Send 4 mins of recordings'), findsOneWidget);
+    await tester.tap(find.text('Keep on phone'));
+    await tester.pumpAndSettle();
+    expect(sync.confirmed, isEmpty);
+
+    await tester.tap(find.byKey(const Key('wal_send_to_cloud')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send to cloud').last);
+    await tester.pumpAndSettle();
+    expect(sync.reviewed.last, [wal]);
+    expect(sync.confirmed, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Recording Info does not call a server-held upload processed', (tester) async {
+    final sync = await _open(tester,
+        wal: Wal(
+          timerStart: 1700000000,
+          codec: BleAudioCodec.opus,
+          seconds: 30,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'synthetic-pendant',
+          serverHeld: true,
+        )..jobId = 'job-held');
+    sync.requests.single.complete([0.1, 0.4]);
+    await tester.pump();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recording Info'));
+    await tester.pumpAndSettle();
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Unprocessed'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final storage in [WalStorage.disk, WalStorage.sdcard]) {
     testWidgets('${storage.name} details omit an untrusted date and time', (tester) async {
       final start = DateTime(2050, 1, 15, 11, 59).millisecondsSinceEpoch ~/ 1000;

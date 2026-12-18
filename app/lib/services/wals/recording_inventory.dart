@@ -2,15 +2,18 @@ import 'live_wal_receipt.dart';
 import 'orphan_dry_run_metrics.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/batch_recording.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
@@ -46,6 +49,21 @@ class RecordingInventoryRow {
   final bool rebase;
   final bool onDeviceOnly, holdForUser;
 }
+
+/// What one custody row says about who owns this phone's audio.
+enum _OwnerEvidence { same, foreign, unknown }
+
+/// `unknown` is a row with no account recorded: unstamped, or the anonymous
+/// `legacy` marker. Only `foreign` names a different account.
+_OwnerEvidence _ownerEvidence(String? owner, String currentOwner) {
+  if (owner == null || owner.isEmpty || owner == 'legacy') return _OwnerEvidence.unknown;
+  return owner == currentOwner ? _OwnerEvidence.same : _OwnerEvidence.foreign;
+}
+
+/// Whether [owner] names an account other than [currentOwner]. The census and
+/// the adoption commit fence must agree, so both use this rule.
+bool ownerIsAnotherAccount(String? owner, String currentOwner) =>
+    _ownerEvidence(owner, currentOwner) == _OwnerEvidence.foreign;
 
 /// Concurrent stats per batch while walking a recordings directory.
 const _statConcurrency = 64;
@@ -110,16 +128,17 @@ RecordingInventoryRow _row(Map row) {
       : seconds is num && seconds.isFinite && seconds >= 0
           ? seconds.toDouble()
           : null;
+  final reclaimed = _reclaimed(row);
   return RecordingInventoryRow(
     status: _string(row['status']) ?? 'unknown',
     captureSeconds: _integer(row['timer_start']),
     audioSeconds: duration,
     indexBytes: (_integer(row['storage_total_bytes']) ?? 0).clamp(0, 1 << 62),
-    disk: row['storage'] == 'disk',
+    disk: row['storage'] == 'disk' && !reclaimed,
     filePath: _string(row['file_path']),
     owner: _string(row['owner_uid']),
-    onDeviceOnly: row['on_device_only'] != null && row['on_device_only'] != false,
-    holdForUser: row['hold_for_user'] != null && row['hold_for_user'] != false,
+    onDeviceOnly: !reclaimed && row['on_device_only'] != null && row['on_device_only'] != false,
+    holdForUser: !reclaimed && row['hold_for_user'] != null && row['hold_for_user'] != false,
   );
 }
 
@@ -222,6 +241,53 @@ Map<String, Object?> _summarize(
   };
 }
 
+/// Thrown by a paced census worker after its [RecordingCensusCancellation] fires.
+/// A cancelled census returns nothing: no partial walk can become custody proof.
+class RecordingCensusCancelled implements Exception {
+  const RecordingCensusCancelled();
+
+  @override
+  String toString() => 'RecordingCensusCancelled';
+}
+
+/// Stops a paced census worker when its owner leaves the foreground, and holds
+/// it while the user touches the screen. The worker paces with synchronous
+/// sleeps, so it cannot receive port messages; it polls native words that both
+/// isolates can read. Dispose only after the census future settles: the worker
+/// reads the words only until then.
+class RecordingCensusCancellation {
+  RecordingCensusCancellation()
+      : _flag = calloc<Int32>(),
+        _holdUntil = calloc<Int64>();
+
+  Pointer<Int32>? _flag;
+  Pointer<Int64>? _holdUntil;
+
+  bool get isCancelled => (_flag?.value ?? 0) != 0;
+
+  void cancel() => _flag?.value = 1;
+
+  /// Pauses the worker at its next checkpoint until [until] (wall clock). The
+  /// census stats every file and allocates for each one: run alongside a
+  /// scroll it competes for the disk, the CPU and the isolate group's GC. A
+  /// pause only delays the census, whose result is rechecked at every commit.
+  void holdUntil(DateTime until) {
+    final hold = _holdUntil;
+    if (hold != null && until.millisecondsSinceEpoch > hold.value) hold.value = until.millisecondsSinceEpoch;
+  }
+
+  void dispose() {
+    final flag = _flag, hold = _holdUntil;
+    _flag = null;
+    _holdUntil = null;
+    if (flag != null) calloc.free(flag);
+    if (hold != null) calloc.free(hold);
+  }
+}
+
+/// Longest a census worker sleeps per hold check, so cancellation stays prompt.
+const _censusHoldPoll = Duration(milliseconds: 100);
+
 /// Async metadata reads never acquire the WAL writer/custody locks. JSON decode
 /// and all large correlation/aggregation run off the UI isolate. Never call the
 /// production loader here: it quarantines, repairs, recovers and writes indexes.
@@ -239,7 +305,13 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
     int? freeBytes,
     bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
     OrphanDryRunObservation? dryRunObservation,
+    RecordingCensusCancellation? cancellation,
     Future<FileStat> Function(File)? statForTesting}) async {
+  // Cancellation applies to the paced worker, the only census that runs long
+  // enough to outlive the foreground. The unbounded path is tests/diagnostics.
+  if (cancellation?.isCancelled ?? false) throw const RecordingCensusCancelled();
+  final cancelAddress = bounded ? cancellation?._flag?.address : null;
+  final holdAddress = bounded ? cancellation?._holdUntil?.address : null;
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
       documents: documents,
       memoryBuckets: memoryBuckets,
@@ -254,7 +326,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
       freeBytes: freeBytes,
       statForTesting: statForTesting,
       dryRunObservation: dryRunObservation,
-      pace: bounded ? _CensusPacer() : null);
+      pace: bounded ? _CensusPacer(cancelAddress: cancelAddress, holdAddress: holdAddress) : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
   // Isolate.run transfers the final result when the worker exits.
@@ -262,21 +334,56 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
 }
 
 class _CensusPacer {
+  _CensusPacer({int? cancelAddress, int? holdAddress})
+      : _cancel = cancelAddress == null ? null : Pointer<Int32>.fromAddress(cancelAddress),
+        _hold = holdAddress == null ? null : Pointer<Int64>.fromAddress(holdAddress);
+
   final _active = Stopwatch()..start();
+  final Pointer<Int32>? _cancel;
+  final Pointer<Int64>? _hold;
+
+  /// How long until the owner's hold lapses (zero when not held).
+  Duration _held() {
+    final hold = _hold;
+    if (hold == null) return Duration.zero;
+    final left = hold.value - DateTime.now().millisecondsSinceEpoch;
+    if (left <= 0) return Duration.zero;
+    return Duration(milliseconds: min(left, _censusHoldPoll.inMilliseconds));
+  }
+
+  /// Every phase (walk, decode, classify, allocation probe) passes through a
+  /// checkpoint, so a backgrounded owner stops the worker within one interval.
+  void throwIfCancelled() {
+    final cancel = _cancel;
+    if (cancel != null && cancel.value != 0) throw const RecordingCensusCancelled();
+  }
 
   // Reserve three idle intervals per active interval: 64 parallel stats and
   // concurrent GC can consume more than one core during the active interval.
   // Include I/O waits in the active time for a conservative duty cycle.
   // sleep only runs on the private census worker, never the caller's isolate.
   void checkpoint() {
+    throwIfCancelled();
+    for (var wait = _held(); wait > Duration.zero; wait = _held()) {
+      sleep(wait);
+      throwIfCancelled();
+      _active.reset();
+    }
     if (_active.elapsedMilliseconds < 8) return;
     sleep(_active.elapsed * 3);
     _active.reset();
+    throwIfCancelled();
   }
 
   Future<void> yieldBatch() async {
+    throwIfCancelled();
     await Future<void>.delayed(_active.elapsed * 3);
+    for (var wait = _held(); wait > Duration.zero; wait = _held()) {
+      await Future<void>.delayed(wait);
+      throwIfCancelled();
+    }
     _active.reset();
+    throwIfCancelled();
   }
 }
 
@@ -319,6 +426,25 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   final sourceDirectories = <String, FileStat>{};
   var statErrors = 0, linksSkipped = 0, receiptScanErrors = 0;
   var receiptScanTruncated = false;
+
+  // A new entry can have the same FileStat millisecond as the last change,
+  // including a coarse Android kernel tick. Age the stamp BEFORE listing.
+  // Never replace the pre-walk stamp with one sampled after the listing.
+  Future<void> stamp(Directory directory) async {
+    const tick = Duration(milliseconds: 20);
+    for (var attempt = 0;; attempt++) {
+      final stat = await directory.stat();
+      if (stat.type != FileSystemEntityType.directory) throw const FileSystemException('Missing directory');
+      if (DateTime.now().difference(stat.modified) > tick) {
+        sourceDirectories[directory.path] = stat;
+        return;
+      }
+      if (attempt == 3) throw const FileSystemException('Directory still changing');
+      await Future<void>.delayed(tick);
+      pace?.throwIfCancelled();
+    }
+  }
+
   for (var i = 0; i < roots.length; i++) {
     final files = <File>[];
     Future<void> reduce(List<File> batch) async {
@@ -362,7 +488,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
 
     try {
-      sourceDirectories[roots[i]] = await Directory(roots[i]).stat();
+      await stamp(Directory(roots[i]));
       await for (final entry in Directory(roots[i]).list(followLinks: false)) {
         if (entry is! File) pace?.checkpoint();
         if (entry is Link) {
@@ -371,7 +497,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         }
         if (entry is File && addToBatch(entry)) await drainBatch();
         if (entry is Directory && path.basename(entry.path) == 'pendant_ring_custody') {
-          sourceDirectories[entry.path] = await entry.stat();
+          await stamp(entry);
           await for (final receipt in entry.list(followLinks: false)) {
             if (receipt is File) {
               if (addToBatch(receipt)) await drainBatch();
@@ -382,6 +508,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           }
         }
       }
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {
       directoryErrors.add(i);
     }
@@ -402,7 +530,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       followLinks: false,
     );
     if (receiptType == FileSystemEntityType.directory) {
-      sourceDirectories[receipts.path] = await receipts.stat();
+      await stamp(receipts);
       var entriesSeen = 0;
       await for (final entry in receipts.list(followLinks: false)) {
         final name = path.basename(entry.path);
@@ -488,6 +616,16 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           receiptScanErrors++;
         }
         result = _Decoded([], null);
+      } else if (meta.kind == 'sqlite_companion') {
+        // Stamp only. A WAL-mode commit can change just the -wal file.
+        result = _Decoded([], null);
+      } else if (meta.kind == 'sqlite_index') {
+        // One source, two reference sets: index rows here, pendant checkpoints with the other ring custody.
+        final file = meta.filePath;
+        final decoded = await compute(() => (_decodeSqlite(file, 'rows'), _decodeSqlite(file, 'ring_custody')),
+            size: 1, threshold: 0, debugName: 'recording_inventory_sqlite');
+        buckets.putIfAbsent('ring_custody', () => []).addAll(decoded.$2.rows);
+        result = decoded.$2.error == null ? decoded.$1 : _Decoded(decoded.$1.rows, decoded.$2.error);
       } else if (meta.bytes > 128 * 1024 * 1024) {
         result = _Decoded([], 'size_limit');
       } else {
@@ -505,6 +643,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         final after = await File(meta.filePath).stat();
         if (after.size != meta.bytes || after.modified.microsecondsSinceEpoch != meta.modifiedUs) changed++;
       }
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {
       if (meta.kind == 'live_receipt') {
         receiptReadError = true;
@@ -611,6 +751,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         'quarantined_legacy_jobs',
         'ring_custody',
         'capture_committed',
+        'sqlite_index',
       };
       for (final entry in buckets.entries) {
         if (!allowedBuckets.contains(entry.key)) continue;
@@ -730,11 +871,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         for (final row in entry.value)
           if (_reference(row, documents) case final ref?) ref,
   };
-  // Historical preference/job references have no owner stamp; they must not
-  // disappear from phone-wide ownership proof merely because they are legacy.
+  // Ownerless rows (legacy preferences/jobs, pre-upgrade index rows, anonymous
+  // capture) are no evidence either way; only a different account's trace
+  // blocks adoption (David, 2026-12-09, SCA-7373).
   final ownerBuckets = buckets.entries.where((e) => e.key != 'boot_journal');
   final singleOwner = currentOwner.isNotEmpty &&
-      ownerBuckets.expand((e) => e.value).every((r) => r.owner == currentOwner) &&
+      ownerBuckets.expand((e) => e.value).every((r) => !ownerIsAnotherAccount(r.owner, currentOwner)) &&
       buckets.entries
           .where((e) => const {
                 'active',
@@ -744,10 +886,11 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'backup_index',
                 'temporary_index',
                 'quarantine_index',
-                'index_journal'
+                'index_journal',
+                'sqlite_index'
               }.contains(e.key))
           .expand((e) => e.value)
-          .any((r) => r.owner == currentOwner);
+          .any((r) => _ownerEvidence(r.owner, currentOwner) == _OwnerEvidence.same);
   final complete = summary['orphan_census_complete'] == true;
   // A reference that differs only in case (or directory alias) can name the same file on
   // case-insensitive storage. Reserve by case-folded basename so such a file is never an orphan.
@@ -783,8 +926,39 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     'frame_files_read': classified.reads,
     'frame_cache_hits': classified.hits,
   };
-  final census =
-      RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  // Audio only a quarantined index names: the loader set that index aside, so no recording row
+  // lists the file, while its reference above keeps the file from adoption and reclaim. Listed for
+  // the read-only export alone; nothing above changes because of it.
+  final liveReferences = <String>{
+    ...receiptReferences,
+    for (final entry in buckets.entries)
+      if (!const {'boot_journal', 'capture_committed', 'quarantine_index'}.contains(entry.key))
+        for (final row in entry.value)
+          if (_reference(row, documents) case final ref?) ref,
+  };
+  final liveNames = {for (final r in liveReferences) path.basename(r).toLowerCase()};
+  final quarantinedOwners = <String, _OwnerEvidence>{};
+  for (final row in buckets['quarantine_index'] ?? const <RecordingInventoryRow>[]) {
+    pace?.checkpoint();
+    final ref = _reference(row, documents);
+    if (ref == null || !audio.containsKey(ref) || !_audio(path.basename(ref))) continue;
+    if (liveReferences.contains(ref) || liveNames.contains(path.basename(ref).toLowerCase())) continue;
+    // Another account's row wins; then one naming the signed-in account.
+    final evidence = {quarantinedOwners[ref], _ownerEvidence(row.owner, currentOwner)};
+    quarantinedOwners[ref] = evidence.contains(_OwnerEvidence.foreign)
+        ? _OwnerEvidence.foreign
+        : evidence.contains(_OwnerEvidence.same)
+            ? _OwnerEvidence.same
+            : _OwnerEvidence.unknown;
+  }
+  final census = RecordingOrphanCensus(
+      summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
+      quarantinedIndexAudio: [
+        for (final entry in quarantinedOwners.entries)
+          QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes,
+              namesAnotherAccount: entry.value == _OwnerEvidence.foreign,
+              namesThisAccount: entry.value == _OwnerEvidence.same),
+      ]);
   if (audit) {
     try {
       final journalReadable = await _dryRunJournalReadable(documents);
@@ -798,8 +972,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           cpuStart != null && end != null && end >= cpuStart ? (end - cpuStart) / 1000000 : null;
       report['census_wall_ms'] = timer!.elapsedMilliseconds;
       census._dryRun = report;
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {/* Optional measurement must never abort the custody census. */}
   }
+  // A cancellation swallowed by a fail-soft branch above still discards the census.
+  pace?.throwIfCancelled();
   return census;
 }
 

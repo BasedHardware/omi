@@ -169,6 +169,13 @@ def _epoch(value: Any) -> float | None:
     return float(value)
 
 
+def first_week_window_can_open(created_at: Any, *, now: float) -> bool:
+    """Even a paid start at creation must still leave an open window."""
+    created = _epoch(created_at)
+    window = first_week_window_seconds()
+    return created is not None and window > 0 and created + window > now
+
+
 def first_week_interval(period_start: Any, period_end: Any) -> str:
     """Monthly/yearly from the paid period length; never a catalog read."""
     start, end = _epoch(period_start), _epoch(period_end)

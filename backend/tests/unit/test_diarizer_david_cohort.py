@@ -19,7 +19,7 @@ def test_prepared_cohort_matches_reviewed_stage(monkeypatch, host):
     stages = json.loads((ROOT / 'config/diarization-cohort-stages.json').read_text())
     keys = tuple(key for key in stages['A'] if host == 'pusher' or not key.endswith('_UID_ALLOWLIST'))
     selected = {key: binding[key]['value'] for key in keys}
-    # Stage F (2026-11-28): stage E with the transcription shadow retired (kill switch on,
+    # Stage F retires legacy sync diarization too. The shadow stays retired (kill switch on,
     # 0% and an empty shadow allowlist since SCA-5315).
     assert selected == {key: stages['F'][key] for key in keys}
     assert selected == {key: manifest['gke']['pusher']['env'][key]['value'] for key in keys}
@@ -31,7 +31,7 @@ def test_prepared_cohort_matches_reviewed_stage(monkeypatch, host):
     assert flags.enabled_for(uid)
     assert not flags.enabled_for('synthetic-outside-cohort')
     assert flags.authoritative_for(uid) == (selected['TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE'] == 'true')
-    assert flags.sync_enabled_for(uid) == (selected['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == 'true')
+    assert not flags.sync_enabled_for(uid)
     assert selected['TRANSCRIPTION_FINAL_PASS_BACKEND'] == 'pyannote'
     assert selected['HOSTED_DIARIZATION_API_URL'] == 'http://172.16.160.20/diarizer-batch'
     assert ('TRANSCRIPTION_SHADOW_UID_ALLOWLIST' in binding) == (host == 'pusher')
@@ -75,7 +75,7 @@ def test_ramp_data_preserves_scope_and_capacity(monkeypatch, stage, percent, aut
     values = json.loads((ROOT / 'config/diarization-cohort-stages.json').read_text())[stage]
     for key, value in values.items():
         monkeypatch.setenv(key, value)
-    retired = stage == 'F'  # the transcription shadow is retired; the final-pass scope is unchanged
+    retired = stage == 'F'  # both transcription shadow and legacy sync are disabled
     assert values['TRANSCRIPTION_FINAL_PASS_PERCENT'] == percent
     assert values['TRANSCRIPTION_SHADOW_PERCENT'] == ('0' if retired else percent)
     assert values['TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE'] == authoritative
@@ -86,10 +86,10 @@ def test_ramp_data_preserves_scope_and_capacity(monkeypatch, stage, percent, aut
     assert values['TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS'] == sync_request_cap
     assert values['TRANSCRIPTION_SHADOW_ENABLED'] == ('false' if retired else 'true')
     assert values['TRANSCRIPTION_SHADOW_KILL_SWITCH'] == ('true' if retired else 'false')
-    assert values['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == ('false' if stage == 'A' else 'true')
+    assert values['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == ('false' if stage in ('A', 'F') else 'true')
     uid = 'synthetic-rollout-member'
     monkeypatch.setattr(flags, 'in_rollout_cohort', lambda owner, name: owner == uid)
-    assert flags.sync_enabled_for(uid) == (stage != 'A')
+    assert flags.sync_enabled_for(uid) == (stage not in ('A', 'F'))
     assert values['TRANSCRIPTION_SHADOW_UID_ALLOWLIST'] == (
         '' if retired else values['TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST']
     )

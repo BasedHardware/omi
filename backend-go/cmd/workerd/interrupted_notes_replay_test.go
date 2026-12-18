@@ -1,15 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"net/http/httputil"
 	"os"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,124 +17,128 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
-	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
-type interruptedNotesPrompt struct{}
-
-func (interruptedNotesPrompt) PrepareNotes(_ context.Context, g queue.Guarded, _ finalization.Claim, _ finalization.Conversation) (finalization.NotesPlan, error) {
-	return finalization.NotesPlan{Messages: []finalization.Message{
-		{Role: "system", Text: "Return synthetic notes as JSON."},
-		{Role: "user", Text: "The fixture original notes input."},
-	}}, g.Err()
-}
-
-type interruptedAfterGateway struct{ finalization.Gateway }
-
-func (g interruptedAfterGateway) Complete(ctx context.Context, guard queue.Guarded, request finalization.CompletionRequest) (string, error) {
-	if _, err := g.Gateway.Complete(ctx, guard, request); err != nil {
-		return "", err
+// Invoked by the gateway's cross-runtime emulator test, with a pending source
+// and a loopback gateway. Drop the acknowledgment only after durable settlement.
+func TestInterruptedNotesHandbackReplay(t *testing.T) {
+	raw := os.Getenv("OMI_F6_HANDOFF_FIXTURE")
+	if raw == "" {
+		t.Skip("invoked by the Python F6 gateway emulator fixture")
 	}
-	return "", queue.Classify(errors.New("fixture interruption before notes persistence"), queue.Fail(finalization.CauseInvalid))
-}
-
-// TestInterruptedNotesWithLiveGateway is launched by the Python Firestore
-// integration suite, which serves the real gateway and counts provider attempts.
-func TestInterruptedNotesWithLiveGateway(t *testing.T) {
-	origin := os.Getenv("OMI_HANDOFF_TEST_GATEWAY")
-	if origin == "" {
-		t.Skip("launched by the Python interrupted handback emulator test")
+	var input ordinaryReplayInput
+	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+		t.Fatal("invalid handback fixture")
 	}
-	base, err := url.Parse(origin)
-	if err != nil || base.Scheme != "http" || !loopbackIP(base.Hostname()) {
-		t.Fatal("gateway fixture must be on loopback")
+	endpoint := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	origin, ok := replayLocalDependencies(input, endpoint, os.Getenv("TEST_DATABASE_URL"))
+	if !ok {
+		t.Fatal("handback fixture requires isolated loopback dependencies")
 	}
-	host, _, err := net.SplitHostPort(os.Getenv("FIRESTORE_EMULATOR_HOST"))
-	if err != nil || !loopbackIP(host) {
-		t.Fatal("Firestore emulator must be on loopback")
+	proxy := httputil.NewSingleHostReverseProxy(origin)
+	var posts, plans atomic.Int32
+	proxy.ModifyResponse = func(response *http.Response) error {
+		if response.Request.Method == http.MethodPost && response.StatusCode == http.StatusOK {
+			response.Header.Del("X-Omi-Idempotency-Key")
+		}
+		return nil
 	}
-	dbURL, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
-	if err != nil || !loopbackIP(dbURL.Hostname()) {
-		t.Fatal("Postgres fixture must be on loopback")
-	}
-	project := os.Getenv("OMI_HANDOFF_TEST_PROJECT")
-	owner := os.Getenv("OMI_HANDOFF_TEST_OWNER")
-	if project == "" || owner == "" {
-		t.Fatal("missing fixture identity")
-	}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gateway.Close)
+	reference := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Change context on retry while keeping the source revision the same.
+		prompt := plans.Add(1)
+		if _, writeErr := fmt.Fprintf(w, `{"messages":[{"role":"system","text":"Fixture notes"},{"role":"user","text":"Go prompt %d"}]}`, prompt); writeErr != nil {
+			t.Error(writeErr)
+		}
+	}))
+	t.Cleanup(reference.Close)
 
 	clk := clock.System{}
-	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")})
+	documents, err := docstore.Open(t.Context(), docstore.Config{Project: input.Project, Emulator: endpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if closeErr := store.Close(); closeErr != nil {
+		if closeErr := documents.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	})
 	policy := queuetest.Policy()
-	policy.Workers, policy.MaxAttempts, policy.DeterministicMax = 1, 1, 1
+	policy.Workers, policy.MaxAttempts, policy.DeterministicMax = 1, 2, 2
 	h := queuetest.Open(t, policy, workerdKinds()...)
-	effects := syntheticEffects{}
-	family := &finalization.Service{
-		Queue: h.Store, Meeting: effects, Batch: effects, Effects: effects, Targets: effects, Integrations: effects,
-		NotesPrompt: interruptedNotesPrompt{},
-	}
-	wireFinalizationDocuments(family, finalizationdocs.Store{Docs: store, Clock: clk, SyncOnly: true}, nil, true)
-	runtime := finalizationRuntime{family: family}
+	runtime := finalizationRuntime{docs: documents, family: &finalization.Service{Queue: h.Store, Integrations: syntheticEffects{}}}
 	if bindErr := runtime.bindFinalizationGateway(llmgateway.Config{
-		BaseURL: origin, ServiceToken: "test-gateway-service-token", Timeout: 10 * time.Second, AdmitNotesV2: true,
+		BaseURL: gateway.URL, ServiceToken: "test-gateway-service-token", Timeout: 10 * time.Second,
 	}, clk); bindErr != nil {
 		t.Fatal(bindErr)
 	}
 	t.Cleanup(runtime.gateway.Close)
-	family.Gateway = interruptedAfterGateway{family.Gateway}
-	ref := finalization.Ref{Owner: owner, ID: "interrupted"}
-	intent, err := family.Admit(t.Context(), finalization.AdmissionRequest{
-		Ref: ref, Trigger: rules.SyncUpdate, RequiresDispatch: true, DispatchAvailable: true, PendingOwnerEpoch: 1,
+	transport, err := httpx.New(reference.URL, 1, 5*time.Second, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(transport.Close)
+	wireFinalizationDocuments(runtime.family, finalizationdocs.Store{Docs: documents, Clock: clk, SyncOnly: true}, nil, false)
+	wireSyncFinalizationReference(runtime.family, syncfinalization.Reference{
+		Client: transport, Bearer: func(context.Context) (string, error) { return "fixture", nil },
 	})
-	if err != nil || intent.JobID == "" {
-		t.Fatalf("Go admission: %v", err)
-	}
-	h.Start(workerdHandlers(family))
-	parked := h.Settled(intent.JobID)
-	if parked.State != queue.StateParked || parked.Step != finalization.StepNotes ||
-		parked.Reason == nil || *parked.Reason != finalization.CauseInvalid {
-		t.Fatalf("Go did not stop at the injected pre-persist boundary: %v", parked)
-	}
-	handoff := syncAdmissionEndpoint{
-		family: family, audience: "fixture", caller: "fixture@example.invalid",
-		validate: func(context.Context, string, string) (*idtoken.Payload, error) {
-			return &idtoken.Payload{Issuer: "https://accounts.google.com",
-				Claims: map[string]any{"email": "fixture@example.invalid", "email_verified": true}}, nil
-		},
-	}
-	body := fmt.Sprintf(`{"owner":%q,"conversation":%q,"revision":%d,"epoch":%d,"queue_epoch":%d}`,
-		ref.Owner, ref.ID, intent.Revision, intent.OwnerEpoch, parked.Token)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, syncHandbackPath, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer fixture-token")
-	resp := httptest.NewRecorder()
-	handoff.recoverCustody(resp, req)
-	if resp.Code != http.StatusNoContent {
-		t.Fatalf("Go handback through the real gateway GET: status %d", resp.Code)
-	}
-	// A repeated operator request is idempotent, and the old queue owner
-	// cannot re-open the job once the Python epoch has committed.
-	if err := family.HandbackInterruptedSync(t.Context(), ref, intent.Revision, intent.OwnerEpoch, parked.Token); err != nil {
-		t.Fatalf("repeat handback: %v", err)
-	}
-	if err := family.RedriveFoldedSync(t.Context(), ref, intent.Revision, intent.OwnerEpoch, parked.Token); !errors.Is(err, queue.ErrState) {
-		t.Fatalf("former Go owner redrive = %v", err)
-	}
-}
 
-func loopbackIP(host string) bool {
-	address := net.ParseIP(host)
-	return address != nil && address.IsLoopback()
+	validate := func(_ context.Context, token, audience string) (*idtoken.Payload, error) {
+		if token != "fixture" || audience != "fixture" {
+			return nil, fmt.Errorf("unexpected identity")
+		}
+		return &idtoken.Payload{Issuer: "https://accounts.google.com", Claims: map[string]any{
+			"email": "fixture@example.invalid", "email_verified": true,
+		}}, nil
+	}
+	post := func(mux *http.ServeMux, path string, data any) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer fixture")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	admission := http.NewServeMux()
+	runtime.registerSyncFinalizationControls(admission, config{syncControlAudience: "fixture", syncAdmissionCaller: "fixture@example.invalid"}, validate)
+	admitted := post(admission, syncAdmissionPath, syncAdmissionRequest{
+		Owner: input.Owner, Conversation: input.Conversation, PendingEpoch: 1, SourceRevision: 1,
+	})
+	var bound syncAdmissionResponse
+	if admitted.Code != http.StatusOK || json.Unmarshal(admitted.Body.Bytes(), &bound) != nil {
+		t.Fatalf("fresh serving admission returned %d", admitted.Code)
+	}
+	h.Start(workerdHandlers(runtime.family))
+	job := h.Settled(bound.JobID)
+	if job.State != queue.StateParked || job.Outcome == nil || *job.Outcome != queue.TerminalFailure || job.Step != finalization.StepNotes {
+		t.Fatalf("lost acknowledgment did not park the notes operation: %+v", job)
+	}
+	if job.Reason == nil || *job.Reason != finalization.CauseChanged || plans.Load() != 2 || posts.Load() != 1 {
+		t.Fatalf("prompt drift must retain the paid receipt: reason %v, plans %d, posts %d", job.Reason, plans.Load(), posts.Load())
+	}
+	operator := http.NewServeMux()
+	runtime.registerSyncFinalizationControls(operator, config{syncControlAudience: "fixture", syncOperator: "fixture@example.invalid"}, validate)
+	result := post(operator, syncHandbackPath, map[string]any{
+		"owner": input.Owner, "conversation": input.Conversation, "revision": bound.Revision, "epoch": bound.Epoch, "queue_epoch": job.Token,
+	})
+	if result.Code != http.StatusNoContent {
+		t.Fatalf("interrupted handback returned %d", result.Code)
+	}
 }

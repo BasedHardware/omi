@@ -25,6 +25,7 @@ TAXONOMY = {
     'gcp_gemini_api': (True, True, 'Other GCP: Vertex paygo (Gemini/embeddings)'),
     'gcp_vertex_provisioned_throughput': (False, False, None),
     'gcp_dev': (False, False, None),
+    'gcp_one_time': (False, False, None),  # dated one-off prod GCP charges (one_time_events.json): memo
     'llm_openai': (True, True, 'LLM OpenAI'),
     'llm_anthropic_api': (True, True, 'LLM Anthropic API'),
     'openrouter_run_rate': (True, True, 'LLM OpenRouter'),
@@ -35,10 +36,12 @@ TAXONOMY = {
     'stripe_fees_subscription': (True, True, 'stripe_fees'),
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
+    # David 2026-12-16: Redis and PostHog are real prod COGS (in_all_in, not variable).
+    # The margin view also ORs these line names so days still stored as Option A memos count once.
     'saas_product_runtime': (True, False, None),
-    'saas_engineering_tooling': (True, False, None),
+    'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_coding_plans': (False, False, None),
-    'saas_unknown': (True, False, None),
+    'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_posthog': (True, False, None),
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo

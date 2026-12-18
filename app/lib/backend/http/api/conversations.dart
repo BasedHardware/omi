@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'sync_upload_refusal.dart';
+export 'sync_upload_refusal.dart' show SyncUploadHttpException;
 import 'wal_retry_manifest.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:path_provider/path_provider.dart' show getApplicationDocumentsDirectory;
 import 'package:omi/backend/preferences.dart';
 import 'conversation_page_headers.dart';
 export 'conversation_page_headers.dart';
@@ -38,6 +40,7 @@ import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
@@ -224,11 +227,14 @@ Future<List<ServerConversation>> getConversations({
   return result.items;
 }
 
+const _homeListTranscriptHeader = 'X-Omi-Home-List-Transcript';
+
 // Same as [getConversations] but reports whether the request actually
 // succeeded. An empty `items` with `ok == false` means the fetch failed
 // (no response / non-200, e.g. auth token not ready right after a cold
 // start) — which callers must NOT treat as "the user has no conversations".
 Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversationsResult({
+  bool acceptHomeListTranscriptEvidence = false,
   Map<String, List<ServerConversation>> heldHomeEpisodes = const {},
   void Function(int)? onStorageCount,
   void Function(ConversationPageHeaders)? onPageHeaders,
@@ -270,6 +276,7 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
       url: url,
       headers: {
         'X-Omi-Home-Ownership': '1',
+        if (acceptHomeListTranscriptEvidence) _homeListTranscriptHeader: '1',
         if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
         if (homeMode != null) ConversationPageHeaders.homeModeHeader: homeMode,
       },
@@ -808,6 +815,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
     List<ConversationStatus> statuses = const [],
@@ -823,6 +831,7 @@ class ConversationApi {
     String? homeMode,
   }) =>
       _listHomeConversations(this,
+          acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
           cursor: cursor,
@@ -1148,27 +1157,6 @@ class UploadFilesResult {
   bool get isQueued => jobId != null;
 }
 
-class SyncUploadHttpException implements Exception {
-  final int statusCode;
-  final String message;
-  final String? reasonCode;
-
-  /// The server's `Retry-After` (delta-seconds) on a 5xx, when provided. The
-  /// sync dispatch and ledger-fence refusals carry one so the client pauses
-  /// instead of failing every remaining batch on the same gate; null when the
-  /// server gave no pacing guidance (e.g. platform-generated 503s).
-  final int? retryAfterSeconds;
-
-  /// Body pacing for one recording's wait; never an account cooldown.
-  final int? recordingWaitSeconds;
-
-  const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds});
-
-  @override
-  String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
-}
-
 /// Server-provided classification for a sync upload HTTP 429.
 ///
 /// Fair use is deliberately opt-in: an unknown, proxy-generated, or platform
@@ -1180,11 +1168,49 @@ bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapt
     conversationId != null && claimLiveCapture;
 
 final _walRetryManifests = WalRetryManifests(DateTime.now);
-final _walCoverageWaits = WalCoverageWaits(
-  DateTime.now,
-  (key) => SharedPreferencesUtil().getString(key),
-  (key, value) => SharedPreferencesUtil().saveString(key, value),
-);
+// Coverage waits live in app documents, not NSUserDefaults/SharedPreferences:
+// the index grows with the backlog, and every preferences write of it blocked
+// the iOS main thread. Saves encode and write off the UI isolate.
+// Under `flutter test` (often a fake-async zone, where isolates and file I/O
+// never complete) the waits stay on mocked preferences, as before.
+final _walCoverageWaits = Platform.environment.containsKey('FLUTTER_TEST')
+    ? WalCoverageWaits(
+        DateTime.now,
+        (key) => SharedPreferencesUtil().getString(key),
+        (key, value) => SharedPreferencesUtil().saveString(key, value),
+        purgeOwner: (key) async => await SharedPreferencesUtil().remove(key),
+      )
+    : _fileBackedWalCoverageWaits();
+
+WalCoverageWaits _fileBackedWalCoverageWaits() {
+  final store = WalCoverageFileStore(
+    () async => (await getApplicationDocumentsDirectory()).path,
+    legacyRead: (key) => SharedPreferencesUtil().getString(key),
+    legacyWrite: (key, value) => SharedPreferencesUtil().saveString(key, value),
+    legacyRemove: (key) => SharedPreferencesUtil().remove(key),
+  );
+  final waits = WalCoverageWaits(
+    DateTime.now,
+    store.read,
+    store.write,
+    encode: WalCoverageFileStore.encodeOffIsolate,
+    ready: store.ready,
+    append: store.append,
+    purgeOwner: store.purgeOwner,
+    purgeAll: store.purgeAll,
+  );
+  WalCoverageFileStore.registerClearAllHandler(waits.purgeAll);
+  return waits;
+}
+
+/// Completes once the signed-in owner's coverage waits are loaded from disk.
+Future<void> syncWalCoverageReady() => _walCoverageWaits.ready(SharedPreferencesUtil().uid);
+
+/// Purges [owner]'s file-backed and in-memory coverage waits on account deletion.
+Future<void> purgeWalCoverageWaitsForOwner(String owner) => _walCoverageWaits.purgeOwner(owner);
+
+/// One drain turn's coverage view for the signed-in owner; see [WalCoverageTurn].
+WalCoverageTurn syncWalCoverageTurn() => _walCoverageWaits.turn(SharedPreferencesUtil().uid);
 
 bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
 
@@ -1397,14 +1423,6 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
   return response;
 }
 
-/// Parse a Retry-After header expressed in delta-seconds. Returns null for an
-/// absent or non-integer (HTTP-date) value; the caller falls back to a default.
-int? _parseRetryAfterSeconds(http.Response response) {
-  final raw = response.headers['retry-after'];
-  if (raw == null) return null;
-  return int.tryParse(raw.trim());
-}
-
 /// Classifies a sync 429 without relying on human-readable error text.
 ///
 /// The application-generated restriction response carries this bounded header.
@@ -1475,7 +1493,7 @@ UploadFilesResult? syncContentInProgressResult(http.Response response) {
   if (id == null || id.trim().isEmpty) return null;
   final pollAfterMs = body.pollAfterMs ?? 20000;
   return UploadFilesResult.queued(id,
-      pollAfterMs: max(20000, max(pollAfterMs, (_parseRetryAfterSeconds(response) ?? 10) * 1000)));
+      pollAfterMs: max(20000, max(pollAfterMs, (syncRetryAfterSeconds(response) ?? 10) * 1000)));
 }
 
 String get _syncFilesEndpoint => '${Env.apiBaseUrl}v2/sync-local-files';
@@ -1496,6 +1514,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   double? audioEndSeconds,
   bool claimLiveCapture = false,
   Geolocation? geolocation,
+  Future<void>? abortTrigger,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1521,6 +1540,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (await attempt?.recover(target) case _RecoveredJob(:final job)) return job;
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
+    if (owner.isNotEmpty) await _walCoverageWaits.ready(owner);
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
       coverageClaims = await _syncFileClaims(files);
       coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
@@ -1556,6 +1576,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
             if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
             if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
           },
@@ -1563,12 +1584,15 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
-              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
+              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
+              ...UploadTrace.instance.holdSplitHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
               ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
             };
           },
           onUploadProgress: onUploadProgress,
+          abortTrigger: abortTrigger,
         );
 
     var response = await send(sparse.wireBytes.isEmpty ? null : sparse);
@@ -1652,6 +1676,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         response.statusCode,
         'Audio file could not be processed by server',
         reasonCode: refusal.reasonCode,
+        serverCode: refusal.serverCode,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
       throw SyncUploadHttpException(response.statusCode, 'Upload authentication failed');
@@ -1662,13 +1687,13 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       if (existingJob != null) return existingJob;
       throw SyncRateLimitedException(
         kind: SyncRateLimitKind.edgeThrottle,
-        retryAfterSeconds: max(60, _parseRetryAfterSeconds(response) ?? 60),
+        retryAfterSeconds: max(60, syncRetryAfterSeconds(response) ?? 60),
         reasonCode: 'sync_content_in_progress',
       );
     } else if (isSyncUploadRateLimitResponse(response)) {
       throw SyncRateLimitedException(
         kind: syncRateLimitKindForResponse(response),
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
+        retryAfterSeconds: syncRetryAfterSeconds(response),
         reasonCode: syncRateLimitReasonCode(response),
         statusCode: response.statusCode,
       );
@@ -1678,15 +1703,13 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
       throw const SyncRecoveryWindowExceededException();
     } else if (response.statusCode >= 500) {
-      throw SyncUploadHttpException(
-        response.statusCode,
-        'Server is temporarily unavailable',
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
-        reasonCode: syncUploadServerWaitReasonCode(response),
-        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
-      );
+      throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(response.statusCode, 'Upload failed unexpectedly');
+    throw SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      serverCode: syncUploadRefusalServerCode(response),
+    );
   } finally {
     lagWork.end(work);
   }
@@ -1735,7 +1758,7 @@ Future<SyncJobFetch> fetchSyncJobStatus(String jobId) async {
     if (outcome == SyncJobFetchOutcome.throttled) {
       return SyncJobFetch.throttled(SyncRateLimitedException(
         kind: syncRateLimitKindForResponse(response),
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
+        retryAfterSeconds: syncRetryAfterSeconds(response),
         reasonCode: syncRateLimitReasonCode(response),
       ));
     }
@@ -1789,7 +1812,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
   final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {
     throw SyncRateLimitedException(
-        kind: syncRateLimitKindForResponse(response), retryAfterSeconds: _parseRetryAfterSeconds(response));
+        kind: syncRateLimitKindForResponse(response), retryAfterSeconds: syncRetryAfterSeconds(response));
   }
   if (response.statusCode != 200) throw HttpException('Receipt wait HTTP ${response.statusCode}');
   // omi-perf-allow: history-json-on-ui -- receipts of at most the job ids asked for, independent of history size
@@ -2037,18 +2060,4 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
     return null;
   }
-}
-
-/// Creates the "Get Started with Omi" conversation that opens the `pocket` onboarding's Home.
-/// Idempotent on the server; false on any failure (Home then simply starts empty).
-Future<bool> seedOnboardingConversation() async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/onboarding/seed-conversation',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('seedOnboardingConversation: ${response.statusCode}');
-  return response.statusCode == 200 || response.statusCode == 201;
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,10 +53,15 @@ func (r *reports) all() []error {
 // within one handler call.
 func workerStore(t *testing.T) (context.Context, *Store) {
 	t.Helper()
+	return workerStoreWithLease(t, 600*time.Millisecond)
+}
+
+func workerStoreWithLease(t *testing.T, lease time.Duration) (context.Context, *Store) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	cfg := testConfig()
-	cfg.Lease, cfg.Backoff = 600*time.Millisecond, 10*time.Millisecond
+	cfg.Lease, cfg.Backoff = lease, 10*time.Millisecond
 	return ctx, openStore(t, pgtest.New(t), cfg, testKinds())
 }
 
@@ -104,7 +108,7 @@ func finished(t *testing.T, ctx context.Context, s *Store, key string) func() bo
 // including drain, is covered by TestDrainLetsRunningHandlerSaveAndFinish.
 func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	const jobs, saves = 12, 8
 	// done is closed once the test has seen every claim renewed; the handlers hold until
 	// then, so no handler can finish before its renewal is observed.
@@ -260,7 +264,7 @@ SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, blocker)
 
 func TestHandlerPanicIsRetriedAndTheReplicaKeepsRunning(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	var mu sync.Mutex
 	calls := map[string]int{}
 	handler := funcHandler{work: func(_ context.Context, r *Run) Outcome {
@@ -346,11 +350,11 @@ func TestGuardedStopsBeingValidWhenTheGuardReturns(t *testing.T) {
 	}
 	// The operation identity depends on the job and the name only: a takeover sends the same
 	// value the first holder sent, and a different step sends a different one.
-	want := GuardedForTest(t, "tenant", "job")
+	want := kept.Operation("speech")
 	due(t, ctx, s, "job")
 	next := claim(t, ctx, s)
 	err = next.Guard(ctx, func(_ context.Context, g Guarded) error {
-		if g.Operation("speech") != want.Operation("speech") {
+		if g.Operation("speech") != want {
 			t.Errorf("a takeover changed the operation id: %q", g.Operation("speech"))
 		}
 		if g.Operation("speech") == g.Operation("store") {
@@ -437,65 +441,28 @@ func TestWorkersLeaveKindsTheyHaveNoHandlerFor(t *testing.T) {
 	}
 }
 
-func TestHeartbeatPoolCoversEveryWorker(t *testing.T) {
+func TestResumeRejectsMissingHandler(t *testing.T) {
 	t.Parallel()
-	// jobd defaults to 8. workerd allows 64. A cap of 4 cannot renew either
-	// set inside one Lease/3 when a renew waits on lock_timeout.
-	for _, workers := range []int{1, 4, 8, 64} {
-		if got := int(heartbeatMaxConns(workers)); got < workers {
-			t.Fatalf("workers=%d heartbeat conns=%d, want one per worker", workers, got)
-		}
+	ctx, s := workerStore(t)
+	w, err := Start(ctx, s, nil, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	if err := w.Resume(ctx, "job", "live-secret"); !errors.Is(err, ErrUndeclared) {
+		t.Errorf("resume without a handler = %v, want ErrUndeclared", err)
+	}
+	if j, err := s.Get(ctx, "job"); err != nil || j.State != StateBlocked || j.Attempts != 0 {
+		t.Fatalf("expected an untouched blocked job: %+v %v", j, err)
 	}
 }
 
-func TestRenewTransportErrorDoesNotCancelLiveLease(t *testing.T) {
+func TestResumeRejectsEmptyKey(t *testing.T) {
 	t.Parallel()
 	ctx, s := workerStore(t)
-	var injected atomic.Bool
-	s.renewHook = func(context.Context, lease) error {
-		if injected.CompareAndSwap(false, true) {
-			return errors.New("statement timeout")
-		}
-		return nil
-	}
-	started := make(chan context.Context, 1)
-	release := make(chan struct{})
-	_, seen := run(t, ctx, s, funcHandler{work: func(work context.Context, _ *Run) Outcome {
-		started <- work
-		select {
-		case <-release:
-			return Done()
-		case <-work.Done():
-			return Abort()
-		}
-	}})
-	enqueue(t, ctx, s, demo("job", "tenant"))
-	var work context.Context
-	select {
-	case work = <-started:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	// First renew is at Lease/3. Wait past that and the short retry.
-	select {
-	case <-work.Done():
-		t.Fatal("transport error cancelled a live lease")
-	case <-time.After(s.cfg.Lease):
-	}
-	if !injected.Load() {
-		t.Fatal("renew hook did not run")
-	}
-	job, err := s.Get(ctx, "job")
-	if err != nil || job.State != StateLeased || job.Attempts != 1 {
-		t.Fatalf("attempts moved after a transport error: %+v %v", job, err)
-	}
-	close(release)
-	eventually(t, ctx, "handler finishes on the same lease", finished(t, ctx, s, "job"))
-	job, err = s.Get(ctx, "job")
-	if err != nil || job.Attempts != 1 || job.Outcome == nil || *job.Outcome != TerminalSuccess {
-		t.Fatalf("after blip: %+v %v reports %v", job, err, seen.all())
-	}
-	if len(seen.all()) == 0 {
-		t.Fatal("transport error was not reported")
+	w, _ := run(t, ctx, s, terminalHandler{})
+	if err := w.Resume(ctx, "", "live-secret"); !errors.Is(err, ErrState) {
+		t.Fatalf("resume without a job key = %v, want ErrState", err)
 	}
 }

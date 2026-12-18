@@ -103,7 +103,9 @@ For local work, permissions break down as follows:
 ## Delivery path and current gaps
 
 `.github/workflows/gcp_admin.yml` deploys changes under `web/admin/` on pushes
-to `main` or `development`. It builds the Docker image from this directory,
+to `development`. For production, manually dispatch the workflow from `main`
+with the `prod` environment and follow its approval gate. The workflow builds
+the Docker image from this directory,
 bakes public `NEXT_PUBLIC_*` values into the image, injects server secrets at
 Cloud Run runtime, and shifts 100% of traffic to the new revision. The
 repository does not define a pull-request preview deployment, local Firebase

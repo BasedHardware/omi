@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -175,7 +173,10 @@ void main() {
   // (a) the Home row, (b) the detail copy, (c) the 200 waiting answer and (d) the 409 body.
   ServerConversation listRow({String? id, String? homeStep, String? title, bool? summaryRetryable}) =>
       ServerConversation.fromJson({
-        ...heldListRowJson(),
+        // A settled or retryable copy is no longer an overdue hold, so the server omits the field.
+        ...(homeStep == null && summaryRetryable == null
+            ? heldListRowJson()
+            : withoutTranscriptionWait(heldListRowJson())),
         if (id != null) 'id': id,
         if (homeStep != null) 'home_step': homeStep,
         if (summaryRetryable != null) 'summary_retryable': summaryRetryable,
@@ -183,7 +184,6 @@ void main() {
       });
 
   testWidgets('an authoritative allowance hold is labeled in a conversation card before any retry', (tester) async {
-    // Captured Nov 16: it processes free after the minutes renew on Dec 1 (contract v5).
     await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
       await _pumpRow(tester,
           conversation: ServerConversation.fromJson({
@@ -193,15 +193,52 @@ void main() {
     });
     final l10n = _l10n(tester);
     expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(find.text(l10n.heldProcessesFreeAfter('Dec 1')), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingStatus), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(_retryButton, findsNothing);
     expect(_indicator, findsNothing);
+  });
+
+  testWidgets('after its capture month closes a held card still says Waiting to process', (tester) async {
+    final lastMinute = DateTime.utc(2026, 12, 31, 23, 59).toIso8601String();
+    await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+      await _pumpRow(tester,
+          conversation: ServerConversation.fromJson({
+            ...heldListRowJson(),
+            'transcription_admission': 'allowance_held',
+            'created_at': lastMinute,
+            'started_at': lastMinute,
+          }));
+    });
+    final l10n = _l10n(tester);
+    expect(find.text(l10n.heldAudioWaitingStatus), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioProcessing), findsNothing);
+    expect(_retryButton, findsNothing);
+  });
+
+  testWidgets('a row the server marks overdue says not transcribed yet before any tap', (tester) async {
+    TranscriptionPendingConversations.reset();
+    addTearDown(TranscriptionPendingConversations.reset);
+    final provider = await _pumpRow(tester, conversation: heldListRow());
+    // Copy (a) carries `transcription_wait: overdue`: the status is its title, said once, with no
+    // Retry and no marker.
+    expect(find.text(_l10n(tester).summaryTranscriptionPendingTitle), findsOneWidget);
+    expect(find.text(TranscriptionPendingConversations.serverHoldTitle), findsNothing);
+    expect(_retryButton, findsNothing);
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+
+    // Transcribed since: the server drops the field and the row reads like any other.
+    provider.updateConversation(listRow(homeStep: 'ready', title: 'Venue planning'), preserveHomeStep: false);
+    await tester.pump();
+    expect(find.text('Venue planning'), findsOneWidget);
+    expect(find.text(_l10n(tester).summaryTranscriptionPendingTitle), findsNothing);
   });
 
   testWidgets('the row follows the not-transcribed set without a tap, and a settled copy clears it', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    final provider = await _pumpRow(tester, conversation: heldListRow());
+    final provider = await _pumpRow(tester, conversation: heldListRowOlderServer());
     expect(_retryButton, findsNothing);
 
     TranscriptionPendingConversations.mark(heldConversationId);
@@ -219,11 +256,11 @@ void main() {
   testWidgets('opening the detail page keeps the not-transcribed row: its copy has no home_step', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    final provider = await _pumpRow(tester, conversation: heldListRow());
+    final provider = await _pumpRow(tester, conversation: heldListRowOlderServer());
     TranscriptionPendingConversations.mark(heldConversationId);
     await tester.pump();
 
-    final detailCopy = heldDetail();
+    final detailCopy = heldDetailOlderServer();
     expect(detailCopy.homeStep, isNull);
     final detail = ConversationDetailProvider(fetchConversation: (_) async => detailCopy)
       ..conversationProvider = provider
@@ -244,14 +281,14 @@ void main() {
   testWidgets('a detail copy with a transcript clears the status; the row still offers no Retry', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    final provider = await _pumpRow(tester, conversation: heldListRow());
+    final provider = await _pumpRow(tester, conversation: heldListRowOlderServer());
     TranscriptionPendingConversations.mark(heldConversationId);
     await tester.pump();
     expect(_retryButton, findsNothing);
 
     // Transcribed since, but the summary pass failed: the hold no longer applies, the row is retryable.
     final detailCopy = ServerConversation.fromJson({
-      ...heldDetailJson(),
+      ...withoutTranscriptionWait(heldDetailJson()),
       'summary_retryable': true,
       'structured': {...heldDetailJson()['structured'] as Map<String, dynamic>, 'title': ''},
       'transcript_segments': [_segment('We picked Friday.').toJson()],
@@ -297,7 +334,7 @@ void main() {
   testWidgets('the not-transcribed status clears on its own when its answer expires', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    await _pumpRow(tester, conversation: heldListRow());
+    await _pumpRow(tester, conversation: heldListRowOlderServer());
     TranscriptionPendingConversations.mark(heldConversationId);
     await tester.pump();
     expect(_retryButton, findsNothing);

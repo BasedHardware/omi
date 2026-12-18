@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -72,14 +70,14 @@ type BYOK struct {
 type Request struct {
 	Step string
 	// JobCreatedAt is the durable Job.CreatedAt, shared by retries and redrives.
-	JobCreatedAt       time.Time
-	Feature            Feature
-	Messages           []Message
-	Schema             *StrictSchema
-	UsageFeature       Feature
-	AppPlatform        string
-	BYOK               *BYOK
-	NotesV2OperationID string
+	JobCreatedAt time.Time
+	Feature      Feature
+	Messages     []Message
+	Schema       *StrictSchema
+	UsageFeature Feature
+	AppPlatform  string
+	BYOK         *BYOK
+	NotesV2Key   string
 }
 
 // Config is supplied by the binary. ServiceToken is the resolved Omi gateway bearer token.
@@ -89,7 +87,6 @@ type Config struct {
 	Timeout      time.Duration
 	// IdleConnections sizes the pool to the worker count. Zero uses eight.
 	IdleConnections int
-	AdmitNotesV2    bool
 }
 
 // Replayable couples paid submission with recovery. A paid family port must require
@@ -97,10 +94,15 @@ type Config struct {
 type Replayable interface {
 	Complete(ctx context.Context, g queue.Guarded, in Request) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
-	RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error)
-	ConfirmNotesV2(ctx context.Context, a queue.Admitting, operationID string) (string, error)
+	LookupNotesV2(ctx context.Context, caller LiveCaller, key string) (string, error)
 	// Close releases idle connections at shutdown.
 	Close()
+}
+
+// LiveCaller is a queue guard or the tenant scope of an operator action.
+type LiveCaller interface {
+	Err() error
+	Tenant() string
 }
 
 const (
@@ -110,11 +112,10 @@ const (
 )
 
 type client struct {
-	endpoint        string
-	notesV2Endpoint string
-	token           string
-	http            *http.Client
-	clock           clock.Clock
+	endpoint string
+	token    string
+	http     *http.Client
+	clock    clock.Clock
 }
 
 // New builds a client with a bounded call timeout and redirects disabled.
@@ -136,10 +137,9 @@ func New(cfg Config, c clock.Clock) (Replayable, error) {
 		idle = defaultIdleConnections
 	}
 	return &client{
-		endpoint:        strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations",
-		notesV2Endpoint: strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations-v2",
-		token:           token,
-		clock:           c,
+		endpoint: strings.TrimRight(base.String(), "/") + "/v1/chat/completions/operations",
+		token:    token,
+		clock:    c,
 		http: &http.Client{
 			Timeout: cfg.Timeout,
 			Transport: &http.Transport{
@@ -186,7 +186,7 @@ func (c *client) Complete(ctx context.Context, g queue.Guarded, in Request) (str
 	if err != nil {
 		return "", err
 	}
-	text, err := c.send(g, req, req.Header.Get(idempotencyHeader), false)
+	text, err := c.send(g, req, req.Header.Get(idempotencyHeader), false, in.NotesV2Key != "")
 	if guardErr := g.Err(); guardErr != nil {
 		return "", guardErr
 	}
@@ -198,6 +198,9 @@ func (c *client) Complete(ctx context.Context, g queue.Guarded, in Request) (str
 
 // ErrNotCommitted means the gateway has no recoverable completion for this operation.
 var ErrNotCommitted = errors.New("llmgateway: no recoverable completion")
+
+// ErrNotesV2Absent is an authoritative absence in the authenticated v2 scope.
+var ErrNotesV2Absent = errors.New("llmgateway: v2 notes operation absent")
 
 // Recover fetches the committed result for the same guarded job and step.
 // A lookup never submits work to a provider.
@@ -211,60 +214,32 @@ func (c *client) Recover(ctx context.Context, g queue.Guarded, step string) (str
 	if strings.TrimSpace(step) == "" {
 		return "", classify(CauseRejected, 0, 0)
 	}
-	key := OperationID(g, step)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/"+key, nil)
+	return c.lookup(ctx, g, c.endpoint, OperationID(g, step), false)
+}
+
+func (c *client) LookupNotesV2(ctx context.Context, caller LiveCaller, key string) (string, error) {
+	if err := caller.Err(); err != nil {
+		return "", err
+	}
+	if !validNotesV2Key(key) {
+		return "", classify(CauseRejected, 0, 0)
+	}
+	return c.lookup(ctx, caller, c.endpoint+"-v2", key, true)
+}
+
+func (c *client) lookup(ctx context.Context, caller LiveCaller, endpoint, key string, v2 bool) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/"+key, nil)
 	if err != nil {
 		return "", classify(CauseRejected, 0, 0)
 	}
-	c.authorize(req, g.Tenant())
+	c.authorize(req, caller.Tenant())
 	req.Header.Set("X-Omi-Request-Id", key)
-	text, err := c.send(g, req, key, true)
-	if guardErr := g.Err(); guardErr != nil {
+	text, err := c.send(caller, req, key, true, v2)
+	if guardErr := caller.Err(); guardErr != nil {
 		return "", guardErr
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}
 	return text, err
-}
-
-type notesScope interface {
-	Err() error
-	Tenant() string
-}
-
-func (c *client) RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error) {
-	return c.lookupNotesV2(ctx, g, operationID)
-}
-
-func (c *client) ConfirmNotesV2(ctx context.Context, a queue.Admitting, operationID string) (string, error) {
-	return c.lookupNotesV2(ctx, a, operationID)
-}
-
-func (c *client) lookupNotesV2(ctx context.Context, scope notesScope, operationID string) (string, error) {
-	if err := scope.Err(); err != nil {
-		return "", err
-	}
-	if !validNotesV2ID(operationID) {
-		return "", classify(CauseRejected, 0, 0)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.notesV2Endpoint+"/"+operationID, nil)
-	if err != nil {
-		return "", classify(CauseRejected, 0, 0)
-	}
-	c.authorize(req, scope.Tenant())
-	req.Header.Set("X-Omi-Request-Id", operationID)
-	result, err := c.send(scope, req, operationID, true)
-	if scopeErr := scope.Err(); scopeErr != nil {
-		return "", scopeErr
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", ctxErr
-	}
-	return result, err
-}
-
-func validNotesV2ID(key string) bool {
-	id, err := uuid.Parse(key)
-	return err == nil && id.Version() == 4 && id.String() == key
 }

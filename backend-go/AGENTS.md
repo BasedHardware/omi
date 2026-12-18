@@ -43,12 +43,15 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 - **Tests ship with the code** and run against real Postgres and the Firestore emulator. There
   is no fake queue and no database fake. A fix ships with a test that fails without it.
 - **Nothing silences a check.** Fix the code, or change the rule in its own reviewed change.
+- **Rollout gates are physics, not hours** (`ruling: R-20261215-01`). No bare-hour hold over 15 min
+  (Tier 1) or 60 min (Tier 2), no extra intermediate rung, no gate on a staging env that does not exist,
+  unless it names a `PHYSICS:` clock or a David ruling ID; an unannotated hold is non-binding.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. |
+| `make check` | Vet, lint, architecture, Docker, rolloutcheck, route coverage and race tests. Requires Postgres. `make verify-pr` also guards migrations. |
 | `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
 | `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
 | `make fmt` | Format. |

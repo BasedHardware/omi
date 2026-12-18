@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -16,13 +17,13 @@ import (
 func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -100,7 +101,7 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 		custody[handbackRevision] != nil {
 		t.Fatalf("unexpected interrupted handback state: %v", row)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	if _, _, err := store.BeginSync(t.Context(), guard, finalization.Claim{Intent: intent, Epoch: parked.Token}); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("old claimant after transfer: %v", err)
 	}
@@ -116,13 +117,13 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -173,7 +174,7 @@ func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 		custody[handbackRevision] != int64(4) || field[map[string]any](custody, "go_sync_reference_operations")["op_fixture"] != "settled" {
 		t.Fatalf("unexpected handback state: %v", row)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	if _, _, err := store.BeginSync(t.Context(), guard, finalization.Claim{Intent: intent, Epoch: 1}); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("old claimant after handback: %v", err)
 	}

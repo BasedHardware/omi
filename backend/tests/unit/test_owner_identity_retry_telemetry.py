@@ -133,6 +133,8 @@ def test_real_resolver_emits_one_primary_exit(env, monkeypatch, pass_name, case,
     if pass_name == 'first':
         expected.update({('entry', 'candidate'): 1, ('eligible', 'candidate'): 1})
     assert delta(pass_name, before) == expected
+    if case == 'disabled':
+        assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'global_disabled'
     if case in ('zero', 'invalid'):
         assert conversation.speaker_resolution.status == ('unavailable' if case == 'invalid' else 'resolved')
         assert not conversation.transcript_segments[1].is_user

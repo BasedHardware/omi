@@ -49,7 +49,7 @@ def world(monkeypatch):
         def __init__(self, name):
             self.name = name
 
-        def list_blobs(self, prefix):
+        def list_blobs(self, prefix, *, fields=None):
             lists.append(prefix)
             return [b for (bucket, path), b in blobs.items() if bucket == self.name and path.startswith(prefix)]
 

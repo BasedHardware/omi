@@ -39,7 +39,7 @@ actually present in the export at pull time, which is the empirical version of t
 | Anthropic invoice | Anthropic admin cost API | org admin key | same |
 | Soniox invoice (optional) | Soniox usage summary | project key | measured company STT total |
 | Deepgram invoice (optional) | Deepgram billing breakdown | company project/key | measured company STT total |
-| Subscription book | Stripe (read-only key) | Stripe key | `plan_revenue_daily` |
+| Subscription book | Stripe (read-only key) | Stripe key | `plan_revenue_daily`; per-user trial windows (`stripe_trial_windows.json`, hashed) for `unit_cost_user_day.trial` |
 | DAU by platform | PostHog analytics project | PostHog MCP | alternative denominators only |
 
 The billing export table is partitioned on `_PARTITIONTIME`; every query filters that **and**
@@ -92,11 +92,55 @@ are stable: they are the contract with the 2026-09-09 evidence record and with B
 Aggregates (`variable_total`, `variable_total_activity`, `fully_loaded`) carry the weakest method
 they contain, so `gross_total` is `modelled` because it includes the modelled STT vendor line.
 
-"Cost-active user" = at least one ledger row or one transcription-usage row that day. Platform
+"Cost-active user" = at least one ledger row or one transcription-usage row that day, excluding
+the system buckets below. Platform
 cohort is `dual` / `desktop_only` / `mobile_only` / `web_only` / `inactive_7d` from the users
 snapshot's `last_active_at_*`; **dual users are their own segment and are never split**. The
 `platform_union` segment type counts a dual user in *both* `desktop_incl_dual` and
 `mobile_incl_dual`, so those two segments deliberately overlap and must not be added together.
+
+### System buckets: ledger rows with no owning user
+
+`SYSTEM_UID_HASHES` in `assemble_unit_cost.py` is a named list, never a heuristic. Today it holds
+one entry, `anonymous`: gateway attempts recorded without a `user_uid`. `pull_ledger.py` and
+`database/llm_gateway_accounting.py` both hash a missing uid to that sentinel, and the gateway stamps
+those attempts `subscription_tier='unattributed'`. The backend sends `X-Omi-User-Uid` only inside a
+`track_usage(uid, feature)` scope (`utils/llm/gateway_client._gateway_usage_headers`), so this
+bucket is every gateway call made outside a user's scope. On 2026-12-01..07 it was about 285k
+attempts/day (26% of all ledger attempts) for about $0.45/day of measured OpenAI cost.
+
+A system bucket gets `plan = cohort = 'system'`. It keeps its measured LLM cost and its shares of
+the measured-driver pools (OpenAI residual, Gemini, desktop, audio). It gets **no shared GCP pool**:
+it is not in the headcount, and its attempts and transcription seconds are not in the drivers of the
+`shared_activity` split. Before this, its attempts took 26% of the attempts quarter of the shared
+pool ($89-146/day) away from the real plans. `settled_plan_costs.py` likewise keeps
+headcount-split ledger lines off the `system` segment. The users' shares still sum to the whole
+pool: `unit_cost_reconciliation` checks `shared_gcp` (headcount) and `shared_gcp_activity`
+(activity) against the same pool. Add a sentinel to the list only with a code reference that shows
+it is not a user.
+
+### Trial status (`trial`)
+
+`unit_cost_user_day.trial` says whether a **Stripe trial was running at 00:00:00 UTC of the usage
+day**. That is one status per user-day, read at day start and never changed mid-day:
+
+* trial if any Omi-plan subscription of the user has `trial_start <= t0 < trial_end` and had not
+  ended (`ended_at`) by `t0`. `canceled_at` alone does not end a trial: a cancel-at-period-end trial
+  is still trialing until `trial_end`;
+* a trial that starts during the day counts from the next day; a trial that converts or ends during
+  the day still counts that day.
+
+The source is the subscription list `pull_stripe.py` already reads (`status=all`, so history is
+replayable): no extra API call. It writes `raw/stripe_trial_windows.json` with only the hashed
+`metadata.uid` and the trial bounds. Marketplace (`app_id`) and `incomplete*` subscriptions are
+skipped, as in the trial-conversion series. A trial without `metadata.uid` cannot be joined and is
+counted in `unmapped_trial_subs`. Store-billed trials outside Stripe are not covered, which is the
+same scope as `plan_revenue_daily.trialing_subs`. When the artifact is absent or not ready (Stripe
+skipped, `--reuse-raw` on an older run), `trial` is NULL and no `plan_trial` rows are written.
+
+`unit_cost_daily` carries the same split as `segment_type = 'plan_trial'`: segment `<plan>_trial`
+for trial user-days and `<plan>` otherwise. The segment type is complete (it sums to `total`) or
+absent. `plan` is still the users snapshot plan.
 
 ### `one_time`: what it is for
 
@@ -105,6 +149,10 @@ Each entry is injected as the first branch of the component CASE by `pull_gcp.py
 row gets its own component, is reported with `method='one_time'` at `segment_type='total'`, and is
 excluded from every pool (for example, a large one-time bucket lifecycle transition sweep that would
 otherwise distort the daily per-user run rate).
+The same rules are rendered as one boolean (`one_time_predicate`) into the spend ledger's two
+inputs, `gcp_day_service_sku.json` and `gcp_day_margin_class.json`, as `is_one_time`. A matched
+prod row lands in the `gcp_one_time` memo line of `spend_daily` (outside both margins), never in a
+`gcp:<group>:usage` or `gcp:<service>` line; a matched dev row stays `gcp_dev`.
 Add a rule only with a date bound, a resource or SKU scope, a reason and an owner. Never widen a
 rule to a whole SKU with no date bound: that would hide a real, recurring regression.
 
@@ -132,10 +180,10 @@ BigQuery `based-hardware.omi_finops` (location US, same as the billing export, s
 
 | table | grain | notes |
 |---|---|---|
-| `unit_cost_daily` | date × segment_type × segment × component × method | `segment_type ∈ {cohort, plan, cohort_plan, platform_union, total}` |
+| `unit_cost_daily` | date × segment_type × segment × component × method | `segment_type ∈ {cohort, plan, cohort_plan, plan_trial, platform_union, total}` |
 | `unit_cost_reconciliation` | date × pool | `pool_usd` vs `allocated_usd` vs `delta_pct` |
 | `plan_revenue_daily` | date × plan | Stripe **snapshot**; carries `snapshot_date` because Stripe is not replayable per historical day |
-| `unit_cost_user_day` | date × `uid_hash` | hashed uids only (`sha256[:16]`) |
+| `unit_cost_user_day` | date × `uid_hash` | hashed uids only (`sha256[:16]`); `trial` (nullable BOOL) from 2026-12-10 loads on |
 | `mercury_vendor_spend_daily`, `mercury_saas_daily`, `mercury_infra_non_gcp_daily` | date × vendor / date | Mercury aggregates (`load_mercury`; dark while Mercury is off) |
 | `stripe_fee_daily` | date | measured Stripe processing fees (dark while the fee scope is missing) |
 | `vendor_balance_snapshot` | ts × vendor | Soniox prepaid-balance snapshots (dark while the org key is off) |
@@ -794,6 +842,7 @@ projection version; readers must not mix versions within a day.
 | `gcp_vertex_ai`, `gcp_gemini_api` | billing_export / billed | yes | yes | variable |
 | `gcp_vertex_provisioned_throughput` | billing_export / billed | no | no | memo (a) |
 | `gcp_dev` | billing_export / billed | no | no | memo |
+| `gcp_one_time` (prod rows matched by `one_time_events.json`) | billing_export / billed | no | no | memo |
 | `llm_openai` | openai_admin_api / measured | yes | yes | variable |
 | `llm_anthropic_api` | anthropic_admin_api / measured | yes | yes | variable (b) |
 | `openrouter_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
@@ -801,7 +850,9 @@ projection version; readers must not mix versions within a day.
 | `stt_modulate_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
 | `stripe_fees_subscription` | stripe_api / measured | yes | yes | variable (g) |
 | `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
-| `saas_product_runtime`, `saas_engineering_tooling`, `saas_unknown`, `saas_posthog` | mercury / run rate × class share (PostHog bank rate) | yes | no | fixed |
+| `saas_product_runtime` | mercury / run rate × class share (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
+| `saas_posthog` | mercury / PostHog bank rate (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
+| `saas_engineering_tooling`, `saas_unknown` | mercury / run rate × class share (David 2026-12-06 Split A cleanup / Option A) | no | no | memo |
 | `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
 | `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
 | `saas_company_overhead`, `saas_one_time` | mercury / run rate × class share; listed one-time charges | no | no | memo (ruling 18) |
@@ -825,10 +876,16 @@ retired rows are replaced by nothing on rerun.
 
 **GCP usage split.** `pull_gcp.py` writes `gcp_day_margin_class.json` with
 `MARGIN_CLASS_SQL`: Firestore read/write/delete ops, GCS Class A/B ops, Cloud Run
-`backend`/`backend-integration`/`backend-sync`/`desktop-backend`/`backend-projection-pump`,
+`backend`/`backend-integration`/`backend-sync`/`desktop-backend`,
 and CPU/RAM SKUs of the audio GKE node pools (`batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher`)
 are variable; GPU SKUs stay fixed (the busy share is not in billing). Its prod
 total must match the service/SKU extract within $0.05 per day or assembly fails.
+Both extracts carry `is_one_time` (the `one_time_events.json` rules); prod rows so
+flagged go to `gcp_one_time` and leave both the usage and the fixed remainder, and
+the two extracts' one-time totals must agree within $0.05 per day. Artifacts
+pulled before the flag existed read it as false. Until the private
+`spend_basis.json` is re-projected with `gcp_one_time`, assembly writes the line
+with the memo flags (`ONE_TIME_RULE`); a basis that names it decides.
 
 **Prepaid vendors (f).** OpenRouter and Modulate have no usage feed, so they use the
 trailing 30-day Mercury cash ÷ 30, never the payment day's cash. Soniox and
@@ -858,7 +915,15 @@ invoice's line periods; the fee leg reaches back `RECOGNITION_HISTORY_DAYS` (366
 for subscription charges so earlier annual periods land their slices in the window.
 The artifact carries `subscription_fee_recognized_usd` beside the cash
 `subscription_fee_usd`, and `stripe_fees_subscription` takes the recognized figure.
-Billing fees and charges whose invoice has no line period stay on their day. The
+Standalone monthly Stripe Billing fees posted on or after `BILLING_RECOGNITION_FROM`
+(2027-01-01) whose description names their cycle (`(YYYY-MM-DD - YYYY-MM-DD)` or
+`(YYYY-MM)`, at most 31 days) are spread evenly forward from their posting day over
+that cycle length so they do not spike a single day or drop onto already-assembled
+past days. Earlier Billing fees (whose posting days already settled full cash in
+`spend_daily`), Billing fees without a usable cycle, and charges whose invoice has no
+line period stay on their day, so deploying mid-month never double-counts a previously
+settled Billing fee and requires no Billing-fee backfill (a revert mid-cycle after
+`BILLING_RECOGNITION_FROM` would under-recognize the remainder of that cycle). The
 expanded-source fallback has no periods, so the line stays on cash timing and its
 `note` says so. `stripe_fees_other` (memo) stays cash: all fees minus cash subscription fees.
 A paid invoice whose line period exceeds 400 days (not a plan interval) is booked
@@ -880,19 +945,32 @@ deploy and backfill fails loudly instead of double-counting; the backfill then
 restates the gap and the next run passes.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
-(`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and
-memo totals of the newest run per source (NULL for a day mixing basis versions),
-`complete` (billing export, OpenAI, the SaaS class lines and the Stripe subscription line
-present), `current_basis`, MRR from `plan_revenue_daily` and revenue =
-MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, and 7-day means and
-margins (NULL unless all 7 days are complete and current). The TV wall, the KB
+(`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable (`in_margin_basis`),
+prod fixed cloud (`fixed_cloud_usd`: `in_all_in` non-variable non-SaaS), all-in (`all_in_usd`:
+`in_all_in`, matching `spend_daily` flags on every date — Option A sets all `saas_*` lines
+to `in_all_in=false` in `spend_basis.json`) and memo totals of the newest run per source
+(NULL for a day mixing basis versions), `complete` (billing export, OpenAI, Mercury and the
+Stripe subscription line present), `current_basis`, MRR from `plan_revenue_daily` and
+revenue = MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, 7-day means and margins
+(NULL unless all 7 days are complete and current), and Option A trial-adjusted fields
+(`trial_credit_usd_day`, `trial_adjusted_variable_margin_pct`,
+`trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward). The TV wall, the KB
 daily series and the hourly meter read this view or the rows under it.
 
-A successful Anthropic report, including an empty zero report, writes measured
-zero days. A failed required pull aborts before load, leaving no new run rows.
-OpenAI 429 retries once per page, honoring numeric or HTTP-date `Retry-After`
-(default 20 seconds), then fails normally. Optional-pull `WARNING:` lines reach
-Cloud Logging through both subprocess layers.
+**Stripe trial conversion (`pull_stripe.py --trial-start`).** Reuses the subscription
+scan plus paid invoices to write `trial_conversion_daily.json` (daily `<=31d` standard
+trials, rolling 60-day cohort conversion rates with 7-day follow-up, and expected daily
+MRR credit from `2026-11-08` onward; pre-Nov-8 stays NULL). Stored as 4 nullable
+book-wide columns on `plan_revenue_daily` (`standard_trialing_subs`,
+`long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`); skipped pulls
+preserve prior values. On a full daily run (which writes `mrr_usd` from the same pull),
+a subscription the book already counts as paying is excluded from active trials so a
+trial converting between usage day D and the snapshot (about D+2) is counted once in
+`mrr_usd`, never also in `trial_credit_usd_day`. On a `--spend-only` backfill (which
+does not rewrite `mrr_usd`), `run_unit_cost.py` passes `--no-exclude-paying-book` and
+`update_plan_revenue_trials` only fills rows where `trial_credit_usd_day IS NULL`, so
+already-settled days keep their original trial credit and NULL-fill days are not
+undercounted.
 
 ### Spend-only backfill (SCA-5490)
 
@@ -905,10 +983,15 @@ the usage split; no allocation scans), prom/modulate, providers (OpenAI, Anthrop
 Soniox, Deepgram), mercury and stripe — never `stt` (pull_hourly_usage.py, a Firestore
 collection-group scan) — assembles the spend
 ledger, and loads only Mercury, Stripe fee, Modulate modelled, `spend_daily`,
-`spend_daily_gcp_sku` and the `margin_daily` view. It never pulls the users
-snapshot, the gateway ledger, Firestore or PostHog, and never writes
-`unit_cost_*` or `plan_revenue_daily` (a backfill must not restate historical MRR
-with today's book). Remove the override after the run.
+`spend_daily_gcp_sku`, the 4 nullable Option A trial columns on existing
+`plan_revenue_daily` rows (`update_plan_revenue_trials`, leaving historical MRR/plan
+columns untouched), the `margin_daily` view, and refreshed `ledger_variable_total` /
+`ledger_all_in_total` plan allocations in `unit_cost_daily` (`refresh_settled_plan_allocations`)
+for restated dates that already have settled plan rows (reusing each date's existing
+`(run_id, computed_at)` so `Margin by plan` stays pinned to the new `settlement_revision`
+without restating MRR or base unit-cost rows). It never pulls the users snapshot, the
+gateway ledger, Firestore or PostHog, and never replaces base `unit_cost_*` driver rows or
+historical MRR rows. Remove the override after the run.
 
 ### Deploy-owner checklist (not executed by this PR)
 

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-late-billing-event-overwrites-live-entitlement",
+  "family": "other",
+  "violated_contract": "A Stripe subscription event that is older than the subscription's live state must not change the stored entitlement in either direction: a late past_due or canceled snapshot must not move a paying owner to Basic, and a late active snapshot must not grant a plan that has since lapsed. Stripe neither orders deliveries nor stops retrying after a newer event was applied.",
+  "canonical_prevention": "Before projecting a subscription event, compare it with what Stripe reports now. A downgrade-shaped event for a subscription Stripe lists as active paid adopts the live state and sends no declined-payment push; a paid-shaped event for a subscription Stripe reports as neither active nor trialing is acknowledged without a write. A failed live read keeps the event (fail open). BILLING_STALE_SUBSCRIPTION_EVENT_GUARD=false restores last-delivery-wins.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_subscription_ingestion_characterization.py",
+    "backend/tests/unit/test_subscription_state_machine.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/payment.py",
+    "backend/utils/subscription_state_machine.py"
+  ],
+  "status": "open"
+}

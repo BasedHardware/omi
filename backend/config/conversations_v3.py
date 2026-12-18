@@ -72,6 +72,17 @@ def bounded_pending_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
 
 
+WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+
+
+def wake_coalesce_enabled() -> bool:
+    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
+    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
+    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
+    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    return default_off(WAKE_COALESCE_ENV)
+
+
 def commit_lease_renewal_enabled() -> bool:
     """Default on: a multi-batch projection commit renews the pass's lease before each later batch."""
     return default_on('CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL')
@@ -112,6 +123,18 @@ def size_quarantine_filters() -> bool:
     """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
     CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""
     return size_quarantine_enabled() and bounded_pending_enabled()
+
+
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
 
 
 def finish_no_pointer_enabled() -> bool:
@@ -200,6 +223,13 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
+def pending_capture_hold_enabled() -> bool:
+    """Default on. An automatic stretch does not lock while a capture beside it still owes its transcript
+    (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
+    plain lock delay."""
+    return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
@@ -243,9 +273,72 @@ def quality_guards_enabled() -> bool:
     return default_on(QUALITY_GUARDS_ENV)
 
 
+# SCA-6050, both read per call. The instant_live_text follow-up of a refused write-driven wake reads the owner's
+# listen presence and counts it (omi_conversations_v3_late_follow_up_presence_total). Measurement is a kill
+# switch (on unless off). Suppression is opt-in (off unless on): on, no follow-up is enqueued while every live
+# listen session of the owner reports its transcript hidden; it needs the measurement on.
+LATE_FOLLOW_UP_PRESENCE_READ_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_READ'
+LATE_FOLLOW_UP_PRESENCE_SKIP_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP'
+
+
+def late_follow_up_presence_read_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_PRESENCE_READ_ENV)
+
+
+def late_follow_up_presence_skip_enabled() -> bool:
+    return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
+
+
+# Margin 50 W2D. The instant_live_text follow-up is due at the end of a 15 s slot (triggers.FOLLOW_UP_SLOT_SECONDS),
+# so sustained speech buys up to four extra builder passes a minute. When every live listen session of the owner
+# reports its transcript hidden (the presence read above answers ``hidden``) nobody can see that text sooner, and
+# the follow-up is due at the end of a 60 s slot instead: one per minute, never skipped. Every other answer (visible,
+# unknown, stale, no_entry, error, unconfigured, measurement off) keeps the 15 s slot. Kill switch: on unless off;
+# read per call. Off restores the 15 s slot for every owner.
+LATE_CADENCE_RELAX_ENV = 'CONVERSATIONS_V3_LATE_CADENCE_RELAX'
+
+
+def late_cadence_relax_enabled() -> bool:
+    return default_on(LATE_CADENCE_RELAX_ENV)
+
+
 def daily_synthesis_enabled() -> bool:
     """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
     return default_on(DAILY_SYNTHESIS_ENV)
+
+
+# Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
+JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
+FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
+
+
+def junk_loop_guards_enabled() -> bool:
+    """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
+    only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
+    return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def stale_overview_reset_enabled() -> bool:
+    """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
+    return default_on(STALE_OVERVIEW_RESET_ENV)
+
+
+def followups_skip_dictation_enabled() -> bool:
+    """Voice-work cards (dictation to an agent or software) get no "Follow-ups mentioned" notes section."""
+    return default_on(FOLLOWUPS_SKIP_DICTATION_ENV)
+
+
+OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
+MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
+
+
+def owner_perspective_guard_enabled() -> bool:
+    return default_on(OWNER_PERSPECTIVE_GUARD_ENV)
+
+
+def memory_hygiene_enabled() -> bool:
+    return default_on(MEMORY_HYGIENE_ENV)
 
 
 def settle_older_owner(uid) -> bool:
@@ -308,6 +401,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

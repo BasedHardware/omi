@@ -15,6 +15,29 @@ def jobs(text):
     return dict(zip(chunks[1::2], chunks[2::2]))
 
 
+def permissions(text, indentation):
+    """Return a permissions mapping, or None when the block is absent."""
+    header = " " * indentation + "permissions:"
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line != header:
+            continue
+        result = {}
+        for entry in lines[index + 1:]:
+            if not entry.strip() or entry.lstrip().startswith("#"):
+                continue
+            entry_indent = len(entry) - len(entry.lstrip())
+            if entry_indent <= indentation:
+                break
+            if entry_indent != indentation + 2:
+                continue
+            match = re.fullmatch(r"([\w-]+): (read|write|none)", entry.strip())
+            if match:
+                result[match.group(1)] = match.group(2)
+        return result
+    return None
+
+
 # Deliberate, reviewed budget changes to nightly-reusable jobs. The default
 # contract is that a PR never changes a reusable job's runner or timeout, so
 # the nightly graph's cost stays what CI budgets. Record the new value here
@@ -24,26 +47,72 @@ def jobs(text):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
+# PR Metadata is event-only: it reads the live PR body and labels on edited,
+# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
+# body or label context; Repo Checks still covers its code and hygiene lanes.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
+# Repo Checks' metadata job moved to the event-only workflow above; it must not
+# run from the pinned nightly reusable call that has no PR body or labels.
+REMOVED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"metadata-preflight"},
+    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+}
+ADDED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"main-push-manifest"},
+    # SCA-9202: the proof job became a scope job, three shards and a slim gate.
+    "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
+# 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
+# label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
+SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
+    ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("repo-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("web-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
+    # now carries a 10-minute checkout ceiling and a 10-minute hydration
+    # recovery that runs only when that checkout fails. The job ceiling must
+    # admit both plus the existing detection budget, or a recovering checkout
+    # is killed by its own timeout and reports as cancelled (the PR gate reads
+    # that as superseded work, not a failure).
+    ("mobile-app-checks.yml", "changes", "timeout-minutes"): "30",
+    ("web-checks.yml", "changes", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
     ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
     ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
     ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
-    ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
+    # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
+    # checkout, the 10-minute hydration recovery that follows it, and the scope
+    # work; 30 keeps a recovering checkout inside the line.
+    ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "30",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
     ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
+    # of shell on pull requests and merge groups, skipped on the pinned nightly.
+    ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
+    ("backend-go-checks.yml", "gate", "timeout-minutes"): "2",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
@@ -87,8 +156,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # checkout + 90s toolchain + 420s apt, leaving 318s for cache save and
     # post-actions. The weighted eight-shard rebalance (#23767) later kept
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
-    # still bounds every shard with headroom.
-    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # still bounds every shard with headroom. 2026-12-08: the budget rose
+    # 900s -> 1200s because the gate sat inside the wall distribution — run
+    # 48172584347 started eight shards for the same 3254-file selection in one
+    # minute and measured 505-909s, and shard 4's identical re-run passed at
+    # 623s (see the workflow's env comment). The ceiling rises with it: 35m
+    # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
+    # same 318s for cache save and post-actions.
+    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
     # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
@@ -97,20 +172,32 @@ INTENTIONAL_BUDGET_CHANGES = {
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
     # with exactly five extra job minutes; unit shard hang caps are pinned
-    # above at 30.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "20",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "replay-harness-phase0a-gauntlet", "timeout-minutes"): "25",
+    # above at 35.
+    # 2026-12-10 truncated lazy blob pack (run 48612694343 attempt 1, job
+    # 149401504096: "fatal: early EOF" / "could not fetch a599ea2... from
+    # promisor remote", green on attempt 2): each blobless checkout keeps the
+    # job alive and retries its hydration in a 5-minute recovery step, so every
+    # ceiling here also carries those five minutes. Five more keeps the
+    # pre-recovery work budget intact and out of the job ceiling: a job killed
+    # by its own timeout reports as `cancelled`, which the PR merge gate reads
+    # as superseded work rather than a failure.
+    ("backend-hermetic-e2e.yml", "scope", "timeout-minutes"): "15",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
     # These merge-group-only lanes self-scope so the queue path skips the
     # separate detector runner. They are excluded from the pinned nightly graph.
     ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "20",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
-    # Mobile merge-group lanes use their own scope resolution after checkout.
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
+    # Mobile merge-group lanes use their own scope resolution after checkout,
+    # and start only when one slim merge-group-scope runner selected them or
+    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
+    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
+    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
@@ -152,17 +239,23 @@ class WorkflowTests(unittest.TestCase):
         self.calls = dict(re.findall(r"(?m)^  ([\w-]+):\n    needs: source\n    uses: \./\.github/workflows/([\w-]+\.yml)$", self.nightly))
 
     def test_every_path_selected_pr_workflow_is_called(self):
-        expected = set()
+        expected = set(NIGHTLY_ONLY_WORKFLOWS)
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
                     self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
                     expected.add("mobile-app-checks.yml")
                 else:
                     expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_slow_timing_checks_are_pinned_nightly_and_manually_dispatchable(self):
+        worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text()
+        triggers = worker.split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_call", "workflow_dispatch"])
+        self.assertIn("      - backend-slow-timing-tests\n", jobs(self.nightly)["report"])
 
     def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
         dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
@@ -192,7 +285,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('--provision-missing', text)
 
     def test_nightly_does_not_implement_tests_or_inherit_secrets(self):
-        self.assertIn("cron: '7 3 * * *'", self.nightly)
+        self.assertIn("cron: '7 11 * * *'", self.nightly)
         self.assertIn("  workflow_dispatch:", self.nightly)
         self.assertIn("  cancel-in-progress: true", self.nightly)
         self.assertNotIn("secrets:", self.nightly)
@@ -223,8 +316,42 @@ class WorkflowTests(unittest.TestCase):
                 if "preflight_public_build_config.py" in text:
                     self.assertIn('--ref "${{ inputs.nightly_main_sha || github.sha }}"', text)
                 for name, body in jobs(text).items():
+                    if "actions: write" in body:
+                        self.assertRegex(body, r"if: .*github.event_name == 'merge_group' && failure\(\)", name)
                     if "issues: write" in body or "id-token: write" in body:
                         self.assertRegex(body, r"if: .*inputs\.nightly_main_sha == ''", name)
+
+    def test_nightly_callers_grant_callee_permissions(self):
+        levels = {"none": 0, "read": 1, "write": 2}
+        nightly_permissions = permissions(self.nightly, 0) or {}
+        violations = []
+        for caller, caller_body in jobs(self.nightly).items():
+            callee = re.search(r"(?m)^    uses: \./\.github/workflows/([\w-]+\.yml)$", caller_body)
+            if not callee:
+                continue
+            filename = callee.group(1)
+            caller_permissions = permissions(caller_body, 4)
+            if caller_permissions is None:
+                caller_permissions = nightly_permissions
+
+            callee_text = (WORKFLOWS / filename).read_text()
+            callee_workflow_permissions = permissions(callee_text, 0)
+            for callee_job, body in jobs(callee_text).items():
+                callee_permissions = permissions(body, 4)
+                if callee_permissions is None:
+                    callee_permissions = callee_workflow_permissions
+                if callee_permissions is None:
+                    # An undeclared callee permission map inherits the caller's ceiling.
+                    continue
+                for permission, requested in callee_permissions.items():
+                    granted = caller_permissions.get(permission, "none")
+                    if levels[requested] > levels[granted]:
+                        violations.append(
+                            f"nightly job '{caller}' grants {permission}:{granted}, "
+                            f"but callee job '{callee_job}' in '{filename}' requests "
+                            f"{permission}:{requested}"
+                        )
+        self.assertEqual(violations, [], "\n".join(violations))
 
     def test_reusable_jobs_keep_their_existing_runner_and_timeout(self):
         # Compare with this tree's integration base, never a newer main fetched
@@ -239,12 +366,24 @@ class WorkflowTests(unittest.TestCase):
                 continue
             baseline = shown.stdout
             before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text())
+            coordinators = {name for name in after if name.startswith("cancel-failed-")}
+            for name in coordinators:
+                self.assertIn("    runs-on: ubuntu-latest\n", after[name])
+                self.assertIn("    timeout-minutes: 1\n", after[name])
             approved_jobs = {
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            added_jobs = ADDED_NIGHTLY_JOBS.get(filename, set())
+            self.assertEqual(
+                set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs | added_jobs | coordinators,
+                set(after),
+                filename,
+            )
             for name in after:
+                if name in coordinators or name in added_jobs:
+                    # The job is push-only; the CI budget inventory owns its runner and frequency.
+                    continue
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"
                     after_values = re.findall(pattern, after[name])

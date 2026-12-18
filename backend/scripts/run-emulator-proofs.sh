@@ -42,9 +42,83 @@ export no_proxy="$NO_PROXY"
 
 failures=()
 
+# Sharding (SCA-9202): EMULATOR_PROOF_SHARD=K/N runs only the proofs dealt to
+# shard K of N; unset runs every proof. The proof list below is walked twice:
+# a plan pass that only collects labels, then the run pass. Proofs are dealt
+# longest-first to the lightest shard (LPT) by the measured seconds in
+# proof_weight, so every shard computes the same deal and each proof runs on
+# exactly one shard. An unlisted proof weighs 5s; re-measure from the
+# "Proof timing:" lines when a shard's wall drifts.
+EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
+shard_index=1
+shard_count=1
+if [[ -n "$EMULATOR_PROOF_SHARD" ]]; then
+  if [[ ! "$EMULATOR_PROOF_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+     (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+    echo "EMULATOR_PROOF_SHARD must be K/N with 1 <= K <= N, got '$EMULATOR_PROOF_SHARD'" >&2
+    exit 2
+  fi
+  shard_index="${BASH_REMATCH[1]}"
+  shard_count="${BASH_REMATCH[2]}"
+fi
+
+# Measured on merge-group run 50213151646 (2026-12-18); everything else <15s.
+proof_weight() {
+  case "$1" in
+    "privacy cache replay"*) echo 379 ;;
+    "v3 locked-closure allowance"*) echo 145 ;;
+    "conversation purge"*) echo 118 ;;
+    "batch push wakes"*) echo 104 ;;
+    "v3 locked-closure save stopped"*) echo 50 ;;
+    "job-store conformance"*) echo 49 ;;
+    "v3 outline_keep_stored"*) echo 48 ;;
+    "batch projection follow-up"*) echo 36 ;;
+    "lifecycle properties"*) echo 34 ;;
+    "record replay"*) echo 32 ;;
+    "v3 user End"*) echo 24 ;;
+    "v3 multipart transcripts"*) echo 19 ;;
+    "summary task recovery"*) echo 15 ;;
+    *) echo 5 ;;
+  esac
+}
+
+phase=run
+planned_weights=()
+proof_shard=()
+proof_ordinal=0
+
+# Indexed arrays only (no declare -A), so macOS /bin/bash 3.2 still runs it.
+deal_proofs() {
+  local loads=() shard ordinal weight best
+  for (( shard = 1; shard <= shard_count; shard++ )); do loads[shard]=0; done
+  # Heaviest first; ties keep script order (sort -s), so the deal is stable.
+  while IFS=$'\t' read -r weight ordinal; do
+    best=1
+    for (( shard = 2; shard <= shard_count; shard++ )); do
+      if (( loads[shard] < loads[best] )); then best=$shard; fi
+    done
+    proof_shard[ordinal]=$best
+    loads[best]=$(( loads[best] + weight ))
+  done < <(for ordinal in "${!planned_weights[@]}"; do
+             printf '%s\t%s\n' "${planned_weights[ordinal]}" "$ordinal"
+           done | sort -s -t $'\t' -k1,1nr)
+  for (( shard = 1; shard <= shard_count; shard++ )); do
+    printf 'Emulator proof shard %s/%s: planned %ss\n' "$shard" "$shard_count" "${loads[shard]}"
+  done
+}
+
 run_proof() {
   local label="$1"
   shift
+  local ordinal=$proof_ordinal
+  proof_ordinal=$(( proof_ordinal + 1 ))
+  if [[ "$phase" == plan ]]; then
+    planned_weights[ordinal]="$(proof_weight "$label")"
+    return 0
+  fi
+  if (( proof_shard[ordinal] != shard_index )); then
+    return 0
+  fi
   echo "::group::${label}"
   local started_at=$SECONDS
   if "$@"; then
@@ -57,6 +131,7 @@ run_proof() {
   echo "::endgroup::"
 }
 
+all_proofs() {
 # These require real transaction retries and the lifecycle network guard;
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
@@ -70,10 +145,14 @@ run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_llm_gateway_idempotency_firestore.py
+run_proof "Stripe invoice grace (entitlement and account-deletion races)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_stripe_void_entitlement_emulator.py
 run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_enrichment_age_gate_unpark_emulator.py
+run_proof "late-sweep execution paging (snapshot cursor over execute_at ties, page cap)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_batch_privacy_late_sweep_paging_emulator.py
 run_proof "lifecycle properties (real Firestore, named producer exits)" \
   "$PYTHON" -m testing.lifecycle_sim.run \
   --extra-test-module testing/lifecycle_properties/test_properties.py
@@ -103,13 +182,15 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m scripts.quiet_finalization_replay_emulator_test
   run_proof "pipeline ledger and finalization jobs (ordering and account erasure)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
+  run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
-else
+elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
   failures+=("account and conversation erasure proofs: loopback emulator required")
 fi
@@ -135,9 +216,11 @@ run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switc
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_unchanged_writes_firestore.py
 # The regression guards only. The full cost matrix (the 1,976- and 1,645-row shapes) runs locally with
 # V3_CLOSURE_COST_REPORT set; see the test module docstring.
-run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement)" \
+run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement, Home visibility on first contact)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_closure_cost_firestore.py \
-  -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows"
+  -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows or first_contact"
+run_proof "v3 locked-closure save stopped between batches (dead process, lost lease, new upload, limit lowered halfway)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_save_interrupted_firestore.py
 # Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
@@ -181,14 +264,18 @@ run_proof "privacy cache replay (120-transition smoke and catch proofs)" \
 run_proof "job-store conformance (fenced pulls, projection scan fallback, custody and projection obligations)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_store_conformance.py \
-  tests/integration/test_recovery_custody_conformance.py
+  tests/integration/test_recovery_custody_conformance.py \
+  scripts/batch_parking_emulator_test.py
 
-run_proof "allowance parking migration (owner concurrency, retry pacing, privacy and replay)" \
+run_proof "allowance parking (migration, month rollover and closed-month idle drain)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k migration
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k 'migration or pl1003 or pl1004'
 run_proof "allowance-held recording release and transcript delivery" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_live_firestore.py::test_allowance_held_recording_releases_and_publishes_one_transcript
+run_proof "sealed capture-end handoff (replay, concurrent edits and privacy)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_pipeline_live_firestore.py::test_capture_end_hands_sealed_native_audio_to_batch_once
 
 # Daily parity: real claims/settlement on old Firestore and new Postgres.
 # CI requires sim + emulator; local/staging qualification must require all.
@@ -291,6 +378,15 @@ run_proof "Firestore read budget: idle projection and pending-work backlog" \
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+}
+
+phase=plan
+all_proofs
+deal_proofs
+phase=run
+proof_ordinal=0
+all_proofs
 
 if (( ${#failures[@]} )); then
   echo

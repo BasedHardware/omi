@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from utils.conversations.v3 import outline, planner
+from utils.conversations.v3 import late_absorb, outline, planner, service, visibility
 
 NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
 
@@ -106,16 +106,121 @@ def test_nothing_joins_a_card_that_is_still_open():
     assert not any(w.get('_absorbed_late') for w in kept)
 
 
-@pytest.mark.parametrize('spent', ['rewritten', 'stale'])
-def test_nothing_joins_a_card_whose_late_rewrite_is_spent(spent):
-    # Absorbed speech must reach the card's notes: without its one late rewrite (planner.late_rewrite) the
-    # late speech keeps its own card, as with absorption off.
-    existing, recordings = published(**({'v3_rewrites': 1} if spent == 'rewritten' else {}))
-    now = NOW + (timedelta(hours=2) if spent == 'rewritten' else timedelta(days=2))
-    kept = planner.preserve_finished_windows(plan(), existing, recordings, absorb_late=True, now=now)
+@pytest.mark.parametrize('rewrites', [1, 2])
+def test_a_later_burst_joins_a_card_whose_late_rewrite_is_spent(rewrites):
+    # Sync lands in bursts: the first burst spent the card's late rewrite, the next one still joins it line to line.
+    existing, recordings = published(v3_rewrites=rewrites)
+    kept = planner.preserve_finished_windows(
+        plan(), existing, recordings, absorb_late=True, now=NOW + timedelta(hours=2)
+    )
+    [card], fresh = split(kept)
+    assert card.get('_absorbed_late')
+    assert [s for w in fresh for s in starts(w) if s < 300] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'counter, threshold, count',
+    [
+        pytest.param({}, 48, 1, id='missing'),
+        pytest.param({'v3_rewrites': None}, 48, 1, id='null'),
+        pytest.param({'v3_rewrites': 0}, 48, 1, id='zero'),
+        pytest.param({'v3_rewrites': 1}, 120, 2, id='one'),
+    ],
+)
+@pytest.mark.parametrize('reaches_threshold', [False, True], ids=['below-threshold', 'at-threshold'])
+async def test_late_speech_rewrite_is_counted_on_the_projected_card(
+    monkeypatch, counter, threshold, count, reaches_threshold
+):
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'on')
+    covered_words = 480
+    covered = {'id': 'covered', 'text': 'covered ' * covered_words, 'start': 0, 'end': 20, 'is_user': True}
+    coverage = NOW + timedelta(seconds=600)
+    existing, recordings = published(transcript_segments=[covered], summary_covers_through=coverage, **counter)
+    new_words = threshold if reaches_threshold else threshold - 1
+    recordings['r'].update(
+        id='r',
+        started_at=NOW,
+        source='omi',
+        recording=True,
+        transcript_segments=[
+            {'id': 'late', 'text': 'late ' * new_words, 'start': 270, 'end': 290, 'is_user': True},
+            {**covered, 'start': 300, 'end': 320},
+        ],
+    )
+    now = NOW + timedelta(hours=4)
+    groups = outline.stretches(recordings.values(), now)
+    entry = {'first_line': 1, 'title': 'One talk', 'line': 'You talked.', 'kind': 'conversation', 'emoji': '💬'}
+    monkeypatch.setattr(visibility, 'hydrate_recognition', lambda *_args: None)
+    [row] = await service._plan_projection(  # pyright: ignore[reportPrivateUsage]
+        'u',
+        groups,
+        [[{**entry, 'people': [], 'sections': []}]],
+        recordings,
+        existing,
+        {},
+        derive=False,
+        live=False,
+        on_open=False,
+        conversation_id=None,
+        custom_timing=False,
+        refine_locked=False,
+        cohesion=False,
+        silence_gap=outline.SILENCE,
+        owner_cuts=None,
+        now=now,
+        lock_delay=timedelta(minutes=5),
+        run_id=None,
+        first_open_gating=False,
+    )
+
+    assert row['id'] == 'p'
+    assert [segment['id'] for segment in row['transcript_segments']] == ['late', 'covered']
+    if reaches_threshold:
+        assert row['summary_covers_through'] is None
+        assert row['v3_process_pending'] is True
+        assert type(row['v3_rewrites']) is int
+        assert row['v3_rewrites'] == count
+        assert row[late_absorb.REWRITE_BASE_FIELD] == covered_words + new_words
+    else:
+        assert row['summary_covers_through'] == coverage
+        assert not row.get('v3_process_pending')
+        assert row.get('v3_rewrites') == counter.get('v3_rewrites')
+
+
+def test_nothing_joins_a_card_published_more_than_a_day_ago():
+    existing, recordings = published(v3_rewrites=1)
+    kept = planner.preserve_finished_windows(
+        plan(), existing, recordings, absorb_late=True, now=NOW + timedelta(days=2)
+    )
     assert not any(w.get('_absorbed_late') for w in kept)
-    fresh = planner.preserve_finished_windows(plan(), *published(), absorb_late=True, now=NOW + timedelta(hours=2))
-    assert any(w.get('_absorbed_late') for w in fresh)
+
+
+def absorbing(owner, now, *, burst=False):
+    # The planner's rule without the clock (``planner._absorbing``): a spent card takes only a line-timed burst.
+    return burst or owner.get('v3_rewrites', 0) == 0
+
+
+def test_a_spent_card_takes_late_speech_only_line_to_line():
+    # Without line times the reach is unknown: only a card whose first late rewrite is unspent takes late speech.
+    spent = {'id': 'p', 'status': 'completed', 'finished_at': NOW, 'v3_rewrites': 1}
+    assert late_absorb.absorb_unowned([None, None, spent], None, None, None, absorbing=absorbing) == [None, None, spent]
+    fresh = {**spent, 'v3_rewrites': 0}
+    assert late_absorb.absorb_unowned([None, None, fresh], None, None, None, absorbing=absorbing) == [fresh] * 3
+
+
+def test_late_speech_inside_the_card_span_joins_across_a_long_pause():
+    owner = {'id': 'p', 'status': 'completed', 'started_at': NOW, 'finished_at': NOW + timedelta(seconds=3000)}
+
+    def at(start, end):
+        return {'start': NOW + timedelta(seconds=start), 'end': NOW + timedelta(seconds=end)}
+
+    # 20 minutes from the late line to the card's next line, but inside the card's own published span.
+    lines = [at(1000, 1100), at(2300, 2400)]
+    assert late_absorb.absorb_unowned([None, owner], None, lines, None, absorbing=absorbing) == [owner, owner]
+    # The same pause before the card's span is a barrier (the 30-minute bridge stays impossible).
+    early = {**owner, 'started_at': NOW + timedelta(seconds=2300)}
+    assert late_absorb.absorb_unowned([None, early], None, lines, None, absorbing=absorbing) == [None, early]
 
 
 def test_late_speech_joins_only_across_short_pauses():

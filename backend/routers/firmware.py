@@ -71,6 +71,7 @@ def _get_device_by_model_number(device_model: str):
 def _parse_firmware_version(version_str: Optional[str]) -> Optional[Tuple[int, ...]]:
     """
     Parses a firmware version string (e.g., "v1.2.3" or "1.2.3") into a tuple of integers.
+    Valid build metadata is ignored for version comparison.
     Returns None for empty/invalid/unparsable strings. Callers MUST treat None as
     "version unknown" — not as (0, 0, 0) — otherwise an empty current_firmware
     matches every legacy release and surfaces a stale upgrade prompt to users
@@ -83,11 +84,17 @@ def _parse_firmware_version(version_str: Optional[str]) -> Optional[Tuple[int, .
     if not cleaned:
         return None
 
-    normalized_version_str = cleaned.lower()
-    if normalized_version_str.startswith('v'):
-        normalized_version_str = normalized_version_str[1:]
+    if cleaned.startswith(('v', 'V')):
+        cleaned = cleaned[1:]
 
-    parts = normalized_version_str.split('.')
+    version, separator, build = cleaned.partition('+')
+    if separator:
+        if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', version):
+            return None
+        if not re.fullmatch(r'[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*', build):
+            return None
+
+    parts = version.split('.')
 
     version_tuple = []
     for part in parts:
@@ -468,20 +475,20 @@ async def _request_audience(
     channel = app_channel(request.headers.get(APP_CHANNEL_HEADER))
     uid_sha256 = None
     if _needs_uid(releases, release_prefix, device_id):
-        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"))
+        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"), request)
         if uid:
             uid_sha256 = hashlib.sha256(uid.encode("utf-8")).hexdigest()
     return ReleaseAudience(uid_sha256=uid_sha256, channel=channel)
 
 
-def _verified_uid(authorization: Optional[str]) -> Optional[str]:
+def _verified_uid(authorization: Optional[str], request: Optional[Request] = None) -> Optional[str]:
     parts = (authorization or "").split(" ")
     if len(parts) != 2 or not parts[1]:
         return None
     from utils.other.endpoints import verify_token
 
     try:
-        return verify_token(parts[1])
+        return verify_token(parts[1], request=request)
     except Exception:  # an unverifiable token only drops the uid allowlist match
         logger.info("firmware audience: token not verified")
         return None

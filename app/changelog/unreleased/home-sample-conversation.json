@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The sample conversation on an empty Home is behind home-sample-conversation, off by default. Nothing changes for other accounts until it is ramped."
+}

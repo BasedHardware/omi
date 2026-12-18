@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import users as users_router
+from tests.support.billing_stripe import stub_billing_stripe
 from utils import billing_recovery, subscription as subscription_module
 
 NOW = int(datetime.now(timezone.utc).timestamp())
@@ -35,7 +36,11 @@ def _client(
     billing_reason='subscription_cycle',
     price_id=OMI_PRO_MONTHLY,
     plan=users_router.PlanType.basic,
+    trial_end=None,
+    next_payment_attempt=None,
 ):
+    stub_billing_stripe(monkeypatch)
+    monkeypatch.setattr(users_router.screen_vector_entitlements, '_stripe_api_key', lambda: None)
     stored = users_router.Subscription(
         plan=plan,
         status=users_router.SubscriptionStatus.active,
@@ -52,6 +57,9 @@ def _client(
                 'status': stripe_status,
                 'metadata': {'uid': 'fixture-user'},
                 'current_period_start': NOW - 86400,
+                'trial_end': trial_end,
+                'trial_start': NOW - 8 * 86400,
+                'start_date': NOW - 8 * 86400,
                 'latest_invoice': 'in_1',
                 'currency': 'usd',
                 'collection_method': 'charge_automatically',
@@ -68,6 +76,7 @@ def _client(
                 'attempted': True,
                 'amount_remaining': 2999,
                 'billing_reason': billing_reason,
+                'next_payment_attempt': next_payment_attempt,
                 'currency': 'usd',
             }
         )
@@ -81,7 +90,9 @@ def _client(
     monkeypatch.setattr(
         users_router, 'reconcile_basic_plan_with_stripe', subscription_module.reconcile_basic_plan_with_stripe
     )
-    monkeypatch.setattr(subscription_module, 'find_active_paid_subscription_for_user', lambda uid: None)
+    monkeypatch.setattr(
+        subscription_module, '_find_active_paid_subscription_for_customer', lambda uid, customer_id: None
+    )
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: hide_subscription_ui)
@@ -120,6 +131,29 @@ def test_past_due_payer_gets_payment_issue_and_stays_basic(monkeypatch):
     body, stripe_calls = _client(monkeypatch)
 
     assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
+    assert body['subscription']['plan'] == 'basic'
+    assert stripe_calls == ['sub_1', 'in_1']
+
+
+def test_declined_first_trial_charge_is_reported_as_its_own_kind_and_stays_basic(monkeypatch):
+    body, stripe_calls = _client(monkeypatch, trial_end=NOW - 86400, next_payment_attempt=NOW + 3 * 86400)
+
+    assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
+    assert body['subscription']['plan'] == 'basic'
+    assert stripe_calls == ['sub_1', 'in_1']
+
+
+def test_renewal_body_carries_no_kind_on_the_wire(monkeypatch):
+    body, _ = _client(monkeypatch)
+
+    assert 'kind' not in body['payment_issue']
+
+
+@pytest.mark.parametrize('stripe_status', ['past_due', 'unpaid'])
+def test_declined_first_trial_charge_is_reported_after_stripe_stops_retrying(monkeypatch, stripe_status):
+    body, stripe_calls = _client(monkeypatch, stripe_status=stripe_status, trial_end=NOW - 86400)
+
+    assert body['payment_issue'] == {'status': stripe_status, 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
     assert body['subscription']['plan'] == 'basic'
     assert stripe_calls == ['sub_1', 'in_1']
 
@@ -260,3 +294,115 @@ def test_subscription_trial_dates_require_verified_mobile_billing_evidence(
         assert 'trial_start' not in row and 'trial_end' not in row
     # Every platform refreshes the billed price. Trial metadata reuses that same read.
     assert reads == ['sub_1']
+
+
+# --- test yearly-decline-step-down (utils/auto_monthly.py) --------------------------------------
+
+
+def _enrolled(monkeypatch, arm):
+    """The rule enrolls the account; its arm is already stored. Returns the fake Redis."""
+    import json
+
+    import fakeredis
+
+    from utils import auto_monthly
+
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(auto_monthly.store.redis_db, 'r', redis)
+    monkeypatch.setattr(
+        auto_monthly.omi_flags,
+        'resolve',
+        lambda key, uid: auto_monthly.omi_flags.Resolved(True, None, json.dumps({'after_attempt': 5})),
+    )
+    monkeypatch.setattr(
+        auto_monthly.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {'yearly_decline': {'arm': arm}}
+    )
+    return redis
+
+
+TRIAL_DECLINE = {'status': 'past_due', 'plan': 'unlimited', 'kind': 'trial_charge_declined'}
+NEO_OFFER = {'price_id': NEO_MONTHLY, 'amount': 1999, 'currency': 'usd', 'yearly_amount': 2999}
+
+
+def test_control_arm_keeps_todays_row_and_names_its_arm(monkeypatch):
+    _neo_catalog(monkeypatch)
+    _enrolled(monkeypatch, 'control')
+    body, _ = _client(monkeypatch, price_id=NEO_YEARLY, trial_end=NOW - 86400)
+
+    assert body['payment_issue'] == {**TRIAL_DECLINE, 'auto_monthly': {'arm': 'control'}}
+    assert 'monthly_move' not in body
+
+
+def test_auto_monthly_arm_offers_the_switch_for_a_declined_first_charge_too(monkeypatch):
+    _neo_catalog(monkeypatch)
+    _enrolled(monkeypatch, 'auto_monthly')
+    body, _ = _client(monkeypatch, price_id=NEO_YEARLY, trial_end=NOW - 86400)
+
+    assert body['payment_issue'] == {
+        **TRIAL_DECLINE,
+        'monthly_switch': NEO_OFFER,
+        'auto_monthly': {'arm': 'auto_monthly'},
+    }
+
+
+def test_auto_monthly_arm_announces_the_move_once_a_notice_was_accepted(monkeypatch):
+    from database import auto_monthly as store
+
+    _neo_catalog(monkeypatch)
+    _enrolled(monkeypatch, 'auto_monthly')
+    store.plan_notice(
+        'fixture-user',
+        'in_1',
+        {'created': str(NOW), 'price_id': NEO_MONTHLY, 'monthly_amount': '1999', 'yearly_amount': '19999'}
+        | {'currency': 'usd', 'plan': 'Neo', 'payment_method': 'pm_1'},
+    )
+    store.accept_notice('fixture-user', 'in_1', NOW, 1, NOW + 2 * 86400)
+    body, _ = _client(monkeypatch, price_id=NEO_YEARLY)
+
+    assert body['payment_issue'] == {
+        'status': 'past_due',
+        'plan': 'unlimited',
+        'monthly_switch': NEO_OFFER,
+        'auto_monthly': {
+            'arm': 'auto_monthly',
+            'move_not_before': NOW + 2 * 86400,
+            'monthly_amount': 1999,
+            'yearly_amount': 19999,
+            'currency': 'usd',
+        },
+    }
+
+
+def test_an_ineligible_decline_carries_no_arm_even_when_the_rule_enrolls_the_account(monkeypatch):
+    _enrolled(monkeypatch, 'auto_monthly')
+    body, _ = _client(monkeypatch)  # a monthly plan: outside the test
+
+    assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
+
+
+@pytest.mark.parametrize('active', [True, False])
+def test_the_confirmation_of_an_automatic_move_rides_the_subscription_body(monkeypatch, active):
+    """Served while the store holds the rule, switched off or not: the account was charged."""
+    from database import auto_monthly as store
+    from utils import auto_monthly, omi_flags
+
+    _enrolled(monkeypatch, 'auto_monthly')
+    # The rule no longer enrolls this account (0%, or inactive after a kill switch or the safety stop).
+    monkeypatch.setattr(omi_flags, 'resolve', lambda key, uid: omi_flags.Resolved(False))
+    rule = omi_flags.FlagRule(key=auto_monthly.KEY, active=active)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={auto_monthly.KEY: rule}))
+    store.record_moved(
+        'fixture-user', 'sub_1', 'in_m', NOW, {'amount': '2999', 'currency': 'usd', 'at': str(NOW), 'invoice': 'in_1'}
+    )
+    body, _ = _client(monkeypatch, stripe_status='active')
+
+    assert body['monthly_move'] == {'amount': 2999, 'currency': 'usd', 'moved_at': NOW}
+
+
+def test_no_rule_means_no_confirmation_and_no_redis_read(monkeypatch):
+    from utils import auto_monthly
+
+    monkeypatch.setattr(auto_monthly.store, 'moved', lambda uid: pytest.fail('no read'))
+    body, _ = _client(monkeypatch, stripe_status='active')
+
+    assert 'monthly_move' not in body

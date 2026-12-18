@@ -26,13 +26,16 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
+part 'transcription_preference.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -147,7 +150,8 @@ class SharedPreferencesUtil {
     if (_authTokenCache.isEmpty) {
       _authTokenCache = _instance.getString('authToken');
     }
-    await _syncNativeAuthToken(_authTokenCache);
+    // No token here is not a sign-out (that removes the mirror itself): Android may hold its own renewed one.
+    if (_authTokenCache.isNotEmpty || !_mirrorNativeAuthToken) await _syncNativeAuthToken(_authTokenCache);
   }
 
   /// Pin Light for everyone who never chose an appearance by hand. The Oct 4 2026
@@ -526,7 +530,7 @@ class SharedPreferencesUtil {
     return wrote ?? false;
   }
 
-  static Future<void> _deleteSecureAuthToken() async {
+  static Future<void> _deleteSecureAuthToken({bool keepNativeMirror = false}) async {
     final fallback = _testSecureFallback;
     if (fallback != null) {
       fallback.remove(_authTokenSecureKey);
@@ -543,7 +547,7 @@ class SharedPreferencesUtil {
         });
       }
     }
-    await _syncNativeAuthToken('');
+    if (!keepNativeMirror) await _syncNativeAuthToken('');
   }
 
   /// Native Android still reads SharedPreferences. Mirror the live token there
@@ -554,6 +558,9 @@ class SharedPreferencesUtil {
     if (value.isEmpty || !_mirrorNativeAuthToken) {
       await prefs.remove(_nativeAuthTokenPrefsKey);
     } else {
+      // Android renews the mirror natively while Flutter is gone, so a starting
+      // engine can hold an older token than the one already stored.
+      if (idTokenOutlives(prefs.getString(_nativeAuthTokenPrefsKey) ?? '', value)) return;
       await prefs.setString(_nativeAuthTokenPrefsKey, value);
     }
   }
@@ -745,22 +752,12 @@ class SharedPreferencesUtil {
 
   set doubleTapPausesMuting(bool value) => doubleTapAction = value ? 1 : 0;
 
-  // Custom STT configuration
-  CustomSttConfig get customSttConfig {
-    final configJson = getString('customSttConfig');
-    if (configJson.isEmpty) return CustomSttConfig.defaultConfig;
-    try {
-      return CustomSttConfig.fromJson(jsonDecode(configJson));
-    } catch (e, stack) {
-      Logger.debug('Error parsing customSttConfig: $e');
-      Logger.debug('Stack: $stack');
-      return CustomSttConfig.defaultConfig;
-    }
-  }
-
-  Future<bool> saveCustomSttConfig(CustomSttConfig value) async {
-    return await saveString('customSttConfig', jsonEncode(value.toJson()));
-  }
+  static Future<void> Function()? beforeSttRouteChange;
+  late final _transcription = _TranscriptionPreference(this);
+  CustomSttConfig get customSttConfig => _transcription.current;
+  bool get sttWritePending => _transcription.writePending;
+  int get sttRevision => _transcription.revision;
+  Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
 
   bool get useCustomStt => customSttConfig.isEnabled;
 
@@ -1112,21 +1109,15 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last showed the switch-to-yearly row (ms since epoch); it shows at most every 30 days.
-  int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
+  /// Home's sample conversation is gone for good for [ownerUid] on this device: dismissed, or a real
+  /// conversation arrived. No account means retired.
+  bool homeSampleConversationRetired(String ownerUid) =>
+      ownerUid.isEmpty || getBool(_userScopedKey('homeSampleConversationRetired', ownerUid));
 
-  set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
-
-  // Show short conversations - default is false (hidden)
-  bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
-
-  set showShortConversations(bool value) => saveBool('showShortConversations', value);
-
-  // Short conversation threshold in seconds - default is 60 (1 minute)
-  // Options: 60 (1 min), 120 (2 min), 180 (3 min), 240 (4 min), 300 (5 min)
-  int get shortConversationThreshold => getInt('v2/shortConversationThreshold', defaultValue: 0);
-
-  set shortConversationThreshold(int value) => saveInt('v2/shortConversationThreshold', value);
+  Future<void> retireHomeSampleConversation(String ownerUid) async {
+    if (ownerUid.isEmpty) return;
+    await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
+  }
 
   // Transcription settings (cached for fast preload)
   bool get cachedSingleLanguageMode => getBool('cachedSingleLanguageMode');
@@ -1150,6 +1141,24 @@ class SharedPreferencesUtil {
   bool get hasSetPrimaryLanguage => getBool('hasSetPrimaryLanguage');
 
   set hasSetPrimaryLanguage(bool value) => saveBool('hasSetPrimaryLanguage', value);
+
+  String get pendingPrimaryLanguage => getString(_pendingPrimaryLanguageKey(uid));
+
+  String _pendingPrimaryLanguageKey(String ownerUid) => _userScopedKey('pendingPrimaryLanguage', ownerUid);
+
+  Future<bool> queuePrimaryLanguage(String language) => saveString(_pendingPrimaryLanguageKey(uid), language);
+
+  Future<bool> clearPendingPrimaryLanguage() => remove(_pendingPrimaryLanguageKey(uid));
+
+  int _primaryLanguageWriteRevision = 0;
+  int get primaryLanguageWriteRevision => _primaryLanguageWriteRevision;
+
+  Future<bool> savePrimaryLanguage(String language) async {
+    _primaryLanguageWriteRevision++;
+    final writes =
+        await Future.wait([saveString('userPrimaryLanguage', language), saveBool('hasSetPrimaryLanguage', true)]);
+    return writes.every((saved) => saved);
+  }
 
   int get currentStorageBytes => getInt('currentStorageBytes');
 
@@ -1650,6 +1659,13 @@ class SharedPreferencesUtil {
     }
   }
 
+  /// Forgets a token that expired while its refresh failed for now (offline). Not a sign-out: Android's
+  /// copy stays, because the native streamer renews that one itself and may hold a newer token.
+  void dropExpiredAuthToken() {
+    _authTokenCache = '';
+    unawaited(_deleteSecureAuthToken(keepNativeMirror: true));
+  }
+
   int get tokenExpirationTime => getInt('tokenExpirationTime');
 
   set tokenExpirationTime(int value) => saveInt('tokenExpirationTime', value);
@@ -1859,14 +1875,30 @@ class SharedPreferencesUtil {
     return await _preferences?.remove(key) ?? false;
   }
 
-  Future<bool> clear() async {
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
+  /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
+  /// process death part-way through never loses a kept key.
+  Future<bool> clear({Set<String> keep = const {}}) async {
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
     await _deleteSecureAuthToken();
+    await WalCoverageFileStore.purgeAllActiveOrDisk();
     _appsListRevision++;
-    return await _preferences?.clear() ?? false;
+    final prefs = _preferences;
+    if (prefs == null) return false;
+    // "Use a Different Account" resets even device settings. The pending owner
+    // belongs to the recording index and must survive until its stamp commits.
+    if (keep.isEmpty) {
+      if (!prefs.containsKey(ownerStampPendingKey)) return prefs.clear();
+      keep = const {ownerStampPendingKey};
+    }
+    for (final key in prefs.getKeys().difference(keep)) {
+      await prefs.remove(key);
+    }
+    return true;
   }
 }

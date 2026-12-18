@@ -31,7 +31,6 @@ class _AutoMockModule(ModuleType):
 
 
 _STUBS = [
-    "redis",
     "cachetools",
     "google.cloud.tasks_v2",
     "ulid",

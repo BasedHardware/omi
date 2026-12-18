@@ -1,0 +1,122 @@
+// Package sessionstore persists the tenant-scoped batch session log in Postgres.
+package sessionstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// MigrationFiles returns the same immutable SQL used by Ready and Migrate.
+func MigrationFiles() embed.FS { return migrations }
+
+// Store persists session and chunk state in Postgres.
+type Store struct {
+	pool  *pgxpool.Pool
+	queue *queue.Store
+	Plans *PlanReader
+	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
+	DisableAmbientIdleOnly bool
+	// ObserveCompleted receives newly committed successful units.
+	ObserveCompleted func(outcome string, count int)
+	observeRoute     func(session.Route, string)
+	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
+	// each of which may still have outstanding work in other sessions.
+	ReceiptCandidates func(context.Context, string, []string)
+	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
+	// admission passes its acceptance fence and before COMMIT. workerd sets it only
+	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev
+	// project; nil everywhere else.
+	AfterFence func(ctx context.Context, handle string)
+	// claimTurns counts claims with backfill slots per route for aged turns.
+	turnMu     sync.Mutex
+	claimTurns map[session.Route]uint64
+}
+
+var _ session.Store = (*Store)(nil)
+
+// New constructs a session store using the supplied pool and queue.
+func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
+
+// MigrationLock serializes manual and install-time migrations.
+const MigrationLock = 6617271580795099304
+
+// Migrate applies the session log migrations.
+func (s *Store) Migrate(ctx context.Context) error {
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(MigrationLock)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_sessionstore (name text PRIMARY KEY, checksum text NOT NULL)"); err != nil {
+			return err
+		}
+		return s.checkSchema(ctx, tx, tx)
+	})
+}
+
+type database interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Ready checks that the session log schema is current.
+func (s *Store) Ready(ctx context.Context) error {
+	if err := s.checkSchema(ctx, s.pool, nil); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, "SELECT uid, session_id FROM session_publication_targets(clock_timestamp(), 0) LIMIT 0"); err != nil {
+		return fmt.Errorf("session_publication_targets unavailable (run sessionprivacy.Migrate): %w", err)
+	}
+	return nil
+}
+
+func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		raw, err := migrations.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return err
+		}
+		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
+		var got string
+		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
+			if writeErr := pg.ApplyMigration(ctx, apply, string(raw)); writeErr != nil {
+				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)
+			}
+			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
+				return writeErr
+			}
+		case err != nil:
+			return fmt.Errorf("session schema %s: %w", file.Name(), err)
+		case got != checksum:
+			return fmt.Errorf("session schema %s checksum mismatch", file.Name())
+		}
+	}
+	return nil
+}
+
+func rollbackSession(ctx context.Context, tx pgx.Tx, result *error) {
+	cleanup, cancel := pg.Cleanup(ctx, 3*time.Second)
+	defer cancel()
+	if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		*result = errors.Join(*result, err)
+	}
+}
