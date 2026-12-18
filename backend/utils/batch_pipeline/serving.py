@@ -1059,10 +1059,10 @@ def start_serving_from_env():
         finally:
             set_recurring_sweep(None)
 
-    async def residual():
+    async def serving_off_loops():
         await asyncio.gather(drain(), _supervise_artifact_cleanup(stop))
 
-    main = run() if serving_enabled else residual()
+    main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')
 
 
