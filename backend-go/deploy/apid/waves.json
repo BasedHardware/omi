@@ -19,7 +19,8 @@
       "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
       "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
       "backendEnv": {
-        "unset": ["OMI_INDEXED_LIST_READS_ENABLED", "OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
+        "holdAtZeroIfSet": {"OMI_INDEXED_LIST_READS_ENABLED": "P1 can route compact transcript requests that apid refuses with 503. Keep P1 and P2 on Python during the SCA-7207 rollout."},
+        "unset": ["OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
                   "CONVERSATIONS_V3_HOLDOUT", "CONVERSATIONS_V3_UID_ALLOWLIST", "LADDER_V1_RETIRE_PRO_ALIAS_ENABLED"],
         "defaultOn": ["OMI_LIST_LEAN_SKIP_ENABLED", "HOME_NEUTRAL_MINIMUM_TITLES", "HOME_HIDE_BELOW_FLOOR_ROWS",
                       "HOME_TRANSCRIPTION_PRESENTATION_GATE", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
