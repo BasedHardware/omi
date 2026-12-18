@@ -6,9 +6,9 @@ from unittest.mock import Mock
 import pytest
 from prometheus_client import CollectorRegistry
 
-from config.batch_pipeline import RECORD_DEAD_LETTER_SECONDS
+from config.record_drain import RECORD_ADMISSION_RETRY_SECONDS
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_record_dead_letter import requeue_record
+from database.batch_pipeline_record_dead_letter import RECORD_ADMISSION_AGED, requeue_record
 from database.batch_pipeline_store import FirestoreStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
@@ -41,7 +41,7 @@ def drain(monkeypatch):
         'privacy_generation': 3,
         'state': 'record_pending',
         'available_at': 0,
-        'enqueued_at': 1,
+        'enqueued_at': NOW,
         'merge_pending': False,
         'record_snapshot': {'record_audio_closed': False, 'record_upload_sessions': {'custody': True}},
         'audio_uri': 'gs://synthetic/immutable',
@@ -50,11 +50,16 @@ def drain(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_first_barrier_failure_gives_even_old_rows_full_window(drain):
+async def test_barrier_failure_persists_deadline_from_enqueue(drain):
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - 30
     before = deepcopy(drain.rows['jobs', 'record'])
     await live.drain_recordings(drain)
     row = drain.rows['jobs', 'record']
-    assert row['record_dead_letter_deadline_at'] == NOW + RECORD_DEAD_LETTER_SECONDS
+    assert (
+        row['record_dead_letter_deadline_at']
+        == row['record_admission_deadline_at']
+        == NOW - 30 + RECORD_ADMISSION_RETRY_SECONDS
+    )
     assert row['state'] == 'record_pending'
     assert row['available_at'] == NOW + 60
     for key in before.keys() - {'available_at'}:
@@ -66,7 +71,7 @@ async def test_first_barrier_failure_gives_even_old_rows_full_window(drain):
 @pytest.mark.parametrize('deadline,expires', [(NOW + 1, False), (NOW, True), (NOW - 1, True)])
 async def test_window_flip_and_requeue_preserve_every_custody_field(drain, deadline, expires):
     row = drain.rows['jobs', 'record']
-    row['record_dead_letter_deadline_at'] = deadline
+    row['record_admission_deadline_at'] = deadline
     before = deepcopy(row)
     counter = Mock()
     await live.drain_recordings(drain, metrics=Mock(record_dead_letter=counter))
@@ -76,7 +81,7 @@ async def test_window_flip_and_requeue_preserve_every_custody_field(drain, deadl
     for key in before.keys() - {'available_at', 'state'}:
         assert row[key] == before[key]
     if expires:
-        assert row['dead_letter_reason'] == 'record_barrier_aged'
+        assert row['dead_letter_reason'] == RECORD_ADMISSION_AGED
         assert row['record_dead_letter_at'] == NOW
         assert row['merge_pending'] is False
         assert not _terminally_held(row)
@@ -93,6 +98,7 @@ async def test_window_flip_and_requeue_preserve_every_custody_field(drain, deadl
                 'record_dead_letter_deadline_at',
             )
         )
+        assert row['record_admission_deadline_at'] == NOW + 2 + RECORD_ADMISSION_RETRY_SECONDS
         assert row['record_snapshot'] == before['record_snapshot']
         assert row['audio_uri'] == before['audio_uri']
 
@@ -100,7 +106,7 @@ async def test_window_flip_and_requeue_preserve_every_custody_field(drain, deadl
 @pytest.mark.asyncio
 @pytest.mark.parametrize('deadline', [True, False, 'yesterday', float('nan'), float('inf'), {}, []])
 async def test_malformed_deadlines_never_authorize_expiry(drain, deadline):
-    drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = deadline
+    drain.rows['jobs', 'record']['record_admission_deadline_at'] = deadline
     await live.drain_recordings(drain)
     assert drain.rows['jobs', 'record']['state'] == 'record_pending'
     assert 'record_dead_letter_at' not in drain.rows['jobs', 'record']
@@ -112,7 +118,7 @@ async def test_flag_off_preserves_ordinary_defer_without_stamps_or_flips(drain, 
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     row = drain.rows['jobs', 'record']
     if deadline is not None:
-        row['record_dead_letter_deadline_at'] = deadline
+        row['record_admission_deadline_at'] = deadline
     before = deepcopy(row)
     await live.drain_recordings(drain)
     assert drain.rows['jobs', 'record'] == {
@@ -123,17 +129,20 @@ async def test_flag_off_preserves_ordinary_defer_without_stamps_or_flips(drain, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('error', [ValueError('another refusal'), RuntimeError(BARRIER), BatchPrivacyBlocked('fenced')])
-async def test_only_the_literal_barrier_failure_expires(drain, monkeypatch, error):
-    drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = NOW - 1
+@pytest.mark.parametrize('overdue_by', [0, 60])
+async def test_first_claim_expires_overdue_record_without_admitting(drain, monkeypatch, overdue_by):
+    deadline = NOW - overdue_by
+    drain.rows['jobs', 'record']['enqueued_at'] = deadline - RECORD_ADMISSION_RETRY_SECONDS
 
-    async def refuse(*args, **kwargs):
-        raise error
+    async def unexpected_admission(*args, **kwargs):
+        pytest.fail('Overdue record started its first admission')
 
-    monkeypatch.setattr(live, 'admit_recording', refuse)
+    monkeypatch.setattr(live, 'admit_recording', unexpected_admission)
     await live.drain_recordings(drain)
-    assert drain.rows['jobs', 'record']['state'] == 'record_pending'
-    assert 'record_dead_letter_at' not in drain.rows['jobs', 'record']
+    row = drain.rows['jobs', 'record']
+    assert row['state'] == 'dead'
+    assert row['dead_letter_reason'] == RECORD_ADMISSION_AGED
+    assert row['record_admission_deadline_at'] == deadline
 
 
 @pytest.mark.asyncio
@@ -265,7 +274,7 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
         'state': 'record_pending',
         'available_at': 0,
         'merge_pending': False,
-        'record_dead_letter_deadline_at': NOW - 1,
+        'enqueued_at': NOW - RECORD_ADMISSION_RETRY_SECONDS + 1,
         'owner_id': 'owner',
         'conversation_id': 'capture',
         'privacy_generation': 3,
@@ -277,6 +286,7 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
     monkeypatch.setattr(store, 'due', lambda *args: ['record'])
 
     async def refuse(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
         raise ValueError(BARRIER)
 
     monkeypatch.setattr(live, 'admit_recording', refuse)
@@ -345,7 +355,13 @@ def test_private_requeue_http_boundary(monkeypatch, outcome):
 async def test_retryable_defer_counts_only_the_committed_flip(drain, monkeypatch):
     from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
 
-    drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = NOW - 1
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - RECORD_ADMISSION_RETRY_SECONDS + 1
+
+    async def refuse(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
+        raise ValueError(BARRIER)
+
+    monkeypatch.setattr(live, 'admit_recording', refuse)
     original = drain.run
     calls = 0
 
@@ -365,19 +381,40 @@ async def test_retryable_defer_counts_only_the_committed_flip(drain, monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('enabled,deadline', [(False, None), (True, None), (True, NOW - 1)])
-async def test_settlement_composes_with_24863_age_backoff(drain, monkeypatch, enabled, deadline):
-    from config.record_drain import BARRIER_RETRY_MAX_SECONDS
-
+async def test_backoff_cannot_schedule_past_deadline(drain, monkeypatch):
     monkeypatch.setenv('RECORD_DRAIN_BARRIER_BACKOFF', 'on')
-    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', str(enabled).lower())
-    if deadline is not None:
-        drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = deadline
+    row = drain.rows['jobs', 'record']
+    row['enqueued_at'] = NOW - RECORD_ADMISSION_RETRY_SECONDS + 30
     await live.drain_recordings(drain)
     row = drain.rows['jobs', 'record']
-    assert row['available_at'] == NOW + BARRIER_RETRY_MAX_SECONDS
-    assert row['state'] == ('dead' if deadline is not None else 'record_pending')
-    if not enabled:
-        assert 'record_dead_letter_deadline_at' not in row
-    elif deadline is None:
-        assert row['record_dead_letter_deadline_at'] == NOW + RECORD_DEAD_LETTER_SECONDS
+    assert row['state'] == 'record_pending'
+    assert row['available_at'] == NOW + 30
+
+    async def unexpected_admission(*args, **kwargs):
+        pytest.fail('Expired row started another admission attempt')
+
+    monkeypatch.setattr(live, 'admit_recording', unexpected_admission)
+    monkeypatch.setattr(live.time, 'time', lambda: NOW + 30)
+    await live.drain_recordings(drain)
+    row = drain.rows['jobs', 'record']
+    assert row['state'] == 'dead'
+    assert row['record_dead_letter_at'] == NOW + 30
+
+
+@pytest.mark.asyncio
+async def test_healthy_partial_poll_clears_failure_deadline(drain, monkeypatch):
+    row = drain.rows['jobs', 'record']
+    row.update(partial_coordinator=True, partial_run={'complete': True}, enqueued_at=1)
+    await live.drain_recordings(drain)
+    assert drain.rows['jobs', 'record']['record_admission_deadline_at'] == NOW + RECORD_ADMISSION_RETRY_SECONDS
+
+    async def poll(*args, **kwargs):
+        return {'outcome': 'partial'}
+
+    monkeypatch.setattr(live, 'admit_recording', poll)
+    monkeypatch.setattr(live.time, 'time', lambda: NOW + 60)
+    await live.drain_recordings(drain)
+    row = drain.rows['jobs', 'record']
+    assert row['state'] == 'record_pending'
+    assert 'record_admission_deadline_at' not in row
+    assert row['available_at'] == NOW + 60 + live.INVENTORY_POLL_SECONDS
