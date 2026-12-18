@@ -26,7 +26,7 @@ class AdmissionStore(FirestoreStore):
         self.verify_claim = verify_claim
         self.generation = generation
         self.go_handle = None
-        self.claim_token = None
+        self.claim_token: str | None = None
         self.work_ref = None
 
     def prepare_go(self, uid, keys):
@@ -34,7 +34,7 @@ class AdmissionStore(FirestoreStore):
         from config.batch_pipeline_pendant_journal import batch_bucket_name
         from database.batch_pipeline_privacy import privacy_owner_key
         from database.pendant_journal_erasure import persisted_bucket
-        from database.pendant_journal_reads import _live, MAX_READERS, MAX_READ_SECONDS
+        from database.pendant_journal_reads import live_readers, MAX_READERS, MAX_READ_SECONDS
         from utils.batch_pipeline.go_session import ADMISSION_DEADLINE_SECONDS
         import hashlib
 
@@ -45,7 +45,7 @@ class AdmissionStore(FirestoreStore):
 
         def register(view):
             snap, until = self.verify_claim(view.transaction)
-            now, readers = _live(snap)
+            now, readers = live_readers(snap)
             deadline = time.time() + ADMISSION_DEADLINE_SECONDS + 5
             if deadline >= min(until, now + MAX_READ_SECONDS) or len(readers) >= MAX_READERS:
                 raise RuntimeError('journal admission lease unavailable')

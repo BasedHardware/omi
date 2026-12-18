@@ -337,6 +337,10 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
     return reply['disposition'] == 'accepted'
 
 
+def backfill_receipt(uid, content_id):
+    return _call('GET', '/internal/batch/session-backfill/' + content_id, uid)
+
+
 def status(uid, handle):
     if not is_handle(handle):
         return None

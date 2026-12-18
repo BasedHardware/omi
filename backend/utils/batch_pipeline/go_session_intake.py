@@ -357,12 +357,16 @@ async def admit_session_upload(
         await run_blocking(sync_executor, upload.close)
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
+    return queued_response(receipt['upload_id'], lane, len(paths), len(upload))
+
+
+def queued_response(handle: str, lane: str, files: int, segments: int):
     return start_response(
         {
-            'job_id': receipt['upload_id'],
+            'job_id': handle,
             'status': 'queued',
-            'total_files': len(paths),
-            'total_segments': len(upload),
+            'total_files': files,
+            'total_segments': segments,
             'poll_after_ms': 3000,
             'lane': lane,
         }

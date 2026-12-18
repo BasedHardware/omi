@@ -275,7 +275,7 @@ def batch_status(uid: str, batch_job_id: str) -> str:
         return 'pending'
 
 
-def settle_go(uid, snapshot, handle, receipt):
+def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> bool:
     """Commit the funded-period debit and drop the reservation together, once per hold."""
     from datetime import datetime, timezone
     from database.batch_pipeline_projection_usage import usage_stamp
@@ -290,7 +290,7 @@ def settle_go(uid, snapshot, handle, receipt):
     plan = resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
     now = datetime.now(timezone.utc)
 
-    def commit(tx):
+    def commit(tx: Any) -> bool:
         row = snapshot.reference.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
             return False

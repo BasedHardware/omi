@@ -32,11 +32,33 @@ class Backfill:
         return {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
 
 
+def supports_target(conversation_id, target):
+    return not target.get('record_lane_owner') and not (conversation_id and (not target or target.get('deleted')))
+
+
+def eligible(
+    backfill, uid, content_id, lane, decode, admission_store, previous, byok_enabled, repair_job_id, group, configured
+):
+    return (
+        backfill is not None
+        and backfill.content_id == content_id
+        and lane == 'backfill'
+        and decode is not None
+        and backfill.generation == getattr(admission_store, 'generation', None)
+        and not previous
+        and not byok_enabled
+        and not repair_job_id
+        and group is None
+        and configured()
+        and backfill.enabled(uid)
+    )
+
+
 def receipt(uid, content_id):
     """Look up only committed manifests. A transport failure is never evidence of absence."""
     if not re.fullmatch('[a-f0-9]{64}', content_id):
         raise ValueError('invalid backfill content')
-    row = go_session._call('GET', '/internal/batch/session-backfill/' + content_id, uid)
+    row = go_session.backfill_receipt(uid, content_id)
     if not row or row.get('content_id') != content_id:
         raise GoAdmissionUnavailable('backfill receipt unavailable')
     if row.get('cancelled'):

@@ -98,6 +98,7 @@ from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import (
     fresh_class,
     go_engine,
+    go_backfill,
     go_session_intake,
     gpu_overflow,
     live_receipt_overlap,
@@ -803,6 +804,24 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+async def _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane):
+    # Replay before coverage can change the decoded manifest. An old worker
+    # without generation and receipt support cannot take the first pin.
+    if await run_blocking(db_executor, requires_python_byok, user):
+        return pin, None
+    prior = await run_blocking(sync_executor, go_backfill.receipt, uid, content_id)
+    if prior['found']:
+        return pin, go_session_intake.queued_response(prior['job_id'], lane, 1, prior['segments'])
+    from utils import backfill_hours_cap
+
+    if await run_blocking(db_executor, partial(backfill_hours_cap.refuses, uid, plane='batch')):
+        return pin, sync_unavailable_response('backfill_capacity')
+    pin = await go_session_intake.enroll_external_owner(
+        uid, store, content_id, pin, previous, mode, policy, exclusions=()
+    )
+    return pin, None
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -831,7 +850,7 @@ async def accept_upload(
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
     admission_store: FirestoreStore | None = None,
-    backfill=None,
+    backfill: go_backfill.Backfill | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -883,18 +902,18 @@ async def accept_upload(
                 return go_session_intake.pin_unavailable_response(error)
         if backfill and pin.admits_go and admission_store is None:
             backfill = replace(backfill, pinned_hold=True)
-        routed = (
-            backfill is not None
-            and backfill.content_id == content_id
-            and lane == 'backfill'
-            and decode is not None
-            and backfill.generation == getattr(admission_store, 'generation', None)
-            and not previous
-            and not byok_enabled
-            and not repair_job_id
-            and _coalescing_group is None
-            and session_log_configured()
-            and backfill.enabled(uid)
+        routed = go_backfill.eligible(
+            backfill,
+            uid,
+            content_id,
+            lane,
+            decode,
+            admission_store,
+            previous,
+            byok_enabled,
+            repair_job_id,
+            _coalescing_group,
+            session_log_configured,
         )
         if pin.admits_go and (
             byok_enabled or not session_log_configured() or (admission_store is not None and not routed)
@@ -952,35 +971,10 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        if (
-            routed
-            and not target.get('record_lane_owner')
-            and not (conversation_id and (not target or target.get('deleted')))
-        ):
-            from utils.batch_pipeline.go_backfill import receipt
-
-            # Replay before coverage can change the decoded manifest. An old worker
-            # without generation and receipt support cannot take the first pin.
-            if not await run_blocking(db_executor, requires_python_byok, user):
-                prior = await run_blocking(sync_executor, receipt, uid, content_id)
-                if prior['found']:
-                    return start_response(
-                        dict(
-                            job_id=prior['job_id'],
-                            status='queued',
-                            total_files=1,
-                            total_segments=prior['segments'],
-                            poll_after_ms=3000,
-                            lane=lane,
-                        )
-                    )
-                from utils import backfill_hours_cap
-
-                if await run_blocking(db_executor, partial(backfill_hours_cap.refuses, uid, plane='batch')):
-                    return sync_unavailable_response('backfill_capacity')
-                pin = await go_session_intake.enroll_external_owner(
-                    uid, store, content_id, pin, previous, mode, policy, exclusions=()
-                )
+        if routed and go_backfill.supports_target(conversation_id, target):
+            pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
+            if response is not None:
+                return response
         elif admission_store is None:
             pin = await go_session_intake.enroll_external_owner(
                 uid,
