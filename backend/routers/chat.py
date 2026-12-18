@@ -1540,7 +1540,6 @@ def upload_file_chat(
     files_chat = []
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
         safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
@@ -1586,11 +1585,9 @@ def upload_file_chat(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
     files_chat_dict = [fc.model_dump() for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
@@ -1620,7 +1617,6 @@ def upload_file_chat_v1(
     thumb_source_by_name = {}
     files_chat = []
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
         safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
@@ -1660,11 +1656,9 @@ def upload_file_chat_v1(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
     files_chat_dict = [fc.model_dump() for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
