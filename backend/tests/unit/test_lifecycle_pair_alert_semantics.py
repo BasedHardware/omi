@@ -84,7 +84,15 @@ def test_committed_pair_queries_follow_the_newest_leader_snapshot(tmp_path):
             ],
         }
 
+    # A fresh primary scrape can arrive before its bulk scrape. One clear
+    # leg must not make the missing leg look complete.
+    partial = _observations(0) + [
+        row
+        for row in _observations(0, 'queued')
+        if 'leg="queued"' in row['series'] and not row['series'].startswith('omi_finalization_pair_mismatch{')
+    ]
     tests = [
+        case('queued clock without matching stock stays blind', partial, (0, 0, 1)),
         case('new leader clear supersedes old bad replica', _observations(0), (0, 0, 0)),
         case('ongoing drift survives a leader change', _observations(30), (30, 30, 0), firing=True),
         case('another scan leg cannot clear jobs drift', _observations(0, 'queued'), (26, 26, 1), firing=True),

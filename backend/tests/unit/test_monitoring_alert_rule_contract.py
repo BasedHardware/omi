@@ -2266,6 +2266,10 @@ def test_pair_page_uses_recent_jobs_and_stock_stays_agent_tier():
             'ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds))'
         )
         assert _business_expr(rules['omi-finalization-pair-drift-blind']['data'][0]['model']['expr']) == (
+            '(count((topk by(leg) (1, omi_finalization_pair_observed_at_seconds) > time() - 2100) '
+            'unless ignoring(job) (omi_finalization_pair_scan_truncated and '
+            'sum without(kind) (omi_finalization_pair_mismatch) and '
+            'sum without(kind) (omi_finalization_pair_new_mismatch))) > bool 0) or '
             'max(omi_finalization_pair_scan_truncated and '
             'ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and '
             'ignoring(job) (time() - omi_finalization_pair_observed_at_seconds < 2100)) or vector(1)'

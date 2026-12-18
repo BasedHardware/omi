@@ -69,6 +69,7 @@ def main():
         'tests/promql/batch_privacy_dead_letter.py',
         'tests/promql/oldest_finalization_job.py',
         'tests/promql/queue_flow.py',
+        'tests/promql/cloud_run_readers.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

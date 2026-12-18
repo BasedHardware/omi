@@ -343,13 +343,21 @@ def rules() -> list[dict]:
         mute_time_intervals=[],
     )
     rendered.append(snapshot_blind)
+    # A partial export can have a current clock without a usable stock.
+    # Require the three readings on one replica before collapsing labels.
+    # The producer uses -1 for a nonempty stock with no ageable clock.
+    complete = (
+        f'(omi_batch_pipeline_census_state_observed_at_seconds{CENSUS} > (time() - {FRESH_SECONDS})) '
+        f'and (omi_batch_pipeline_census_state_units{CENSUS} >= 0) '
+        f'and (omi_batch_pipeline_census_state_oldest_age_seconds{CENSUS} >= -1) '
+        f'and ignoring(machine, state) {newest}'
+    )
     rendered.append(
         _blind_rule(
             BLIND_UID,
             'Batch stuck-state census is missing stocks',
             f'sum((omi_batch_pipeline_census_registered_stocks{CENSUS} > 0) and {newest}) '
-            f'- count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds{CENSUS} '
-            f'> (time() - {FRESH_SECONDS}) and ignoring(machine, state) {newest}))',
+            f'- count(count by (machine, state) ({complete}))',
             'One or more registered stocks has no fresh observation; its count and age are unmeasured.',
         )
     )

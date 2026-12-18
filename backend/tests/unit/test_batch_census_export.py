@@ -925,6 +925,8 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
         'omi_batch_pipeline_census_snapshot_timestamp_seconds',
         'omi_batch_pipeline_census_registered_stocks',
         'omi_batch_pipeline_census_state_observed_at_seconds',
+        'omi_batch_pipeline_census_state_units',
+        'omi_batch_pipeline_census_state_oldest_age_seconds',
     }
     inventory = json.loads((MONITORING / 'metric-inventory.prod.json').read_text())
     assert queried <= set(inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics'])

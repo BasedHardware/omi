@@ -50,6 +50,36 @@ series, no-data/error handling, pending and recovery per instance. Check
 Shared gaps, warnings, timeouts, query truncation and changed firing times
 block removal. Probe missing namespaces and a stale publisher separately.
 
+#### Replay with the authorized Grafana reader
+
+From the reviewed checkout, supply the current provisioning rules array
+as `live.json`. Save the pre-migration source to identify the changed UIDs.
+Use the scheduler's actual tick phase and interval in whole seconds for each
+UID in `schedule.json` (for example `{"example-uid":{"interval":60,"anchor":1797555600}}`).
+An anchor is a scheduled evaluation time in Unix seconds, independent of
+when an HTTP query finished. If cadence changed, split the window. Never
+substitute the dashboard step or notification repeat interval. Provide the
+read-only credential through the approved environment injection for
+`MONITOR_GRAFANA_TOKEN`. Keep exports private.
+
+```bash
+git show 56d9db9bab98:backend/charts/monitoring/alert-rules.json > before.json
+python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
+  --live live.json --schedule schedule.json --start 1797382800 --end 1797469200
+python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
+  --live live.json --schedule schedule.json --start 1797469200 --end 1797555600
+```
+
+The read-only comparison warms pending state before each window, includes
+both endpoints and emits one JSON row per changed rule. Differences, shared
+empty ticks, missing schedules, unsupported queries and proxy errors give
+a nonzero exit. Require the full UID set. Paused rows are hypothetical.
+Compare instance eviction, NoData alerts, live state history and delivery
+separately. This replay estimates condition and hold transitions and cannot
+certify those Grafana behaviors.
+
+#### Known blockers
+
 The Dec 17 01:00–Dec 18 01:00 UTC five-minute shadow used local Prometheus
 and Google's managed API. It is insufficient for acceptance. Chat warning
 matched 289/289 in that window after an earlier 10/289 discrepancy. Chat
@@ -63,6 +93,17 @@ registrations with 58 observations. Missing data must still trigger the
 blind alarm. Resolve the missing keys and paging differences before rollout.
 Sync, device and idle-backlog queries with no results need positive evidence.
 Never tune thresholds to clear a comparison.
+
+After #28968, 36 consecutive ten-minute passes ending Dec 18 01:41 UTC
+reported 58/61. Each failed `count_aggregation` with `DEADLINE_EXCEEDED` for
+`batch:committed`, `batch:ready_runnable` and `batch_projection:completed`.
+Coordinate publisher repair with SCA-2119. The candidate requires units,
+oldest age (including documented -1) and a fresh observation on the same
+replica. It must not count an orphan timestamp. Separately, at 01:42 UTC
+on Dec 17 the newest queued lifecycle clock had no matching bulk stock
+on GMP. The blind alert now detects a missing payload on a fresh leg even
+when another leg reports zero. Require explicit acceptance of both corrections
+and reconcile every remaining paging difference before any writer runs.
 
 ### 3. Move readers with both copies still serving
 
