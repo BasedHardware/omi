@@ -538,7 +538,7 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
-  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) does not change its answer.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
@@ -882,7 +882,10 @@ write_map() {
    `helm get manifest apid -n prod-omi-backend > MANIFEST.yaml`, then `plan --apid-manifest MANIFEST.yaml`.
    The plan refuses unless that install carries the wave's chart env for every compared name. The
    plan refuses on any of these, against apid's side (the wave's chart env):
-   - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
+   - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
+     route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
+     env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
+   - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
      `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;

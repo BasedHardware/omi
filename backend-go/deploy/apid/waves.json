@@ -19,7 +19,7 @@
       "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
       "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
       "backendEnv": {
-        "unset": ["OMI_INDEXED_LIST_READS_ENABLED", "OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
+        "unset": ["OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
                   "CONVERSATIONS_V3_HOLDOUT", "CONVERSATIONS_V3_UID_ALLOWLIST", "LADDER_V1_RETIRE_PRO_ALIAS_ENABLED"],
         "defaultOn": ["OMI_LIST_LEAN_SKIP_ENABLED", "HOME_NEUTRAL_MINIMUM_TITLES", "HOME_HIDE_BELOW_FLOOR_ROWS",
                       "HOME_TRANSCRIPTION_PRESENTATION_GATE", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
@@ -44,6 +44,11 @@
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
       "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+    },
+    "conversation-list-indexed-reads": {
+      "why": "With OMI_INDEXED_LIST_READS_ENABLED on, Python writes X-Omi-Home-List-Transcript: 1 list pages without unloaded transcripts (routers/conversations.py preserve_unknown); apid writes the capture poll's the same way under its own value and refuses every other compact list (compact_rows). The detail route does not read it.",
+      "routes": ["GET /v1/conversations"],
+      "backendEnv": {"sameAsApid": ["OMI_INDEXED_LIST_READS_ENABLED"]}
     },
     "usage-quota": {
       "why": "usagequotastore answers as Python does only with plan_catalog.json's chat limits (no legacy overlay), the pro alias kept, and the same customer database; BYOK requests stay on Python.",
@@ -266,6 +271,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -304,6 +310,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -345,6 +352,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -383,6 +391,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -420,6 +429,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -494,6 +504,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
