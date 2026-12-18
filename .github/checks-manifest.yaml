@@ -1141,6 +1141,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "native pendant capture recovery must preserve its transaction trace across health, session, manager, and connection policy changes"
+  - id: ios-pending-voice-question
+    command: ["ruby", "app/ios/test/omi_pending_voice_question_test.rb"]
+    triggers: ["app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/test/omi_pending_voice_question_test.rb", "app/ios/test/omi_pending_voice_question_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "a pendant tap while iOS has no Flutter engine must keep the question audio in Dart's frame format instead of dropping it"
   - id: ios-capture-health
     command: ["ruby", "app/ios/test/omi_capture_health_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiCaptureHealth.swift", "app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/test/omi_capture_health_test.rb", ".github/checks-manifest.yaml"]

@@ -1,10 +1,16 @@
 part of 'capture_controller.dart';
 
-/// Terminal outcomes for a submitted pendant question. Capture and the tutorial
-/// share this path; chat-list projections never establish completion.
 /// Written by iOS `OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter`.
 const _buttonTapsBeforeEngineKey = 'pendantButtonTapsBeforeFlutter';
 
+/// Application Support folder where iOS `OmiPendingVoiceQuestion` saves questions asked with no engine.
+const _nativeVoiceQuestionDirectory = 'pendant-voice-pending';
+
+/// A question that old is no longer what the person is waiting for.
+const _nativeVoiceQuestionMaxAge = Duration(hours: 24);
+
+/// Terminal outcomes for a submitted pendant question. Capture and the tutorial
+/// share this path; chat-list projections never establish completion.
 extension _CaptureVoiceQuestions on CaptureController {
   void _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason reason) {
     Logger.warning('Pendant voice question dropped: ${reason.wireName}');
@@ -19,6 +25,44 @@ extension _CaptureVoiceQuestions on CaptureController {
     unawaited(_preferences.remove(_buttonTapsBeforeEngineKey));
     for (var i = 0; i < count && i < 50; i++) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.noFlutterEngine);
+    }
+  }
+
+  /// Sends the questions iOS native recorded on this pendant while no Flutter engine ran, oldest first.
+  /// The answer lands in chat; it is not spoken, since the question was asked earlier. A question that
+  /// cannot be sent yet (no answer path, a reply in flight) stays for the next connection.
+  Future<void> _sendNativeVoiceQuestions(String deviceId) async {
+    if (_nativeVoiceQuestionsSending) return;
+    _nativeVoiceQuestionsSending = true;
+    try {
+      final directory = Directory('${(await getApplicationSupportDirectory()).path}/$_nativeVoiceQuestionDirectory');
+      if (!await directory.exists()) return;
+      final files = await directory.list().where((e) => e is File && e.path.endsWith('.json')).cast<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      for (final file in files) {
+        if (_captureControllerDisposed || _recordingDevice?.id != deviceId || _voiceCommandSession != null) return;
+        final question = _NativeVoiceQuestion.parse(await file.readAsString());
+        if (question == null || _now().difference(question.createdAt) > _nativeVoiceQuestionMaxAge) {
+          _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.noFlutterEngine);
+          await file.delete();
+          continue;
+        }
+        if (question.peripheralUuid.toLowerCase() != deviceId.toLowerCase()) continue;
+        final codec = await _getAudioCodec(deviceId).timeout(const Duration(seconds: 10));
+        final result = await externalActions.sendVoiceMessageStreamToServer(
+          question.frames,
+          onFirstChunkRecived: () {},
+          onNoSpeech: () async {},
+          codec: codec,
+          playResponseAudio: false,
+        );
+        if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
+        await file.delete();
+      }
+    } catch (error) {
+      Logger.warning('Native voice questions not sent: ${error.runtimeType}');
+    } finally {
+      _nativeVoiceQuestionsSending = false;
     }
   }
 
@@ -132,5 +176,33 @@ extension _CaptureVoiceQuestions on CaptureController {
     if (!await _playSpeakerHaptic(deviceId, 1)) return;
     await Future<void>.delayed(const Duration(milliseconds: 80));
     await _playSpeakerHaptic(deviceId, 1);
+  }
+}
+
+/// A question iOS `OmiPendingVoiceQuestion` saved: headerless audio frames from one pendant.
+class _NativeVoiceQuestion {
+  _NativeVoiceQuestion(this.peripheralUuid, this.createdAt, this.frames);
+
+  final String peripheralUuid;
+  final DateTime createdAt;
+  final List<List<int>> frames;
+
+  /// Null when the file is unreadable or holds no audio.
+  static _NativeVoiceQuestion? parse(String json) {
+    try {
+      final decoded = jsonDecode(json);
+      if (decoded is! Map || decoded['version'] != 1) return null;
+      final peripheralUuid = decoded['peripheral_uuid'];
+      final createdAt = decoded['created_at_ms'];
+      final frames = decoded['frames'];
+      if (peripheralUuid is! String || createdAt is! int || frames is! List || frames.isEmpty) return null;
+      return _NativeVoiceQuestion(
+        peripheralUuid,
+        DateTime.fromMillisecondsSinceEpoch(createdAt),
+        [for (final frame in frames) base64Decode(frame as String)],
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }
