@@ -650,10 +650,6 @@ class AppState: ObservableObject {
   /// The recording's DB session creation. Resolves to the created row id (nil
   /// when no row was written) so a stop can adopt a row that outlived it.
   var sessionCreationTask: Task<Int64?, Never>?
-  /// Bumped only by `startTranscription`. A stop invalidates
-  /// `recordingGeneration` but not this: the stopped recording's row must still
-  /// be written for the stop to adopt; only a newer recording supersedes it.
-  var sessionCreationGeneration: UInt64 = 0
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?

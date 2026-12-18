@@ -304,8 +304,6 @@ extension AppState {
 
       // Create crash-safe DB session for persistence
       let sessionGeneration = recordingGeneration
-      sessionCreationGeneration &+= 1
-      let creationGeneration = sessionCreationGeneration
       // Snapshot provenance before any awaited microphone/device resolution;
       // a detector edge may rotate the live role while this task is suspended,
       // and a stop clears the attempt, but neither may rewrite the identity of
@@ -327,17 +325,15 @@ extension AppState {
           if effectiveSource == .microphone,
             let preferredName = await AudioCaptureService.resolvePreferredMicrophone()?.name
           {
-            // A newer recording owns the shared state now; this task is stale.
-            guard sessionCreationGeneration == creationGeneration else { return nil }
             resolvedInputDeviceName = preferredName
             // Only a still-live recording's displayed provenance is rewritten.
             if recordingGeneration == sessionGeneration {
               recordingInputDeviceName = preferredName
             }
           }
-          // A recording that stopped during the lookup still gets its row: the
-          // stop adopts it so segments captured before it existed persist.
-          guard sessionCreationGeneration == creationGeneration else { return nil }
+          // The row is written even if this recording stopped (or a newer one
+          // started) during the lookup: its stop adopts the row so segments
+          // captured before it existed persist. Only the bind is generation-fenced.
           let sessionId = try await TranscriptionStorage.shared.startSession(
             source: sessionSource,
             language: languageSelection.effective,
@@ -1193,6 +1189,11 @@ extension AppState {
     // Capture state before rotation; memory_created may arrive on the new WebSocket.
     let finishedUsesLocalSTT = sttSession.useLocalSTT
     var sessionToFinalize = currentSessionId
+    if sessionToFinalize != nil {
+      // The bound row's creation task is spent; a stop during this rotation
+      // must not adopt it and finish the retired conversation a second time.
+      sessionCreationTask = nil
+    }
     captureFinishedRecordingForLifecycleIfCloud(wasLocalSTT: finishedUsesLocalSTT)
     // Local mode: flush both Parakeet instances' final tails to the CURRENT session BEFORE we
     // rotate currentSessionId, so the last sub-window words attach to THIS conversation rather
@@ -1215,13 +1216,25 @@ extension AppState {
     // The finished conversation's row may still be in creation. Adopt it so its
     // buffered opening persists there rather than leaking into the next one.
     if sessionToFinalize == nil {
-      sessionToFinalize = await adoptStoppedRecordingSession(
+      let creation = sessionCreationTask
+      sessionCreationTask = nil
+      let adopted = await adoptStoppedRecordingSession(
         sessionAtStop: nil,
         bufferedSegments: takeSegmentsBufferedBeforeSession(),
-        creation: sessionCreationTask)
-      sessionCreationTask = nil
+        creation: creation)
+      sessionToFinalize = adopted
       await flushTranscriptPersistence()
       guard isTranscribing, recordingGeneration == rotationGeneration else {
+        // A stop landed while this rotation held the row; it cannot see it,
+        // so finish what this rotation adopted instead of orphaning it.
+        if let adopted {
+          Task {
+            if await Self.finishStoppedSession(id: adopted, reason: finalizationReason, finishedAt: finishedAt) {
+              await ConversationFinalizationService.shared.finalizeSession(
+                id: adopted, reason: finalizationReason, allowCloudForceProcess: false)
+            }
+          }
+        }
         return .error("transcription session changed during rotation")
       }
     }
