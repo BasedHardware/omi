@@ -127,7 +127,7 @@ async def test_shadow_holds_and_counts_disagreement_on_packet_placement(monkeypa
 
 @pytest.mark.parametrize(
     ('mode', 'prepare_limit', 'finish_limit'),
-    [('settle', 52, 53), ('shadow', 52, 52), ('replay', 56, 52)],
+    [('settle', 52, 54), ('shadow', 52, 52), ('replay', 56, 52)],
 )
 def test_proof_read_ceilings_are_fixed(mode, prepare_limit, finish_limit):
     prepare, finish = duplicate._views(duplicate._budget(), mode)

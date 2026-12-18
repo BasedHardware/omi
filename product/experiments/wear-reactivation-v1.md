@@ -20,15 +20,24 @@ tagged `omi` by default, so the source alone proves nothing. The phone app has n
 since 2026-06-25: an owner whose last recording is older than that cannot be told from a
 phone-microphone user and is left out.
 
+Owners from before that date come from the owner list Omi Support keeps (every account that ever
+sent a pendant device event to PostHog, about 30,000 on 2026-12-17): at launch a one-off run put
+them into the index, about 12,100 with an older pendant conversation and about 2,300 with none,
+whose silence is counted from their last device event. An indexed owner stays one, with or without
+a pendant conversation.
+
 The server keeps no pairing record, so a sweep walks `users` in key order, a slice per pass, reads
 each account's 5 newest pendant rows and keeps owners in a Redis index (`wear_reactivation:*`).
-The first sweep takes under 4 hours; later ones take about 15 hours and find new owners and new
-recordings.
+The first sweep takes 8 to 15 hours; later ones take about a day and find new owners and new
+recordings. A pass has 100 seconds: 40 for the sweep, or 10 when more than 300 owners wait for a
+step.
 
 ## Steps
 
-Counted from the end of the owner's newest pendant recording. Each goes out in the 10:00 hour of
-the owner's stored time zone.
+Counted from the end of the owner's newest pendant recording. Each goes out between 10:00 and
+13:59 in the owner's stored time zone, at 10:00 unless that hour's passes had no time for it. A
+pass that runs out of time takes first the owners whose send hours end soonest; the rest are still
+waiting at the next pass, 15 minutes later.
 
 | Step | When | `step_id` | Title | Body | Opens |
 |---|---|---|---|---|---|
@@ -91,7 +100,7 @@ The Omi rule `wear-reactivation-v1` in the flag store:
 | active, variant `on` | the sequence runs |
 
 Payload `{"daily_cap": N}` sets the steps per UTC day, both arms together: 3,000 without a
-payload, at most 10,000. About nine in ten steps are pushes.
+payload, at most 30,000. About nine in ten steps are pushes.
 
 One step per owner per local day. While more owners wait for step 1 than the day has room for (the
 launch), each is let in that day by a draw with the same odds in every time zone, and the rest wait
@@ -99,6 +108,11 @@ for their next 10:00. Owners already in the sequence are not drawn: they keep th
 
 Launch: dry run for a day of passes, then on at 3,000 a day, then towards 10,000 a day while FCM
 errors and lost push tokens stay flat.
+
+The first steps went out from the Studio on 2026-12-17 and 18, before the server took over, so
+about 18,000 owners fall due for step 2 on the same UTC day (2026-12-22), about 3,600 of them in
+one time zone's morning. That is why the ceiling is above 10,000 and a step has four hours to go
+out in.
 
 ## Events
 

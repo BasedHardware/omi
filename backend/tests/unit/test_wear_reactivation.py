@@ -26,7 +26,7 @@ from utils.omi_flags import FlagRule, Snapshot
 
 # 10:05 in Los Angeles (PST, UTC-8): the first tick of the send hour.
 NOW = datetime(2026, 12, 2, 18, 5, tzinfo=timezone.utc)
-LA, TOKYO = 'America/Los_Angeles', 'Asia/Tokyo'
+LA, TOKYO, NEW_YORK = 'America/Los_Angeles', 'Asia/Tokyo', 'America/New_York'
 
 
 def _uid_in(arm: str, skip: int = 0) -> str:
@@ -302,6 +302,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     return World(monkeypatch)
 
 
+@pytest.fixture
+def stopwatch(world: World, monkeypatch: pytest.MonkeyPatch) -> Dict[str, float]:
+    """The pass's stopwatch: at ``at`` seconds, plus ``per_read`` for every read made so far."""
+    watch = {'at': 0.0, 'per_read': 0.0}
+    monkeypatch.setattr(push, 'monotonic', lambda: watch['at'] + watch['per_read'] * len(world.reads))
+    return watch
+
+
 # ------------------------------------------------------------------ rule, arms, copy
 
 
@@ -364,7 +372,7 @@ def test_the_rule_is_the_switch_and_carries_the_cap(world: World) -> None:
     assert push.settings() == (push.MODE_ON, 10000)
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload='{"daily_cap": 999999}')
     assert push.settings() == (push.MODE_ON, push.MAX_DAILY_CAP)
-    assert push.DEFAULT_DAILY_CAP == 3000 and push.MAX_DAILY_CAP == 10000
+    assert push.DEFAULT_DAILY_CAP == 3000 and push.MAX_DAILY_CAP == 30000
 
 
 @pytest.mark.parametrize('payload', ['{', '[]', '{"daily_cap": "many"}', '{"daily_cap": true}', '{"daily_cap": -5}'])
@@ -561,6 +569,18 @@ def test_step_one_waits_for_72_hours_and_the_10_oclock_hour(world: World) -> Non
     assert world.run()['sent:r1'] == 1
 
 
+@pytest.mark.parametrize(('hours_after_ten', 'sent'), [(0, True), (3.9, True), (4, False), (-0.2, False)])
+def test_a_step_goes_out_from_10_to_13_59_local(world: World, hours_after_ten: float, sent: bool) -> None:
+    """A morning's wave has sixteen passes to go out in. Outside them the owner waits for the next 10:00."""
+    ten = NOW.replace(minute=0)
+    world.add(TEST_UID, silent_hours=120)
+    world.now = ten + timedelta(hours=hours_after_ten)
+    outcomes = world.run()
+    assert (outcomes['sent:r1'] == 1) is sent and (outcomes['moved_to_send_hour'] == 1) is not sent
+    if not sent:
+        assert world.next_at(TEST_UID) == ten + timedelta(days=1 if hours_after_ten > 0 else 0)
+
+
 def test_an_owner_wearing_again_before_step_one_is_left_alone(world: World) -> None:
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
@@ -628,7 +648,7 @@ def test_an_enrolled_owner_past_the_first_week_days_gets_the_step(world: World) 
     assert world.run()['sent:r1'] == 1
 
 
-@pytest.mark.parametrize('gone', ['account', 'deleting', 'rows'])
+@pytest.mark.parametrize('gone', ['account', 'deleting'])
 def test_an_account_that_is_gone_leaves_the_sequence(world: World, gone: str) -> None:
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
@@ -636,16 +656,43 @@ def test_an_account_that_is_gone_leaves_the_sequence(world: World, gone: str) ->
     world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
     if gone == 'account':
         del world.users[TEST_UID]
-    elif gone == 'deleting':
-        world.deleting.add(TEST_UID)
     else:
-        del world.last_end[TEST_UID]
+        world.deleting.add(TEST_UID)
     world.now = NOW
     outcomes = world.run()
-    expected = {'account': 'no_account', 'deleting': 'account_deletion', 'rows': 'no_pendant_row'}[gone]
+    expected = {'account': 'no_account', 'deleting': 'account_deletion'}[gone]
     assert outcomes[expected] == 1 and world.sent == []
     assert world.redis.keys('wear_reactivation:state:*') == []
     assert world.next_at(TEST_UID) is None and world.redis.zscore('wear_reactivation:owners', TEST_UID) is None
+
+
+def test_an_indexed_owner_with_no_pendant_conversation_keeps_their_place(world: World) -> None:
+    """An owner who paired a pendant and has no conversation from it (or none left) is still one."""
+    world.add(TEST_UID, silent_hours=80)
+    world.now = NOW - timedelta(hours=3)
+    world.run()
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    del world.last_end[TEST_UID]
+    world.now = NOW
+    assert world.run()['sent:r1'] == 1
+    assert world.redis.zscore('wear_reactivation:owners', TEST_UID) is not None
+    # The sweep leaves them as they are, and the next step keeps its gap.
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '', 'loops': '1'})
+    world.now = NOW + timedelta(days=1)
+    outcomes = world.run()
+    assert outcomes['sweep_no_pendant_row'] == 1 and len(world.sent) == 1
+    world.now = NOW + timedelta(days=4)
+    assert world.run()['sent:r2'] == 1
+
+
+def test_an_account_never_indexed_with_no_pendant_conversation_is_not_held(world: World) -> None:
+    world.add(TEST_UID, silent_hours=80)
+    del world.last_end[TEST_UID]
+    world.redis.zadd('wear_reactivation:next', {TEST_UID: int(NOW.timestamp()) - 60})
+    world.redis.hset(f'wear_reactivation:state:{TEST_UID}', mapping={'tz': LA})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    assert world.run()['no_pendant_row'] == 1 and world.sent == []
+    assert world.next_at(TEST_UID) is None
 
 
 def test_no_time_zone_no_step(world: World) -> None:
@@ -703,17 +750,56 @@ def test_a_push_no_device_took_is_reported_and_the_step_is_spent(world: World) -
     assert world.step(TEST_UID) == 1
 
 
-def test_a_pass_past_its_cutoff_sends_nothing(world: World, monkeypatch) -> None:
+def test_a_pass_past_its_cutoff_sends_nothing(world: World, stopwatch: Dict[str, float]) -> None:
     world.add(TEST_UID, silent_hours=80)
-    clock = {'at': 0.0}
-    monkeypatch.setattr(push, 'monotonic', lambda: clock['at'])
 
     def slow_read() -> None:
-        clock['at'] = push.PASS_BUDGET_SECONDS + push._CLAIM_GRACE_SECONDS + 1
+        stopwatch['at'] = push.PASS_BUDGET_SECONDS + push._CLAIM_GRACE_SECONDS + 1
 
     world.on_tokens = slow_read
     assert world.run()[push.PAST_CUTOFF] == 1
     assert world.sent == [] and world.events == [] and world.step(TEST_UID) == 0
+
+
+def test_a_pass_out_of_time_takes_first_the_owners_whose_hours_end_soonest(
+    world: World, stopwatch: Dict[str, float]
+) -> None:
+    # 13:05 in New York, the last of its send hours; 10:05 in Los Angeles, the first.
+    for n in range(20):
+        world.add(f'la-{n:02d}', silent_hours=80, time_zone=LA)
+        world.add(f'ny-{n:02d}', silent_hours=80, time_zone=NEW_YORK)
+
+    def out_of_time() -> None:
+        stopwatch['at'] = push.PASS_BUDGET_SECONDS + 1
+
+    world.on_tokens = out_of_time
+    outcomes = world.run()
+    taken = [uid for uid in world.users if world.step(uid) == 1]
+    assert len(taken) == push._BATCH_SIZE and all(uid.startswith('ny-') for uid in taken)
+    assert outcomes['deferred_budget'] == 40 - push._BATCH_SIZE
+    # Those left out are still waiting: the next pass takes them, the rest of New York first.
+    stopwatch['at'], world.on_tokens = 0.0, None
+    world.now = NOW + timedelta(minutes=15)
+    world.run()
+    assert all(world.step(uid) == 1 for uid in world.users)
+
+
+def test_a_busy_pass_gives_the_sweep_less_time(world: World, stopwatch: Dict[str, float]) -> None:
+    for n in range(320):
+        world.add(f'never-{n:03d}', silent_hours=None)
+    stopwatch['per_read'] = 0.1
+
+    def swept(outcomes: Counter[str]) -> int:
+        return sum(count for name, count in outcomes.items() if name.startswith('sweep_no_'))
+
+    assert swept(world.run()) == 320
+    # More owners waiting than the pass counts as quiet (here ones whose accounts are gone).
+    world.redis.zadd(
+        'wear_reactivation:next', {f'gone-{n:03d}': NOW.timestamp() - 1 for n in range(push.BUSY_WAITING + 1)}
+    )
+    world.now = NOW + timedelta(minutes=15)
+    busy = swept(world.run())
+    assert 0 < busy <= push.BUSY_SWEEP_SECONDS / 0.1 + push._SWEEP_BATCH
 
 
 # ------------------------------------------------------------------ limits
