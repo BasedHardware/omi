@@ -43,6 +43,23 @@ test('newest head command wins across either approver regardless of API order', 
     assert.equal(decision(p,ui,[],[earlier,{...reject,body:'/reject-ui '+ 'b'.repeat(40)}]).allowed,true);
   }
 });
+test('a command counts only as the whole first non-empty line; a rationale may follow it', () => {
+  const p = {...pr,user:actor};
+  const sha = pr.head.sha;
+  const body = text => [{...approve,body:text}];
+  assert.equal(decision(p,ui,[],body(`/approve-ui ${sha}`)).allowed,true);
+  assert.equal(decision(p,ui,[],body(`\n  /approve-ui ${sha}  \r\nReviewed the diff and screenshots.\n`)).allowed,true);
+  assert.equal(decision(p,ui,[],body(`/approve-ui ${sha.slice(0,7)}\nLooks right.`)).allowed,true);
+  assert.equal(decision(p,ui,[],body(`Reviewed the diff and screenshots.\n/approve-ui ${sha}`)).allowed,false);
+  assert.equal(decision(p,ui,[],body(`/approve-ui ${sha} looks good\nmore`)).allowed,false);
+  assert.equal(decision(p,ui,[],body(`> /approve-ui ${sha}`)).allowed,false);
+  // A rejection with a rationale still withdraws a prior approval (fail closed).
+  const reject = {...approve,id:2,body:`/reject-ui ${sha}\nThe spacing regressed.`};
+  assert.equal(decision(p,ui,[],[approve,reject]).allowed,false);
+  assert.equal(decision(p,ui,[],[approve,{...reject,body:`The spacing regressed.\n/reject-ui ${sha}`}]).allowed,true);
+  // Only approver IDs count, rationale or not.
+  assert.equal(decision(p,ui,[],[{...approve,user:peter,body:`/approve-ui ${sha}\nok`}]).allowed,false);
+});
 test('API truncation fails closed even with approval', () => {
   assert.equal(decision({...pr,commits:250},ui,[],[approve]).allowed,false);
   assert.equal(decision({...pr,changed_files:3001},ui,[],[approve]).allowed,false);

@@ -470,3 +470,24 @@ def test_administrative_closure_of_parked_work_does_not_claim_runnable_progress(
     final = box.outbox.claim_key(ROW, token, 100, now=110)
     assert box.outbox.ack(final, reason, now=111)
     assert events == ['in', 'parked']
+
+
+def test_open_sweep_keeps_running_repair_across_retry_but_not_defer(box):
+    token = enqueue(box).wake_token
+    row(box)['running_wake_sequence'] = 1
+    assert box.outbox.sweep(now=800).rewoken == 1
+    assert box.woken[-1] == token and row(box)['running_wake_sequence'] == 2
+    claim = box.outbox.claim_key(ROW, token, 1800, now=801)
+    assert isinstance(claim, Claim)
+    assert box.outbox.claim_key(ROW, token, 1800, now=802) is Outcome.BUSY
+    assert box.outbox.sweep(now=1500).rewoken == 0
+    assert box.outbox.release(claim, 'dependency_warming', now=1501)
+    assert box.outbox.sweep(now=1502).rewoken == 1
+    assert box.woken[-1] == token and row(box)['running_wake_sequence'] == 3
+    claim = box.outbox.claim_key(ROW, token, 1800, now=1503)
+    assert isinstance(claim, Claim)
+    deferred = box.outbox.defer(claim, 1600, 'not_due', now=1504)
+    assert deferred and deferred != token
+    assert box.outbox.claim_key(ROW, token, 1800, now=1600) is Outcome.STALE
+    assert box.outbox.sweep(now=2200).rewoken == 1
+    assert box.woken[-1] != deferred and 'running_wake_sequence' not in row(box)

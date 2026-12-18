@@ -15,7 +15,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 `pubspec.yaml` (`1.0.543+992`) is the local placeholder. Codemagic uses store history and seeds from pubspec only if empty. Automatic Shorebird builds use even iOS and odd Android numbers. Analytics and Crashlytics use `OMI_BUILD_NUMBER`.
 
 ### Release
-Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** `.github/agent-docs/mobile-release-process.md`.
+Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** Dart-only fixes ship OTA (Shorebird, hours, no store review). `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
@@ -98,6 +98,7 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
+Scale (`N=20` vs `6,800`) & main-thread guards: `test/unit/mobile_main_thread_guard_test.dart`.
 
 ### Battery
 The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; `mobile-battery-lint` checks isolate closures, UI sync I/O (incl. `services/wals`, `services/capture`), `sqlite3` imports, proxy-hook allowances, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).

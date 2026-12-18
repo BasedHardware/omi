@@ -101,6 +101,7 @@ def test_default_chart_has_no_resources_or_admission():
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
     assert values['autoscaling']['useClaimableReady'] is False
+    assert values['autoscaling']['claimableExcludesDeep'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -896,6 +897,7 @@ def test_shared_embedding_trunk_ships_on_with_helm_kill_switch(arguments, expect
         ('vadSegmentationReuseEnabled', 'BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED'),
         ('prepareFlightEnabled', 'BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED'),
         ('asrCudaGraphsEnabled', 'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED'),
+        ('kernelFastpathEnabled', 'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED'),
     ],
 )
 @pytest.mark.parametrize('kill', [False, True])
@@ -1697,9 +1699,68 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
         ready, chain = hpas[name]['spec']['metrics']
         queue = ready['external']['metric']
-        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
-        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
-        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+        # SCA-5987: prod sizes the backlog on FRESH + RECENT; idle-only DEEP never buys a GPU.
+        assert queue['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
+    # Rollback of the deep exclusion changes only the backlog metric name.
+    assert rendered('--set', 'autoscaling.claimableExcludesDeep=false') == expected
+    invalid = render_prod('--set-string', 'autoscaling.claimableExcludesDeep=false')
+    assert invalid.returncode != 0
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        hpas[name]['spec']['metrics'][0]['external']['metric']['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    # The admissible rollback wins over the deep exclusion, as before.
     assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0
+
+
+@pytest.mark.parametrize('excludes_deep', [True, False])
+@pytest.mark.parametrize('gpu_stage', [True, False])
+def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_stage):
+    # SCA-5987: claimableExcludesDeep picks only the backlog metric and
+    # useGpuStageBusy picks only the chain metric; every combination renders
+    # and differs from prod (both on) in exactly those names.
+    result = render_prod(
+        '--set',
+        f'autoscaling.claimableExcludesDeep={str(excludes_deep).lower()},'
+        f'autoscaling.useGpuStageBusy={str(gpu_stage).lower()}',
+    )
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    prod = [d for d in yaml.safe_load_all(render_prod().stdout) if d]
+    hpas = by_name(prod, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        assert ready['external']['metric']['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        if not excludes_deep:
+            ready['external']['metric']['name'] = 'omi_batch_pipeline_claimable_ready_units'
+        if not gpu_stage:
+            chain['external']['metric']['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    assert docs == prod
+
+
+def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
+    # SCA-5987 (David, 2026-12-17): prod sizes the chain metric on GPU leaf stage
+    # time. Rollback (useGpuStageBusy=false) is HPA-only: it restores the
+    # worker_flight metric name and changes nothing else, target 0.56 included.
+    def rendered(*args):
+        result = render_prod(*args)
+        assert result.returncode == 0, result.stderr
+        return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+    expected = rendered()
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        _, chain = hpas[name]['spec']['metrics']
+        metric = chain['external']['metric']
+        assert metric['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        assert metric['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}
+        assert chain['external']['target'] == {'type': 'AverageValue', 'averageValue': '0.56'}
+        metric['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    assert rendered('--set', 'autoscaling.useGpuStageBusy=false') == expected
+    # A string "false" is truthy; the chart must refuse it rather than keep the new signal.
+    assert render_prod('--set-string', 'autoscaling.useGpuStageBusy=false').returncode != 0
+    defaults = yaml.safe_load((CHART / 'values.yaml').read_text())['autoscaling']
+    assert defaults['useGpuStageBusy'] is False

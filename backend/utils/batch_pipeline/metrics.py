@@ -202,6 +202,8 @@ VENDOR_HELD_REFRESH_SECONDS = 300.0
 LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep', Priority.BACKLOG: 'backlog'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
 PARK_REASONS = frozenset({'privacy', 'pool_duration'})
+# Retired dead-head reasons (utils/batch_pipeline/deleted_head.py, SCA-9622).
+PURGE_REASONS = frozenset({'conversation_deleted', 'recording_privacy_changed'})
 
 
 def age_seconds(started: float | None, now: float) -> float:
@@ -256,6 +258,9 @@ class _Census(NamedTuple):
     timestamp: float
     token: str
     counts: dict
+    # A bounded ring census (due rows over MAX_ROWS) is a capped reachable count with
+    # head-only exclusions, so it publishes no growth term above its own count.
+    bounded: bool = False
 
     def excluded(self, priority):
         row = self.counts[priority]
@@ -264,6 +269,8 @@ class _Census(NamedTuple):
     def ready(self, priority, total):
         # Treat all net growth as reachable so bursts need not wait for the
         # next privacy walk. Only a complete walk may lower the baseline.
+        if self.bounded:
+            return self.counts[priority].get(None, 0)
         return max(self.counts[priority].get(None, 0), total - self.excluded(priority))
 
 
@@ -292,7 +299,7 @@ class _ClaimableMetrics:
         generation = self.generation
         if generation is None:
             return None
-        epoch, started, _, token, _ = generation
+        epoch, started, token = generation.epoch, generation.started, generation.token
         if (
             epoch is not self.epoch
             or time.monotonic() - started >= claimable_ready.CENSUS_TTL
@@ -347,9 +354,13 @@ class _ClaimableMetrics:
             ):
                 raise claimable_ready.Incomplete('invalid counts')
             if epoch is self.epoch and self.leader.token == token and self.leader.is_current_holder():
-                self.generation = _Census(epoch, started, timestamp, token, counts)
+                self.generation = _Census(epoch, started, timestamp, token, counts, budget.bounded)
                 logging.getLogger(__name__).info(
-                    'event=batch_claimable outcome=complete rows=%d points=%d', budget.rows, budget.points
+                    'event=batch_claimable outcome=%s rows=%d points=%d reachable=%d',
+                    'bounded' if budget.bounded else 'complete',
+                    budget.rows,
+                    budget.points,
+                    sum(row.get(None, 0) for row in counts.values()),
                 )
         except Exception as error:
             # A failed walk still spent its read budget. Keep its scheduled interval.
@@ -368,7 +379,7 @@ class _ClaimableMetrics:
         generation = self.current()
         if generation is None:
             return
-        _, observed, census_at, _, counts = generation
+        observed, census_at, counts = generation.started, generation.timestamp, generation.counts
         timestamp = census_at
         capacity = self.capacity
         # Never combine a new census with a refresh capped for its predecessor.
@@ -399,6 +410,11 @@ class _ClaimableMetrics:
             'Start of the last complete gate census',
             labels=scope,
         )
+        bounded = GaugeMetricFamily(
+            'omi_batch_pipeline_claimable_bounded',
+            'Whether the census is the capped ring walk used when due rows exceed the row budget',
+            labels=scope,
+        )
         for priority in claimable_ready.PRIORITIES:
             labels = [*self.scope, LABELS[priority]]
             ready.add_metric(labels, generation.ready(priority, totals.get(priority, 0)))
@@ -406,7 +422,8 @@ class _ClaimableMetrics:
                 excluded.add_metric([*labels, reason], counts[priority].get(reason, 0))
         clock.add_metric(list(self.scope), timestamp)
         census_clock.add_metric(list(self.scope), census_at)
-        yield from (ready, excluded, clock, census_clock)
+        bounded.add_metric(list(self.scope), int(generation.bounded))
+        yield from (ready, excluded, clock, census_clock, bounded)
 
 
 class QueueMetrics:
@@ -810,6 +827,12 @@ class QueueMetrics:
             ['priority', 'reason', 'worker_release', 'namespace'],
             registry=registry,
         )
+        self.head_purged = Counter(
+            'omi_batch_pipeline_head_purged_total',
+            'Dead ready FIFO heads retired to privacy_blocked: deleted conversation, or sync-off recording (SCA-9622)',
+            ['priority', 'reason', 'worker_release', 'namespace'],
+            registry=registry,
+        )
 
     def record_service(self, service: str, *, age: float | None = None) -> None:
         if service not in ('fresh', 'protected', 'recent', 'deep', 'backlog'):
@@ -829,6 +852,8 @@ class QueueMetrics:
             self.predecessor_ready_age.labels(LABELS[priority], *self.scope).observe(age)
         elif event.startswith('parked_') and event[len('parked_') :] in PARK_REASONS:
             self.head_parked.labels(LABELS[priority], event[len('parked_') :], *self.scope).inc()
+        elif event.startswith('purged_') and event[len('purged_') :] in PURGE_REASONS:
+            self.head_purged.labels(LABELS[priority], event[len('purged_') :], *self.scope).inc()
         elif event == 'head_not_found':
             self.head_not_found.labels(LABELS[priority], *self.scope).inc()
         elif event == 'budget_exhausted':

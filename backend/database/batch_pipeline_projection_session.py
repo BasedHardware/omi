@@ -175,6 +175,14 @@ class ProjectionSession:
         self._privacy_fence_ids: set[str] | None = None
         self.followup_privacy_proof: FollowupPrivacyProof | None = None
         self._followup_privacy_failed = False
+        # Set by the projector for a content assignment: prepare then reads the owner's cloud sync.
+        self.content_assignment = False
+        # (transaction, the owner's cloud sync read in it): the playback gate (SCA-9622, owner_cloud_sync).
+        self._live_user_sync: tuple[Any, bool] | None = None
+
+    def live_user_sync_enabled(self, transaction) -> bool:
+        """The cloud sync this transaction read; False (no audio) when it read none."""
+        return self._live_user_sync is not None and self._live_user_sync[0] is transaction and self._live_user_sync[1]
 
     def receipt(self) -> dict:
         parts = self.entry.get('projection_parts') or {}
@@ -439,6 +447,7 @@ class ProjectionSession:
         self._privacy_fence_ids = set()
         self.followup_privacy_proof = None
         self._followup_privacy_failed = False
+        self._live_user_sync = None
         self.job = self.store.ref('jobs', self.segment_id).get(transaction=transaction).to_dict() or {}
         self.entry = self.result_ref.get(transaction=transaction).to_dict() or {}
         assert_delivery_claim(self.segment_id, self.entry)
@@ -504,6 +513,10 @@ class ProjectionSession:
                 raise ProjectionBlocked('privacy refusal no longer applies')
         finally:
             self._privacy_fence_ids = None
+        if self.content_assignment:
+            from utils.batch_pipeline.owner_cloud_sync import owner_cloud_sync
+
+            self._live_user_sync = (transaction, owner_cloud_sync(self.client, self.binding, transaction))
         durable = self.ledger.get('batch_pipeline') or {}
         if (
             self.ledger.get('dispatch_protocol') != 'batch_v1'
@@ -628,7 +641,10 @@ class ProjectionSession:
             'persisted_at': self.now,
             # Both follow-up workers use this receipt to suppress bridge retractions on replay.
             **({'silent_redrive': True} if silent or historical else {}),
-            'audio_required': bool(survivors and self.binding.private_cloud_sync_enabled),
+            # Fail closed: playback audio needs the binding's and the owner's live cloud sync.
+            'audio_required': bool(
+                survivors and self.binding.private_cloud_sync_enabled and self.live_user_sync_enabled(transaction)
+            ),
             'incoming_segment_count': self.incoming_segment_count,
             'speech_seconds': 0.0 if superseded else self.speech_seconds,
             'enrichment_required': bool(

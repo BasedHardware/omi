@@ -35,6 +35,7 @@ type sessionRuntime struct {
 	privacy sessionprivacy.Store
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
+	custody *custodyCollector
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
@@ -78,6 +79,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
+	custody := newCustodyCollector(store, clock.System{})
+	registry.MustRegister(custody)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
 		Help: "External Go Batch custody failures observed by workerd.",
@@ -131,7 +134,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
+	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
@@ -181,7 +184,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
 		releases.WithLabelValues(state)
 	}
-	registry.MustRegister(operations, intakes, units, steps, completed, releases, newCustodyCollector(store, clock.System{}))
+	registry.MustRegister(operations, intakes, units, steps, completed, releases)
 	return operations, intakes, steps, releases
 }
 
@@ -275,6 +278,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
+	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
 			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)

@@ -10,6 +10,8 @@ import pytest
 
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
+from database._client import delete_collection_recursive
+from database.home_feed_writer import suppress_during_account_erasure
 from services.users import account_deletion_recheck as recheck
 
 pytestmark = pytest.mark.integration
@@ -112,3 +114,78 @@ def test_a_week_later_clean_and_leftover_accounts_are_told_apart(client):
     assert rows['leftover']['post_delete_t7_check']['firestore_subcollections'] == ['conversations']
     assert rows['later']['post_delete_t7_status'] == 'pending'
     assert recheck.run_due_t7_checks(firestore_client=client, now=NOW)['clean'] == 0
+
+
+def test_delete_collection_recursive_erases_phantom_parents_and_recheck_passes(client):
+    uid = 'phantom-owner'
+    client.collection('account_deletions').document(uid).set({'wipe_status': 'completed'})
+    user_ref = client.collection('users').document(uid)
+
+    # Missing/phantom parent docs: only nested subcollection rows exist, matching a historical
+    # un-cascaded delete (e.g. goals/{id}/goal_history, goals/{id}/events, deep chains).
+    client.document(f'users/{uid}/goals/deleted-goal/goal_history/2026-01-01').set({'value': 1})
+    client.document(f'users/{uid}/goals/deleted-goal/goal_history/2026-01-02').set({'value': 2})
+    client.document(f'users/{uid}/goals/deleted-goal/events/evt-1').set({'kind': 'progress'})
+    client.document(f'users/{uid}/goals/live-goal').set({'title': 'live'})
+    client.document(f'users/{uid}/goals/live-goal/goal_history/2026-01-03').set({'value': 3})
+    client.document(f'users/{uid}/conversations/deleted-conv/photos/deleted-photo/thumbs/t1').set({'ok': True})
+
+    # Pre-check sees both subcollections via list_documents even though parent docs are missing.
+    before = recheck.verify_account_deletion(uid, firestore_client=client, now=NOW)
+    assert before['clean'] is False
+    assert before['firestore_subcollections'] == ['conversations', 'goals']
+
+    @suppress_during_account_erasure
+    def _erase_subcollections(_uid: str) -> None:
+        for sub in user_ref.collections():
+            delete_collection_recursive(sub, client=client, batch_size=2)
+
+    _erase_subcollections(uid)
+
+    # Verify zero surviving refs (existing or phantom) and clean T+0 / T+7 rechecks.
+    assert list(user_ref.collections()) == []
+    assert list(user_ref.collection('goals').list_documents()) == []
+    assert list(user_ref.collection('conversations').list_documents()) == []
+
+    recheck.run_t0_check(uid, firestore_client=client, now=NOW - timedelta(days=8))
+    t0_row = client.collection('account_deletions').document(uid).get().to_dict()
+    assert t0_row['post_delete_t0_check']['clean'] is True
+    assert t0_row['post_delete_t0_check']['firestore_subcollections'] == []
+
+    assert recheck.run_due_t7_checks(firestore_client=client, now=NOW) == {
+        'clean': 1,
+        'residual_found': 0,
+        'probe_error': 0,
+        'pending': 0,
+        'skipped': 0,
+        'missing': 0,
+    }
+    t7_row = client.collection('account_deletions').document(uid).get().to_dict()
+    assert t7_row['post_delete_t7_status'] == 'clean'
+    assert t7_row['post_delete_t7_check']['clean'] is True
+    assert t7_row['post_delete_t7_check']['firestore_subcollections'] == []
+
+
+def test_delete_collection_recursive_paginates_phantom_and_existing_docs_in_emulator(client):
+    uid = 'phantom-pages'
+    goals = client.collection('users').document(uid).collection('goals')
+    # 7 documents across 4 pages (batch_size=2): mix of existing docs and phantom parents.
+    for idx in range(1, 8):
+        if idx % 2 == 1:
+            goals.document(f'g{idx}').set({'n': idx})
+        else:
+            goals.document(f'g{idx}').collection('goal_history').document(f'day-{idx}').set({'n': idx})
+
+    assert len(list(goals.list_documents())) == 7
+    delete_collection_recursive(goals, client=client, batch_size=2)
+
+    assert list(goals.list_documents()) == []
+    for idx in range(1, 8):
+        assert list(goals.document(f'g{idx}').collection('goal_history').list_documents()) == []
+
+    # Exact multiple of batch_size (4 docs with batch_size=2) also drains cleanly.
+    for idx in range(1, 5):
+        goals.document(f'exact-{idx}').collection('goal_history').document(f'day-{idx}').set({'n': idx})
+    assert len(list(goals.list_documents())) == 4
+    delete_collection_recursive(goals, client=client, batch_size=2)
+    assert list(goals.list_documents()) == []

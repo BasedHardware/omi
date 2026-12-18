@@ -236,14 +236,14 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["mode"], "all")
         self.assertEqual(values["group_full_ci"], "true")
 
-    def fast_lane_plan(self, paths, **env):
+    def fast_lane_plan(self, paths, queue=None, **env):
         with tempfile.TemporaryDirectory() as temp:
             changed = Path(temp) / "group.nul"
             changed.write_bytes(b"".join(path.encode() + b"\0" for path in paths))
             env.setdefault("MERGE_GROUP_DIFF_BASE", DIFF_BASE)
             env.setdefault("MERGE_GROUP_CHANGED_FILES", str(changed))
             values, _ = self.plan(
-                gh_stdout=self.merge_group_queue(),
+                gh_stdout=queue or self.merge_group_queue(),
                 EVENT_NAME="merge_group",
                 MERGE_GROUP_BASE_SHA=SHA,
                 MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
@@ -252,9 +252,11 @@ class PlanTests(unittest.TestCase):
             )
             return values
 
-    def test_merge_group_without_python_selects_from_the_diff_against_main(self):
+    def test_merge_group_without_shell_lock_or_ci_selects_from_the_diff_against_main(self):
         values = self.fast_lane_plan(
             [
+                "backend/utils/stt/provider_stt.py",
+                "backend/typings/stub.pyi",
                 "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
                 "backend/deploy/cloud_run_gmp_sync.yaml",
                 "backend/docs/runbook.md",
@@ -269,11 +271,48 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["group_full_ci"], "true")  # guardrails still run
         self.assertIn("queued PR group #456", values["reason"])
 
-    def test_merge_group_with_code_lock_or_ci_edits_runs_the_full_suite(self):
+    @staticmethod
+    def with_headless_entries(queue, *positions):
+        # QUEUED / UNMERGEABLE entries come back with headCommit: null.
+        payload = json.loads(queue)
+        nodes = payload["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
+        for position in positions:
+            nodes.insert(
+                position - 1,
+                {
+                    "headCommit": None,
+                    "baseCommit": None,
+                    "position": position,
+                    "pullRequest": {
+                        "number": 900 + position,
+                        "headRepository": {"nameWithOwner": "contributor/other"},
+                        "labels": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    },
+                },
+            )
+        return json.dumps(payload)
+
+    def test_merge_group_fast_lane_ignores_queued_entries_without_head_commit(self):
+        queue = self.with_headless_entries(self.merge_group_queue(), 2, 3)
+        values = self.fast_lane_plan(["backend/utils/stt/provider_stt.py"], queue=queue)
+        self.assertEqual(values["mode"], "merge_group")
+        self.assertIn("queued PR group #456:", values["reason"])
+
+    def test_merge_group_chains_past_an_unmergeable_entry_without_head_commit(self):
+        prior_head = "c" * 40
+        queue = self.merge_group_queue(
+            base=prior_head,
+            previous=((455, SHA, prior_head, "BasedHardware/omi", ()),),
+        )
+        # Position 2 is UNMERGEABLE (headCommit: null); position 3 chains to position 1.
+        queue = self.with_headless_entries(queue, 2)
+        values = self.fast_lane_plan(["backend/utils/stt/provider_stt.py"], queue=queue)
+        self.assertEqual(values["mode"], "merge_group")
+        self.assertIn("queued PR group #455,456:", values["reason"])
+
+    def test_merge_group_with_shell_lock_or_ci_edits_runs_the_full_suite(self):
         chart = "backend/charts/pusher/values.yaml"
         for path in (
-            "backend/utils/stt/provider_stt.py",
-            "backend/typings/stub.pyi",
             "backend/test.sh",
             "backend/pylock.toml",
             "backend/requirements.txt",

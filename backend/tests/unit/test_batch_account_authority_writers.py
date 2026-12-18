@@ -49,6 +49,16 @@ KNOWN_RAW = {
         1,
         'Exists-only update of selected calendar account preference fields.',
     ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'update'): (
+        1,
+        'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
+        'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
+        1,
+        'Shopify prepaid grant claim for a signed-in user with no profile yet: merge-set of subscription_promo '
+        'only, in the same read-first claim transaction; writes no privacy, deletion or Stripe field.',
+    ),
     ('database/play_subscriptions.py', 'set_user_fields', 'users', 'update'): (
         1,
         'Exists-only update of the Google Play purchase pointer, pending token and customer flag.',
