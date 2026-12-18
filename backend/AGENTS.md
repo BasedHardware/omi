@@ -52,7 +52,7 @@ Runtime-selected providers must keep model-token parsing and required environmen
 
 ## Database
 
-**Firestore** (primary store): use `get_firestore_client()` from `database._client` at call time, and add optional keyword-only `firestore_client` parameters on converted database helpers so tests can inject fake clients. `db` remains a legacy lazy compatibility proxy only; do not use it in new code. Segments are encrypted at rest — direct Firestore reads return opaque blobs. Feature gating via user fields: e.g., translation requires `users/{uid}.language` non-empty — silently disabled if missing.
+**Firestore** (primary store): use `get_firestore_client()` from `database._client` at call time, and add optional keyword-only `firestore_client` parameters on converted database helpers so tests can inject fake clients. `db` remains a legacy lazy compatibility proxy only; do not use it in new code. Never construct Firestore clients at import time (`scan_import_time_side_effects.py` does not see `get_firestore_client()`). Segments are encrypted at rest — direct Firestore reads return opaque blobs. Feature gating via user fields: e.g., translation requires `users/{uid}.language` non-empty — silently disabled if missing.
 
 See [Firestore queries and indexes](../.github/agent-docs/firestore-queries-and-indexes.md) for query-driver, index-declaration, deployment, oracle, and alert-response workflow.
 Change checklist (driver registry, Dream drivers, `BODY_DIGEST` re-pin, index declaration, enforcing guard tests): [docs/firestore-query-checklist.md](docs/firestore-query-checklist.md). The changed-file unit selector runs the Firestore guard set for every serving-query inventory source, manifest, registry and guard-support change.
