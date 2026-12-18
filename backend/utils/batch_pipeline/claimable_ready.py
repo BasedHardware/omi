@@ -41,6 +41,8 @@ IDLE_PROBE_HEAD_BATCH = 64
 # heads and stop at this many reachable units. The HPA saturates at maxReplicas x target
 # (12 x 41 = 492), so any count at or above it scales identically. Reads stay inside
 # the census Budget (MAX_POINTS point reads plus the bounded count aggregation).
+# FRESH and RECENT rings are walked before DEEP, so idle-only DEEP work, which the HPA
+# does not size on, can never fill the cap before the foreground count is complete.
 BOUNDED_MAX_UNITS = 1_024
 CENSUS_TTL = INTERVAL + TIMEOUT + 90
 CAPACITY_TTL = TIMEOUT + 90  # first walk can finish just after a throttled refresh
@@ -435,8 +437,16 @@ def _walk_rings(view, budget, now, *, backoff, stop):
             totals[priority][reason] += 1
         return reason is None and stop(totals)
 
-    for start in range(0, len(ring_entries), IDLE_PROBE_HEAD_BATCH):
-        batch = ring_entries[start : start + IDLE_PROBE_HEAD_BATCH]
+    # One priority per batch, FRESH then RECENT then DEEP, each in shard order (SCA-5987):
+    # a batch counts all its heads before following chains, so mixing priorities would
+    # let DEEP heads fill the cap before a RECENT chain in the same batch is walked.
+    batches = [
+        entries[start : start + IDLE_PROBE_HEAD_BATCH]
+        for priority in PRIORITIES
+        for entries in ([entry for entry in ring_entries if entry[0] == priority],)
+        for start in range(0, len(entries), IDLE_PROBE_HEAD_BATCH)
+    ]
+    for batch in batches:
         tx.load((queues_col.document(queue_key) for _, queue_key in batch), ['head', 'tail'])
         heads = []
         for priority, queue_key in batch:

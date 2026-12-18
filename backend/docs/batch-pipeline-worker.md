@@ -358,7 +358,9 @@ the scan stops there and the same snapshot runs a bounded census instead
 fails the privacy or duration gate or whose shard priority is backed off, and stops at
 1,024 reachable units. The HPA saturates at 12 x 41 = 492, so the cap does not change
 scaling. Its reads share the 8,192 point-read cap. It gates heads only and omits
-protected splices behind a parked head. Each class publishes only its reachable
+protected splices behind a parked head. It walks FRESH rings, then RECENT, then DEEP,
+one priority per batch, so the foreground count is complete before DEEP takes what is
+left of the cap. Each class publishes only its reachable
 count, with no growth term, and `omi_batch_pipeline_claimable_bounded` reads 1.
 Otherwise the pass reads at most 16,384 projected job
 documents and 8,192 projected queue, shard and privacy documents, including
@@ -386,6 +388,21 @@ matching the prior admissible HPA baseline during backlog surges rather than dro
 the metric. An incomplete capacity refresh never advances its clock; if capacity
 refreshes themselves become stale (`>= 120s`), both branches return empty so the HPA
 still fails closed (blocking scale-down while allowing GPU-chain scale-up).
+
+Production also sets `autoscaling.claimableExcludesDeep=true` (SCA-5987, 2026-12-18):
+the HPA reads `omi_batch_pipeline_foreground_claimable_ready_units`, the same rule over
+FRESH and RECENT only, with the same admissible fallback over those two classes. DEEP
+is idle-only work (audio admitted more than 15 minutes after capture, backfill older
+than 7 days, released holds). The scheduler leases it only when foreground work is idle,
+and the pump times deep-only flights as `worker_flight_deep`, outside the chain metric.
+Counting it in the backlog signal let a 175k-unit overnight DEEP backlog, and the
+bounded census's 1,024 cap, hold all 12 replicas while foreground work needed 6 to 8.
+DEEP now drains on the capacity foreground work leaves idle. On 12-18 the replay
+modeled the morning DEEP drain finishing about 20 to 50 minutes later.
+Rollback: `autoscaling.claimableExcludesDeep=false`, an HPA-only Helm update with zero
+pod restarts. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
+and the deep ready age: a DEEP stock that no longer reaches zero once foreground work
+calms is the falsifier.
 
 Before applying the production values, verify the sampler, adapter ConfigMap
 (including the Rev 30 surge fallback), and continuous freshness on
