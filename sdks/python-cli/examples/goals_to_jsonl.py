@@ -23,7 +23,8 @@ def text(value: Any) -> Optional[str]:
         value = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
     collapsed = " ".join(value.split())
     clean = "".join(
-        ch for ch in collapsed
+        ch
+        for ch in collapsed
         if (ch >= " " or ch in "\n\t") and not ("\ud800" <= ch <= "\udfff") and ch not in ("\ufffe", "\uffff")
     )
     return clean if clean else None
@@ -98,6 +99,13 @@ def derive_status(goal: Dict[str, Any]) -> str:
     completed_flag = normalize_bool_flag(goal.get("is_completed"))
     if achieved_flag is True or completed_flag is True:
         return "completed"
+
+    # Qualitative goals have no measurable scale. Real exports carry metric=null
+    # with target/current 0 and max 10; those placeholder numbers must not mark
+    # the goal completed. Completion is only via status achieved/completed or
+    # an explicit achieved/completed flag (handled above).
+    if is_qualitative(goal):
+        return "active"
 
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     if goal_type == "boolean":
@@ -250,8 +258,8 @@ def build_jsonl(
         if norm_filter != "all" and st != norm_filter:
             continue
 
-        is_act = (st != "inactive")
-        is_comp = (st == "completed")
+        is_act = st != "inactive"
+        is_comp = st == "completed"
         prog = calc_progress_pct(item, is_comp)
 
         record = {

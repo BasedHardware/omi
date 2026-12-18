@@ -84,29 +84,35 @@ class TestGoalsToJSONL(unittest.TestCase):
         self.assertEqual(g2jsonl.derive_status({"is_active": "0", "is_completed": True}), "inactive")
         # Inactive precedence even if 100% progress
         self.assertEqual(
-            g2jsonl.derive_status({
-                "is_active": "false",
-                "current_value": 100,
-                "target_value": 100,
-            }),
+            g2jsonl.derive_status(
+                {
+                    "is_active": "false",
+                    "current_value": 100,
+                    "target_value": 100,
+                }
+            ),
             "inactive",
         )
         # Normalized string boolean flags
         self.assertEqual(
-            g2jsonl.derive_status({
-                "is_active": True,
-                "is_achieved": "false",
-                "is_completed": "true",
-            }),
+            g2jsonl.derive_status(
+                {
+                    "is_active": True,
+                    "is_achieved": "false",
+                    "is_completed": "true",
+                }
+            ),
             "completed",
         )
         # Boolean goal reaching 1.0 without explicit flag derives completed
         self.assertEqual(
-            g2jsonl.derive_status({
-                "is_active": True,
-                "goal_type": "boolean",
-                "current_value": 1.0,
-            }),
+            g2jsonl.derive_status(
+                {
+                    "is_active": True,
+                    "goal_type": "boolean",
+                    "current_value": 1.0,
+                }
+            ),
             "completed",
         )
         self.assertEqual(g2jsonl.derive_status({"is_active": True, "is_achieved": True}), "completed")
@@ -116,12 +122,14 @@ class TestGoalsToJSONL(unittest.TestCase):
         self.assertEqual(g2jsonl.derive_status({"status": "completed", "is_active": False}), "completed")
         # 100% progress goal derives completed even with is_achieved=False
         self.assertEqual(
-            g2jsonl.derive_status({
-                "current_value": 20,
-                "target_value": 20,
-                "is_active": True,
-                "is_achieved": False,
-            }),
+            g2jsonl.derive_status(
+                {
+                    "current_value": 20,
+                    "target_value": 20,
+                    "is_active": True,
+                    "is_achieved": False,
+                }
+            ),
             "completed",
         )
 
@@ -182,6 +190,14 @@ class TestGoalsToJSONL(unittest.TestCase):
         }
         self.assertEqual(g2jsonl.derive_status(qual), "active")
         self.assertIsNone(g2jsonl.calc_progress_pct(qual, False))
+        # Background qualitative goals are also active until achieved.
+        qual_background = dict(qual, status="background")
+        self.assertEqual(g2jsonl.derive_status(qual_background), "active")
+        self.assertIsNone(g2jsonl.calc_progress_pct(qual_background, False))
+        # Placeholder max/current values must not complete a qualitative goal.
+        qual_placeholder_max = dict(qual, current_value=10)
+        self.assertEqual(g2jsonl.derive_status(qual_placeholder_max), "active")
+        self.assertIsNone(g2jsonl.calc_progress_pct(qual_placeholder_max, False))
         # Completed only when status is achieved.
         qual_done = dict(qual, status="achieved")
         self.assertEqual(g2jsonl.derive_status(qual_done), "completed")
@@ -354,11 +370,15 @@ class TestGoalsToJSONL(unittest.TestCase):
         src.write_text(json.dumps(self.sample_goals), encoding="utf-8")
 
         # First run succeeds
-        ret = g2jsonl.main([
-            str(src),
-            "-o", str(dest),
-            "--status", "active",
-        ])
+        ret = g2jsonl.main(
+            [
+                str(src),
+                "-o",
+                str(dest),
+                "--status",
+                "active",
+            ]
+        )
         self.assertEqual(ret, 0)
         self.assertTrue(dest.exists())
 
