@@ -180,7 +180,8 @@ def test_only_always_cpu_integration_host_runs_projection_serving(manifest):
         active = [
             name for name, env in hosts(config).items() if env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
         ]
-        assert active == (['backend-integration'] if stage == 'prod' else [])
+        # CR-2 (2026-12-18): Python projection serving is off on every host.
+        assert active == []
     deploy = (ROOT.parent / '.github/actions/deploy-backend-stack/action.yml').read_text()
     integration = deploy.split('id: deploy-backend-integration', 1)[1].split('id: capture-backend-integration', 1)[0]
     # 2026-10-24 right-sizing: prod integration stays warm for the projection serving loops;
