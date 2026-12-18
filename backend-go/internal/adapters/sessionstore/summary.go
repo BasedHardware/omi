@@ -57,9 +57,7 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	}
 	disposition, dispatchErr := outbox.EnqueueSession(ctx, a, row, now)
 	if errors.Is(dispatchErr, session.ErrDeleted) {
-		_, writeErr := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if writeErr != nil {
+		if writeErr := markSessionDeleted(ctx, tx, a.Tenant(), id); writeErr != nil {
 			return writeErr
 		}
 		return tx.Commit(ctx)

@@ -167,7 +167,7 @@ def test_unnamed_backfill_ingress_validates_then_gets_named_by_patcher():
 
 
 def test_upload_metrics_include_byok_admission_rejection(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'local-only')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'local-only')
     monkeypatch.setattr(byok, '_validated_byok_keys', lambda uid, keys: ({}, 'mismatch'))
     app = FastAPI()
     app.add_middleware(BYOKMiddleware)

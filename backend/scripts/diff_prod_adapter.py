@@ -129,6 +129,16 @@ CLAIMABLE_RULE: dict[str, Any] = {
     **CLAIMABLE_RULE_60,
     'metricsQuery': CLAIMABLE_RULE_60['metricsQuery'].replace(CAPACITY_GUARD_60, CAPACITY_GUARD),
 }
+# SCA-5987: the same rule over FRESH and RECENT only, a pinned addition. DEEP is
+# idle-only work the pump already keeps out of the chain metric; the batch HPA
+# reads this rule only when the chart sets autoscaling.claimableExcludesDeep.
+FOREGROUND_CLAIMABLE_RULE: dict[str, Any] = {
+    **CLAIMABLE_RULE,
+    'name': {**CLAIMABLE_RULE['name'], 'as': 'omi_batch_pipeline_foreground_claimable_ready_units'},
+    'metricsQuery': CLAIMABLE_RULE['metricsQuery']
+    .replace('priority=~"fresh|recent|deep",<<', 'priority=~"fresh|recent",<<')
+    .replace(') == 3', ') == 2'),
+}
 ADMISSIBLE_QUERY_60 = """sum by (namespace, worker_release) (
   max by (namespace, worker_release, priority) (
     omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
@@ -354,6 +364,11 @@ def expected_config(live):
         expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_GPU_STAGE_RULE))
     elif gpu_stage != [BATCH_PIPELINE_GPU_STAGE_RULE]:
         raise ValueError('Unexpected live GPU stage busy rule: reconcile and review first')
+    foreground = [r for r in expected['externalRules'] if r['name']['as'] == FOREGROUND_CLAIMABLE_RULE['name']['as']]
+    if not foreground:
+        expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
+    elif foreground != [FOREGROUND_CLAIMABLE_RULE]:
+        raise ValueError('Unexpected live foreground claimable rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
@@ -420,12 +435,14 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
 
 
 # The only rules a rollback may drop: the additions this reviewed upgrade
-# introduces (shadow claimable rule, GPU stage busy rule and Listen slot B rules).
+# introduces (shadow and foreground claimable rules, GPU stage busy rule and
+# Listen slot B rules).
 # A live HPA that consumes one still blocks dropping it (rollback_errors).
 ROLLBACK_REMOVABLE_RULES = frozenset(
     {
         CLAIMABLE_RULE['name']['as'],
         BATCH_PIPELINE_GPU_STAGE_RULE['name']['as'],
+        FOREGROUND_CLAIMABLE_RULE['name']['as'],
         *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
     }
 )

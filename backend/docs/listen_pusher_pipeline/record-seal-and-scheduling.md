@@ -288,21 +288,18 @@ roll back CPU admission. Environment-only revisions can retain the same image.
 trimming whitespace and lowercasing disables it; unset and other values keep
 it enabled. The capacity control lives in `config/record_drain.py`.
 
-A full record-drain page continues immediately only when a selected row left
-`record_pending` for a non-dead state and the pass was not privacy-blocked.
-Pages containing only deferred, failed, barrier-blocked, or dead-lettered rows
-keep the serving loop's idle wait (currently 20 seconds). Partial pages always
-idle. A partial-record coordinator that admits child units but remains
-`record_pending` also keeps the idle wait; child admission alone is not counted
-as parent-row progress. An unchanged inventory poll therefore cannot trigger
-an immediate rescan.
+A full page continues immediately only if a row left `record_pending` for
+a non-dead state and privacy blocked no rows. Otherwise wait 20 seconds,
+as for partial pages. Admitting a child while its parent stays pending
+does not count as progress. `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` restores
+the old full-page behavior. Privacy blocking, partial-page waits and
+`RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
+See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
-Set `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` to restore the previous full-page
-continuation behavior. This does not disable privacy blocking or make partial
-pages continue immediately. `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` remains a
-separate control, with its existing default of 900 seconds.
-
-[Change and verification](changes/2026-11-14-record-drain-pacing.md).
+[Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
+60s, 5m at age 10m and 15m at age 1h. Set `RECORD_DRAIN_INVENTORY_BACKOFF=off`
+to restore 60s. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
+with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 ### Held staging input expiry
 

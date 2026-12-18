@@ -99,8 +99,8 @@ AUTO_MONTHLY_EVENTS = frozenset(
     }
 )
 # Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
-# utils/other/skip_day_silence_push.py), so the notifications job, whose product family is off,
-# records them and nothing else.
+# utils/other/skip_day_silence_push.py, utils/other/wear_reactivation.py), so the notifications
+# job, whose product family is off, records them and nothing else.
 EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     {
         '$feature_flag_called',
@@ -109,6 +109,8 @@ EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
         'Skip Day Recording Days',
+        'Wear Reactivation Push Result',
+        'Wear Reactivation Recorded',
     }
 )
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})

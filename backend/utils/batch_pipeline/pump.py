@@ -144,7 +144,7 @@ async def _drain_task(task):
 class Pump:
     def __init__(
         self,
-        scheduler: Scheduler,
+        scheduler: Scheduler | None,
         worker: BatchWorker,
         *,
         merge: OrderedMerge | None = None,
@@ -171,10 +171,12 @@ class Pump:
             or not 1 <= flights <= 4
         ):
             raise ValueError('invalid bounded pump configuration')
-        self.scheduler = scheduler
-        self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+        self._local = scheduler
         self.worker = worker
-        self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
+        # A remote-only pump has no local queue to recover, sample or merge.
+        if scheduler is not None:
+            self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+            self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
         self.metrics = metrics
         self.batch_size = batch_size
         self.poll_seconds = poll_seconds
@@ -220,6 +222,12 @@ class Pump:
         self._normal_flights = 0
         self.timings = timings or StageTimings()
 
+    @property
+    def scheduler(self) -> Scheduler:
+        if self._local is None:
+            raise RuntimeError('local scheduler disabled')
+        return self._local
+
     async def run(self, stop_event: asyncio.Event) -> None:
         """SIGTERM sets stop_event; in-flight chains drain with heartbeats intact."""
         halt = asyncio.Event()
@@ -231,7 +239,9 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN)
+        maintaining = []
+        if self._local is not None:
+            maintaining.append(create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN))
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
@@ -248,7 +258,7 @@ class Pump:
             halt.set()
             outcomes = await asyncio.gather(*lanes, return_exceptions=True)
             relaying.cancel()
-            await asyncio.gather(maintaining, relaying, return_exceptions=True)
+            await asyncio.gather(relaying, *maintaining, return_exceptions=True)
             await self._wait_timers.close()
         errors = [v for v in outcomes if isinstance(v, BaseException)]
         for error in errors:
@@ -354,7 +364,7 @@ class Pump:
         borrow_when_fresh_busy: bool = False,
     ) -> int:
         with self.timings.measure('pump_cycle'):
-            if maintain and not self._maintenance.locked():
+            if maintain and self._local is not None and not self._maintenance.locked():
                 async with self._maintenance:
                     await self._maintain()
             if stop_event is not None and stop_event.is_set():

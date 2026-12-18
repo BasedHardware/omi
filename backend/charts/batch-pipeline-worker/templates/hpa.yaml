@@ -35,7 +35,11 @@ spec:
     - type: External
       external:
         metric:
-          name: {{ ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady }}
+          # claimableExcludesDeep (SCA-5987): FRESH + RECENT only. DEEP is
+          # idle-only work and never buys a GPU, matching the chain metric,
+          # which already leaves deep-only flights out. false = all three.
+          # ternary refuses a string "false", so a rollback cannot silently no-op.
+          name: {{ ternary "omi_batch_pipeline_foreground_claimable_ready_units" (ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady) (and .Values.autoscaling.useClaimableReady .Values.autoscaling.claimableExcludesDeep) }}
           selector:
             matchLabels:
               worker_release: {{ .Release.Name }}

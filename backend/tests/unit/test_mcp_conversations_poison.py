@@ -232,7 +232,9 @@ class TestV3RowWithoutCategory:
         row = _v3_row()
         with patch.object(
             rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', return_value=dict(row)
-        ), patch.object(rest, 'populate_speaker_names', lambda *a, **k: None):
-            result = rest.get_conversation_by_id('conv-v3', uid=UID)
+        ), patch.object(rest, 'populate_speaker_names', lambda *a, **k: None), patch.object(
+            rest, 'conversation_list_executor', _ImmediateExecutor()
+        ):
+            result = asyncio.run(rest.get_conversation_by_id('conv-v3', uid=UID))
         assert result.id == 'conv-v3'
         assert result.structured.category.value == 'other'

@@ -48,9 +48,8 @@ Future<http.Response?> Function({
   String? serialNumber,
 })? debugLatestFirmwareLookup;
 
-/// The `not_installed` failure copy. On CV1 pendants with the stock bootloader the staged image is
-/// erased at boot, so retrying cannot install it and repeated updates are discouraged
-/// (`omi/firmware/docs/cv1-manufacturing-and-field-recovery.md`): CV1 points to support instead.
+/// The `not_installed` failure copy. CV1 sees its support wording only on rollback and developer
+/// flash; the update page holds the release instead ([FirmwareUpdateHold]).
 bool isOmiCv1Device(BtDevice? device) =>
     device != null &&
     device.type == DeviceType.omi &&
