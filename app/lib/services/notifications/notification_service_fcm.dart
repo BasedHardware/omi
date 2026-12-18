@@ -205,7 +205,9 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   Future<bool> requestNotificationPermissions() async {
     if (!_localReady) {
       // A first-launch ask can arrive before startup finished local setup; finish it rather than
-      // report "not allowed" for a prompt that was never shown.
+      // report "not allowed" for a prompt that was never shown. A missing Android core only
+      // recovers on resume, so the ask does not retry it.
+      if (_reportedMissingCore) return false;
       try {
         await _ensureLocalNotifications();
       } catch (error) {
