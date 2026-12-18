@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:uuid/uuid.dart';
 
 /// What the user can see of a live capture, reported to `/v4/listen` as
@@ -134,18 +135,27 @@ class ListenClientState extends ValueNotifier<ListenClientStateSnapshot> {
   bool _foreground = _initiallyForeground();
   int _capturePagesOpen = 0;
 
-  static bool _initiallyForeground() {
-    final state = WidgetsBinding.instance.lifecycleState;
-    return state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+  static bool _initiallyForeground() => isForeground(WidgetsBinding.instance.lifecycleState);
+
+  /// Remote kill switch: `true` restores the old rule, where `inactive` and a lifecycle not yet
+  /// reported (an iOS background launch) count as foreground.
+  static const legacyForegroundFlag = 'listen_foreground_legacy';
+
+  static bool isForeground(AppLifecycleState? state) {
+    if (state == AppLifecycleState.resumed) return true;
+    try {
+      if (!AnalyticsManager().isBooleanFeatureEnabledCached(legacyForegroundFlag)) return false;
+    } catch (_) {
+      return false;
+    }
+    return state == null || state == AppLifecycleState.inactive;
   }
 
-  /// `inactive` (e.g. the notification shade) still counts as in front.
-  void onLifecycle(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) {
-      _foreground = true;
-    } else {
-      _foreground = false;
-    }
+  /// Only `resumed` is in front. `inactive` (the iOS lock transition, the notification shade) and a
+  /// lifecycle not yet reported are not. The app root forwards every change, from launch on, so a
+  /// background launch never reports a foreground it never had.
+  void onLifecycle(AppLifecycleState? state) {
+    _foreground = isForeground(state);
     _publish();
   }
 
