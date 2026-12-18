@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,12 +20,22 @@ const stateKey = "x_oauth_state:"
 
 func validDest(s string) bool {
 	u, err := url.Parse(s)
-	if err != nil || len(s) > 2048 || strings.ContainsAny(s, "\r\n\t\x00\v\f") {
+	if err != nil || u.User != nil || len(s) > 2048 || strings.ContainsAny(s, "\\\r\n\t\x00\v\f") {
 		return false
 	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+	}
+	host := strings.ToLower(u.Hostname())
 	switch u.Scheme {
-	case "omi", "omi-computer", "omi-computer-dev", "https", "http":
+	case "omi", "omi-computer", "omi-computer-dev":
 		return true
+	case "https":
+		return host == "omi.me" || strings.HasSuffix(host, ".omi.me")
+	case "http":
+		return host == "localhost" || host == "127.0.0.1"
 	}
 	return false
 }

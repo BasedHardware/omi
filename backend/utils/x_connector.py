@@ -103,11 +103,7 @@ def _gen_pkce() -> Tuple[str, str]:
     return verifier, challenge
 
 
-# Schemes a post-OAuth deep link may use: the desktop app's own URL scheme plus
-# a dev build, and plain web redirects. Everything else — javascript:, data:,
-# vbscript:, file:, etc. — is rejected so a crafted success_redirect_url cannot
-# become a stored-XSS or open-redirect vector.
-_ALLOWED_REDIRECT_SCHEMES = frozenset({'omi', 'omi-computer', 'omi-computer-dev', 'http', 'https'})
+_APP_REDIRECT_SCHEMES = frozenset({'omi', 'omi-computer', 'omi-computer-dev'})
 _MAX_REDIRECT_URL_LEN = 2048
 
 
@@ -121,17 +117,25 @@ def sanitize_redirect_url(url: Optional[str]) -> Optional[str]:
     if not isinstance(url, str):
         return None
     url = url.strip()
-    if not url or len(url) > _MAX_REDIRECT_URL_LEN:
+    if not url or len(url.encode('utf-8')) > _MAX_REDIRECT_URL_LEN:
         return None
-    if any(c in url for c in '\r\n\t\x00\x0b\x0c'):
+    if any(ord(c) < 32 or ord(c) == 127 for c in url) or '\\' in url:
         return None
     try:
-        scheme = urlsplit(url).scheme.lower()
+        parsed = urlsplit(url)
+        host = parsed.hostname or ''
+        _ = parsed.port  # Reject malformed ports.
     except ValueError:
         return None
-    if scheme not in _ALLOWED_REDIRECT_SCHEMES:
+    if parsed.username is not None:
         return None
-    return url
+    if parsed.scheme in _APP_REDIRECT_SCHEMES:
+        return url
+    if parsed.scheme == 'https' and (host == 'omi.me' or host.endswith('.omi.me')):
+        return url
+    if parsed.scheme == 'http' and host in {'localhost', '127.0.0.1'}:
+        return url
+    return None
 
 
 def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) -> str:
@@ -140,22 +144,20 @@ def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) ->
     if not is_oauth_configured():
         raise RuntimeError('X OAuth is not configured (missing X_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI)')
 
-    if success_redirect_url is not None and sanitize_redirect_url(success_redirect_url) is None:
+    redirect = sanitize_redirect_url(success_redirect_url)
+    if success_redirect_url is not None and redirect is None:
         # Fail closed: refuse to stash (and later emit) a redirect we cannot vouch for.
         raise ValueError('success_redirect_url is not an allowed redirect target')
 
     verifier, challenge = _gen_pkce()
     state = secrets.token_urlsafe(32)
 
-    payload = {'uid': uid, 'verifier': verifier}
-    if success_redirect_url:
-        payload['success_redirect_url'] = success_redirect_url
     # store as a simple delimited string to avoid json import churn; the sanitized
     # URL above is guaranteed newline-free so the third field stays atomic.
     redis_db.r.setex(
         f'{_STATE_PREFIX}{state}',
         OAUTH_STATE_TTL,
-        f"{uid}\n{verifier}\n{success_redirect_url or ''}",
+        f"{uid}\n{verifier}\n{redirect or ''}",
     )
 
     params = {

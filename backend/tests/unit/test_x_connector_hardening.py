@@ -26,6 +26,16 @@ from utils.x_connector import sanitize_redirect_url
         'vbscript:msgbox(1)',
         'file:///etc/passwd',
         'ftp://x.test',
+        'https://evil.example/land',
+        'https://omi.me.evil.example/land',
+        'https://omi.me@evil.example/land',
+        'https://evil.example@omi.me/land',
+        r'https://evil.example\.omi.me/land',
+        'https://notomi.me/land',
+        'https://omi.me:65536/land',
+        'http://omi.me/land',
+        'http://localhost.evil.example/land',
+        'https://localhost/land',
         'omi://done\nX-Injected: 1',  # CRLF injection into the redis state field
         'omi://done\r\nsmi://evil',
         'omi://a\tb',  # embedded control char
@@ -48,7 +58,10 @@ def test_unsafe_redirect_urls_rejected(url):
         # breaks X connect on release builds (dev builds use -dev).
         'omi-computer://x/callback',
         'omi-computer-dev://done',
+        'https://omi.me/x/done',
+        'https://app.omi.me/x/done',
         'https://h.omi.me/x/done',
+        'http://127.0.0.1:3000/cb',
         'http://localhost:3000/cb',
     ],
 )
