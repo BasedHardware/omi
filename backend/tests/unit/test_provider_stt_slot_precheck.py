@@ -10,9 +10,10 @@ import pytest
 
 from tests.unit import test_batch_vendor_overflow_pump as pump_tests
 from database.outbox_provider_stt import _claim
-from utils.batch_pipeline import provider_stt as stt
+from utils.batch_pipeline import slot_precheck
 from utils.batch_pipeline import vendor_health as vh
-from utils.batch_pipeline.provider_stt import SLOT_RETRY_SECONDS, SLOT_WAIT_CAUSE, ProviderSttStage
+from utils.batch_pipeline.provider_stt import SLOT_RETRY_SECONDS, ProviderSttStage
+from utils.batch_pipeline.slot_precheck import SLOT_WAIT_CAUSE
 
 # Shared fixtures and helpers from the overflow pump suite (pytest finds fixtures by module attribute).
 _env, store = pump_tests._env, pump_tests.store
@@ -50,7 +51,7 @@ def test_a_slot_wait_records_its_cause(store):
 
 
 def test_a_repeat_wait_skips_the_fenced_read(store, monkeypatch):
-    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
     s = stage(store, h, waited=True)
@@ -62,7 +63,7 @@ def test_a_repeat_wait_skips_the_fenced_read(store, monkeypatch):
 
 
 def test_a_free_slot_takes_the_full_path(store, monkeypatch):
-    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 2, 'soniox': 1})
     waiting_unit(store, h)
     s = stage(store, h, waited=True)
@@ -73,7 +74,7 @@ def test_a_free_slot_takes_the_full_path(store, monkeypatch):
 
 
 def test_kill_switch_restores_the_fenced_read(store, monkeypatch):
-    monkeypatch.setenv(stt.SLOT_PRECHECK_ENV, 'off')
+    monkeypatch.setenv(slot_precheck.SLOT_PRECHECK_ENV, 'off')
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
     s = stage(store, h, waited=True)
@@ -83,7 +84,7 @@ def test_kill_switch_restores_the_fenced_read(store, monkeypatch):
 
 
 def test_a_first_delivery_keeps_the_fenced_read(store, monkeypatch):
-    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
     s = stage(store, h, waited=False)
@@ -118,6 +119,6 @@ def test_the_claim_carries_the_previous_defer_cause():
         'deferred_reason': SLOT_WAIT_CAUSE,
     }
     claim = _claim(row)
-    assert stt._slot_waited(claim)
-    assert not stt._slot_waited(_claim({**row, 'deferred_reason': 'not_due'}))
-    assert not stt._slot_waited(SimpleNamespace(payload={'segment_id': 's'}))
+    assert slot_precheck.waited(claim)
+    assert not slot_precheck.waited(_claim({**row, 'deferred_reason': 'not_due'}))
+    assert not slot_precheck.waited(SimpleNamespace(payload={'segment_id': 's'}))

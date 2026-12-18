@@ -80,7 +80,7 @@ from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from config import batch_pipeline_ambient as ambient
-from config.refactor_modes import default_on
+from utils.batch_pipeline import slot_precheck
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -138,18 +138,6 @@ FUNDING_RETRY_SECONDS = 60.0
 # A unit whose vendors are all at their in-flight bound looks again after 5-10 s (jittered): about
 # one vendor call's wall time, so it takes the next free slot without polling hot.
 SLOT_RETRY_SECONDS = 5.0
-# The outbox records this cause for a slot wait, so the unit's next delivery knows its last one waited.
-SLOT_WAIT_CAUSE = 'slot_wait'
-# Margin 50 row #20. A unit whose last delivery waited for a vendor slot looks at the slots again before
-# its fenced read, from one unfenced read of its job: while every vendor it may use is still full it
-# waits again without the privacy walk and funding reads (about 15 reads each). No vendor is called
-# and nothing is written on that path; a free slot, or any doubt, takes the full path as before.
-# Kill switch: on unless off; read per delivery.
-SLOT_PRECHECK_ENV = 'BATCH_PROVIDER_STT_SLOT_PRECHECK'
-
-
-def slot_precheck_enabled() -> bool:
-    return default_on(SLOT_PRECHECK_ENV)
 
 
 # Services this stage can actually call: Velma batch and Soniox async (the route table decides which
@@ -295,7 +283,7 @@ class ProviderSttStore:
         return self.store.run(lambda tx: self.fence.checked(tx, segment_id)[0])
 
     def peek(self, segment_id: str) -> dict:
-        """The job row without the privacy fence: a hint for a decision that calls no vendor and writes nothing."""
+        """The job row without the privacy fence: a hint for slot_precheck only."""
         return self.store.run(lambda tx: tx.get('jobs', segment_id))
 
     def start(
@@ -955,8 +943,7 @@ class ProviderSttStage:
         self.health = health if health is not None else _default_health()
         self.failover_routes = failover_routes
         self.armed = armed
-        # Set by the consumer when the unit's previous delivery ended in a slot wait (SLOT_WAIT_CAUSE).
-        self.slot_waited = False
+        self.slot_waited = False  # the consumer sets it: the last delivery waited for a slot
 
     # -- drivers ----------------------------------------------------------------------------------
 
@@ -1128,7 +1115,7 @@ class ProviderSttStage:
                 self._release_slot(segment_id, service, lease)
 
     def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
-        if self.slot_waited and slot_precheck_enabled():
+        if self.slot_waited and slot_precheck.enabled():
             waiting = self._still_full(segment_id)
             if waiting is not None:
                 return waiting
@@ -1454,12 +1441,7 @@ class ProviderSttStage:
         return None
 
     def _still_full(self, segment_id: str) -> UnitOutcome | None:
-        """A slot wait from the unfenced job when every vendor the unit may use is still full; else None.
-
-        Only a pending unit qualifies: a running or held unit, one that holds a slot (an overflow
-        reservation it may adopt), or one whose route or attempts cannot be read, takes the full path.
-        Funding and privacy were checked by the delivery that first waited, and every path that can
-        call a vendor still re-checks both."""
+        """slot_precheck: wait again while every vendor this pending unit may use is full, else None."""
         full = getattr(self.health, 'slots_full', None)
         if full is None:
             return None
@@ -1483,7 +1465,7 @@ class ProviderSttStage:
             'deferred',
             'not_due',
             self.clock() + SLOT_RETRY_SECONDS * (1 + random.random()),
-            defer_cause=SLOT_WAIT_CAUSE,
+            defer_cause=slot_precheck.SLOT_WAIT_CAUSE,
         )
 
     def _armed(self) -> bool:
@@ -1665,10 +1647,6 @@ def _service_stage() -> ProviderSttStage:
     return ProviderSttStage(store, artifacts_for(store), health=serving_health())
 
 
-def _slot_waited(claim: Claim) -> bool:
-    return (claim.payload or {}).get('deferred_reason') == SLOT_WAIT_CAUSE
-
-
 class ProviderSttConsumer:
     """Push consumer: one outbox row per provider unit, keyed by its segment id."""
 
@@ -1723,7 +1701,7 @@ class ProviderSttConsumer:
             # A malformed row can never succeed; close it rather than re-wake it forever.
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = self.stage_factory()
-        stage.slot_waited = _slot_waited(claim)
+        stage.slot_waited = slot_precheck.waited(claim)
         return self._result(stage.run(segment_id))
 
     async def process_async(
@@ -1733,7 +1711,7 @@ class ProviderSttConsumer:
         if segment_id is None:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = await run_sync(self.stage_factory)
-        stage.slot_waited = _slot_waited(claim)
+        stage.slot_waited = slot_precheck.waited(claim)
         unit = await stage.run_async(segment_id, run_sync)
         self._wake_merge(claim.owner_id, unit)
         if self.pump is not None:
