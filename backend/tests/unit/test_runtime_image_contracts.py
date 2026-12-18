@@ -816,9 +816,16 @@ def test_service_sources_reject_incomplete_scopes(contracts_module, checkout_gra
         'backend/scripts/record_seal_repair_job.py'
     )
     registry['services']['listen-edge']['source_paths'] = ['backend/edge']
+    registry['services']['diarizer']['source_paths'].remove('backend/utils/stt/diarization_turns.py')
     registry['services']['pusher']['source_paths'] = ['backend/../backend']
     errors = contracts_module.service_scope_errors(contracts, registry, trees=trees)
-    assert {e.split(':')[0] for e in errors} == {'llm-gateway', 'record-seal-worker', 'listen-edge', 'pusher'}
+    assert {e.split(':')[0] for e in errors} == {
+        'llm-gateway',
+        'record-seal-worker',
+        'listen-edge',
+        'pusher',
+        'diarizer',
+    }
     assert any('backend/database/' in error for error in errors)
     assert any('record_seal_repair_job.py' in error for error in errors)
 

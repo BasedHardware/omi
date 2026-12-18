@@ -419,7 +419,7 @@
         ".github/workflows/gcp_backend_listen_helm.yml"
       ],
       "image_built_elsewhere": "The listen workflow rolls the listen-edge GKE chart by an admitted digest (LISTEN_EDGE_IMAGE_DIGEST); build-only role-image trains (role_images.yml, gcp_backend.yml) build, probe and publish the native image, and the deploy never builds it.",
-      "installed": true,
+      "installed": false,
       "deploy_policy": "listen-edge",
       "source_paths": [
         "backend/edge",

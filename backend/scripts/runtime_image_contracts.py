@@ -689,6 +689,15 @@ def service_scope_errors(
             if key not in seen:
                 seen[key] = service_source_paths(contract, entries, trees)
             required = seen[key]
+            # Standalone images can copy shared modules under aliases outside
+            # their Python source root. Include those explicit Docker inputs.
+            if contract.source_root != REPOSITORY_ROOT / "backend":
+                required = required.union(
+                    src
+                    for copy in final_stage_copy_instructions(contract.dockerfile, contract.target)
+                    for src in copy.sources
+                    if src.endswith(".py")
+                )
         declared = set(prefixes)
         missing = sorted(path for path in required if not _covered_by_prefix(path, declared))
         if missing:

@@ -1221,6 +1221,9 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(names('backend/parakeet/main.py'), set())
         self.assertEqual(names('backend/scripts/verify_pusher_cohost_env_diff.py'), set())
         self.assertIn('backend', names('backend/scripts/no_contract.py'))
+        self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), set())
+        self.assertNotIn('listen-edge', names('backend/utils/stt/assets/silero_vad.onnx', image_paths=True))
+        inventory['services']['listen-edge']['installed'] = True
         self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), {'listen-edge'})
         self.assertEqual(names('backend/edge/src/main.rs'), set())
         self.assertNotIn('llm-gateway', names('backend/routers/users.py'))
