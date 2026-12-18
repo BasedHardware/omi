@@ -964,7 +964,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
 
 def _chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
-    others = (private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip())
+    others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
 
 
@@ -1248,7 +1248,7 @@ def list_audio_chunks(
     return list_chunk_inventory(
         _get_storage_client() if client is None else client,
         private_cloud_sync_bucket,
-        os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
+        audio_archive.derived_chunk_bucket(),
         uid,
         conversation_id,
         timeout=timeout,
@@ -1452,7 +1452,7 @@ def download_and_decode_chunk_blob(
                 )
             avoided('private_sync_metadata', 'metadata')
     except NotFound:
-        regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
+        regional = audio_archive.derived_chunk_bucket()
         if (
             regional
             and not (download_kwargs or {}).get('if_generation_match')
