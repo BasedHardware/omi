@@ -47,6 +47,7 @@ WAKE_SOURCES = frozenset(
         'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
         'playback_rebuild',  # record projection / sync playback rebuild re-arm
         'finalize',  # service.recording_short_path: a recording conversation completed through finalization
+        'summary_open',  # unopened.promote: an explicit GUI open releases a deferred first summary
         'outline_open',  # routers/conversations.py hands off recovery when an explicit detail open finds a busy builder
         # The builder's own continuations (service.py)
         'self_group',  # one wake per unfinished group after a committed pass

@@ -3,17 +3,24 @@
 // message reaches a log.
 //
 // It speaks to the same Redis the Python backend uses (REDIS_DB_HOST/PORT/PASSWORD, user
-// "default", no TLS). It is not a general client: no cluster, no RESP3, and pub/sub only as
+// "default"), over plain TCP unless Config.TLS is set (REDIS_DB_TLS, see TLSFromEnv). It is not a general client: no cluster, no RESP3, and pub/sub only as
 // one channel per dedicated connection (Subscribe).
 package redisx
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,12 +75,35 @@ type Config struct {
 	// a long poll never holds a call slot. A Subscribe over it waits for one or its context.
 	// Default 256.
 	MaxSubscriptions int
+	// TLS dials every connection over verified TLS 1.2+, checking the certificate against
+	// the Addr host. Off by default: plain TCP.
+	TLS bool
+	// TLSCA is an inline PEM bundle or the path of one. When TLS is on it replaces the
+	// system roots. New fails if it cannot be read or holds no certificate.
+	TLSCA string
+}
+
+const pemMarker = "-----BEGIN CERTIFICATE-----"
+
+// TLSFromEnv reads Python's REDIS_DB_TLS and REDIS_DB_TLS_CA_CERT. On is 1, true, yes or
+// on; off is unset, blank, 0, false, no or off (any case). Anything else is an error, so a
+// typo never dials plain TCP.
+func TLSFromEnv(getenv func(string) string) (enabled bool, ca string, err error) {
+	switch v := strings.ToLower(strings.TrimSpace(getenv("REDIS_DB_TLS"))); v {
+	case "1", "true", "yes", "on":
+		return true, strings.TrimSpace(getenv("REDIS_DB_TLS_CA_CERT")), nil
+	case "", "0", "false", "no", "off":
+		return false, "", nil
+	default:
+		return false, "", fmt.Errorf("redisx: REDIS_DB_TLS must be 1/true/yes/on or 0/false/no/off, got %q", v)
+	}
 }
 
 // Client is a pooled Redis connection. It is safe for concurrent use.
 type Client struct {
 	cfg    Config
 	dialer net.Dialer
+	tls    *tls.Config // nil dials plain TCP.
 	slots  chan struct{}
 	subs   chan struct{}
 	idle   chan *conn
@@ -92,8 +122,16 @@ type conn struct {
 
 // New returns a client. It does not connect until the first call.
 func New(cfg Config) (*Client, error) {
-	if _, _, err := net.SplitHostPort(cfg.Addr); err != nil {
+	host, _, err := net.SplitHostPort(cfg.Addr)
+	if err != nil {
 		return nil, errors.New("redisx: address must be host:port")
+	}
+	var tlsConfig *tls.Config
+	if cfg.TLS {
+		tlsConfig, err = clientTLS(cfg.TLSCA, host)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 2 * time.Second
@@ -111,10 +149,98 @@ func New(cfg Config) (*Client, error) {
 		cfg.MaxSubscriptions = 256
 	}
 	return &Client{
-		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout},
+		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout}, tls: tlsConfig,
 		slots: make(chan struct{}, cfg.MaxActive), subs: make(chan struct{}, cfg.MaxSubscriptions), idle: make(chan *conn, cfg.MaxIdle),
 		closed: make(chan struct{}),
 	}, nil
+}
+
+// clientTLS builds the TLS settings once so a bad CA fails New, not every call.
+func clientTLS(tlsCA, host string) (*tls.Config, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
+	if tlsCA != "" {
+		raw, err := readCA(tlsCA)
+		if err != nil {
+			return nil, fmt.Errorf("redisx: read TLS CA file: %w", err)
+		}
+		pool, err := parseCAPool(raw)
+		if err != nil {
+			return nil, err
+		}
+		tc.RootCAs = pool
+	}
+	return tc, nil
+}
+
+const pemEndMarker = "-----END CERTIFICATE-----"
+
+// parseCAPool strictly parses every PEM certificate sequentially from byte 0 and
+// rejects any leading, middle, or trailing malformed/truncated PEM block rather
+// than letting pem.Decode skip forward to a later valid block.
+func parseCAPool(data []byte) (*x509.CertPool, error) {
+	rest := bytes.TrimSpace(data)
+	if len(rest) == 0 {
+		return nil, errors.New("redisx: TLS CA holds no PEM certificate")
+	}
+	pool := x509.NewCertPool()
+	for len(rest) > 0 {
+		if !bytes.HasPrefix(rest, []byte(pemMarker)) {
+			return nil, errors.New("redisx: TLS CA contains malformed or unexpected PEM data")
+		}
+		endIdx := bytes.Index(rest, []byte(pemEndMarker))
+		if endIdx < 0 {
+			return nil, errors.New("redisx: TLS CA contains truncated PEM certificate")
+		}
+		chunkEnd := endIdx + len(pemEndMarker)
+		chunk := rest[:chunkEnd]
+		if bytes.Contains(chunk[len(pemMarker):], []byte("-----BEGIN ")) {
+			return nil, errors.New("redisx: TLS CA contains malformed or truncated PEM certificate")
+		}
+		block, trailing := pem.Decode(chunk)
+		if block == nil || len(bytes.TrimSpace(trailing)) != 0 || block.Type != "CERTIFICATE" {
+			return nil, errors.New("redisx: TLS CA contains malformed PEM certificate")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("redisx: parse TLS CA certificate: %w", err)
+		}
+		pool.AddCert(cert)
+		rest = bytes.TrimSpace(rest[chunkEnd:])
+	}
+	return pool, nil
+}
+
+// readCA returns an inline PEM as is, or reads the file it names. A single-line env var
+// may carry the PEM with escaped newlines.
+func readCA(ca string) ([]byte, error) {
+	if !strings.Contains(ca, pemMarker) {
+		return readCAFile(ca)
+	}
+	if !strings.Contains(ca, "\n") {
+		ca = strings.ReplaceAll(ca, `\n`, "\n")
+	}
+	return []byte(ca), nil
+}
+
+// readCAFile splits on the final separator without lexical cleaning so trailing slashes,
+// missing parent segments, and directory symlinks follow OS kernel path resolution.
+func readCAFile(ca string) ([]byte, error) {
+	if ca == "" {
+		return nil, fs.ErrInvalid
+	}
+	dir, base := ".", ca
+	if i := strings.LastIndexByte(ca, os.PathSeparator); i >= 0 {
+		if i == 0 {
+			dir = string(os.PathSeparator)
+		} else {
+			dir = ca[:i]
+		}
+		base = ca[i+1:]
+	}
+	if !fs.ValidPath(base) || base == "." {
+		return nil, fs.ErrInvalid
+	}
+	return fs.ReadFile(os.DirFS(dir), base)
 }
 
 // Close closes idle connections. Calls in flight finish and then close their connection.
@@ -230,7 +356,14 @@ func (c *Client) get(ctx context.Context) (*conn, error) {
 
 // dial opens and authenticates a new connection.
 func (c *Client) dial(ctx context.Context) (*conn, error) {
-	nc, err := c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
+	var nc net.Conn
+	var err error
+	if c.tls == nil {
+		nc, err = c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
+	} else {
+		// DialTimeout covers the handshake too.
+		nc, err = (&tls.Dialer{NetDialer: &c.dialer, Config: c.tls}).DialContext(ctx, "tcp", c.cfg.Addr)
+	}
 	if err != nil {
 		return nil, transient("dial", err)
 	}

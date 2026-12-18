@@ -14193,16 +14193,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'இந்த மாத வரம்பை அடைந்துவிட்டீர்கள். உங்கள் பதிவுகள் சேமிக்கப்பட்டு, வரம்பு $date அன்று மீட்டமைக்கப்பட்ட பிறகு எழுதப்படும்.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'புதிய பதிவுகள் இந்த தொலைபேசியில் எழுதப்படும். காத்திருக்கும் பதிவுகள் வரம்பு $date அன்று மீட்டமைக்கப்பட்ட பிறகு எழுதப்படும்.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'பதிவு, $time';
   }
@@ -14224,18 +14214,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'வரம்பு $date அன்று மீட்டமைக்கப்பட்ட பிறகு எழுதப்படும்';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration காத்திருக்கிறது';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'வரம்பு $date அன்று மீட்டமைக்கப்பட்ட பிறகு எழுதப்படும்';
   }
 
   @override
@@ -15822,19 +15802,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get batteryRestartToRefresh => 'புதுப்பிக்க Omi ஐ மறுதொடக்கம் செய்யவும்';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'உங்கள் நிமிடங்கள் புதுப்பிக்கப்படும்போது $date அன்று செயலாக்கப்படும்';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'அல்லது திட்ட மேம்பாடு மூலம் அவற்றை உடனடியாகச் செயலாக்குங்கள்';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date அன்று செயலாக்கம்';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.';
 
   @override
@@ -16636,21 +16603,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'செயலாக்க எதுவும் காத்திருக்கவில்லை';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும்';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும். இந்த மாத நிமிடங்களைப் பயன்படுத்தி இப்போதே செயலாக்குங்கள் அல்லது மேம்படுத்துங்கள்.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்; அல்லது இப்போதே செயலாக்க மேம்படுத்துங்கள்';
-  }
 
   @override
   String get onDeviceChargingOnly => 'சார்ஜ் செய்யும்போது மட்டும் பதிவிறக்கு';
@@ -17726,4 +17678,32 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'இணைப்பு வரலாறு கிடைக்கவில்லை';
+
+  @override
+  String get restoreNoPlanHint =>
+      'செயலில் உள்ள திட்டம் எதுவும் கிடைக்கவில்லை. உங்கள் கொள்முதலில் Pro அடங்குகிறதா? இணைப்பு அல்லது குறியீட்டை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.';
+
+  @override
+  String get restoreEnterCode => 'குறியீட்டை உள்ளிடவும்';
+
+  @override
+  String get shopifyClaimUsed => 'இந்தச் சலுகை ஏற்கனவே பயன்படுத்தப்பட்டுவிட்டது.';
+
+  @override
+  String get shopifyClaimHasPlan => 'உங்களிடம் ஏற்கனவே செயலில் உள்ள ஒரு திட்டம் உள்ளது.';
+
+  @override
+  String get shopifyClaimRevoked => 'இந்தச் சலுகை இனி கிடைக்காது.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date வரை செயலில் உள்ளது.';
+  }
 }

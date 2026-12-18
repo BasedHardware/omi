@@ -69,3 +69,8 @@ def v3_outline_compact_reuse_enabled() -> bool:
 
     OMI_V3_OUTLINE_COMPACT_REUSE=off restores the previous outline prompt, cache request and cache lookup."""
     return os.getenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def v3_unopened_delay_enabled() -> bool:
+    """Admit new automatic conversations to the bounded first-open delay."""
+    return os.getenv('OMI_V3_UNOPENED_DELAY', '').strip().lower() in _TRUE_WORDS
