@@ -69,12 +69,12 @@ def completed_native(tx, uid, cid, content, segment, row, generation, pin):
 
     # The request itself holds a non-appending custody lease during proof.
     # Other uploaders, including a concurrent late append, still block settlement.
-    sessions = dict(row.get('record_upload_sessions') or {})
     own = upload_session(uid, cid)
-    if own:
-        sessions.pop(own, None)
+    if own and set(row.get('record_upload_sessions') or {}) == {own}:
+        row = row.copy()
+        row.pop('record_upload_sessions')
     try:
-        barrier = require_record_audio_barrier({**row, 'record_upload_sessions': sessions})
+        barrier = require_record_audio_barrier(row)
     except ValueError:
         return None
     revision = barrier['record_upload_revision']

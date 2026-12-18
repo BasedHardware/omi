@@ -174,6 +174,8 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
     'fault',
     [
         'none',
+        'own_lease',
+        'other_lease',
         'packed',
         'finish',
         'bad_count',
@@ -233,6 +235,12 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
     )
     store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    leases = {'self': True}
+    if fault in ('own_lease', 'other_lease'):
+        monkeypatch.setattr('utils.sync.record_token_lease.upload_session', lambda uid, cid: 'self')
+        if fault == 'other_lease':
+            leases['other'] = True
+        client.rows[target]['record_upload_sessions'] = leases.copy()
     if fault == 'off':
         monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
     if fault == 'prior':
@@ -281,7 +289,9 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
     )
     result = await live_upload.registered_record_response(**args)
     assert isinstance(result, JSONResponse)
-    if fault in ('none', 'packed', 'finish'):
+    if fault in ('own_lease', 'other_lease'):
+        assert client.rows[target]['record_upload_sessions'] == leases
+    if fault in ('none', 'packed', 'finish', 'own_lease'):
         assert result.status_code == 202, result.body
         assert len(reads) == 18
         assert client.rows[alias]['job_id'] == handle
