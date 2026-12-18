@@ -137,18 +137,21 @@ Future onStart(ServiceInstance service) async {
     await active.stopAndClose();
   }
 
+  // watchdog
+  Timer? watchdog;
+
   service.on('recorder.stop').listen((_) => closeRecorder());
   service.on('stop').listen((_) async {
+    watchdog?.cancel();
     await closeRecorder();
     service.stopSelf();
   });
 
-  // watchdog
   var pongAt = DateTime.now();
   service.on('pong').listen((event) async {
     pongAt = DateTime.now();
   });
-  Timer.periodic(const Duration(seconds: 5), (timer) async {
+  watchdog = Timer.periodic(const Duration(seconds: 5), (timer) async {
     if (pongAt.isBefore(DateTime.now().subtract(const Duration(seconds: 15)))) {
       timer.cancel();
       await closeRecorder();
@@ -162,6 +165,8 @@ Future onStart(ServiceInstance service) async {
 class BackgroundService {
   late FlutterBackgroundService _service;
   BackgroundServiceStatus? _status;
+  StreamSubscription? _pingSubscription;
+  Future<void>? _stopping;
 
   BackgroundServiceStatus? get status => _status;
 
@@ -184,6 +189,10 @@ class BackgroundService {
   }
 
   Future<void> ensureRunning() async {
+    // A stop sent for the last voice note ends with stopSelf(); starting before it lands would
+    // have that stopSelf() kill the new recording.
+    final stopping = _stopping;
+    if (stopping != null) await stopping;
     await init();
     await start();
   }
@@ -196,16 +205,35 @@ class BackgroundService {
       _status = BackgroundServiceStatus.running;
     }
 
-    // heartbeat
-    _service.on('ui.ping').listen((event) {
+    // heartbeat: one listener per running service, not one more per start.
+    await _pingSubscription?.cancel();
+    _pingSubscription = _service.on('ui.ping').listen((event) {
       _service.invoke("pong");
     });
   }
 
+  /// Stops the microphone foreground service. Without this it stays up after the voice note,
+  /// kept alive by the UI answering its watchdog pings.
   void stop() {
     Logger.debug("invoke stop");
     if (_status == null) return;
+    _pingSubscription?.cancel();
+    _pingSubscription = null;
     _service.invoke("stop");
+    _status = BackgroundServiceStatus.initiated;
+    _stopping ??= _awaitStopped();
+  }
+
+  Future<void> _awaitStopped() async {
+    try {
+      for (var i = 0; i < 30 && await _service.isRunning(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } catch (e) {
+      Logger.debug('background service stop check failed: $e');
+    } finally {
+      _stopping = null;
+    }
   }
 
   void onStop(ServiceInstance instance) async {
@@ -312,7 +340,11 @@ class MicRecorderBackgroundService implements IMicRecorderService {
     _lease = lease;
     try {
       await _runner.ensureRunning();
-      if (!identical(_lease, lease)) return;
+      if (!identical(_lease, lease)) {
+        // Stopped while the service was starting, and no newer start owns it now.
+        if (_lease == null) _runner.stop();
+        return;
+      }
       _sentStart = true;
 
       _runner.startRecorder(
@@ -323,6 +355,8 @@ class MicRecorderBackgroundService implements IMicRecorderService {
           if (identical(_lease, lease)) {
             _lease = null;
             _sentStart = false;
+            // No newer recording started: let the microphone foreground service go.
+            _runner.stop();
           }
           onStop?.call();
         },
