@@ -4,8 +4,6 @@ Slot waits were ~1.62M/day of 1.70M provider-STT deferrals; each re-ran the priv
 check (~15 Firestore reads) only to find every vendor still full.
 """
 
-from types import SimpleNamespace
-
 import pytest
 
 from tests.unit import test_batch_vendor_overflow_pump as pump_tests
@@ -30,9 +28,9 @@ def waiting_unit(store, h):
     assert h.reserve_slot('modulate', 'other') and h.reserve_slot('soniox', 'other')
 
 
-def stage(store, h, *, waited):
+def stage(store, h, *, streak):
     s = ProviderSttStage(store, NoAudio(), allowed=lambda *_: True, health=h, clock=Clock(NOW + 5), armed=lambda: True)
-    s.slot_waited = waited
+    s.slot_streak = streak
     return s
 
 
@@ -46,7 +44,7 @@ def fenced_reads(s, monkeypatch):
 def test_a_slot_wait_records_its_cause(store):
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
-    outcome = stage(store, h, waited=False).run('u')
+    outcome = stage(store, h, streak=None).run('u')
     assert (outcome.outcome, outcome.reason, outcome.defer_cause) == ('deferred', 'not_due', SLOT_WAIT_CAUSE)
 
 
@@ -54,19 +52,32 @@ def test_a_repeat_wait_skips_the_fenced_read(store, monkeypatch):
     monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
-    s = stage(store, h, waited=True)
+    s = stage(store, h, streak=0)
     reads = fenced_reads(s, monkeypatch)
     outcome = s.run('u')
-    assert (outcome.outcome, outcome.defer_cause) == ('deferred', SLOT_WAIT_CAUSE)
+    assert (outcome.outcome, outcome.defer_cause) == ('deferred', 'slot_wait_unfenced_1')
     assert NOW + 5 + SLOT_RETRY_SECONDS <= outcome.available_at <= NOW + 5 + 2 * SLOT_RETRY_SECONDS
     assert reads == []
+
+
+def test_unfenced_waits_are_capped(store, monkeypatch):
+    monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    waiting_unit(store, h)
+    s = stage(store, h, streak=slot_precheck.MAX_UNFENCED - 1)
+    reads = fenced_reads(s, monkeypatch)
+    assert s.run('u').defer_cause == f'slot_wait_unfenced_{slot_precheck.MAX_UNFENCED}'
+    assert reads == []
+    s.slot_streak = slot_precheck.MAX_UNFENCED  # the cap: this delivery runs the privacy fence again
+    assert s.run('u').defer_cause == SLOT_WAIT_CAUSE
+    assert reads == ['u']
 
 
 def test_a_free_slot_takes_the_full_path(store, monkeypatch):
     monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 2, 'soniox': 1})
     waiting_unit(store, h)
-    s = stage(store, h, waited=True)
+    s = stage(store, h, streak=0)
     reads = fenced_reads(s, monkeypatch)
     with pytest.raises(AssertionError, match='must not read its audio'):
         s.run('u')  # the precheck found a free slot: fenced read, funding, slot taken, then the audio
@@ -77,7 +88,7 @@ def test_kill_switch_restores_the_fenced_read(store, monkeypatch):
     monkeypatch.setenv(slot_precheck.SLOT_PRECHECK_ENV, 'off')
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
-    s = stage(store, h, waited=True)
+    s = stage(store, h, streak=0)
     reads = fenced_reads(s, monkeypatch)
     assert s.run('u').defer_cause == SLOT_WAIT_CAUSE
     assert reads == ['u']
@@ -87,7 +98,7 @@ def test_a_first_delivery_keeps_the_fenced_read(store, monkeypatch):
     monkeypatch.delenv(slot_precheck.SLOT_PRECHECK_ENV, raising=False)
     h = health(limits={'modulate': 1, 'soniox': 1})
     waiting_unit(store, h)
-    s = stage(store, h, waited=False)
+    s = stage(store, h, streak=None)
     reads = fenced_reads(s, monkeypatch)
     s.run('u')
     assert reads == ['u']
@@ -118,7 +129,10 @@ def test_the_claim_carries_the_previous_defer_cause():
         'owner_id': 'synthetic-owner',
         'deferred_reason': SLOT_WAIT_CAUSE,
     }
-    claim = _claim(row)
-    assert slot_precheck.waited(claim)
-    assert not slot_precheck.waited(_claim({**row, 'deferred_reason': 'not_due'}))
-    assert not slot_precheck.waited(SimpleNamespace(payload={'segment_id': 's'}))
+    assert slot_precheck.unfenced_streak(_claim(row)) == 0
+    assert slot_precheck.unfenced_streak(_claim({**row, 'deferred_reason': 'slot_wait_unfenced_3'})) == 3
+    assert slot_precheck.unfenced_streak(_claim({**row, 'deferred_reason': 'not_due'})) is None
+    assert slot_precheck.unfenced_streak(_claim({**row, 'deferred_reason': 'slot_wait_unfenced_x'})) is None
+    fresh = _claim({**row, 'deferred_reason': None})
+    assert fresh.payload == {'segment_id': 's'}  # a fresh row's claim keeps its old shape
+    assert slot_precheck.unfenced_streak(fresh) is None

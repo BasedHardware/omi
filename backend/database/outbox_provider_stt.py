@@ -142,7 +142,10 @@ def _claim(row: Mapping[str, Any]) -> Claim:
         lease_until=float(row['lease_until']),
         owner_id=row['owner_id'],
         # deferred_reason tells the stage how the unit's last delivery ended (slot-wait precheck).
-        payload={'segment_id': row['segment_id'], 'deferred_reason': row.get('deferred_reason')},
+        payload={
+            'segment_id': row['segment_id'],
+            **({'deferred_reason': cause} if (cause := row.get('deferred_reason')) else {}),
+        },
         policy_id=row.get('policy_id'),
     )
 
