@@ -338,12 +338,14 @@ void main() {
     final provider = MessageProvider(sessionsApi: FakeSessions())
       ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw TypeError();
     addTearDown(provider.dispose);
+    provider.messages = [message('previous-app')];
     provider.markPendingAppSwitch();
     provider.notifySwitchingChatApp();
     await provider.refreshMessages(dropdownSelected: true);
     expect(provider.isSwitchingChatApp, isFalse);
     expect(provider.isLoadingMessages, isFalse);
     expect(provider.historyProblem?.kind, ApiProblemKind.decode);
+    expect(provider.messages, isEmpty, reason: 'Send must never append to the previous app transcript');
 
     // The explicit-session branch must release the same way.
     final api = FakeSessions();

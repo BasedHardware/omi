@@ -250,6 +250,7 @@ mixin ChatHistoryState on ChangeNotifier {
     loadingOlderMessages = false;
     hasOlderMessages = false;
     notifyListeners();
+    final appScopedRead = chatSessionId == null && (dropdownSelected || (appId ?? '').isNotEmpty);
     try {
       if (chatSessionId case final id?) {
         final result = await chatSessionsApi.messages(id);
@@ -295,6 +296,11 @@ mixin ChatHistoryState on ChangeNotifier {
       isLoadingMessages = false;
       _pendingAppSwitch = false;
       isSwitchingChatApp = false;
+      // The visible projection may belong to the previous app; never let Send append to it.
+      if (appScopedRead) {
+        messages = [];
+        hasCachedMessages = false;
+      }
       historyProblem = const ApiProblem(ApiProblemKind.decode);
       notifyListeners();
       return;
