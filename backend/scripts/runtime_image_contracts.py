@@ -617,6 +617,14 @@ def service_source_paths(
     return {_repository_relative(found[0]) for mod in modules if (found := _find_module_source(roots, mod))}
 
 
+def _covered_by_prefix(path: str, prefixes: set[str]) -> bool:
+    while path:
+        if path in prefixes:
+            return True
+        path = path.rpartition("/")[0]
+    return False
+
+
 def service_scope_errors(
     contracts: Iterable[ImageContract], payload: dict, *, trees: dict[str, ast.Module] | None = None
 ) -> list[str]:
@@ -677,11 +685,12 @@ def service_scope_errors(
         else:
             contract = by_name[image]
             entries = commands.get(name, selectors.get(image, contract.entrypoints))
-            key = (image, entries)
+            key = (_first_party_source_roots(contract), entries)
             if key not in seen:
                 seen[key] = service_source_paths(contract, entries, trees)
             required = seen[key]
-        missing = sorted(path for path in required if not any(path == p or path.startswith(p + "/") for p in prefixes))
+        declared = set(prefixes)
+        missing = sorted(path for path in required if not _covered_by_prefix(path, declared))
         if missing:
             errors.append(f"{name}: source_paths miss {len(missing)} inputs including {missing[:5]}")
     return errors

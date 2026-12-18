@@ -800,11 +800,17 @@ def _registry_variant(tmp_path, mutate):
     return path
 
 
-def test_service_sources_cover_imports_and_reject_incomplete_scopes(contracts_module, checkout_graph):
+def test_service_sources_cover_imports(contracts_module, checkout_graph):
     trees, _ = checkout_graph
     contracts = contracts_module.load_contracts()
     registry = _registry()
     assert contracts_module.service_scope_errors(contracts, registry, trees=trees) == []
+
+
+def test_service_sources_reject_incomplete_scopes(contracts_module, checkout_graph):
+    trees, _ = checkout_graph
+    contracts = contracts_module.load_contracts()
+    registry = _registry()
     registry['services']['llm-gateway']['source_paths'].remove('backend/database')
     registry['derived_services']['record-seal-worker']['source_paths'].remove(
         'backend/scripts/record_seal_repair_job.py'
