@@ -177,9 +177,11 @@ object TtsPcmPlayerPlugin {
                     }
                 }
                 "drain" -> {
+                    // Capture before queueing: a stop handled before this task runs
+                    // pauses the track, and the changed generation must end the wait.
+                    val expectedGeneration = generation.get()
                     executor.execute {
                         // Read on the executor so every feed queued before this drain counts.
-                        val expectedGeneration = generation.get()
                         val targetFrames = writtenFrames
                         val progress = TtsPcmDrainProgress(DRAIN_STALL_TIMEOUT_MS, SystemClock.elapsedRealtime())
                         while (expectedGeneration == generation.get()) {

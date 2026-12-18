@@ -81,6 +81,7 @@ void main() {
     Future<void> Function()? stopPlayback,
     Duration? streamStallTimeout,
     Future<void> Function()? initialize,
+    Future<VoicePlaybackOutputSnapshot> Function()? probe,
     VoicePlaybackOutputSnapshot output = const VoicePlaybackOutputSnapshot(
       headphonesConnected: true,
       checkFailed: false,
@@ -102,6 +103,7 @@ void main() {
       probeOutput: () async {
         probed = true;
         sessionEvents.add('probe');
+        if (probe != null) return probe();
         return output;
       },
       initialize: initialize,
@@ -372,6 +374,35 @@ void main() {
     expect(sessionEvents.take(3), ['configure', 'activate', 'probe']);
     expect(plays, [_mp3]);
     expect(playbackEvents().single['outcome'], 'played');
+  });
+
+  test('a superseding skip releases the session an older stuck probe activated', () async {
+    SharedPreferencesUtil().voiceResponseMode = 1;
+    final stuckProbe = Completer<VoicePlaybackOutputSnapshot>();
+    var probes = 0;
+    const speaker = VoicePlaybackOutputSnapshot(
+      headphonesConnected: false,
+      checkFailed: false,
+      route: VoiceReplyPlaybackOutputRoute.speaker,
+    );
+    await install(
+      synthesize: (_, {voiceId}) async => _mp3,
+      probe: () => ++probes == 1 ? stuckProbe.future : Future.value(speaker),
+    );
+
+    final stuck = service.beginResponse(messageId: 'stuck');
+    await pumpEventQueue();
+    await service.beginResponse(messageId: 'retry');
+
+    expect(sessionEvents, ['configure', 'activate', 'probe', 'configure', 'probe', 'deactivate']);
+
+    stuckProbe.complete(speaker);
+    await stuck;
+    await flush();
+
+    expect(sessionEvents.last, 'deactivate');
+    expect(sessionEvents.where((event) => event == 'activate'), hasLength(1));
+    expect(playbackEvents().single['skip_reason'], 'no_headphones');
   });
 
   test('concurrent callers share one initialization and wait for it', () async {

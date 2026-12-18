@@ -138,6 +138,8 @@ class OmiVoicePlaybackService {
   bool _synthesizing = false;
   bool _isPlayingQueue = false;
   bool _sessionActive = false;
+  // The session was activated for a headphone probe and no reply owns it yet.
+  bool _probeSessionPending = false;
   bool _pausedByInterruption = false;
   bool _previewActive = false;
   bool _previewOwnsSession = false;
@@ -264,6 +266,19 @@ class OmiVoicePlaybackService {
   /// Start a new response lifecycle. Cancels any prior in-flight playback.
   Future<void> beginResponse({required String messageId, bool Function()? canBegin}) async {
     final attempt = ++_beginAttemptSeq;
+    try {
+      await _beginResponse(attempt: attempt, messageId: messageId, canBegin: canBegin);
+    } finally {
+      // The latest attempt releases a probe-only session that no reply took
+      // over, including one an older superseded attempt activated.
+      if (attempt == _beginAttemptSeq && _probeSessionPending) {
+        _probeSessionPending = false;
+        await _deactivateSession();
+      }
+    }
+  }
+
+  Future<void> _beginResponse({required int attempt, required String messageId, bool Function()? canBegin}) async {
     bool stillCurrent() => attempt == _beginAttemptSeq && (canBegin?.call() ?? true);
     final startedAt = _now();
     final mode = SharedPreferencesUtil().voiceResponseMode;
@@ -286,24 +301,18 @@ class OmiVoicePlaybackService {
     // the shared session in a record category, and an inactive or record
     // session can report only the built-in speaker while Bluetooth A2DP
     // headphones are connected, which made headphones-only mode stay silent.
-    final activatedForProbe = !_sessionActive;
+    // A skip deactivates it again before beginResponse returns.
+    if (!_sessionActive) _probeSessionPending = true;
     await _configurePlaybackSession();
     await _activateSession();
-    if (!stillCurrent()) {
-      if (activatedForProbe && attempt == _beginAttemptSeq) await _deactivateSession();
-      return;
-    }
+    if (!stillCurrent()) return;
 
     final output = await _probeOutput();
+    if (!stillCurrent()) return;
     // Mode 1 (headphones only): skip if no private-listening output is
     // connected so Omi never blasts a private answer out of the phone
     // speaker in public. Mode 2 (always) bypasses this gate.
-    final skipForNoHeadphones = mode == 1 && !output.headphonesConnected;
-    if (!stillCurrent() || skipForNoHeadphones) {
-      if (activatedForProbe && attempt == _beginAttemptSeq) await _deactivateSession();
-    }
-    if (!stillCurrent()) return;
-    if (skipForNoHeadphones) {
+    if (mode == 1 && !output.headphonesConnected) {
       debugPrint('OmiVoicePlayback: no headphones — skipping playback (mode=headphones)');
       _emitSkip(
         mode: VoiceReplyPlaybackMode.headphonesOnly,
@@ -317,6 +326,7 @@ class OmiVoicePlaybackService {
 
     if (_activeMessageId == messageId && isSpeaking) {
       // Same response actively in-flight; no-op (rapid-double-call guard).
+      _probeSessionPending = false;
       return;
     }
 
@@ -334,6 +344,7 @@ class OmiVoicePlaybackService {
     await _clearInFlightState(canContinue: () => cleanupOwner == _lifecycleToken);
     if (!stillCurrent()) return;
     final continuing = _lifecycleOpen && _activeMessageId == messageId;
+    _probeSessionPending = false;
     _activeMessageId = messageId;
     _spoken = 0;
     if (!continuing) {
@@ -1094,6 +1105,7 @@ class OmiVoicePlaybackService {
     _synthesizing = false;
     _isPlayingQueue = false;
     _sessionActive = false;
+    _probeSessionPending = false;
     _pausedByInterruption = false;
     _previewActive = false;
     _previewOwnsSession = false;
