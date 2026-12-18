@@ -199,29 +199,27 @@ def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monk
 def test_prod_new_canonical_assignments_and_reader_discovery():
     backend = Path(__file__).resolve().parents[2]
     prod = yaml.safe_load((backend / 'deploy/runtime_env/prod.overlay.yaml').read_text())
-    configured = []
+    configured = {}
 
-    def collect(node):
+    def collect(node, path=()):
         if isinstance(node, dict):
             if 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT' in node:
-                configured.append(
-                    {
-                        key: row['value']
-                        for key, row in node.items()
-                        if key.startswith(('AUDIO_CANONICAL_', 'BUCKET_AUDIO_CANONICAL_', 'PUSHER_INVENTORY_'))
-                    }
-                )
-            for item in node.values():
-                collect(item)
+                configured[path] = node
+            for key, item in node.items():
+                collect(item, (*path, key))
 
     collect(prod)
+    listen = ('overlay', 'gke', 'backend-listen', 'env')
     assert len(configured) == 6
-    for env in configured:
-        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
-        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '1'
-        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '25'
-        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
-        assert env['PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED'] == 'true'
+    assert listen in configured
+    for path, env in configured.items():
+        raw_live, cache = ('1', '5') if path == listen else ('25', '100')
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL']['value'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT']['value'] == '1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT']['value'] == raw_live, path
+        assert env['AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT']['value'] == cache, path
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED']['value'] == 'true'
+        assert env['PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED']['value'] == 'true'
     reader = yaml.safe_load(
         (backend / 'charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml').read_text()
     )
