@@ -1499,9 +1499,6 @@ class Projector:
                 )
         if not survivors:
             return
-        if not owner_cloud_sync.owner_cloud_sync(self.store.client, binding):
-            # The owner turned sync off after the receipt asked for audio (SCA-9622): close unstored.
-            return logger.info('event=batch_projection_playback outcome=skipped_sync_off')
         try:
             audio = self.fetch_audio(item)
         except NotFound:  # Transcript is projected; close like a no-survivor input.
@@ -1520,7 +1517,12 @@ class Projector:
             audio = output.getvalue()
         # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 
+        # Re-read the owner's live sync at the write boundary, after the fetch and slice: an owner who
+        # turned sync off after the receipt asked for audio gets no chunk and no playback (SCA-9622).
+        if not owner_cloud_sync.owner_cloud_sync(self.store.client, binding):
+            return logger.info('event=batch_projection_playback outcome=skipped_sync_off')
         store_intake_audio(
             binding.owner_id,
             capture_at,
@@ -1532,8 +1534,6 @@ class Projector:
             canonical,
             retry_on=projection_exception_transient,
         )
-        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
-
         persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:

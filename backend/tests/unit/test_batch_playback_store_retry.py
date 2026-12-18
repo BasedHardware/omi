@@ -268,9 +268,31 @@ def test_owner_who_turned_sync_off_after_the_receipt_gets_no_playback_audio(worl
     # re-check the owner's live setting before it stores anything.
     projector, calls = world
     calls.user['private_cloud_sync_enabled'] = False
-    projector.fetch_audio = Mock(side_effect=AssertionError('audio fetched for a sync-off owner'))
     with caplog.at_level('INFO', logger=projection.__name__):
         _finish(projector)
     assert calls.uploads == [] and calls.projected == []
     assert calls.ready == ['seg-1']  # closes like a no-survivor input
     assert 'event=batch_projection_playback outcome=skipped_sync_off' in caplog.text
+
+
+def test_owner_who_turns_sync_off_during_the_audio_fetch_gets_no_playback_audio(world, monkeypatch):
+    # SCA-9622 owner OBJECT: sync flips off while the audio is fetched and sliced. The live re-check
+    # sits at the write boundary, so neither the chunk store nor the playback projection runs.
+    projector, calls = world
+    store = Mock()
+    monkeypatch.setattr(merge_audio, 'store_intake_audio', store)
+    project = Mock()
+    monkeypatch.setattr(record_projection_rebuild, 'persist_sync_playback', project)
+
+    def fetch_then_opt_out(_item):
+        calls.user['private_cloud_sync_enabled'] = False
+        return _wav()
+
+    projector.fetch_audio = fetch_then_opt_out
+    row = projector.store.client.collection('users').document('owner-1').collection('conversations').row
+    transcript = dict(row)
+    _finish(projector)
+    store.assert_not_called()
+    project.assert_not_called()
+    assert calls.uploads == [] and calls.projected == []
+    assert row == transcript and calls.ready == ['seg-1']  # the transcript stays; the unit closes
