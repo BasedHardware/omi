@@ -65,11 +65,11 @@ def main():
     binary = promtool()
     for filename in (
         'tests/promql/record_token_lease.py',
+        'charts/monitoring/gmp/cloud_run_readers.py',
         'tests/promql/firestore_cost_budget.py',
         'tests/promql/batch_privacy_dead_letter.py',
         'tests/promql/oldest_finalization_job.py',
         'tests/promql/queue_flow.py',
-        'tests/promql/cloud_run_readers.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

@@ -9,7 +9,7 @@ import tempfile
 
 import yaml
 
-MONITORING = Path(__file__).resolve().parents[2] / 'charts/monitoring'
+MONITORING = Path(__file__).resolve().parents[1]
 RULES = {r['uid']: r for r in json.loads((MONITORING / 'alert-rules.json').read_text())}
 STOCKS = 'omi-census-stocks-blind'
 HELD = 'omi-pipeline-held-row-age'
