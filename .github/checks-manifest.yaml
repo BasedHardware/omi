@@ -2401,6 +2401,37 @@ checks:
     triggers: ["backend/utils/mcp_server/registry.py", "scripts/generate_mcp_tools_doc.py", "docs/doc/developer/mcp/tools.mdx", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
+  - id: no-data-dict-bodies
+    command: ["python3", "backend/scripts/check_no_data_dict_bodies.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "49011978449: typed route bodies; recurse into subpackages and retire stale exemptions"
+  - id: no-data-dict-bodies-tests
+    command: ["python3", "backend/scripts/test_check_no_data_dict_bodies.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "49011978449: typed route bodies; recurse into subpackages and retire stale exemptions"
+  - id: revocable-cache-contract
+    command: ["python3", "backend/scripts/check_revocable_cache_contract.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9157/SCA-8001: strict cached vocabulary, generation-fenced People seeds and fresh legal holds"
+  - id: revocable-cache-contract-tests
+    command: ["python3", "backend/scripts/test_check_revocable_cache_contract.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9157/SCA-8001: strict cached vocabulary, generation-fenced People seeds and fresh legal holds"
+  - id: datetime-utc-coercion
+    command: ["python3", "backend/scripts/check_datetime_utc_coercion.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: datetime-utc-coercion-tests
+    command: ["python3", "backend/scripts/test_check_datetime_utc_coercion.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+
 exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
