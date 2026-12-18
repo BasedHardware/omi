@@ -69,6 +69,7 @@ LIST_READ_MIN_RPC_SECONDS = 0.05
 # Do not start a list page at all with less than this left: the read could only
 # exhaust mid-RPC, so the route answers its empty truncated page instead.
 LIST_READ_MIN_PAGE_SECONDS = 1.0
+CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
 
 BudgetExhaustionReason = str  # 'deadline' | 'documents'
 
