@@ -80,6 +80,15 @@ class SourcesRootLayoutTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(f"{CHECKER.SOURCES_ROOT}/Moved.swift", result.stderr)
 
+    def test_untracked_root_file_fails_when_a_deletion_offsets_the_count(self) -> None:
+        (self.sources / "Old.swift").unlink()
+        (self.sources / "Untracked.swift").write_text("// new\n")
+
+        result = self.run_check()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{CHECKER.SOURCES_ROOT}/Untracked.swift", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

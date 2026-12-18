@@ -88,15 +88,16 @@ def git(root: Path, *args: str) -> str:
 
 def added_root_files(root: Path, base: str) -> list[str] | None:
     """Root Swift files added since merge-base(base, HEAD), including uncommitted
-    tracked changes. Renames count as additions. None when the base cannot be resolved."""
+    and untracked files. Renames count as additions. None when the base cannot be resolved."""
     try:
         merge_base = git(root, "merge-base", base, "HEAD").strip()
         added = git(
             root, "diff", "--name-only", "--no-renames", "--diff-filter=A", merge_base, "--", SOURCES_ROOT
         )
+        untracked = git(root, "ls-files", "--others", "--exclude-standard", "--", SOURCES_ROOT)
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
-    return sorted(path for path in added.splitlines() if is_root_swift(path))
+    return sorted({path for path in (added + untracked).splitlines() if is_root_swift(path)})
 
 
 def main() -> int:

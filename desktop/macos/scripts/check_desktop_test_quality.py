@@ -560,6 +560,11 @@ def main() -> int:
         print("FAIL: malformed desktop quality escape annotations:", file=sys.stderr)
         for finding in report.annotation_findings:
             print(f"{finding.path}:{finding.line}: {finding.message}: {finding.excerpt}", file=sys.stderr)
+        print(
+            "Escape templates:\n"
+            + "\n".join(g.rsplit("\n", 1)[1] for g in (COLLECTION_SAFETY_GUIDANCE, SOURCE_INSPECTION_GUIDANCE, WALL_CLOCK_GUIDANCE)),
+            file=sys.stderr,
+        )
     if source_files > SOURCE_INSPECTION_FILE_BASELINE or source_sites > SOURCE_INSPECTION_SITE_BASELINE:
         failed = True
         print(
