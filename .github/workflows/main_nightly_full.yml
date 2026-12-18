@@ -5,7 +5,10 @@ name: Main Nightly Full
 # firmware workflows are outside this offline test run. No secrets are inherited.
 on:
   schedule:
-    - cron: '7 3 * * *'
+    # 11:07 UTC, the quietest measured merge window (09:00-14:00 UTC), so the
+    # nightly's ~16 hosted runners stop competing with evening US merge-queue
+    # traffic (it ran at 03:07 UTC before SCA-9202).
+    - cron: '7 11 * * *'
   workflow_dispatch:
 
 permissions:

@@ -187,6 +187,8 @@ runtime activation is implied by this contract.
 
 ### Dormant batch pull protocol
 
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
+
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
 Its [stage profiler](../batch-pipeline-worker.md#stage-profiling-metrics-only) exposes
@@ -605,7 +607,9 @@ transaction work; it does not limit positions searched within an owner. The
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
-names a parked owner. Unit ceilings compare at frame resolution: admitted record
+names a parked owner. Exception (SCA-9622): a head refused only because a cloud-sync-on owner deleted its conversation
+is retired as `privacy_blocked` after the pull commits (`omi_batch_pipeline_head_purged_total{reason="conversation_deleted"}`);
+its unit still passes its own privacy and pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
 Strict ordered merge remains authoritative; compute remains concurrent per owner.
@@ -1090,9 +1094,6 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Modulate | 16 | 64 |
 | `max_in_flight`, Soniox | 6 | 20 |
 
-The production values are set on backend-sync, backend-sync-backfill and backend-integration
-and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
-Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
-keeps it. See the
-[change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
-See the [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
+Production values on backend-sync, backend-sync-backfill and backend-integration are pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Existing units keep the due time calculated at admission from the enter seconds. See the [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+The [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full) covers saturation.

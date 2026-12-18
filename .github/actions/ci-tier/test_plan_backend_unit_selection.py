@@ -252,9 +252,11 @@ class PlanTests(unittest.TestCase):
             )
             return values
 
-    def test_merge_group_without_python_selects_from_the_diff_against_main(self):
+    def test_merge_group_without_shell_lock_or_ci_selects_from_the_diff_against_main(self):
         values = self.fast_lane_plan(
             [
+                "backend/utils/stt/provider_stt.py",
+                "backend/typings/stub.pyi",
                 "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
                 "backend/deploy/cloud_run_gmp_sync.yaml",
                 "backend/docs/runbook.md",
@@ -269,11 +271,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["group_full_ci"], "true")  # guardrails still run
         self.assertIn("queued PR group #456", values["reason"])
 
-    def test_merge_group_with_code_lock_or_ci_edits_runs_the_full_suite(self):
+    def test_merge_group_with_shell_lock_or_ci_edits_runs_the_full_suite(self):
         chart = "backend/charts/pusher/values.yaml"
         for path in (
-            "backend/utils/stt/provider_stt.py",
-            "backend/typings/stub.pyi",
             "backend/test.sh",
             "backend/pylock.toml",
             "backend/requirements.txt",

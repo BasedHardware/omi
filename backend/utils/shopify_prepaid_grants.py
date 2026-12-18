@@ -113,7 +113,7 @@ def _email_html(raw_token: str) -> str:
 
 def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
     """One transactional Resend email per grant token. Resend dedupes retries of the same token."""
-    api_key = (os.environ.get('RESEND_API_KEY') or '').strip()
+    api_key = (os.environ.get(grant_config.RESEND_KEY_ENV) or '').strip()
     if not api_key:
         logger.warning('shopify grant email not configured grant=%s', grant_id)
         return False

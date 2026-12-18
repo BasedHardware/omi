@@ -13,13 +13,23 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import utils.promotion_redemption as redemption  # noqa: E402
 from utils.promotion_redemption import RedemptionError, redeem_promotion_code  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("subscription_locks")
+
 YEARLY = {'id': 'price_year', 'product': 'prod_unlimited', 'currency': 'usd', 'unit_amount': 26991}
-MONTHLY = {'id': 'price_month', 'product': 'prod_unlimited', 'currency': 'usd', 'unit_amount': 2999}
+MONTHLY = {
+    'id': 'price_month',
+    'product': 'prod_unlimited',
+    'currency': 'usd',
+    'unit_amount': 2999,
+    'recurring': {'interval': 'month', 'interval_count': 1},
+}
 
 
 def _obj(d):
@@ -89,6 +99,7 @@ class _Env:
             StripeError=redemption.stripe.StripeError,
         )
         self._patches = [
+            patch.dict(os.environ, STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID=MONTHLY['id']),
             patch.object(redemption, 'stripe', fake_stripe),
             patch.object(
                 redemption.users_db,

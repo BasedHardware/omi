@@ -36,6 +36,7 @@ def timing_client(monkeypatch, request):
     app = FastAPI()
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: 'synthetic-owner'
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_detail_read] = lambda: 'synthetic-owner'
     with TestClient(app) as client:
         yield client, source
 

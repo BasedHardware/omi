@@ -94,6 +94,18 @@ class GrantStore(StrictFirestore):
         return {path[-1]: data for path, data in self.rows.items() if path[0] == grants_db.COLLECTION}
 
 
+_REAL_AUTO_CHECK_SLOT = grants_db.claim_auto_check_slot
+
+
+def test_auto_check_throttle_fails_closed_when_redis_errors(monkeypatch):
+    class Down:
+        def set(self, *args, **kwargs):
+            raise ConnectionError('redis down')
+
+    monkeypatch.setattr(grants_db.redis_db, 'request_deadline_redis_client', lambda: Down())
+    assert _REAL_AUTO_CHECK_SLOT(UID) is False
+
+
 @pytest.fixture
 def env(monkeypatch):
     store = GrantStore({('users', UID): {'subscription': {'plan': 'basic', 'status': 'active'}}})
@@ -113,7 +125,8 @@ def env(monkeypatch):
         return SimpleNamespace(status_code=resend.status_code, text='{}')
 
     monkeypatch.setattr(grants.httpx, 'post', post)
-    monkeypatch.setenv('RESEND_API_KEY', 're_test')
+    monkeypatch.setenv(grant_config.RESEND_KEY_ENV, 're_test')
+    monkeypatch.delenv('RESEND_API_KEY', raising=False)
     monkeypatch.setenv(grant_config.SECRET_ENV, SECRET)
     monkeypatch.setenv(grant_config.ENV, 'pilot')
     users = {UID: {'email': EMAIL.strip(), 'email_verified': True}}

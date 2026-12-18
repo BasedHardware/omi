@@ -387,6 +387,11 @@ FIELD_SITES = {
             ('status', 'v3_open_locked', 'v3_process_pending', 'v3_unlocked'),
         ),
     ],
+    # SCA-3655 (flag OMI_V3_UNOPENED_DELAY): a complete transcript is published as completed while its
+    # automatic summary waits, with no deadline, for an explicit GUI open. Never processing_deferred.
+    'utils/conversations/v3/unopened.py': [
+        ('mark', 'status', "'completed'", ('status', 'tile_state', 'v3_process_pending', 'v3_unopened')),
+    ],
     # A validated empty manual Finish settles its own Home row without derived effects.
     'utils/conversations/v3/silent_finish.py': [
         (
@@ -1089,11 +1094,17 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_recovery.py': [
         (
+            'deleted_head_update',
+            'state',
+            "'privacy_blocked'",
+            ('lease_until', 'merge_pending', 'next', 'privacy_blocked_at', 'privacy_blocked_reason', 'state', 'token'),
+        ),
+        (
             'quarantine_fenced.revoke',
             'state',
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
-        )
+        ),
     ],
     'database/batch_pipeline_shadow.py': [
         (
@@ -4609,7 +4620,7 @@ FIELD_SITES = {
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
         (
-            'redeem_promotion_code',
+            '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
