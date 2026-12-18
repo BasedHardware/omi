@@ -19,6 +19,7 @@ ASYNC_JOB_FLEX_SWITCH = 'OMI_ASYNC_JOB_FLEX'
 _MAX_WORKER_SECONDS = 57
 _PUBLICATION_RESERVE_SECONDS = 15
 _deadline: ContextVar[tuple[float, frozenset[str]] | None] = ContextVar('background_flex_deadline', default=None)
+_job_budget: ContextVar[tuple[int, frozenset[str]] | None] = ContextVar('background_flex_job_budget', default=None)
 
 
 @contextmanager
@@ -59,13 +60,17 @@ def async_job_flex_enabled() -> bool:
 
 @contextmanager
 def job_flex(*, features: frozenset[str], max_seconds: float):
-    """Scope a Flex budget of ``max_seconds`` for a durable job call with no publication deadline."""
-    deadline = (monotonic() + max_seconds, features) if async_job_flex_enabled() else None
-    token = _deadline.set(deadline)
+    """Give each matching request a fresh ``max_seconds`` Flex budget, counted from when it is built.
+
+    Durable jobs have no publication deadline, so slow preparation before the model call must not
+    shrink the gateway deadline below the lane's Standard reserve.
+    """
+    scope = (int(max_seconds * 1000), features) if async_job_flex_enabled() else None
+    token = _job_budget.set(scope)
     try:
         yield
     finally:
-        _deadline.reset(token)
+        _job_budget.reset(token)
 
 
 # The cron daily recap's one daily_summary call: under the feature's 60s client timeout, so
@@ -79,6 +84,9 @@ def daily_recap_flex():
 
 
 def budget_ms(feature: str) -> int:
+    job = _job_budget.get()
+    if job is not None and feature in job[1]:
+        return job[0]
     scope = _deadline.get()
     if scope is None or feature not in scope[1]:
         return 0

@@ -34,6 +34,11 @@ DESKTOP_GATEWAY_TIMEOUT_SECONDS = 75.0
 # Desktop work the client marks async may try Flex. The macOS client drops a non-streaming
 # response after 60s without bytes, so the gateway budget stays under that.
 ASYNC_DESKTOP_WORKLOADS = frozenset({'extraction', 'maintenance'})
+# Must match the gateway's flex-tier desktop lanes (cache_policies.yaml service_tiers). Other lanes
+# would only get a shorter deadline from the header.
+DESKTOP_FLEX_LANES = frozenset(
+    {'omi:auto:desktop-vertex-flash', 'omi:auto:desktop-vertex-flash-38', 'omi:auto:desktop-vertex-flash-lite'}
+)
 DESKTOP_ASYNC_FLEX_BUDGET_MS = 55_000
 # BYOK keeps its historical output ceiling; server-paid clamps lower in the proxy.
 _MAX_OUTPUT_TOKENS = 8192
@@ -546,7 +551,12 @@ async def gateway_desktop_chat(
     headers = _desktop_gateway_headers(
         uid=uid, request_id=request_id, product_lane=product_lane, client_platform=client_platform
     )
-    if workload in ASYNC_DESKTOP_WORKLOADS and background_flex.async_job_flex_enabled():
+    if (
+        workload in ASYNC_DESKTOP_WORKLOADS
+        and lane_id in DESKTOP_FLEX_LANES
+        and not request.get('tools')
+        and background_flex.async_job_flex_enabled()
+    ):
         # The gateway still keeps streaming, tools and BYOK on Standard and falls back on a 429.
         headers[background_flex.BUDGET_HEADER] = str(DESKTOP_ASYNC_FLEX_BUDGET_MS)
     result = await _gateway_post(f'{get_llm_gateway_base_url()}/v1/chat/completions', headers=headers, payload=request)
