@@ -225,6 +225,8 @@ worker:
   headPriorityEnabled: false
   workerSilenceDispositionEnabled: false
   workerValidationDispositionEnabled: true
+  # Ship-on INFO-to-stdout logging (SCA-3664); false restores basicConfig on stderr.
+  splitLoggingEnabled: true
   # Ship-on speech-only diarization; false restores full-unit diarization.
   diarizeSpeechOnlyEnabled: true
   # Default off until a paired run on the prod pyannote revision qualifies it

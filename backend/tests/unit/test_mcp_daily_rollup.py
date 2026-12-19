@@ -235,6 +235,7 @@ async def test_sweeper_offloads_work_and_cancels(monkeypatch):
         swept.set()
 
     monkeypatch.setattr(rollup, 'run_blocking', blocking)
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: object())
     task = asyncio.create_task(rollup.sweep_forever())
     try:
         await asyncio.wait_for(swept.wait(), timeout=1)
@@ -362,3 +363,11 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     assert rows['2026-12-09']['status'] == 'pending_next_recap'
     assert rows['2026-12-01']['status'] == 'not_generated'
     ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')
+
+
+@pytest.mark.asyncio
+async def test_sweeper_stands_down_without_a_capture_client(monkeypatch, caplog):
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: None)
+    monkeypatch.setattr(rollup, 'run_blocking', Mock(side_effect=AssertionError('swept')))
+    await rollup.sweep_forever()
+    assert 'outcome=sweep_off reason=config_incomplete' in caplog.text

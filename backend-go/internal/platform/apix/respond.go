@@ -97,6 +97,6 @@ func (x *exchange) write(r reply) {
 	}
 	if _, err := x.w.Write(payload); err != nil {
 		// The client left between the header and the body. The outcome was already decided.
-		x.reason = ReasonClientClosed
+		x.reason, x.late = ReasonClientClosed, true
 	}
 }
