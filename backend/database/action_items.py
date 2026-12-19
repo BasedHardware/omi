@@ -30,7 +30,7 @@ import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, cast, overload
 from database import chat_edits
-from database.dream_dirty import after_write
+from database.dream_dirty import after_write, notify
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
@@ -1738,6 +1738,7 @@ class FirestoreActionItems:
         self._document_write(action_item_ref, 'delete')
         self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
+        self._post_commit(lambda: notify(uid, [('action_items', action_item_id)]))
         return True
 
     def delete_documents(self, action_item_ids: List[str]) -> List[str]:
@@ -1762,6 +1763,7 @@ class FirestoreActionItems:
         for item_id in action_item_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
+        self._post_commit(lambda ids=list(action_item_ids): notify(uid, [('action_items', i) for i in ids]))
         return list(action_item_ids)
 
     def delete_conversation_documents(self, conversation_id: str) -> int:
@@ -1792,6 +1794,8 @@ class FirestoreActionItems:
             self._commit_batch(batch)
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
+        if removed_ids:
+            self._post_commit(lambda ids=list(removed_ids): notify(uid, [('action_items', i) for i in ids]))
         if total > 0:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
@@ -1842,6 +1846,8 @@ class FirestoreActionItems:
             self._commit_batch(batch)
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
+        if removed_ids:
+            self._post_commit(lambda ids=list(removed_ids): notify(uid, [('action_items', i) for i in ids]))
         if total > 0:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
