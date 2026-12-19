@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "The Conversations list now loads every conversation instead of stopping at the newest 100, so older conversations are reachable and searchable again."
+  ]
+}
