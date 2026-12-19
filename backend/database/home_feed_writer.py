@@ -14,6 +14,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Mapping
 import weakref
 
+from config.capture_retention import RETAINED_AT
 from config.home import home_producer_lease_skip_enabled, home_receipt_known_dirty_skip_enabled
 from config.listen_reconnect import FIELD as PRODUCER_FIELD
 from database.batch_account_authority_schema import USER_POLICY_FIELDS
@@ -267,6 +268,7 @@ def affects_home(write):
         # Nested lease and receipt updates carry no Home content. Mixed
         # output commits still follow the normal Home invalidation rules.
         fields.discard(CUSTODY_FIELD)
+        fields.discard(RETAINED_AT)
     additive = write.update.fields.get('home_append_only')
     if (
         additive is not None
