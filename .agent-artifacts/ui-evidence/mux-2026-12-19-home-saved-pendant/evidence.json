@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-home-saved-omi-before-after.png",
       "platform": "mobile-ios",
-      "description": "Home after a relaunch and its first tap, main (left) and this change (right), light.",
+      "description": "Home after a relaunch and its first tap, main (left two) and this change (right two), light. The saved Omi has a valid, matching Bluetooth locator on both.",
       "captured_by": "agent",
       "source": "screencapture"
     },
@@ -25,7 +25,7 @@
     {
       "file": "004-mobile-ios-home-saved-omi-states.png",
       "platform": "mobile-ios",
-      "description": "This change: Connect running, no Omi in range, another account and its sheet, forgotten, and connected.",
+      "description": "This change, left to right: Connect running, no Omi in range, another account, removed under the open sheet, a saved Omi with no locator, session expired under the open sheet, and connected.",
       "captured_by": "agent",
       "source": "screencapture"
     }
