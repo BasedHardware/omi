@@ -78,9 +78,10 @@ env:
     value: "on"
   - name: LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX
     value: "on"
-  # SCA-9633: structure requires a background budget. Remove it here and in the prod overlay to roll back.
+  # SCA-4247 / SCA-9633: conv-structure, outline, app results and action items require a background budget
+  # and healthy fleet Flex admission (<5% 429). Remove a lane here and in prod.overlay.yaml to roll back.
   - name: LLM_GATEWAY_FLEX_FIRST_LANES
-    value: "omi:auto:memory-l1,omi:auto:conv-structure"
+    value: "omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort

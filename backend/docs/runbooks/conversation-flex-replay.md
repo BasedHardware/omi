@@ -10,8 +10,28 @@ the agent and one-shot recovery. Agent turns also leave five seconds for
 transport before forced submit. A 75-second submit point allows up to 30 seconds
 of Flex and 40 of Standard. Below 52 seconds, send no structure budget.
 The gateway retries at most one confirmed receipt-free Flex 429 when it fits.
-A scoped structure or summary timeout can spend the Standard reserve even if
-the first attempt also bills. Attempts share the original request deadline.
+A scoped structure, summary, memory-lane, action-item or app-result timeout can
+spend the Standard reserve even if the first attempt also bills. Attempts share
+the original request deadline.
+
+SCA-4247 uses `flex_first` with a required backend budget for structure, outline,
+app results and action items, plus scoped `flex` for `memories` and `memory-l2`.
+Removing a lane from `LLM_GATEWAY_FLEX_FIRST_LANES` returns it to Standard.
+Setting `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off` disables outline, app results
+and action items. None uses legacy Flex when scoped retries are disabled.
+Deploy the matching gateway code and list together. Restore the prior list
+before rolling back to a gateway without the background-only guard.
+
+Only bounded background notes leases admit short tasks (27s cap, 14s Standard)
+and app results (57s cap, 40s Standard). Automatic finalization also admits app
+results alongside memory lanes (`memory_l1`, `memories`, `memory_l2`) in the
+shared derived-effects window. All non-baseline expansions (`conv-structure`,
+`memories`, `memory-l2`, 58–60s outline windows, `conv-app-result`,
+`conv-action-items`, and >110s V3 summaries) require healthy fleet admission
+(`<5%` Flex HTTP 429 in `flex_admission.py`). At 60s and above the existing
+outline policy applies. Keep the 15s publication reserve. Compare matched 24h
+Standard cost shares by lane and combined after full serving. Stop expansion
+above 5% Flex HTTP 429 or below a 60% relative reduction in Standard share.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
 non-manual outline with headroom before close + 2 hours, or one already past it
@@ -44,8 +64,8 @@ summary switch spends it on Flex. The paired replay turns both gateway switches 
 The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
 Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
 counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins
-`LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1,omi:auto:conv-structure`.
-Restore `omi:auto:memory-l1` alone for a structure rollback.
+`LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items`.
+Restore `omi:auto:memory-l1` alone to roll back all four background-only Flex-first lanes.
 
 An eligible leased summary can add 42 seconds once to a 120-second Cloud
 Tasks pass. Up to 147 seconds reach the gateway (105 Flex and 42 Standard),
@@ -53,8 +73,9 @@ bounded by remaining pass time less five seconds and by close + two hours
 less 15 seconds while that deadline is still ahead. The SDK timeout is 152
 seconds with no retries. If the original pass cannot fit 12 seconds of Flex,
 42 of Standard and five of transport, it gets no extension. Publication and
-subsequent memory admission keep the same pass clock.
-Compare [summary latency from speech landing](../listen_pusher_pipeline/changes/2026-11-30-v3-summary-latency-observability.md)
+subsequent memory admission keep the same pass clock; the v3 memory stage opens
+its shared memory scope (`memory_l1`, `memories`, `memory_l2`) whenever at least
+42 seconds remain. Compare [summary latency from speech landing](../listen_pusher_pipeline/changes/2026-11-30-v3-summary-latency-observability.md)
 and check [continuation after a settled summary](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)
 when a later stage runs out of time.
 An explicit recording detail open can take over the model lease and use the

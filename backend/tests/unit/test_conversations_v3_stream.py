@@ -1226,6 +1226,8 @@ def test_outline_budgets_finished_automatic_stretches_within_publication_headroo
     assert 99_000 < service._outline_flex_budget(overdue, budget_deadline) <= 100_000
     assert service._outline_route(overdue, budget_deadline)[1] == 'flex'
     assert service._outline_route(group, monotonic() + 30)[1] == 'pass_window'
+    assert service._outline_route(group, monotonic() + 59)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 57)[1] == 'pass_window'
     assert service._outline_route(group, None)[1] == 'not_background'
     assert service._outline_route({**group, 'finished': False}, budget_deadline)[1] == 'unfinished'
     assert service._outline_route({**group, 'manual_end': True}, budget_deadline)[1] == 'manual_end'
@@ -1350,3 +1352,30 @@ async def test_stale_native_foreground_rearms_without_starting_paid_notes(strict
     assert strict.rows[raw_path]['v3_pending'] is True
     assert strict.rows[raw_path]['v3_pending_since'] == timestamp
     assert leases.acquire('synthetic', 'summary-derived', firestore_client=strict)
+
+
+def test_background_effect_budget_is_lease_and_pass_bound(monkeypatch):
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    lease = ('cid', 'token', datetime.now(timezone.utc))
+    with models.notes_mode('u', background_lease=lease):
+        assert background_flex.budget_ms('conv_action_items') == 0
+    with models.pass_budget.limit() as budget:
+        for options in ({'foreground': True}, {'backfilled': True}, {'background_lease': None}):
+            with models.notes_mode('u', **{'background_lease': lease, **options}):
+                assert background_flex.budget_ms('conv_app_result') == 0
+        with models.notes_mode('u', background_lease=lease):
+            assert background_flex.budget_ms('conv_action_items') == 27_000
+            assert background_flex.budget_ms('conv_app_result') == 57_000
+            assert background_flex.budget_ms('conversation_v3_summary') == 0
+            monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
+            assert background_flex.budget_ms('conv_app_result') == 0
+        monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+        budget.deadline = models.monotonic() + 30
+        with models.notes_mode('u', background_lease=lease):
+            assert background_flex.budget_ms('conv_action_items') == 0
+            assert background_flex.budget_ms('conv_app_result') == 0
+    assert background_flex.budget_ms('conv_app_result') == 0

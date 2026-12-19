@@ -104,7 +104,25 @@ class SectionEvents(BaseCallbackHandler):
 def notes_mode(uid, *, foreground=False, emit=None, backfilled=False, background_lease=None):
     token = _notes_mode.set((uid, foreground, emit, backfilled, background_lease))
     try:
-        yield
+        deadline = pass_budget.deadline()
+        if (
+            foreground
+            or backfilled
+            or background_lease is None
+            or deadline is None
+            or not background_outline_flex_enabled()
+        ):
+            yield
+            return
+        # The summary model's narrower nested scope restores this deadline on exit. App
+        # fanout inherits the original clock, including time already spent on notes.
+        with background_flex.background_flex(
+            background_lease[2],
+            features=frozenset({'conv_action_items', 'conv_app_result'}),
+            max_seconds=deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS,
+            after_deadline=True,
+        ):
+            yield
     finally:
         _notes_mode.reset(token)
 

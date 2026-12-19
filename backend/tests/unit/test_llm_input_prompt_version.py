@@ -114,10 +114,10 @@ PINNED: dict[str, dict[str, str]] = {
         # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
-        # SCA-9633 re-pins notes-17 in place. agent_window limits Flex time using the existing
-        # forced-submit deadline. Agent inputs, turn budget and output schema stay unchanged,
-        # so completed notes-17 checkpoints remain reusable.
-        'notes-17': '52193801f40e9c16c7009bb6f711d065a3cd36bf3f827c9f4fdcacebbda0b2f5',
+        # SCA-9633 / SCA-4247 re-pins notes-17 in place. agent_window and background_flex scope Flex
+        # transport budgets for notes/action-items/app-results without changing notes prompt inputs,
+        # turn budget, or output schema, so completed notes-17 checkpoints remain reusable.
+        'notes-17': 'bb339f10c1e9c8c88bd875f181cbce6a8767e5fde457ada30a52d0449f73301e',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

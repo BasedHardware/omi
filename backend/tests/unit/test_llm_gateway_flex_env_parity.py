@@ -29,9 +29,13 @@ def test_prod_gateway_flex_switches_match_between_overlay_and_chart():
     assert _manifest_env() == _chart_env()
 
 
-def test_prod_flex_first_lanes_include_scoped_notes_and_memory():
+def test_prod_flex_first_lanes_include_consolidated_background_lanes():
     assert set(_chart_env()['LLM_GATEWAY_FLEX_FIRST_LANES'].split(',')) == {
-        'omi:auto:conv-structure',
         'omi:auto:memory-l1',
+        'omi:auto:conv-structure',
+        'omi:auto:conversation-v3-outline',
+        'omi:auto:conv-app-result',
+        'omi:auto:conv-action-items',
     }
+    assert _chart_env()['LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'] == 'on'
     assert _chart_env()['LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'] == 'on'
