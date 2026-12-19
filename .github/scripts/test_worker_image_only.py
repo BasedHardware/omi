@@ -1580,7 +1580,7 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 9, 'Resolve deployment target'): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
         ('deploy', 13, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
         ('deploy', 15, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
-        ('deploy', 16, 'Admit producer-proof contract'): "41f73d2c689336aa4f98859a4eef46a2a79b53b4f648cf98c4a0e8df8306720d",
+        ('deploy', 16, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 23, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
         ('deploy', 27, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
