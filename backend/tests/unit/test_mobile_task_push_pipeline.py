@@ -30,8 +30,8 @@ def pipeline(monkeypatch):
         refuse_token=False,
     )
 
-    def create(uid, data, *, idempotency_key=None):
-        task_id = f'task-{len(state.tasks) + 1}'
+    def create(uid, data, *, idempotency_key=None, document_id=None, **_kwargs):
+        task_id = document_id or f'task-{len(state.tasks) + 1}'
         state.tasks[task_id] = {'id': task_id, **data}
         return task_id
 
@@ -56,7 +56,8 @@ def pipeline(monkeypatch):
         lambda **kwargs: async_client(transport=httpx.MockTransport(provider), **kwargs),
     )
     monkeypatch.setattr(action_items, 'create_task', create)
-    monkeypatch.setattr(action_items, 'upsert_action_item_vector', lambda *args: None)
+    monkeypatch.setattr(action_items.action_items_db, 'create_action_item', create)
+    monkeypatch.setattr(action_items, 'upsert_action_item_vector', lambda *args: [0.1])
     monkeypatch.setattr(action_items, 'record_product_event', lambda *args, **kwargs: None)
     monkeypatch.setattr(
         action_items.action_items_db, 'get_action_item', lambda uid, task_id: dict(state.tasks[task_id])
