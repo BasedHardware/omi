@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,21 @@ import (
 )
 
 const instant = 1800000000
+
+func TestUploadDeclaresDeviceHeaders(t *testing.T) {
+	for _, route := range UploadDeclaration(nil).Routes {
+		if route.Method != "POST" || route.Pattern != local {
+			continue
+		}
+		for _, key := range []string{"X-App-Platform", "X-Device-Id-Hash"} {
+			if !slices.Contains(route.Policy.Headers, key) {
+				t.Errorf("upload device lookup requires %s", key)
+			}
+		}
+		return
+	}
+	t.Fatal("missing sync upload route")
+}
 
 func TestBusyOrdinaryUploadForwardsBeforeDeadline(t *testing.T) {
 	processing := make(chan struct{}, 1)
