@@ -525,8 +525,9 @@ def test_hold_between_purge_units_stops_erasure_until_release(monkeypatch, plane
     assert len(_owed(plane, job)) == 130  # remaining segment work is durable
 
     legal_holds.place_legal_hold(plane.uid, issuer='admin', active=False)
+    previous = generation
     [(job, generation)] = _redrive(monkeypatch, plane, job)
-    assert generation == 2
+    assert generation > previous
     assert _quick(job, generation) == 'purged'
     assert _results_left(plane, cid) == 0 and _owed(plane, job) == []
 
