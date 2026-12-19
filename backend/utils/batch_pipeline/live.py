@@ -920,14 +920,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             lambda ref: read_reference(
                 client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
             ),
-            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
-            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
+            untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:
             return go_outcome
+    else:
+        go_native_record.observe_caller_skip()
     if not python_admission:
         raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
