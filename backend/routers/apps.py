@@ -107,6 +107,7 @@ from database.redis_db import (
     decrease_app_installs_count,
     enable_app,
     disable_app,
+    is_app_enabled,
     delete_app_cache_by_id,
     save_username,
     get_enabled_apps,
@@ -243,7 +244,9 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
 def _invalidate_catalog_update(app: dict, updates: dict) -> None:
     if app.get('approved') and not app.get('private'):
         invalidate_approved_apps_cache()
-    if app.get('is_popular') and ('approved' in updates or 'is_popular' in updates or 'private' in updates):
+    if app.get('is_popular') and (
+        'approved' in updates or 'is_popular' in updates or ('private' in updates and has_mcp_integration(app))
+    ):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(updates['id'])
 
@@ -1389,8 +1392,13 @@ def get_app_details(
 ):
     app = get_available_app_by_id_with_reviews(app_id, uid)
     app = _safe_app_from_dict(app)
-    if not app or (app.uid != uid and (app.private or not app.approved)):
+    if not app:
         raise HTTPException(status_code=404, detail='App not found')
+    if not app.approved and app.uid != uid:
+        raise HTTPException(status_code=404, detail='App not found')
+    if app.private is not None:
+        if app.private and app.uid != uid:
+            raise HTTPException(status_code=403, detail='You are not authorized to view this app')
     if app.uid != uid:
         for field in _OWNER_ONLY_APP_FIELDS:
             setattr(app, field, None)
@@ -1618,9 +1626,6 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
 
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
 def app_reviews(app_id: str):
-    app = get_app_by_id_db(app_id)
-    if not app or app.get('private'):
-        return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
     return reviews
@@ -1648,7 +1653,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular is True:
+    if app.is_popular is True and (private or (app_data and has_mcp_integration(app_data))):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
@@ -2000,16 +2005,6 @@ async def verify_twitter_ownership_tweet(
     user_info = auth.get_user(uid)
     provider_data = [p.provider_id for p in user_info.provider_data]
 
-    uses_existing_persona = 'google.com' in provider_data or 'apple.com' in provider_data
-    if uses_existing_persona and persona_id:
-        if '/' in persona_id:
-            raise HTTPException(status_code=404, detail='Persona not found')
-        existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
-        if not existing:
-            raise HTTPException(status_code=404, detail='Persona not found')
-        if existing.get('uid') != uid:
-            raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-
     # Verify handle
     if handle.startswith('@'):
         handle = handle[1:]
@@ -2017,12 +2012,17 @@ async def verify_twitter_ownership_tweet(
         username = username[1:]
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
-        if not uses_existing_persona:
+        if not ('google.com' in provider_data or 'apple.com' in provider_data):
             persona = await upsert_persona_from_twitter_profile(username, handle, uid)
             if persona is None:
                 raise HTTPException(status_code=404, detail='Persona not found')
             res['persona_id'] = persona['id']
         elif persona_id:
+            existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
+            if not existing:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            if existing.get('uid') != uid:
+                raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
             if not await add_twitter_to_persona(handle, persona_id, uid):
                 raise HTTPException(status_code=404, detail='Persona not found')
             res['persona_id'] = persona_id
@@ -2219,6 +2219,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             code_challenge=code_challenge,
         )
         logger.info(f"[MCP OAuth] client_id={client_info['client_id']}, redirect_uri={redirect_uri}")
+        logger.info(f"[MCP OAuth] auth_url={auth_url}")
 
         # Create app in pending state (no tools yet)
         app_dict = {
@@ -2745,7 +2746,8 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
 def disable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
     # Allow users to always disable apps they have installed, even if the app
     # was made private after installation (see issue #4886).
-    if disable_app(uid, app_id):
+    if is_app_enabled(uid, app_id):
+        disable_app(uid, app_id)
         app = get_available_app_by_id(app_id, uid)
         if app:
             app = _safe_app_from_dict(app)
@@ -2823,34 +2825,20 @@ def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Hea
     return {'status': 'ok'}
 
 
-def _set_app_moderation(app_id: str, *, approved: bool) -> None:
-    app = change_app_approval_status(app_id, approved)
-    if app is None:
-        raise HTTPException(status_code=404, detail='App not found')
-    invalidate_approved_apps_cache()
-    invalidate_popular_apps_cache()
-    delete_app_cache_by_id(app_id)
-    owner = app.get('uid')
-    if not isinstance(owner, str) or not owner:
-        return
-    name = app.get('name') or 'your app'
-    if approved:
-        send_notification(
-            owner, 'App Approved 🎉', f'Your app {name} has been approved and is now available for everyone to use 🥳'
-        )
-    else:
-        send_notification(
-            owner,
-            'App Rejected 😔',
-            f'Your app {name} has been rejected. Please make changes and resubmit for approval.',
-        )
-
-
 @router.post('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
 def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    _set_app_moderation(app_id, approved=True)
+    change_app_approval_status(app_id, True)
+    invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
+    delete_app_cache_by_id(app_id)
+    app = get_available_app_by_id(app_id, uid)
+    send_notification(
+        uid,
+        'App Approved 🎉',
+        f'Your app {app["name"]} has been approved and is now available for everyone to use 🥳',
+    )
     return {'status': 'ok'}
 
 
@@ -2858,7 +2846,16 @@ def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
 def reject_app(app_id: str, uid: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    _set_app_moderation(app_id, approved=False)
+    change_app_approval_status(app_id, False)
+    invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
+    delete_app_cache_by_id(app_id)
+    app = get_available_app_by_id(app_id, uid)
+    send_notification(
+        uid,
+        'App Rejected 😔',
+        f'Your app {app["name"]} has been rejected. Please make the necessary changes and resubmit for approval.',
+    )
     return {'status': 'ok'}
 
 

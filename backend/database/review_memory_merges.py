@@ -170,16 +170,5 @@ def set_undone(uid, change_id, undone, data):
     else:
         active = [_merge(uid, latest['source'], latest['memory_edit']['content'], action)]
     change = dict(latest['change'], undone=undone)
-
-    @firestore.transactional
-    def finish(tx):
-        current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
-        if current.get('revision') != latest['revision'] or current['phase'] not in {phase, 'applied'}:
-            raise store.ReviewConflict('Merge reversal changed during apply')
-        if current['phase'] == 'applied':
-            return current['change']
-        tx.update(ref, store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
-        return change
-
-    result = finish(store.client().transaction())
-    return parse_payload_strict(ReviewChange, result, document_path=ref.path)
+    ref.update(store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
+    return parse_payload_strict(ReviewChange, change, document_path=ref.path)

@@ -15,15 +15,14 @@ sol blockers closed here:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
-from google.cloud.firestore_v1.base_query import FieldFilter
-
-from config.client_telemetry import STALE_AFTER, TelemetryContractError, iso_z
+from config.client_telemetry import STALE_AFTER, TelemetryContractError
 from database import client_telemetry as store
 from database.client_telemetry import (
     ATTEMPTS,
+    DAYS,
     DEDUP,
     OBSERVATIONS,
     ROSTER,
@@ -78,7 +77,20 @@ def seal_settled_day(
     if parsed >= today:
         raise TelemetryContractError(422, "telemetry_invalid", "refuse to seal an unsettled day")
     client = firestore_client if firestore_client is not None else _default_client()
-    return seal_day(day, firestore_client=client, now=moment, minimum_idle=STALE_AFTER)
+    current = _telemetry_read_direct(client, DAYS, day)
+    if current is not None:
+        last_accepted = current.get("last_accepted_at")
+        if isinstance(last_accepted, str):
+            text = last_accepted[:-1] + "+00:00" if last_accepted.endswith("Z") else last_accepted
+            try:
+                accepted_at = datetime.fromisoformat(text)
+            except ValueError:
+                accepted_at = None
+            if accepted_at is not None and moment - accepted_at.astimezone(timezone.utc) < STALE_AFTER:
+                raise TelemetryContractError(
+                    409, "telemetry_conflict", "day has a recent acceptance; retry after writes settle"
+                )
+    return seal_day(day, firestore_client=client, now=moment)
 
 
 def _telemetry_read_direct(client: Any, collection: str, document_id: str) -> dict[str, Any] | None:
@@ -128,14 +140,16 @@ def channel_roster(
     if not owners:
         return {}
     client = firestore_client if firestore_client is not None else _default_client()
+    # Any roster document proves the deployment seeded the roster.
+    anchor = _telemetry_read_direct(client, ROSTER, "__anchor__")
+    if anchor is None:
+        return None
     mapping: dict[str, str] = {}
     for owner in owners:
         document = _telemetry_read_direct(client, ROSTER, owner)
         if isinstance(document, dict) and document.get("channel") in {"production", "beta"}:
             mapping[owner] = document["channel"]
-    if mapping or next(iter(client.collection(ROSTER).limit(1).stream()), None) is not None:
-        return mapping
-    return None
+    return mapping
 
 
 def purge_expired_observations(
@@ -150,16 +164,12 @@ def purge_expired_observations(
     joins ride the observation document). This is the durable cleanup pass the
     contract requires beyond query-time hiding. Returns per-collection counts.
     """
-    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    moment = now or datetime.now(timezone.utc)
     client = firestore_client if firestore_client is not None else _default_client()
-    # Stored UTC strings may omit the fractional part. Include the whole
-    # boundary second, then compare parsed datetimes before deleting.
-    cutoff = iso_z(moment.replace(microsecond=0) + timedelta(seconds=1))
     removed: dict[str, int] = {}
     for collection in (DEDUP, OBSERVATIONS, ATTEMPTS):
         cutoff_expired: list[Any] = []
-        candidates = client.collection(collection).where(filter=FieldFilter('expires_at', '<', cutoff))
-        for snapshot in candidates.limit(batch_limit).stream():
+        for snapshot in client.collection(collection).stream():
             data = snapshot.to_dict() if hasattr(snapshot, "to_dict") else None
             expires_at = (data or {}).get("expires_at")
             if not isinstance(expires_at, str):
@@ -173,6 +183,8 @@ def purge_expired_observations(
                 expiry = expiry.replace(tzinfo=timezone.utc)
             if expiry <= moment:
                 cutoff_expired.append(snapshot)
+            if len(cutoff_expired) >= batch_limit:
+                break
         deleted = 0
         for snapshot in cutoff_expired:
             reference = getattr(snapshot, "reference", None)

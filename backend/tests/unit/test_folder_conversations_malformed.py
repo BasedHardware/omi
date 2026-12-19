@@ -110,9 +110,7 @@ def test_malformed_conversation_skipped_not_500():
     with patch.object(folders_mod, 'Conversation', _FakeConv), patch.object(
         folders_mod.folders_db, 'get_folder', return_value={'id': 'f1'}
     ), patch.object(folders_mod.folders_db, 'get_conversations_in_folder', return_value=page), patch.object(
-        folders_mod.conversations_db, 'prepare_conversation_for_read', side_effect=lambda row, *a, **kw: row
-    ), patch.object(
-        folders_mod, 'redact_conversation_for_list', lambda row: row
+        folders_mod, 'redact_conversations_for_list', lambda x: None
     ), patch.object(
         folders_mod.transcribing_hold, 'project', lambda row: row
     ):

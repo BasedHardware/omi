@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 import pathlib
 import firebase_admin.auth
-from database.redis_db import consume_auth_code, consume_auth_session, set_auth_code, set_auth_session
+from database.redis_db import set_auth_session, get_auth_session, set_auth_code, consume_auth_code
 from utils.executors import critical_executor, run_blocking
 from utils.http_client import get_auth_client
 from utils.log_sanitizer import sanitize
@@ -440,7 +440,8 @@ async def auth_callback_google(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    session_data = await run_blocking(critical_executor, consume_auth_session, state)
+    # Retrieve session
+    session_data = await run_blocking(critical_executor, get_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="google",
@@ -529,7 +530,8 @@ async def auth_callback_apple_post(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    session_data = await run_blocking(critical_executor, consume_auth_session, state)
+    # Retrieve session
+    session_data = await run_blocking(critical_executor, get_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="apple",
@@ -1113,17 +1115,8 @@ async def _generate_custom_token(
         result = response.json()
         firebase_uid = result.get('localId')
 
-        firebase_id_token = result.get('idToken')
-        if (
-            not isinstance(firebase_uid, str)
-            or not firebase_uid
-            or not isinstance(firebase_id_token, str)
-            or not firebase_id_token
-            or any(
-                result.get(field) for field in ('needConfirmation', 'needEmail', 'errorMessage', 'mfaPendingCredential')
-            )
-        ):
-            raise ValueError("Firebase sign-in did not complete")
+        if not firebase_uid:
+            raise Exception("No Firebase UID returned from sign-in")
 
         logger.info(f"Firebase sign-in successful for {provider}, UID: {firebase_uid}")
 

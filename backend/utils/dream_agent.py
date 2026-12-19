@@ -933,7 +933,7 @@ async def run_pass(
     judge=None,
     request_deadline=None,
 ):
-    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         report = {'status': 'not_admitted', 'reason': 'account_pending_deletion'}
         if not dry_run:
             record_pass(report)

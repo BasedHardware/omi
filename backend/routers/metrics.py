@@ -13,6 +13,6 @@ _bearer = HTTPBearer(auto_error=False)
 def metrics(credentials: HTTPAuthorizationCredentials = Security(_bearer)):
     expected = os.environ.get("METRICS_SECRET", "")
     token = credentials.credentials if credentials else ""
-    if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
+    if not expected or not hmac.compare_digest(token, expected):
         raise HTTPException(status_code=401)
     return metrics_response()

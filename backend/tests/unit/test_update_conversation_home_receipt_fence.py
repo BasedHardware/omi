@@ -41,13 +41,7 @@ def client(monkeypatch):
 
 def _once(ref):
     return conversations_db._update_conversation_once(
-        'u',
-        'c',
-        ref,
-        {'user_title': 'New title'},
-        record_owner_out=None,
-        expected_audio_files=None,
-        only_if_folder_unassigned=False,
+        'u', 'c', ref, {'user_title': 'New title'}, record_owner_out=None, expected_audio_files=None
     )
 
 
