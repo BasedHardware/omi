@@ -25,6 +25,7 @@ from config.batch_pipeline import (
     RECOVERY_WINDOW_DISPATCH_WORKERS,
     projection_hold_recovery_enabled,
     projection_outbox_enabled,
+    python_intake_refused,
     serving_metrics_min_refresh_seconds,
     serving_projection_sweep_enabled,
     serving_tick_seconds,
@@ -313,6 +314,9 @@ class Serving:
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
+        if python_intake_refused():
+            # Refusing Python intake leaves allowance-held units parked: no release, no rollback write.
+            return 0
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         leads = self._leads(True, leader=maintenance_leader)
         self._note_recent_lead(leads, maintenance_leader)

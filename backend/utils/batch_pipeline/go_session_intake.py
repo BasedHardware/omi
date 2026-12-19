@@ -261,6 +261,29 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         return pin
 
 
+def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> str:
+    """Why an upload stays on Python: the first ``enroll_external_owner`` exclusion that holds.
+
+    Keyword order is the precedence. Bounded label values for ``omi_batch_rollout_intake_total``.
+    """
+    for reason, excluded in exclusions.items():
+        if excluded:
+            return reason
+    if pin.engine != 'python':
+        return 'handback'
+    if mode is not LegacySyncMode.DARK:
+        return 'legacy_mode'
+    if not batch_enabled:
+        return 'batch_disabled'
+    if not session_log_configured():
+        return 'session_closed'
+    if step0_session_cohort_contains(uid):
+        return 'step0'
+    if not external_session_cohort_contains(uid):
+        return 'cohort'
+    return 'other'
+
+
 async def resume_external_handback(uid, store, pin) -> EnginePin:
     """Return only after the external epoch is sealed and Python owns admission."""
     if step0_session_cohort_contains(uid):
