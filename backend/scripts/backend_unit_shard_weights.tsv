@@ -1846,7 +1846,6 @@ tests/unit/test_non_active_route_report.py	2.0
 tests/unit/test_non_active_routes.py	2.0
 tests/unit/test_normative_foundations.py	2.0
 tests/unit/test_notes_agent.py	7.0
-tests/unit/test_notes_packet_v2.py	8.0
 tests/unit/test_notes_pending_title.py	14.0
 tests/unit/test_notes_provisional_identity.py	11.0
 tests/unit/test_notes_quality_repair.py	2.0
@@ -2925,8 +2924,6 @@ tests/unit/test_wake_word_adjudication_failsafe.py	7.0
 tests/unit/test_wal_audio_coverage.py	3.0
 tests/unit/test_wal_retry_precheck.py	14.0
 tests/unit/test_wave2_action_items.py	2.0
-tests/unit/test_wave2_call_metadata.py	2.0
-tests/unit/test_wave2_composition.py	7.0
 tests/unit/test_wave2_daily_recap.py	7.0
 tests/unit/test_wave2_media_integration.py	11.0
 tests/unit/test_wave2_owner_memory_admission.py	9.0

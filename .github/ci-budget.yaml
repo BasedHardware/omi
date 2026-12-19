@@ -2592,7 +2592,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/deploy": {
-      "budget_p50_minutes": 6,
+      "budget_p50_minutes": 5,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
@@ -2601,25 +2601,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "gcp_notifications_job.yml/env-only": {
-      "budget_p50_minutes": 5,
-      "display_name": "env-only",
-      "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": "startsWith(inputs.mode, 'env-only-')",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "Release",
-      "rationale": "SCA-5350: prod-approved manual env-only validate/apply of two notes/recap mode keys on notifications-job; no build, no PR triggers. 5-minute p50 covers WIF auth, validateOnly PATCH and reconcile wait.",
+      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs. SCA-9755 removes the two-key env-only operation. Image-only dispatches retain their own mode prefix. Remove the one-minute dispatch-input planning allowance for the deleted modes, restoring the prior budget; frequencies, timeouts, runners and caps unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2628,7 +2610,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/image-only": {
-      "budget_p50_minutes": 16,
+      "budget_p50_minutes": 15,
       "display_name": "image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2637,7 +2619,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
+      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers. SCA-9755 removes the two-key env-only operation. Image-only dispatches retain their own mode prefix. Remove the one-minute dispatch-input planning allowance for the deleted modes, restoring the prior budget; frequencies, timeouts, runners and caps unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7142,7 +7124,7 @@
     "gcp_notifications_job.yml": {
       "name": "Deploy Notifications Job to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path. SCA-5350: manual env-only validate/apply (forward/inverse) shares the same lock and prod approval.",
+      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -7151,15 +7133,6 @@
               "description": "Branch to deploy from",
               "required": "true",
               "type": "string"
-            },
-            "direction": {
-              "default": "forward",
-              "description": "Env-only direction: forward sets NOTES_PACKET_V2_MODE and CALLS_RECAP_MODE to off; inverse removes them",
-              "options": [
-                "forward",
-                "inverse"
-              ],
-              "type": "choice"
             },
             "environment": {
               "default": "development",
@@ -7172,19 +7145,17 @@
               "type": "choice"
             },
             "expected_generation": {
-              "description": "Live Cloud Run Job generation approved for this image-only or env-only operation",
+              "description": "Live Cloud Run Job generation approved for this image-only operation",
               "type": "string"
             },
             "mode": {
               "default": "full",
-              "description": "Full deploy, prod image-only validate/apply/rollback, or prod env-only validate/apply",
+              "description": "Full deploy or prod image-only validate/apply/rollback",
               "options": [
                 "full",
                 "image-only-validate",
                 "image-only-apply",
-                "image-only-rollback",
-                "env-only-validate",
-                "env-only-apply"
+                "image-only-rollback"
               ],
               "type": "choice"
             },
@@ -7198,7 +7169,7 @@
               "required": "false"
             },
             "validation_run": {
-              "description": "Successful image-only or env-only validation run ID (required for apply and rollback)",
+              "description": "Successful image-only validation run ID (required for apply and rollback)",
               "type": "string"
             }
           }

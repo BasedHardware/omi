@@ -56,7 +56,7 @@ irreversible boundary, so recovery either rolls back preparation or replays only
 source cleanup. Empty quiet checks retain their durable successor until the
 lifecycle owner's content/lease-fenced delete succeeds. Notes/episode prompts use
 L2 roster priors and L3 rendering/language authorities; notes cache identities
-include effective packet selection and version. Cloud Run metric export includes
+retain the legacy packet identity and version 1. Cloud Run metric export includes
 the refactor families while retaining the prerecorded-language gate allowlist.
 
 Agentic notes reuse identical read lookups within one conversation and batch
@@ -80,7 +80,7 @@ report any dropped names. Prefetched replies use the live tools' result clip.
 
 ### Wave 2 evidence and consumers
 
-The nine wave-2 percentage controls share the `capture-speaker-notes:wave2`
+The remaining wave-2 percentage controls share the `capture-speaker-notes:wave2`
 account bucket in `config.refactor_modes`. Equal percentages select the same
 accounts across producers and consumers, and larger steps contain smaller
 ones. Digest admission remains additive; `off` overrides both. Other mode
@@ -258,28 +258,19 @@ coverage, speaker evidence and boundary evidence each declare
 shadow writes. No serve percentage or digest cohort is configured in source.
 
 
-Wave 2 call projection preserves optional `meeting_link`,
-`call_controls_detected` and `call_platform` through the boundary payload.
-Phone transports, matching calendar meeting links and explicit joined controls
-can establish call metadata; media playback and an open chat window cannot.
-Conversation locations remain owner locations, with remote participants explicit.
-
-V4's boundary publication is serve-only under `CALLS_RECAP_MODE`; shadow
-projects phone/calendar evidence locally and never adds it to the wave-1
-boundary authority for non-cohort users. The per-user Soniox context terms
+The [notes and calls retirement](changes/2026-12-18-delete-notes-calls-shadows.md)
+removes the alternate packet and call projection. Finalization no longer compares
+phone or calendar evidence for call metadata. The per-user Soniox context terms
 (`STT_VOCAB_MODE`) and the V4 action-item rules (`ACTION_ITEMS_V2_MODE`) were
 retired on 2026-12-01 without ever serving: Soniox sessions carry no context
 terms, and the legacy extraction rules and owner guards decide every task.
 
-Scheduled recaps retain the completed-day grace period. An explicit on-demand
-request bypasses that grace to summarize the partial day, while keeping locks,
-compute admission, content guards and durable state handling.
+Scheduled recaps use the existing delivery hour and local date. On-demand
+requests can summarize a partial day or the window since the previous recap.
+Both paths retain account deletion checks, compute admission and the per-day
+lock. Pending and failed stubs cannot be delivered. A successful retry completes
+the original row in place with its existing ID and delivery marker.
 
-V4's completed-local-day recap producer shares `status` and `generated_at` with
-M's read adapter. Pending, failed, empty and not-generated rows keep a null
-`generated_at`; only a legacy successful row without that field uses creation
-time as a compatibility fallback. Stored media/noise-only days are not-generated,
-not empty capture days. Rollback resumes unfinished stubs under the same ID.
 Both one-shot and agentic notes mounts receive cohort-gated owner-involved task
 rules, authenticated identity and matching cache identity. Exact-reference stale
 capture policy still lacks its producer binding/CAS lifecycle adapter; no fuzzy

@@ -114,7 +114,8 @@ PINNED: dict[str, dict[str, str]] = {
         # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
-        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
+        # SCA-9755 removes the unused packet cohort. The off-path prompts and cache identity are unchanged.
+        'notes-17': '341a515801243d16c629e086b6fb01ba02b815069f17456446343a94a8f3d9c4',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
