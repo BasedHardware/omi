@@ -152,3 +152,7 @@ def compute_endpoint() -> tuple[str, str] | None:
 def backfill_route_enabled() -> bool:
     """Only explicit opt-in may enroll a new held or journal upload."""
     return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'
+
+
+def record_wal_route_enabled() -> bool:
+    return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'

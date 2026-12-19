@@ -3376,6 +3376,24 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/batch_pipeline/live_upload.py': [
+        (
+            '_external_replay.bind',
+            'status',
+            "'go_session_receipt'",
+            (
+                'engine',
+                'engine_epoch',
+                'expires_at',
+                'job_id',
+                'native_unit_count',
+                'privacy_generation',
+                'record_content_id',
+                'status',
+                'upload_revision',
+            ),
+        ),
+    ],
     'utils/batch_pipeline/merge.py': [
         (
             'OrderedMerge.commit_next.commit',

@@ -1078,7 +1078,8 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'result', ['complete', 'empty', 'draining', 'pages', 'replay', 'cancelled', 'repinned', 'unavailable']
+    'result',
+    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
 )
 async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
@@ -1090,6 +1091,11 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     handle = 'bp_go_' + 'a' * 64
     calls = []
     monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
+
+    check = Mock(side_effect=go_session_intake.BatchPrivacyBlocked('conversation_deleted'))
+    if result == 'deleted_target':
+        args['conversation_id'] = 'target'
+        monkeypatch.setattr(go_session_intake, 'check_replay_target', check)
 
     def park(store, uid):
         store.rows[owner]['batch_engine'] = 'to_python'
@@ -1103,7 +1109,7 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
         if result == 'unavailable':
             raise go_session.GoAdmissionUnavailable('lost response')
         if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'cancelled'):
+            if result in ('replay', 'deleted_target', 'cancelled'):
                 status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
                 store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
             return EnginePin('to_python', epoch)
@@ -1132,6 +1138,11 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     classify.assert_called_once()
     assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
     assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    if result == 'deleted_target':
+        assert response.status_code == 409
+        check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
+        status.assert_not_called()
+        return
     if result in ('complete', 'empty', 'replay', 'cancelled'):
         assert response.status_code == 202
         body = json.loads(bytes(response.body))

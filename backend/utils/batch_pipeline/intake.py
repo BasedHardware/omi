@@ -1039,6 +1039,20 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
+        record_owner, sync_wal = go_session_intake.record_route(
+            uid,
+            policy,
+            target,
+            user,
+            source,
+            client_device_id,
+            intake_context,
+            replay_eligible,
+            previous,
+            byok_enabled,
+            lane,
+            mode,
+        )
         if routed and go_backfill.supports_target(conversation_id, target):
             pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
             if response is not None:
@@ -1058,14 +1072,13 @@ async def accept_upload(
                     decode,
                     release,
                     _coalescing_group,
-                    target.get('record_lane_owner'),
+                    record_owner,
                 ),
             )
         if pin.admits_go and not previous:
             refusal = await _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target)
             if refusal is not None:
                 return refusal
-            record_owner = target.get('record_lane_owner')
             if record_owner:
                 if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
                     return await replay_record(pin, target)
@@ -1088,7 +1101,8 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                record_owned=bool(target.get('record_lane_owner')),
+                record_owned=bool(record_owner),
+                wal_target=sync_wal,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
@@ -1649,7 +1663,7 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 if restored.get('status') == 'owner_cancelled':
                     return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored)
+                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()
@@ -1689,9 +1703,9 @@ async def accept_upload(
 async def _existing_upload_response(
     store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
 ) -> JSONResponse | None:
-    if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+    if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous)
+        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
