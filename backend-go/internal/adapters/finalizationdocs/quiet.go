@@ -23,7 +23,7 @@ type quietRows struct {
 	written                   time.Time
 }
 
-func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
+func getQuietJob(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
 	jobPath, err := docstore.Doc(jobs, finalization.QuietID(ref))
 	if err != nil {
 		return quietRows{}, err
@@ -40,7 +40,14 @@ func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
 		field[string](rows.job, "conversation_id") != ref.ID) {
 		return quietRows{}, finalization.ErrInvalid
 	}
-	rows.written, err = readConversationVersion(tx, ref, path, &rows.row)
+	return rows, nil
+}
+
+func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
+	rows, err := getQuietJob(tx, ref)
+	if err == nil {
+		rows.written, err = readConversationVersion(tx, ref, rows.conversationPath, &rows.row)
+	}
 	return rows, err
 }
 
@@ -120,11 +127,11 @@ func (s Store) evaluateQuiet(ctx context.Context, a queue.Admitting, check final
 }
 
 func (s Store) wakeQuiet(tx *docstore.Tx, check finalization.QuietCheck, now time.Time, proof archiveProof) (finalization.QuietWake, archiveProof, error) {
-	rows, err := getQuietRows(tx, check.Ref)
+	rows, err := getQuietJob(tx, check.Ref)
 	if err != nil {
 		return finalization.QuietWake{}, archiveProof{}, err
 	}
-	job, row := rows.job, rows.row
+	job := rows.job
 	if !currentQuiet(job, check.Generation) {
 		return finalization.QuietWake{Action: rules.QuietStale}, archiveProof{}, nil
 	}
@@ -133,6 +140,12 @@ func (s Store) wakeQuiet(tx *docstore.Tx, check finalization.QuietCheck, now tim
 		return finalization.QuietWake{Check: check, Action: rules.QuietWait}, archiveProof{}, nil
 	}
 
+	// Only a current, due generation can act on the conversation.
+	rows.written, err = readConversationVersion(tx, check.Ref, rows.conversationPath, &rows.row)
+	if err != nil {
+		return finalization.QuietWake{}, archiveProof{}, err
+	}
+	row := rows.row
 	// Both passes, including the transaction following the storage proof.
 	if retainedCapture(row) {
 		return finalization.QuietWake{Action: rules.QuietRetire}, archiveProof{}, retireQuiet(tx, rows.jobPath, job, now, "")

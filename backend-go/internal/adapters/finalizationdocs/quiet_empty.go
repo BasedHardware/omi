@@ -56,7 +56,8 @@ type archiveProof struct {
 
 func (s Store) resolveQuietEmpty(tx *docstore.Tx, rows quietRows, check finalization.QuietCheck, wake finalization.QuietWake, recording recordingLease, now time.Time, proof archiveProof) (finalization.QuietWake, archiveProof, error) {
 	if s.Archive != nil && emptyBatch(rows.row) && recording.id != "" {
-		_, allowed, err := privateCloudAuthority(tx, check.Ref, rows.row)
+		// readConversationVersion already excluded a tombstone in this pass.
+		_, allowed, err := privateCloudOwner(tx, check.Ref, rows.row)
 		allowed = allowed && field[string](rows.row, "sync_merged_into") == ""
 		if err != nil {
 			return wake, archiveProof{}, err

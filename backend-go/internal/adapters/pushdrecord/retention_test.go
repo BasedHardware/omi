@@ -1,10 +1,13 @@
 package pushdrecord
 
 import (
+	"context"
 	"errors"
-
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestRetainedRecovery(t *testing.T) {
@@ -39,6 +42,29 @@ func TestRetainedRecovery(t *testing.T) {
 		}
 		if !before.UpdateTime.Equal(after.UpdateTime) || b.Exists(t, "batch_pipeline_prod_jobs/"+digest("record-lease-recovery-v1:owner:capture")) {
 			t.Fatal("retained recovery changed custody")
+		}
+	}
+}
+
+func TestRetainedTokenReplayBudget(t *testing.T) {
+	reads, writes := 0, 0
+	b := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, count int) { reads += count },
+		Write:   func(_, _, _ string) { writes++ },
+	})
+	s := Store{Docs: b.Store, Producer: Producer{Pod: "pushd-test", StartedAt: 9900}}
+	fields := row{"record_lane_owner": "batch_live_v1", sessionsField: row{"held": s.identity()}}
+	for _, marked := range []bool{false, true} {
+		if marked {
+			fields["retained_without_transcription_at"] = nil
+		}
+		write(t, b, conversation, fields)
+		reads, writes = 0, 0
+		ok, _, err := s.Begin(t.Context(), "owner", "capture", "held")
+		t.Logf("marked=%t registered=%t reads=%d writes=%d", marked, ok, reads, writes)
+		if ok == marked || (marked && !errors.Is(err, ErrRetained)) || (!marked && err != nil) || reads != 3 || writes != 0 {
+			t.Fatalf("unexpected token replay: %v", err)
 		}
 	}
 }
