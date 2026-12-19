@@ -406,11 +406,13 @@ jobs:
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
-          project_id: based-hardware
-      - name: Observe once with the serving runtime account
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - name: Observe once with the serving runtime account (coverage unknown until erasure check)
         run: |
           set -euo pipefail
           trap 'echo "::error::Cohort unknown. Stop without retry." >&2' ERR
+          # Only the enabled #29311 chart projects summary-cohort. Release
+          # verifies manual 015 separately before enabling that deployment.
           # Create only. Retain the unique window name as a replay fence.
           job="workerd-cohort-$(date -u -d "$START" +%s)"
           k=(kubectl -n prod-omi-backend)

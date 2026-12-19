@@ -181,3 +181,71 @@ func TestCohortReport(t *testing.T) {
 		t.Fatalf("lock timeout: %v %s", err, &out)
 	}
 }
+
+func TestCohortWithout015FailsClosed(t *testing.T) {
+	_, _, pool, _ := openSessionHTTPTestStores(t)
+	// Exercise the missing-column path even once 015 ships.
+	prepareCohort(t, pool)
+	if _, err := pool.Exec(t.Context(), "ALTER TABLE sessions RENAME COLUMN summary_obligated_at TO unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := runSummaryCohort(t.Context(), []string{"2026-01-01T00:00:00Z"}, func(key string) (string, bool) {
+		return pool.Config().ConnString(), key == "DATABASE_URL"
+	}, &out)
+	if err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
+		t.Fatalf("missing migration: %v %s", err, &out)
+	}
+}
+
+// A balanced snapshot cannot prove coverage. Exercise both ways a committed
+// session can disappear, including a tenant cascade outside the purge worker.
+func TestCohortErasureGap(t *testing.T) {
+	for _, path := range []string{"conversation purge", "tenant cascade"} {
+		t.Run(path, func(t *testing.T) {
+			ctx := t.Context()
+			_, privacy, pool, q := openSessionHTTPTestStores(t)
+			prepareCohort(t, pool)
+			start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+			if _, err := pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('keep'), ('erase')"); err != nil {
+				t.Fatal(err)
+			}
+			tag, seedErr := pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,
+				summary_obligated_at,summary_obligated_rev,summary_delivered_at)
+				VALUES ('keep','s','c',1,2,$1,repeat('a',40),$1::timestamptz + interval '12 seconds'),
+				       ('erase','s','c',1,2,$1,repeat('a',40),NULL)`, start)
+			if seedErr != nil || tag.RowsAffected() != 2 {
+				t.Fatalf("seed two obligations: %v", seedErr)
+			}
+			if path == "conversation purge" {
+				if err := privacy.EnqueueConversation(ctx, "erase", "c"); err != nil {
+					t.Fatal(err)
+				}
+				// First fence the session, then finish the chunk-free purge.
+				for range 2 {
+					if worked, err := privacy.Purge(ctx, nil, nil); err != nil || !worked {
+						t.Fatalf("purge: worked=%v err=%v", worked, err)
+					}
+				}
+			} else if err := q.EraseQueue(ctx, "erase"); err != nil {
+				t.Fatal(err)
+			}
+			if age, err := privacy.OldestPendingAge(ctx); err != nil || age != 0 {
+				t.Fatalf("pending age=%v err=%v", age, err)
+			}
+			conn, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+			rows, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("surviving groups=%d err=%v", len(rows), err)
+			}
+			r := rows[0]
+			if r.Eligible != 1 || r.OnTime != 1 || r.Late+r.Pending+r.Terminal+r.Unobserved != 0 {
+				t.Fatalf("expected only the on-time survivor, got %+v", r)
+			}
+		})
+	}
+}

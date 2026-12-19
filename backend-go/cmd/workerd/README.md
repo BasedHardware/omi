@@ -111,12 +111,18 @@ lead's December 19 decision for this readback, even if other SQL access exists.
    Python consumers handle the outbox marker and report the first durable commit
    before installing enabled workerd. Confirm both ready replicas serve the
    admitted report image with intake measurement enabled, the projected
-   `omi_image_revision` and the delivery receiver working.
+   `omi_image_revision` and the delivery receiver working. The #29311 chart
+   renders the `summary-cohort` Downward API volume only for enabled intake
+   with `intake.summaryCohort=true`. The workflow refuses earlier or disabled
+   deployments. The volume cannot attest to migration 015. Verify the migration
+   receipt separately. Missing columns fail the read with no report.
 2. Choose a new whole-second UTC start S. Immediately before S record the
    actual Go Batch ramp value and revision, both serving pod image digests,
    and the serving `backend-sync` and `backend-integration` revisions and shares
    from Cloud Run `status.traffic`. Hold on mixed or unverifiable serving state.
-   Reserve S on SCA-7612 and check prior dispatches so nobody repeats it.
+   Establish the independent [erasure coverage check](#erasure-coverage)
+   below. **Hold dispatch if unavailable.** Check prior dispatches and reserve
+   S on SCA-7612 so nobody repeats it.
 3. At or after S + 18 minutes, Release dispatches `gcp_backend.yml` on `main`
    **once** with `environment=prod`, `mode=workerd-summary-cohort`,
    `requested_by=Release`, `release_version=<YYYY-MM-DDTHH:MM:SSZ>` (S) and
@@ -130,7 +136,9 @@ lead's December 19 decision for this readback, even if other SQL access exists.
    rollouts and traffic changes throughout [S, cutoff], including moves that
    reverted between readings. Attach the JSON unchanged and both sets of pins
    with the run link to SCA-7612. A move, mixed revision or gap voids the
-   window. Resolve the cause and choose a fresh S.
+   window. Attach independent erasure evidence through cutoff. Missing or
+   inconclusive evidence means **unknown**, even if all counts balance.
+   Resolve the cause and choose a fresh S.
 5. Pipeline owns acceptance. Require coverage of the stable [S, S + 15 minutes)
    cohort, cutoff at least 180 seconds after its end, the expected external
    upload group and the serving digest's first 40 hex characters in every
@@ -144,6 +152,29 @@ database reference. It binds one RFC3339 UTC instant at PostgreSQL microsecond
 precision and rolls back one read-only transaction (30s statement, 2s lock
 timeout). Roll back the report by withholding dispatch approval or reverting
 this change. There are no report data writes to undo.
+
+### Erasure coverage
+
+**HOLD. No complete source has been verified.** Release must supply independent
+aggregate evidence that no session rows disappeared from just before S through
+the database cutoff. Cover direct conversation and account purges and the
+`queue_erase_tenant` foreign-key cascade. Check that the evidence covers the
+serving database, both endpoints and the entire interval without gaps, resets
+or unaccounted reporting lag. Hold on any delete that could affect the cohort.
+Never interrupt erasure or preserve deleted content for this check.
+
+`TestCohortErasureGap` starts with two obligations. After either purge path,
+only one on-time row remains and all five counts reconcile to one.
+`omi_session_privacy_oldest_pending_purge_age_seconds` reads zero after
+completion and cannot rule out removals between samples.
+
+If available through existing monitoring, check the [Cloud SQL metric](https://docs.cloud.google.com/sql/docs/postgres/admin-api/metrics)
+`cloudsql.googleapis.com/database/postgresql/tuples_processed_count` on
+`prod-jobs`, filtered to the serving queue database and `operation_type=delete`.
+Review all overlapping delta intervals. A positive value requires investigation.
+This database-wide signal is sampled every minute with up to 165 seconds of
+visibility delay. A missing or zero series alone cannot certify coverage through
+cutoff. Do not substitute it for complete evidence or rerun the report.
 
 ## Preflight
 

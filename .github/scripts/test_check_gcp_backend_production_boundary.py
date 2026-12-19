@@ -130,6 +130,7 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
         self.assertEqual(self.job["env"], {"START": "${{ inputs.release_version }}", "DIGEST": "${{ inputs.workerd_digest }}"})
         self.assertEqual([s.get("uses") for s in self.job["steps"]],
                          [None, "google-github-actions/auth@v3", "google-github-actions/get-gke-credentials@v3", None])
+        self.assertEqual(self.job["steps"][2]["with"]["project_id"], "${{ vars.GCP_PROJECT_ID }}")
         self.assertNotEqual(self.execute(attempt="2"), 0)
         self.assertFalse(self.calls)
         for change in (dict(environment="development"), dict(break_glass_lock="true"), dict(service_images="override"),
@@ -156,6 +157,29 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
             self.assertNotEqual(self.execute(logs=logs), 0)
         self.assertNotEqual(self.execute(wait="1"), 0)
         self.assertEqual(self.calls, ["get", "create", "wait"])
+
+    @unittest.skipUnless(shutil.which("helm"), "requires Helm for the real Deployment template")
+    def test_serving_chart_requires_enabled_measurement(self):
+        chart = ROOT / "backend-go/deploy/workerd"
+        # The report may land first. Until #29311 supplies the projection,
+        # even an intake-enabled serving Deployment must fail closed.
+        default_on = yaml.safe_load((chart / "values.yaml").read_text())["intake"].get("summaryCohort", False)
+        intake = dict(enabled=True, loadBalancerIP="172.16.160.90", tlsSecret="fixture-tls", edgeSecret="fixture-edge",
+                      bucket="based-hardware-batch-pipeline-staging", namespace="batch_pipeline_prod",
+                      computeAudience="https://fixture.example", computeSubject="123456", privacySubject="654321",
+                      summaryQueue="projects/based-hardware/locations/us-central1/queues/enrichment",
+                      summaryHandler="https://fixture.example/summary",
+                      summaryInvoker="fixture@based-hardware.iam.gserviceaccount.com")
+        for values, allowed in ((intake, default_on), (dict(intake, summaryCohort=False), False), ({}, False)):
+            with self.subTest(intake=bool(values), allowed=allowed):
+                rendered = subprocess.run(
+                    ["helm", "template", "prod-omi-workerd", str(chart), "--namespace", "prod-omi-backend",
+                     "-f", str(chart / "values-prod.yaml"), "-f", "-", "--show-only", "templates/deployment.yaml"],
+                    input=json.dumps({"image": {"digest": self.inputs["workerd_digest"]}, "intake": values}),
+                    text=True, capture_output=True, check=True, timeout=5)
+                self.pod = yaml.safe_load(rendered.stdout)["spec"]["template"]["spec"]
+                self.assertEqual(self.execute() == 0, allowed)
+                self.assertEqual(self.calls, ["get", "create", "wait", "logs"] if allowed else ["get"])
 
     def test_refuse_unready_or_unexpected_runtime(self):
         for target, change in (
