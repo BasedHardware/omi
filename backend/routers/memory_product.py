@@ -186,6 +186,8 @@ def search_product_memory(
         finish_list_budget(http_response, budget)
     else:
         budget.observe('truncated' if budget.truncated else 'complete')
+    outcome = 'truncated' if budget.truncated else 'complete'
+    logger.info('memory search outcome route=/memory/search outcome=%s', outcome)
     return response
 
 
