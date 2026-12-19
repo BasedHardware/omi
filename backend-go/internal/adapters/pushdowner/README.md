@@ -1,15 +1,15 @@
 # pushdowner: a pusher socket's owner in Firestore
 
 Implements pushd's `ownerSource` and the custody writer's `Fence` on
-`internal/platform/docstore`. Every read is one `docstore.FencedRead`: a read-only
+`internal/platform/docstore`. Each standalone check uses one `docstore.FencedRead`: a read-only
 transaction that first reads `account_deletions/{uid}`, so an owner being deleted or an
-unreadable marker is never read as allowed, and no read takes a lock. Nothing is cached
+unreadable marker is never read as allowed, and standalone reads take no locks. `WithWriteFence` runs the same checks inside the route mutation’s `docstore.Fenced` transaction. Nothing is cached
 between calls: settings are read once per socket, and the fence is read afresh before and
 after every object, as Python does with its live-privacy lease off (the default). The tests
 need the Firestore emulator (`scripts/with-firestore.sh`).
 
 Reads: `Owner` is 2 document reads per socket (marker, profile). `CheckWrite` is 3 (marker,
-legal-hold gate, tombstone) and `CheckCommitted` 2 (marker, tombstone) per object, so 10 per
+legal-hold gate, tombstone) and `CheckCommitted` repeats those 3 per object, so 12 per
 custody window. Python's equivalent is about 8 per window before its negative caches.
 Compare against the Firestore read budget before ramping.
 

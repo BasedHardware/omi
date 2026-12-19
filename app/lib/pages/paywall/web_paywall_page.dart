@@ -228,6 +228,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
         _closed = true;
         Navigator.of(context).pop(true);
       case RestoreOutcome.free:
+        showRestoreNoPlanFeedback(context);
         await _tell('onRestore', 'free');
       case RestoreOutcome.failed:
         // The web page only knows "free"; a failed read is said natively, never as free.

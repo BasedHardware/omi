@@ -185,7 +185,7 @@ func (s *server) dial(r *http.Request, edge bool) (*websocket.Conn, dialRefusal,
 		header.Set("X-Omi-Edge", "lep1")
 		header.Set("X-Omi-Edge-Session", hex.EncodeToString(id[:]))
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Subprotocols: websocket.Subprotocols(r)}
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Subprotocols: websocket.Subprotocols(r), EnableCompression: true}
 	conn, resp, err := dialer.DialContext(r.Context(), target.String(), header)
 	if err != nil && resp != nil {
 		defer closeQuietly(resp.Body)
@@ -246,9 +246,11 @@ func upgrade(w http.ResponseWriter, r *http.Request, subprotocol string) (*webso
 	}
 	// The client may be a browser with an Origin. Python's authentication is
 	// authoritative and the relay forwards Origin to its upstream.
+	// Python's listen negotiated permessage-deflate; without it client egress ran ~6x larger.
 	upgrader := websocket.Upgrader{
-		HandshakeTimeout: 5 * time.Second,
-		CheckOrigin:      func(*http.Request) bool { return true },
+		HandshakeTimeout:  5 * time.Second,
+		CheckOrigin:       func(*http.Request) bool { return true },
+		EnableCompression: true,
 	}
 	return upgrader.Upgrade(w, r, header)
 }

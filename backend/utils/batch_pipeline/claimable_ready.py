@@ -37,6 +37,13 @@ TIMEOUT = 90
 IDLE_PROBE_TIMEOUT = 15.0
 IDLE_PROBE_MAX_POINTS = 1_024
 IDLE_PROBE_HEAD_BATCH = 64
+# Bounded census when the due count exceeds MAX_ROWS (SCA-5987): walk the active ring
+# heads and stop at this many reachable units. The HPA saturates at maxReplicas x target
+# (12 x 41 = 492), so any count at or above it scales identically. Reads stay inside
+# the census Budget (MAX_POINTS point reads plus the bounded count aggregation).
+# FRESH and RECENT rings are walked before DEEP, so idle-only DEEP work, which the HPA
+# does not size on, can never fill the cap before the foreground count is complete.
+BOUNDED_MAX_UNITS = 1_024
 CENSUS_TTL = INTERVAL + TIMEOUT + 90
 CAPACITY_TTL = TIMEOUT + 90  # first walk can finish just after a throttled refresh
 PRIORITIES = (Priority.FRESH, Priority.RECENT, Priority.DEEP)
@@ -86,6 +93,10 @@ class Incomplete(Exception):
     """Missing evidence must never look like an empty queue."""
 
 
+class RowBudget(Incomplete):
+    """More due rows than one full census may read; use the bounded ring census."""
+
+
 def due_rows(client, namespace, now, transaction, timeout):
     # Include non-admissible ready links: their position can affect reachability.
     deadline = time.monotonic() + timeout
@@ -103,7 +114,7 @@ def due_rows(client, namespace, now, transaction, timeout):
     if type(expected) is not int or expected < 0:
         raise Incomplete('invalid count')
     if expected > MAX_ROWS:
-        raise Incomplete('row budget')
+        raise RowBudget('row budget')
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise Incomplete('deadline')
@@ -122,6 +133,8 @@ class Budget:
         self.deadline = time.monotonic() + (TIMEOUT if timeout is None else timeout)
         self.max_points = MAX_POINTS if max_points is None else max_points
         self.rows = self.points = 0
+        # True when the census fell back to the bounded ring walk (a lower bound, capped).
+        self.bounded = False
 
     def timeout(self, ceiling):
         remaining = self.deadline - time.monotonic()
@@ -272,9 +285,17 @@ def classify(tx, jobs, queue, control, now, ceiling, protect):
 
 
 def _census(view, budget, now):
+    rows = due_rows(view.client, view.namespace, now, view.transaction, budget.timeout(TIMEOUT))
+    try:
+        first = next(rows, None)
+    except RowBudget:
+        # The count alone exceeded MAX_ROWS (no row was streamed). Count reachable heads
+        # in the same snapshot, bounded, instead of publishing nothing (SCA-5987).
+        budget.bounded = True
+        return _walk_rings(view, budget, now, backoff=True, stop=_bounded_stop)
     groups = defaultdict(dict)
     seen = set()
-    for doc in due_rows(view.client, view.namespace, now, view.transaction, budget.timeout(TIMEOUT)):
+    for doc in () if first is None else _chain(first, rows):
         budget.rows += 1
         if budget.rows > MAX_ROWS:
             raise Incomplete('row budget')
@@ -320,6 +341,15 @@ def _census(view, budget, now):
     return totals
 
 
+def _chain(first, rest):
+    yield first
+    yield from rest
+
+
+def _bounded_stop(totals):
+    return sum(counts[None] for counts in totals.values()) >= BOUNDED_MAX_UNITS
+
+
 def sample(store, now, budget):
     with privacy_check_metrics.mode_scope('shadow'):
         return read_snapshot(store, lambda view: _census(view, budget, now), budget)
@@ -347,13 +377,27 @@ def _validate_link(doc, priority, queue_key):
 def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
     """True iff primary-FIFO claimable admissible ready work stays strictly below both limits.
 
-    Walks active scheduler rings head-first in a single read-only snapshot, skipping any
-    FIFO at the first privacy- or duration-blocked link and stopping early once either
-    threshold is reached. Missing/broken links or budget exhaustion raise ``Incomplete``
-    so callers fail closed.
+    Missing/broken links or budget exhaustion raise ``Incomplete`` so callers fail closed.
     """
     if max_ahead <= 0 or max_deep <= 0:
         return False
+
+    def stop(totals):
+        ahead = totals[Priority.FRESH][None] + totals[Priority.RECENT][None]
+        return ahead >= max_ahead or totals[Priority.DEEP][None] >= max_deep
+
+    return not stop(_walk_rings(view, budget, now, backoff=False, stop=stop))
+
+
+def _walk_rings(view, budget, now, *, backoff, stop):
+    """Count reachable admissible ready units on active scheduler rings, head-first.
+
+    One read-only snapshot. Skips any FIFO at the first privacy- or duration-blocked
+    link (its head is counted under that reason) and, with ``backoff``, any FIFO whose
+    shard priority is backed off. Returns per-priority counters (key None means
+    reachable) as soon as ``stop(totals)`` holds or every ring is walked.
+    """
+    totals = {p: Counter() for p in PRIORITIES}
     tx = _Snapshot(view, budget)
     ceiling = provider_config().max_unit_seconds
     control_col = view.client.collection(f'{view.namespace}_control')
@@ -361,7 +405,10 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
     jobs_col = view.client.collection(f'{view.namespace}_jobs')
 
     shard_refs = [control_col.document(f'scheduler_{index:02d}') for index in range(SCHEDULER_SHARDS)]
-    tx.load(shard_refs, ['rings', *(f'p{int(p)}_active' for p in PRIORITIES)])
+    fields = ['rings', *(f'p{int(p)}_active' for p in PRIORITIES)]
+    if backoff:
+        fields += [f'p{int(p)}_batch_available_at' for p in PRIORITIES]
+    tx.load(shard_refs, fields)
 
     ring_entries = []
     seen_queues = set()
@@ -371,6 +418,12 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
         for priority in PRIORITIES:
             if control.get(f'p{int(priority)}_active') is not True:
                 continue
+            if backoff:
+                available = control.get(f'p{int(priority)}_batch_available_at', 0.0)
+                if type(available) not in (int, float) or not math.isfinite(available):
+                    raise Incomplete('invalid backoff')
+                if available > now:
+                    continue
             for queue_key in rings.get(str(int(priority))) or ():
                 if not isinstance(queue_key, str) or not queue_key:
                     raise Incomplete('invalid queue key')
@@ -379,10 +432,21 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
                     seen_queues.add(entry)
                     ring_entries.append(entry)
 
-    ahead = 0
-    deep = 0
-    for start in range(0, len(ring_entries), IDLE_PROBE_HEAD_BATCH):
-        batch = ring_entries[start : start + IDLE_PROBE_HEAD_BATCH]
+    def count(priority, job, reason=None):
+        if is_admissible_ready(job, now):
+            totals[priority][reason] += 1
+        return reason is None and stop(totals)
+
+    # One priority per batch, FRESH then RECENT then DEEP, each in shard order (SCA-5987):
+    # a batch counts all its heads before following chains, so mixing priorities would
+    # let DEEP heads fill the cap before a RECENT chain in the same batch is walked.
+    batches = [
+        entries[start : start + IDLE_PROBE_HEAD_BATCH]
+        for priority in PRIORITIES
+        for entries in ([entry for entry in ring_entries if entry[0] == priority],)
+        for start in range(0, len(entries), IDLE_PROBE_HEAD_BATCH)
+    ]
+    for batch in batches:
         tx.load((queues_col.document(queue_key) for _, queue_key in batch), ['head', 'tail'])
         heads = []
         for priority, queue_key in batch:
@@ -422,14 +486,10 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
         for index, (priority, queue_key, head, tail) in enumerate(heads):
             job, blocked = gated[index]
             if blocked is not None:
+                count(priority, job, blocked)
                 continue
-            if is_admissible_ready(job, now):
-                if priority in (Priority.FRESH, Priority.RECENT):
-                    ahead += 1
-                else:
-                    deep += 1
-                if ahead >= max_ahead or deep >= max_deep:
-                    return False
+            if count(priority, job):
+                return totals
             nxt = job.get('next')
             if nxt:
                 if not isinstance(nxt, str):
@@ -446,13 +506,8 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
                 if current in seen:
                     raise Incomplete('broken FIFO')
                 job = _validate_link(tx.read(jobs_col.document(current)), priority, queue_key)
-                if is_admissible_ready(job, now):
-                    if priority in (Priority.FRESH, Priority.RECENT):
-                        ahead += 1
-                    else:
-                        deep += 1
-                    if ahead >= max_ahead or deep >= max_deep:
-                        return False
+                if count(priority, job):
+                    return totals
                 nxt = job.get('next')
                 if nxt:
                     if not isinstance(nxt, str):
@@ -463,7 +518,7 @@ def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
                     raise Incomplete('tail mismatch')
             active = next_active
 
-    return ahead < max_ahead and deep < max_deep
+    return totals
 
 
 def within_limits(store, now, *, max_ahead: int, max_deep: int, budget: Budget | None = None) -> bool:

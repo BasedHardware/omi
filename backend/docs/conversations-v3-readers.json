@@ -351,6 +351,10 @@
     "policy": "storage",
     "reason": "Skip-day silence push wearer index: reads only the creation time, end fields and client platform of pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
   },
+  "backend/database/wear_reactivation.py:collection": {
+    "policy": "storage",
+    "reason": "Wear reactivation owner index: reads only the creation time, end fields, client platform and recording ids of one account's newest pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
+  },
   "backend/database/outbox_firestore.py:collection": {
     "policy": "storage",
     "reason": "Producer-side first-week scheduling reads only creation, stored-window, and processing-tier metadata; it does not expose conversation content."
@@ -890,6 +894,10 @@
   "backend/utils/conversations/v3/summary.py:user_conversations": {
     "policy": "both",
     "reason": "Owner-scoped v3 projection/summary/pending transactions through the explicit recording-aware storage helper."
+  },
+  "backend/utils/conversations/v3/unopened.py:user_conversations": {
+    "policy": "conversations",
+    "reason": "An explicit GUI open of a validated visible detail releases only its owner's pending V3 projection at the same revision."
   },
   "backend/utils/developer_item_reads.py:get_conversation": {
     "policy": "conversations",

@@ -13,6 +13,9 @@ The health listener serves `GET /health` and `GET /ready`. Readiness requires th
 Postgres migration checksums. The separate metrics listener serves `GET /metrics` for a
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
+A gauge whose database read fails or times out is left out of that scrape while every other
+metric is still served, and the session custody owner counts come from a once-a-minute pass,
+never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
 budget. The queue returns claims that have not reached a handler and cancels handlers already

@@ -170,7 +170,7 @@ Future<LockedMinuteRun> _run(
   SharedPreferences.setMockInitialValues(prefs);
   // The phone's ledger is wal_index.sqlite; test suites default to the JSON files.
   walSqliteStoreOverride = true;
-  WalFileManager.resetIndexStoreForTesting();
+  await WalFileManager.resetIndexStoreForTesting();
   await seedPowerGymWalHistory(
     syncedCount: syncedHistory,
     pendingBacklogCount: pendingBacklog,
@@ -180,7 +180,7 @@ Future<LockedMinuteRun> _run(
     referenceTime: start,
   );
   _seedStaleBatchBuffer(temp);
-  WalFileManager.resetIndexStoreForTesting();
+  await WalFileManager.resetIndexStoreForTesting();
 
   ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
   ManualScheduler.recordSites = true;
@@ -337,7 +337,12 @@ Future<LockedMinuteRun> _run(
     PendantRingCustody.shared.endConnection(lockedMinutePendant.id, 1);
     _clearWorkerObservers();
     router.scheduler = null;
+    // Finish the last batch publication while the WAL is still available.
+    await batch.close();
     await world.dispose();
+    // Disconnect queues a deferred SQLite checkpoint, even after the last frame.
+    await PendantRingCustody.shared.flush();
+    await WalFileManager.resetIndexStoreForTesting();
     AnalyticsManager.resetForTesting();
   }
 }

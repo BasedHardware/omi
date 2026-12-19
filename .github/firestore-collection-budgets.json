@@ -606,7 +606,7 @@
       "reviewed": "2026-12-01"
     },
     {
-      "site": "backend/database/batch_pipeline_purge.py",
+      "site": "backend/database/batch_pipeline_detach.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",
       "owner": "Pipeline allowance parking (SCA-2195)",
@@ -614,8 +614,9 @@
       "reads_per_unit_budget": 8,
       "reads_per_day_budget": 8000000,
       "basis": "planning-bound",
-      "source": "SCA-2195: one hold-counter read in the existing job-erasure transaction plus its shadow refresh. Reserve eight incremental reads/job for two attempts and counter refresh overhead; one 1M-job purge/day plans 8M reads. Other job/queue/control/privacy reads retain their existing family budgets. No recurring scan; only allowance_held jobs read this counter. More retries, repeated bulk purges or over 1M/day require remeasurement before accepting this planning envelope.",
-      "reviewed": "2026-11-14"
+      "source": "SCA-2195: one hold-counter read in the existing job-erasure transaction plus its shadow refresh. Reserve eight incremental reads/job for two attempts and counter refresh overhead; one 1M-job purge/day plans 8M reads. Other job/queue/control/privacy reads retain their existing family budgets. No recurring scan; only allowance_held jobs read this counter. More retries, repeated bulk purges or over 1M/day require remeasurement before accepting this planning envelope. Moved with detach_job from batch_pipeline_purge.py to the leaf module batch_pipeline_detach.py (SCA-9622); reads unchanged.",
+      "reviewed": "2026-11-14",
+      "retention": "Read-only here: one existing allowance-hold owner document per unlink of an allowance-held job; the unlink decrements held_count. Holds are created and expired by database/batch_pipeline_allowance_hold.py, unchanged by this move."
     },
     {
       "site": "backend/database/batch_pipeline_delivered_share.py",
@@ -846,8 +847,8 @@
       "reads_per_unit_budget": 16401,
       "reads_per_day_budget": 4723488,
       "basis": "planning-bound",
-      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and aborts without streaming if count > 16384; otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
-      "reviewed": "2026-12-11"
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and never streams if count > 16384 (SCA-5987: it then runs the bounded active-ring head census in the same snapshot, whose job, queue, control and authority point reads share the MAX_POINTS=8192 cap and stop at BOUNDED_MAX_UNITS=1024 reachable units, so a pass stays <= 17 + 8192 reads); otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
+      "reviewed": "2026-12-17"
     },
     {
       "site": "backend/utils/batch_pipeline/claimable_ready.py",
@@ -956,6 +957,45 @@
       "reads_per_unit_budget": 2000000,
       "reads_per_day_budget": 4000000,
       "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. At most one masked result read per committed segment. No serving-path reads."
+    },
+    {
+      "site": "backend/database/batch_pipeline_recovery.py",
+      "expression": "f'{namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one deleted-conversation head retirement attempt on the pull path",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 300000,
+      "basis": "measured",
+      "source": "backend/utils/batch_pipeline/deleted_head.py + backend/database/batch_pipeline_recovery.py retire_deleted_head: one queue point read inside the retirement transaction, at most MAX_PER_PULL=4 attempts per pull commit, only for a head refused as conversation_deleted. Upper bound = every privacy head park: ro-prod in-cluster Prometheus increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z (all privacy reasons, 44 parked heads). A successful retirement removes the head, so steady state is far lower (SCA-9622).",
+      "reviewed": "2026-12-17",
+      "retention": "Read-only here: the existing batch_pipeline_*_queues documents (one per owner and priority) gain no new documents from this site. They are unlinked by the existing queue drain and the account/conversation purge paths (backend/database/batch_pipeline_purge.py); retirement detaches the dead head through that same unlink code."
+    },
+    {
+      "site": "backend/database/batch_pipeline_detach.py",
+      "expression": "f'{namespace}_control'",
+      "collection_pattern": "batch_pipeline_*_control",
+      "owner": "Goal: Margin",
+      "unit": "one FIFO unlink (detach_job) of a batch job inside the caller's transaction",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 360000,
+      "basis": "measured",
+      "source": "detach_job moved unchanged from backend/database/batch_pipeline_purge.py (_detach_job) to this leaf module (SCA-9622) so the batch worker can reuse the unlink without importing the purge. One point read per unlink. Callers: the batch purge (bounded by its batch_pipeline_*_jobs purge budget, 57,600 reads/day) and the deleted-conversation head retirement (≤300,000 attempts/day: ro-prod increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z, and an unlink runs only after a successful retirement precheck). Total ≤ 360,000/day.",
+      "reviewed": "2026-12-18",
+      "retention": "Read-only here on existing per-owner documents; no new documents. The unlink deletes an emptied queue document and rewrites the shard control document, as batch_pipeline_purge did before this move."
+    },
+    {
+      "site": "backend/database/batch_pipeline_detach.py",
+      "expression": "f'{namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one FIFO unlink (detach_job) of a batch job inside the caller's transaction",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 360000,
+      "basis": "measured",
+      "source": "detach_job moved unchanged from backend/database/batch_pipeline_purge.py (_detach_job) to this leaf module (SCA-9622) so the batch worker can reuse the unlink without importing the purge. One point read per unlink. Callers: the batch purge (bounded by its batch_pipeline_*_jobs purge budget, 57,600 reads/day) and the deleted-conversation head retirement (≤300,000 attempts/day: ro-prod increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z, and an unlink runs only after a successful retirement precheck). Total ≤ 360,000/day.",
+      "reviewed": "2026-12-18",
+      "retention": "Read-only here on existing per-owner documents; no new documents. The unlink deletes an emptied queue document and rewrites the shard control document, as batch_pipeline_purge did before this move."
     }
   ],
   "exempt": [

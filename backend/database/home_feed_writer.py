@@ -14,7 +14,8 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Mapping
 import weakref
 
-from config.home import home_receipt_known_dirty_skip_enabled
+from config.home import home_producer_lease_skip_enabled, home_receipt_known_dirty_skip_enabled
+from config.listen_reconnect import FIELD as PRODUCER_FIELD
 from database.batch_account_authority_schema import USER_POLICY_FIELDS
 
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION as LIST_SOURCE_VERSION
@@ -71,6 +72,10 @@ SAFE_FIELDS = frozenset(
         'v3_live_title_state',
     }
 )
+
+
+# listen_batch_reconnect.renew rewrites only this nested lease every RENEW_SECONDS; it carries no Home content.
+PRODUCER_LEASE_PATH = f'{PRODUCER_FIELD}.lease_expires_at'
 
 
 # Firestore transaction id -> the Transaction whose callback recorded receipt hints. Weak: a hint lives
@@ -130,22 +135,94 @@ def note_stored_conversation(transaction: Any, ref: Any, row: Mapping[str, Any] 
         return
 
 
+_FENCED_KNOWN_DIRTY: ContextVar[frozenset[str]] = ContextVar("home_feed_fenced_known_dirty", default=frozenset())
+
+
+@contextmanager
+def fenced_known_dirty(path: str | None):
+    """Name a conversation whose read proved its receipt dirty, for one write fenced on that read.
+
+    ``path`` is the conversation's DocumentReference path. The Commit hook leaves that receipt's upsert
+    out only when the request's write to it carries a last-update-time precondition: a Commit that
+    lands proves the conversation (and so its receipt, see ``receipt_known_dirty``) did not change
+    since the read. An unfenced write of the same path keeps the receipt.
+    """
+    if not path:
+        yield
+        return
+    token = _FENCED_KNOWN_DIRTY.set(_FENCED_KNOWN_DIRTY.get() | {path})
+    try:
+        yield
+    finally:
+        _FENCED_KNOWN_DIRTY.reset(token)
+
+
+def dirty_receipt_path(ref: Any, row: Mapping[str, Any] | None) -> str | None:
+    """``ref``'s path when its stored ``row`` proves the Home receipt dirty and the skip is on."""
+    if not receipt_known_dirty(row) or not home_receipt_known_dirty_skip_enabled():
+        return None
+    path = getattr(ref, 'path', None)
+    return path if isinstance(path, str) else None
+
+
+def update_conversation_unfenced(ref: Any, data: Mapping[str, Any], row: Mapping[str, Any] | None, fence) -> Any:
+    """``ref.update(data)``, fenced on the read of ``row`` only to drop a receipt that read proved dirty.
+
+    ``fence()`` returns the last-update-time write option of that read. A conversation that moved since
+    (FailedPrecondition) is written exactly as before, unfenced and with its receipt.
+    """
+    path = dirty_receipt_path(ref, row)
+    if path:
+        from google.api_core.exceptions import FailedPrecondition
+
+        try:
+            with fenced_known_dirty(path):
+                return ref.update(data, option=fence())
+        except FailedPrecondition:
+            pass
+    return ref.update(data)
+
+
+def _fenced_known_dirty(request: Any) -> set[str]:
+    paths = _FENCED_KNOWN_DIRTY.get()
+    if not paths:
+        return set()
+    raw_writes = request.get('writes') if isinstance(request, dict) else getattr(request, 'writes', None)
+    proven = set()
+    for raw in raw_writes or ():
+        write = Write.pb(Write(raw) if isinstance(raw, dict) else raw)
+        if not write.HasField('update') or not write.current_document.HasField('update_time'):
+            continue
+        parts = write.update.name.split('/')
+        path = '/'.join(parts[5:9]) if len(parts) == 9 and parts[4] == 'documents' else ''
+        if path in paths:
+            proven.add(path)
+    return proven
+
+
 def known_dirty_receipts(request: Any) -> frozenset[str]:
-    """Conversation paths whose receipt the committing transaction attempt proved dirty. Never raises."""
+    """Conversation paths whose receipt the committing transaction attempt (or a fenced write) proved dirty.
+
+    Never raises.
+    """
+    try:
+        fenced = _fenced_known_dirty(request)
+    except Exception:
+        fenced = set()
     try:
         tx_id = request.get('transaction') if isinstance(request, dict) else getattr(request, 'transaction', None)
         if not tx_id:
-            return frozenset()
+            return frozenset(fenced)
         with _RECEIPT_HINT_LOCK:
             transaction = _RECEIPT_HINTS.get(tx_id)
             hints = getattr(transaction, _RECEIPT_HINT_ATTR, None) if transaction is not None else None
             # The SDK clears _id once an attempt commits or rolls back, so a finished attempt's hints never
             # apply to a later transaction, even one given the same id.
             if hints is None or hints[0] != tx_id or getattr(transaction, '_id', None) != tx_id:
-                return frozenset()
-            return frozenset(hints[1])
+                return frozenset(fenced)
+            return frozenset(hints[1] | fenced)
     except Exception:
-        return frozenset()
+        return frozenset(fenced)
 
 
 def _parts(write):
@@ -181,7 +258,10 @@ def affects_home(write):
         return False
     if write.delete or not Write.pb(write).HasField('update_mask'):
         return True
-    fields = {p.split('.', 1)[0].strip('`') for p in write.update_mask.field_paths}
+    paths = list(write.update_mask.field_paths)
+    if parts[7] == 'conversations' and home_producer_lease_skip_enabled():
+        paths = [p for p in paths if p != PRODUCER_LEASE_PATH]
+    fields = {p.split('.', 1)[0].strip('`') for p in paths}
     fields.update(t.field_path.split('.', 1)[0] for t in write.update_transforms)
     if parts[7] == 'conversations':
         # Nested lease and receipt updates carry no Home content. Mixed

@@ -7,6 +7,8 @@ replace the Codemagic/App Store Connect/Google Play owner runbooks.
 ## Linear mobile release conveyor (SCA-6956)
 
 Changes touching recording, sync, deletion or payments must ship behind a server-side off-switch.
+Dart-only fixes to existing behavior can also ship over the air; see
+[Signed Shorebird fixes](#signed-shorebird-fixes).
 
 GitHub Actions coordinates mobile releases with `omi-control-01` (Release
 Owner) as the read-only backstop. Codemagic builds the binaries. The train and
@@ -724,6 +726,13 @@ Run the Codemagic `mobile-shorebird-check` before enabling a platform. The
 signed dev release, patch activation and rollback. Unset means ordinary
 Flutter. A failed enabled release stops the build. The first compatible
 binary for each platform still goes through its usual store process.
+
+Both switches are on. Every store build since iOS 1.0.612 (1792) and Android
+1.0.614 (1815) is a Shorebird release, so a qualifying Dart fix reaches live
+installs without store review: about 1.5 h from merge to staging, applied on
+the next cold launch. Prefer this path over waiting for a store train. List the
+bases with `shorebird releases list --flavor prod` and patch every build the
+App Store or Play production track still serves.
 
 Use OTA for reviewed Dart fixes to existing behavior. Route features,
 permissions, native code, plugins, assets and migrations through the stores.

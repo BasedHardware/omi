@@ -780,7 +780,7 @@ def preflight_listen_slot_a() -> None:
         }
     )['Listen URL map']
     try:
-        active = active_backend(route)
+        active = active_backend(route, allow_listend=True)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError('production all-targets deploy requires a stable, reviewed Listen route') from exc
     if active != INCUMBENT:

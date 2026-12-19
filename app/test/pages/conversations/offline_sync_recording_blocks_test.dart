@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +26,7 @@ import 'package:omi/pages/conversations/recording_blocks.dart' show RecordingBlo
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
 import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -461,16 +463,54 @@ void main() {
     final sync = await _pump(tester, _tooOldAfternoon());
     expect(find.textContaining('30m'), findsOneWidget);
     RecordingBlocksMemo.groupings = 0;
+    AutoSyncPage.dayFlattenings = 0;
     for (var i = 0; i < 5; i++) {
       sync.notifyListeners();
       await tester.pump();
     }
     expect(RecordingBlocksMemo.groupings, 0, reason: 'five progress ticks, the same files');
+    expect(AutoSyncPage.dayFlattenings, 0, reason: 'the same recordings reuse their day rows');
     expect(find.textContaining('30m'), findsOneWidget);
     sync.wals.removeLast();
     sync.notifyListeners();
     await tester.pump();
     expect(RecordingBlocksMemo.groupings, 1, reason: 'one file left: regroup once');
+    expect(AutoSyncPage.dayFlattenings, 1, reason: 'new recordings: one new flattening');
+  });
+
+  testWidgets('a recording just past the clock-skew limit gets its day once now reaches it, the same day',
+      (tester) async {
+    var now = DateTime(2026, 6, 15, 12);
+    await withClock(Clock(() => now), () async {
+      final startSeconds = now.millisecondsSinceEpoch ~/ 1000 + deviceCaptureFutureToleranceSeconds + 60;
+      final sync = await _pump(tester, [
+        Wal(
+          timerStart: startSeconds,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'pendant',
+          filePath: 'fixture.pcm',
+        ),
+      ]);
+      expect(find.text('No date'), findsOneWidget);
+      AutoSyncPage.dayFlattenings = 0;
+      now = now.add(const Duration(seconds: 30));
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 0, reason: 'still before the boundary: the cached rows');
+      expect(find.text('No date'), findsOneWidget);
+
+      now = now.add(const Duration(seconds: 31)); // 12:01:01, the same calendar day
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 1, reason: 'the boundary passed: one new flattening');
+      expect(find.text('No date'), findsNothing);
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 1, reason: 'no boundary left: cached again');
+    });
   });
 
   testWidgets("the recording's Delete removes every file it is made of", (tester) async {

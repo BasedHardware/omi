@@ -1333,3 +1333,60 @@ def test_batch_projection_honors_late_v3_finish_only_with_whole_record(whole_nat
     assert result['v3_manual_end_requested'] is True
     assert result.get('v3_manual_end', False) == whole_native_record
     assert result.get('v3_pending', False) == whole_native_record
+
+
+def test_fragment_tail_rejects_only_provably_short_inventories():
+    from utils.batch_pipeline.record_barrier import precheck_fragment_tail
+
+    def fragment(start, samples):
+        return {'timestamp': start, 'raw_offset_samples': 0, 'span': {'samples': samples}}
+
+    finish = datetime.fromtimestamp(102, timezone.utc)
+    short = fragment(100, 16000)
+    with pytest.raises(ValueError, match='retained capture tail not durable yet'):
+        precheck_fragment_tail([short], None, finish)
+    with pytest.raises(ValueError, match='retained capture tail not durable yet'):
+        precheck_fragment_tail([short], finish, None)
+    precheck_fragment_tail([fragment(100, 32000), fragment(101, 8000)], finish)
+    precheck_fragment_tail([short, {'timestamp': 101, 'span': {'samples': 1}}], finish)
+    precheck_fragment_tail([fragment(100, 30399)], finish)
+    precheck_fragment_tail([fragment(100, 0)], finish)
+
+
+async def test_short_coldline_slice_never_opens_payload_until_rollback(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from utils.batch_pipeline import live
+
+    store = MemoryStore()
+    current = recording(record_audio_closed=True, finished_at=datetime.fromtimestamp(102, timezone.utc))
+    register_recording('synthetic', current, store=store, now=0)
+    _, segment = record_identity('synthetic', 'record')
+    pending = store.rows['jobs', segment]
+    store.client = Mock()
+    store.client.collection.return_value = store.client.document.return_value = store.client
+    store.client.get.return_value.to_dict.return_value = current
+    monkeypatch.setattr(live, 'create_storage_client', Mock())
+    monkeypatch.setattr(live, 'create_artifact_store', Mock())
+    monkeypatch.setattr(live, 'authorize_record_language', AsyncMock(return_value=(None, False)))
+    monkeypatch.setattr(live, 'native_finish_route', Mock(return_value=None))
+    chunk = {
+        'timestamp': 100,
+        'raw_offset_samples': 0,
+        'span': {'samples': 16000},
+        'storage_class': 'COLDLINE',
+    }
+    listing = Mock(return_value=[chunk])
+    walk = Mock(side_effect=RuntimeError('walk started'))
+    monkeypatch.setattr(live, 'list_audio_chunks', listing)
+    monkeypatch.setattr(live, 'retained_record_units', walk)
+    monkeypatch.delenv('RECORD_READ_CUT_ENABLED', raising=False)
+    with pytest.raises(ValueError, match='retained capture tail not durable yet'):
+        await live.admit_recording(store, pending, now=1)
+    walk.assert_not_called()
+    assert pending['state'] == 'record_pending'
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', 'off')
+    with pytest.raises(RuntimeError, match='walk started'):
+        await live.admit_recording(store, pending, now=2)
+    assert listing.call_count == 2
+    walk.assert_called_once()

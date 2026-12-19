@@ -531,6 +531,11 @@ RECOVERY_DISPATCH_INTERVAL_DEFAULT = 5.0
 RECOVERY_DISPATCH_INTERVAL_MAX = 60.0
 
 
+def inline_quarantine_sweep_enabled() -> bool:
+    """Keep the inline scan unless Release disables it alongside a dedicated dispatcher."""
+    return os.getenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', '').strip().lower() != 'false'
+
+
 def recovery_dispatch_interval_seconds() -> float:
     """Ship-on: serving dispatches quarantine recovery on its own short loop.
 
@@ -854,6 +859,16 @@ def serving_projection_sweep_enabled() -> bool:
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP')
+
+
+def sweep_leader_only_enabled() -> bool:
+    """Default on (ops kill switch). A periodic serving pass runs the projection sweep only on the instance
+    holding the ``serving_sweep`` lease; every other instance skips it.
+
+    Off, it runs on every serving instance each tick, so its reads grow with the instance count. Commit and
+    owner wakes, follow-up discovery and attempts, the held-owner drain and Record admission stay on every
+    instance either way. The lease fails open. Kill switch: 'false'."""
+    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() != 'false'
 
 
 def projection_outbox_enabled() -> bool:
