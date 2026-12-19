@@ -3666,7 +3666,7 @@ environments:
               name: prod-omi-backend-secrets
               key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
+          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: '', category: rollout}
           CONVERSATIONS_V3_STAGE:
             config_map:
               name: prod-omi-backend-config
