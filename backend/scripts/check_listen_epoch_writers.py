@@ -88,6 +88,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
+    'backend/database/apps.py::apply_versioned_app_review': _writer(
+        NOT_LIVE,
+        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
+    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
@@ -345,6 +349,14 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/import_jobs.py::cancel_import_job_if_active': _writer(
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc (import_jobs.py:51,59)',
+    ),
+    'backend/database/import_jobs.py::claim_import_job_for_processing': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/import_jobs.py::reap_stale_import_job_if_stale': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
     ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,

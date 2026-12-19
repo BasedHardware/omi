@@ -171,7 +171,7 @@ def test_the_served_slots_fill_and_are_never_exceeded_and_the_backlog_clears_soo
             assert when >= world.units[segment_id].admitted_at - EPOCH + enter
         admitted = [world.units[segment_id].admitted_at for _, segment_id, _ in world.overflow_moves]
         assert admitted == sorted(admitted)  # oldest first
-        assert {world.units[s].route for s in world.units if world.units[s].language == 'ja'} == {'soniox'}
+        assert {world.units[s].route for s in world.units if world.units[s].language == 'ja'} == {'modulate'}
         assert result['japanese_wait'] <= 60.0  # a Japanese unit never waits a minute for its slot
         assert set(world.billed_posts().values()) == {1}
     # About four times the vendor calls a minute, and the same backlog is transcribed much sooner.

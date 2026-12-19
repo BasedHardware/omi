@@ -100,6 +100,7 @@ test_deletion_feedback_update_only.py
 test_dependency_async_boundaries.py
 test_deploy_diarizer_batch.py
 test_deploy_input_validation.py
+test_deploy_workflow_input_hardening.py
 test_desktop_message_quota_router.py
 test_desktop_rest_inventory.py
 test_developer_auth_context_static.py
