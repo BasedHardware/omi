@@ -667,7 +667,7 @@ def codemagic_check_run(repository: str, sha: str) -> tuple[dict[str, object] | 
     if not isinstance(pages, list):
         return None, "gh api returned invalid check-runs pages"
 
-    matching_runs: list[tuple[tuple[datetime, datetime, int], dict[str, object]]] = []
+    matching_runs: list[tuple[tuple[int, datetime, datetime], dict[str, object]]] = []
     for page in pages:
         if not isinstance(page, dict):
             return None, "gh api returned an invalid check-runs page"
@@ -685,8 +685,13 @@ def codemagic_check_run(repository: str, sha: str) -> tuple[dict[str, object] | 
     return max(matching_runs, key=lambda run: run[0])[1], None
 
 
-def codemagic_check_run_sort_key(check_run: dict[str, object]) -> tuple[datetime, datetime, int]:
-    """Order check runs even when started_at is absent, which check_run_sort_key rejects."""
+def codemagic_check_run_sort_key(check_run: dict[str, object]) -> tuple[int, datetime, datetime]:
+    """Order check runs even when started_at is absent, which check_run_sort_key rejects.
+
+    GitHub assigns a larger numeric id to each newly created check run, including
+    reruns, so the id orders a newer queued run (no started_at) above an older
+    completed run. Timestamps remain the deterministic fallback for a missing id.
+    """
     timestamps: list[datetime] = []
     for field_name in ("started_at", "completed_at"):
         value = check_run.get(field_name)
@@ -700,7 +705,8 @@ def codemagic_check_run_sort_key(check_run: dict[str, object]) -> tuple[datetime
                 timestamp = parsed.astimezone(timezone.utc)
         timestamps.append(timestamp)
     check_run_id = check_run.get("id")
-    return (timestamps[0], timestamps[1], check_run_id if type(check_run_id) is int else 0)
+    numeric_id = check_run_id if type(check_run_id) is int and check_run_id > 0 else 0
+    return (numeric_id, timestamps[0], timestamps[1])
 
 
 def codemagic_check_started_age_seconds(check_run: dict[str, object]) -> int | None:
