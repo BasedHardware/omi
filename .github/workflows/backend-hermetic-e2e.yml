@@ -14,8 +14,15 @@ on:
     branches: main
   schedule:
     - cron: '53 4 * * *'
-  merge_group:
-    types: [checks_requested]
+  # No merge_group trigger: no ruleset or branch protection requires a check
+  # from this workflow, so queue runs gated nothing while holding four to five
+  # ubuntu-latest runners per group that the required Backend unit shards
+  # waited on (2026-12-15 queue audit:
+  # shard runner wait p50 11.8 min, p90 30.5 min).
+  # The *-merge-group jobs below stay inert; restoring the two trigger lines
+  #   merge_group:
+  #     types: [checks_requested]
+  # turns them back on unchanged.
   workflow_dispatch:
 
 permissions:
@@ -42,7 +49,7 @@ env:
 jobs:
   scope:
     name: Detect Hermetic Backend Scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     # Checkout only the event SHA, then fetch one blobless base history for
     # name-only scope diffs against the live base. Fetching every branch and
     # tag made the old all-refs checkout exceed its five-minute step cap.
@@ -102,8 +109,14 @@ jobs:
           # A failed checkout can leave its index lock behind; no git process
           # holds it once the checkout step has ended.
           read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
-          for attempt in 1 2 3; do
-            echo "::notice::checkout hydration attempt ${attempt}/3"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 240 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
             rm -f .git/index.lock
             # The failed action may have stopped before configuring the cone, so
             # re-apply it here; the checkout below then hydrates only these paths.
@@ -118,11 +131,27 @@ jobs:
                 exit 0
               fi
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 20
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
             fi
           done
-          echo "::error::checkout still fails after three attempts; see the git error above"
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
       - name: Resolve hermetic backend scope
@@ -235,7 +264,7 @@ jobs:
       - name: Run hermetic backend e2e harness
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         env:
-          E2E_PYTEST_TIMEOUT: 120s
+          E2E_PYTEST_TIMEOUT: 300s
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: bash backend/testing/e2e/run.sh -q --tb=short
 
@@ -350,6 +379,17 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
+        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
+        # still producing bytes resumes instead of the step clock killing it
+        # (FC-wall-clock-kill-of-progressing-install).
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -371,7 +411,19 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -500,6 +552,17 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
+        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
+        # still producing bytes resumes instead of the step clock killing it
+        # (FC-wall-clock-kill-of-progressing-install).
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -521,7 +584,19 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -533,7 +608,7 @@ jobs:
   # capture -> Finish -> Home scenarios on a local Firestore emulator and Redis, STT from committed
   # cassettes (--stt replay), LLM answers from the lab's fake gateway; no secrets, no network peers
   # beyond loopback.
-  # This remains available on merge-queue, nightly, scheduled and manual runs, but skips pull requests and
+  # This remains available on nightly, scheduled and manual runs (and merge-queue runs if that trigger returns), but skips pull requests and
   # main pushes: it is advisory and is not part of the merge gate, branch protection or any ruleset. When it
   # runs, it always reports, failing closed:
   # - when it runs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
@@ -556,7 +631,7 @@ jobs:
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-

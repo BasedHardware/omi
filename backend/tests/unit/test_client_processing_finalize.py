@@ -107,7 +107,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
-        'upsert_memory_vector',
         'delete_memory_vector',
         'upsert_vector2',
         'update_vector_metadata',
@@ -138,7 +137,6 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add('database.memories', AutoMockModule('database.memories'))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={'vector_delete_ids': []})
     memories.get_memories = MagicMock(return_value=[])
 
     redis = add('database.redis_db', AutoMockModule('database.redis_db'))
@@ -2596,3 +2594,25 @@ def test_scope_only_attribution_change_drops_projection_at_router_and_transactio
         _UID, {'transcript_segments': segments}, {'client_processing': projection, 'status': 'processing'}
     )
     assert updates == {'status': 'processing'} and not updates.submitted_projection_bound
+
+
+def test_an_in_progress_end_resolves_speakers_on_the_end_path(monkeypatch, stack) -> None:
+    """The synchronous End is an End the owner asked for: 45 s, and a labels run may follow (speaker_budget)."""
+    from utils.conversations import speaker_budget
+
+    pc, conv = stack
+    _enable_flag(monkeypatch, pc)
+    _spy_managed_effects(monkeypatch, pc)
+    _authorize(monkeypatch, pc, _basic_decision())
+    _install_sync_finalize_store(monkeypatch, pc, conv)
+    _prepare_finalize(monkeypatch, conv, _in_progress())
+    paths = []
+    original = conv.process_conversation
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        paths.append(speaker_budget.current_path())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(conv, 'process_conversation', recording)
+    conv.process_in_progress_conversation(request=conv.ProcessConversationRequest(), uid=_UID)
+    assert paths == ['end'] and speaker_budget.current_path() != 'end'

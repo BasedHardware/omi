@@ -4,8 +4,9 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta, timezone
 
-from config.llm_spend import v3_summary_first_open_gating_enabled
+from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
@@ -82,17 +83,19 @@ def outline_recovery_target(row):
         row.get('v3_derived')
         and row.get('status') == 'completed'
         and row.get('v3_process_failure_reason') == 'outline'
+        and not is_pre_pairing_quarantined(row)
         and not any(row.get(key) for key in ('discarded', 'deleted', 'is_locked'))
     )
 
 
 def needs_open_reconcile(row, *, promote_llm=False):
-    return row.get('v3_derived') and (
-        row.get('status') == 'in_progress'
-        or row.get('v3_unlocked')
-        or (
-            row.get('v3_process_failure_reason') == 'outline'
-            and (promote_llm or v3_summary_first_open_gating_enabled())
+    return (
+        row.get('v3_derived')
+        and not is_pre_pairing_quarantined(row)
+        and (
+            row.get('status') == 'in_progress'
+            or row.get('v3_unlocked')
+            or (row.get('v3_process_failure_reason') == 'outline' and promote_llm)
         )
     )
 
@@ -100,6 +103,8 @@ def needs_open_reconcile(row, *, promote_llm=False):
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
+        and not historical_tier.is_historical(row)
+        and not is_pre_pairing_quarantined(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'
         and row.get('data_protection_level') not in {'private', 'e2ee'}
@@ -274,7 +279,8 @@ def created_eligible(row):
     """A visible, completed, notes-bearing derived row owes one conversation-created delivery.
 
     Mirrors the legacy suppressions: discarded, locked, recordings, free-tier terminal minimums
-    (terminal_no_derived_effects) and silent backfill never fan out; hidden rows wait for visibility.
+    (terminal_no_derived_effects), historical-tier rows and silent backfill never fan out; hidden rows wait for
+    visibility.
     """
     return bool(
         row
@@ -292,6 +298,8 @@ def created_eligible(row):
         and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
+        and not is_pre_pairing_quarantined(row)
+        and not historical_tier.is_historical(row)
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'

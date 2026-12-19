@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "यामुळे {count} संभाषण एकात विलीन होतील. सर्व सामग्री विलीन आणि पुनः निर्मित केली जाईल.",
+    "mergeConversationsMessage": "यामुळे {count} संभाषणे एकात विलीन होतील. मूळ संभाषणे हटवली जातील आणि ती पुनर्संचयित करता येणार नाहीत.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "प्रतिक्रिया / बग",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "वैशिष्ट्य सुचवा",
     "helpCenter": "मदत केंद्र",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1098,34 +1095,12 @@
             }
         }
     },
-    "wordsUsedThisMonth": "या महिन्यात {used} of {limit} शब्द वापरले",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "या महिन्यात {used} of {limit} अंतर्दृष्टी मिळवली",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "दृश्यमानता",
     "visibilitySubtitle": "कोण संभाषण आपल्या सूचीमध्ये दिसतात हे नियंत्रण करा",
     "showShortConversations": "लघु संभाषण दाखवा",
     "showShortConversationsDesc": "मर्यादेपेक्षा लहान संभाषण प्रदर्शित करा",
-    "showDiscardedConversations": "त्याग केलेले संभाषण दाखवा",
-    "showDiscardedConversationsDesc": "त्याग केलेले चिन्हांकित संभाषण समाविष्ट करा",
+    "showDiscardedConversations": "फिल्टर केलेली संभाषणे दाखवा",
+    "showDiscardedConversationsDesc": "फिल्टर केलेली आणि पार्श्वभूमी आवाजाची संभाषणे होमवर समाविष्ट करा",
     "shortConversationThreshold": "लघु संभाषण मर्यादा",
     "shortConversationThresholdSubtitle": "या मर्यादेपेक्षा लहान संभाषण लपवल्या जातील जोपर्यंत वरील सक्षम नाही",
     "durationThreshold": "अवधान मर्यादा",
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "३०० प्रीमियम मिनिटे + डिव्हाइसवर अनलिमिटेड",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "मिनिटे",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "वापर पहा",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "बॅटरी ड्रेन लक्षणीयरित्या वाढेल.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ऑडिओ स्थानिकरित्या प्रक्रिया केला जातो. ऑफलाइन कार्य करते, अधिक खाजगी, परंतु अधिक बॅटरी वापरते.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.",
     "mcpConnectionFailed": "MCP सर्व्हरशी जोडणे अयशस्वी झाले",
     "authorizingMcpServer": "अधिकृत केत आहे…",
     "whereDidYouHearAboutOmi": "तू आमच्याकडे कसे आला?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "अद्याप कोणीही नाही",
     "deleteTasksTitle": "{count, plural, =1{1 कार्य हटवायचे?} other{{count} कार्ये हटवायची?}}",
     "tasksCountLabel": "{count, plural, =1{1 कार्य} other{{count} कार्ये}}",
+    "homeUnresolvedTasks": "{count, plural, =1{तुमचे १ काम अपूर्ण आहे} other{तुमची {count} कामे अपूर्ण आहेत}}",
     "sharedTasksAdded": "{count, plural, =1{तुमच्या यादीत 1 कार्य जोडले} other{तुमच्या यादीत {count} कार्ये जोडली}}",
     "sharedTasksAddButton": "{count, plural, =1{1 कार्य जोडा} other{{count} कार्ये जोडा}}",
     "sharedTasksTitle": "{name} यांनी {count, plural, =1{1 कार्य शेअर केले} other{{count} कार्ये शेअर केली}}",
@@ -11259,7 +11224,7 @@
     "dreamReportIdle": "पाहण्यासाठी अजून काही नवीन नाही.",
     "dreamReportLoadFailed": "Dream अहवाल लोड करता आला नाही.",
     "dreamReportEmptyTitle": "अजून एकही पास नाही",
-    "dreamReportEmptyBody": "Dream साधारण दर तासाला तुमच्या खात्यात काय बदलले ते पाहते.",
+    "dreamReportEmptyBody": "नवीन ऍक्टिव्हिटी जमा झाल्यावर, किंवा तुम्ही आता चालवा टॅप केल्यावर, Dream पार्श्वभूमीवर एक फेरी चालवते.",
     "dreamReportScheduled": "शेड्यूल केलेले",
     "dreamReportManual": "मॅन्युअल",
     "dreamReportFailed": "अयशस्वी ({error})",
@@ -11696,16 +11661,12 @@
     "onDeviceMeterLineHours": "{percent}% वापरले · सुमारे {hours} तास रेकॉर्डिंग शिल्लक · {reset}",
     "onDeviceGetMoreUsage": "अधिक वापर मिळवा",
     "onDeviceGettingSpeechReady": "बोलणे तयार होत आहे · {percent}%",
-    "heldAudioSavedBody": "तुम्ही या महिन्याची मर्यादा गाठली आहे. तुमच्या रेकॉर्डिंग जतन केल्या आहेत आणि मर्यादा {date} रोजी रीसेट झाल्यानंतर लिहिल्या जातील.",
-    "heldAudioPhoneChosenBody": "नवीन रेकॉर्डिंग या फोनवर लिहिल्या जातील. प्रतीक्षेतील रेकॉर्डिंग मर्यादा {date} रोजी रीसेट झाल्यानंतर लिहिल्या जातील.",
     "heldAudioRecordingTitle": "रेकॉर्डिंग, {time}",
     "heldAudioRecordingSubtitle": "{duration} · लिहिण्याच्या प्रतीक्षेत",
     "heldAudioLiveTitle": "क्लाउड ट्रान्सक्रिप्शन थांबवले आहे",
     "heldAudioLiveBody": "तुम्ही या महिन्याची मर्यादा गाठली आहे. Omi रेकॉर्ड करत राहतो.",
     "heldAudioRecordedSinceLimit": "मर्यादेनंतर {minutes} मिनिटे रेकॉर्ड झाली",
-    "heldAudioTranscribesOn": "मर्यादा {date} रोजी रीसेट झाल्यानंतर लिहिले जाईल",
     "heldAudioWaiting": "{duration} प्रतीक्षेत",
-    "heldAudioWaitingOn": "मर्यादा {date} रोजी रीसेट झाल्यानंतर लिहिले जाईल",
     "heldAudioCardTitle": "{duration} ट्रान्सक्रिप्शनच्या प्रतीक्षेत",
     "heldAudioAndMore": "{count, plural, =1{आणि आणखी 1} other{आणि आणखी {count}}}",
     "heldAudioRecovering": "तुमच्या प्रतीक्षेत असलेल्या रेकॉर्डिंगचे लिप्यंतरण होत आहे",
@@ -12111,6 +12072,9 @@
     "referralClaimShort": "मिळवा",
     "paymentDeclinedTitle": "तुमचे कार्ड नाकारले गेले",
     "paymentDeclinedMonthlyMessage": "कार्ड अपडेट करा, किंवा {plan} महिन्याला {price} मध्ये परत मिळवा",
+    "paymentDeclinedAutoMonthlyMessage": "तुमचे {yearly} चे वार्षिक पेमेंट पूर्ण झाले नाही. {date} रोजी किंवा त्यानंतर आम्ही तुम्हाला दरमहा {monthly} च्या मासिक प्लॅनवर हलवू. वार्षिक प्लॅनवर राहण्यासाठी तुमचे कार्ड अपडेट करा, किंवा {settings} मध्ये रद्द करा.",
+    "monthlyMoveTitle": "तुम्ही आता मासिक प्लॅनवर आहात",
+    "monthlyMoveMessage": "{date} रोजी {price} आकारले गेले आणि हे दरमहा नूतनीकरण होते. {settings} मध्ये रद्द करा. परताव्यासाठी {email} वर लिहा.",
     "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
@@ -12131,12 +12095,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} मोफत मिनिट} other{{limit} मोफत मिनिटे}} वापरली",
     "freeMinutesResets": "{date} रोजी रीसेट",
-    "freeCapTitle": "या महिन्याची {minutes} मिनिटे वापरली गेली आहेत",
-    "freeCapBody": "Omi अजूनही रेकॉर्ड करत आहे. ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा.",
+    "freeCapBody": "Omi अजूनही रेकॉर्ड करत आहे.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "अमर्यादित क्लाउड ट्रान्सक्रिप्शन",
     "freeCapProAccuracy": "सर्वोत्तम अचूकता",
     "freeCapProWaiting": "तुमची प्रतीक्षेतील रेकॉर्डिंग्ज ट्रान्सक्राइब करते",
+    "planChoiceRowTitle": "Omi अजूनही रेकॉर्ड करत आहे",
+    "planChoiceRowSubtitle": "ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा",
     "freeCapPhoneSubtitle": "मोफत. तुम्ही परत बदलेपर्यंत चालू राहते.",
     "transcribingOnThisPhone": "या फोनवर ट्रान्सक्राइब होत आहे",
     "getPro": "Pro मिळवा",
@@ -12161,6 +12126,7 @@
     "finishBackToHome": "होमवर परत जा",
     "conversationSummaryWhenItEnds": "हे संभाषण संपल्यावर सारांश",
     "deviceUploadsWaitingOnServer": "सर्व्हरवर प्रतीक्षेत असलेले अपलोड",
+    "syncSectionUploaded": "अपलोड झाले",
     "deviceUploadsWaitingOnServerSubtitle": "तुमचा ऑडिओ तुमच्या डिव्हाइसवर किंवा फोनवर सुरक्षित आहे",
     "conversationSummaryThrough": "{time} पर्यंतचा सारांश",
     "conversationRecentTranscript": "अलीकडील प्रतिलेख",
@@ -12241,9 +12207,6 @@
     "deletedRecordingWillBeProcessed": "या रेकॉर्डिंगवर प्रक्रिया सुरू राहील. संभाषण दिसल्यानंतर तुम्ही ते हटवू शकता.",
     "deleteRecordingKeepsConversation": "इथून हटवल्यावर फोनवरील प्रत हटते. ज्या रेकॉर्डिंगचे लिप्यंतरण झाले आहे, त्यांची संभाषणे कायम राहतात.",
     "batteryRestartToRefresh": "रिफ्रेश करण्यासाठी Omi पुनः सुरू करा",
-    "onTheWayAllowanceHeldTitle": "आपले मिनिटे नूतनीकृत झाल्यावर {date} रोजी प्रक्रिया होईल",
-    "onTheWayAllowanceHeldUpgrade": "किंवा प्लॅन अपग्रेड करून त्यांची लगेच प्रक्रिया करा",
-    "onTheWayDayProcessesOn": "{date} रोजी प्रक्रिया",
     "transcriptHoldLineHint": "कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.",
     "experimentalDesign": "प्रायोगिक डिझाइन",
     "experimentalDesignDescription": "प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.",
@@ -12329,7 +12292,7 @@
     "firstMemoryFreeTalkPhone": "फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.",
     "consentPromiseEncrypted": "पाठवताना आणि साठवताना एन्क्रिप्ट केलेले.",
     "deviceUploadingQueue": "{duration} अपलोड होत आहे",
-    "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
+    "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
     "speakerClipStop": "क्लिप थांबवा",
     "localAudioKeepAlwaysSubtitle": "प्रत्येक रेकॉर्डिंग या फोनवर राहते.",
     "firstMemoryTranscriptPlaceholder": "तुम्ही बोलत असताना तुमचे शब्द इथे दिसतील.",
@@ -12438,6 +12401,8 @@
     "peopleDeletePartial": "सर्वांना हटवता आले नाही: {deleted}/{total} हटवले. उरलेल्यांसाठी पुन्हा प्रयत्न करा.",
     "voiceProfileEndToTeach": "Omi सध्या संभाषण रेकॉर्ड करत आहे. ते संपवा; Omi नेहमीप्रमाणे ते सेव्ह करेल आणि मग तुमचा आवाज ऐकेल.",
     "voiceProfileEndAndTeach": "संभाषण संपवा आणि शिकवा",
+    "voiceProfileOmiPaused": "तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.",
+    "voiceProfileCouldNotResume": "रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceProfileCouldNotEnd": "संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceSetupReadyEmpty": "संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल",
     "storageOnThisPhone": "या फोनवर",
@@ -12460,9 +12425,6 @@
     "heldProcessPartial": "{processed} ची प्रक्रिया सुरू आहे. {left} या महिन्याच्या मिनिटांमध्ये बसले नाही.",
     "heldProcessNoMinutes": "या महिन्यासाठी मिनिटे शिल्लक नाहीत",
     "heldProcessNothingWaiting": "प्रक्रियेसाठी काहीही प्रतीक्षेत नाही",
-    "cloudHeldAudioStatus": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल",
-    "heldConversationBody": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.",
-    "onTheWayCloudHeldSubtitle": "{date} नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा",
     "onDeviceChargingOnly": "चार्जिंग सुरू असतानाच डाउनलोड करा",
     "onDeviceModelChoice": "मॉडेल",
     "onDeviceModelChoiceBody": "प्रत्येक मॉडेल वेगवेगळ्या भाषा समर्थित करते. तुम्ही वापरत असलेलेच मॉडेल डाउनलोड केले जाते.",
@@ -12649,6 +12611,11 @@
     "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
     "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
+    "phoneOnlySavePreparing": "तयार होत आहे {done}/{total}",
+    "phoneOnlySavePartial": "सेव्ह केलेल्या: {saved}/{total} फायली. वाचता न आलेल्या: {failed}.",
+    "phoneOnlySaveNoSpace": "पुरेशी मोकळी जागा नाही. हा ऑडिओ सेव्ह करण्यासाठी सुमारे {gigabytes} GB मोकळी जागा लागेल.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 रेकॉर्डिंग तुमच्या खात्याशी जुळत नाही} other{{count} रेकॉर्डिंग तुमच्या खात्याशी जुळत नाहीत}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ती या फोनवर वापरलेल्या दुसऱ्या खात्याची असू शकते.} other{त्या या फोनवर वापरलेल्या दुसऱ्या खात्याच्या असू शकतात.}}",
     "phoneOnlyDownloadAll": "सर्व डाउनलोड करा",
     "captureCheckSttKey": "API की तपासा",
     "captureSttAudioRefused": "काही ऑडिओचे प्रतिलेखन झाले नाही",
@@ -12687,5 +12654,64 @@
     "syncPhoneReviewBody": "या फोनवरील {duration} रेकॉर्डिंग ट्रान्स्क्रिप्शनसाठी Omiकडे पाठवायचे का? यामध्ये क्लाउड मिनिटे वापरल्या जातील.",
     "syncSendToCloud": "क्लाउडवर पाठवा",
     "syncKeepOnPhone": "फोनवर ठेवा",
-    "syncPhoneReviewFailed": "या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा."
+    "syncPhoneReviewFailed": "या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.",
+    "checkingRecording": "रेकॉर्डिंगची तपासणी सुरू आहे…",
+    "noFailedRecordings": "अयशस्वी रेकॉर्डिंग नाहीत",
+    "reprocessShort": "पुन: प्रक्रिया करा",
+    "chatSourcesCount": "{count, plural, =1{1 स्रोत} other{{count} स्रोत}}",
+    "taskProjects": "प्रकल्प",
+    "taskProjectUnknown": "प्रकल्प अनुपलब्ध",
+    "taskProjectNew": "नवीन प्रकल्प",
+    "taskProjectRename": "प्रकल्पाचे नाव बदला",
+    "taskProjectArchive": "प्रकल्प संग्रहित करा",
+    "taskProjectRestore": "प्रकल्प पुनर्स्थापित करा",
+    "taskProjectAnchor": "हा प्रकल्प सुरू करण्यासाठी वाटप न झालेले कार्य निवडा.",
+    "taskProjectName": "प्रकल्पाचे नाव",
+    "taskProjectMove": "प्रकल्पात हलवा",
+    "taskProjectError": "प्रकल्प अपडेट करणे अयशस्वी. पुन्हा प्रयत्न करा.",
+    "taskProjectLoadError": "प्रकल्प लोड करणे अयशस्वी.",
+    "taskProjectPartial": "काही कार्ये हलवणे अयशस्वी. प्रकल्प आणि कार्ये एकाच ध्येयाचे आहेत याची खात्री करा.",
+    "taskProjectArchived": "संग्रहित",
+    "taskProjectMismatch": "त्याच ध्येयाचा खुला प्रकल्प निवडा.",
+    "taskProjectAuto": "{name} मध्ये जोडले",
+    "taskProjectCreateFailed": "नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.",
+    "projectCreateAction": "प्रोजेक्ट तयार करा",
+    "projectFirstTask": "पहिले कार्य",
+    "projectChooseTask": "विद्यमान कार्य निवडा",
+    "projectNoProjects": "अजून कोणतेही प्रोजेक्ट नाहीत",
+    "projectEmptyHint": "संबंधित कार्ये एकत्र ठेवण्यासाठी ती प्रोजेक्टमध्ये गटबद्ध करा.",
+    "projectAlreadyExists": "या नावाचा प्रोजेक्ट आधीच आहे.",
+    "projectArchivedHint": "कार्ये जोडण्यापूर्वी हा प्रोजेक्ट पुनर्संचयित करा.",
+    "projectSavedTaskRetry": "कार्य जतन केले आहे. प्रोजेक्ट तयार करणे पूर्ण करण्यासाठी पुन्हा प्रयत्न करा.",
+    "projectUseTask": "हे कार्य वापरा",
+    "projectChooseTitle": "कार्य निवडा",
+    "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "अपलोडसाठी प्रतीक्षेत",
+    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर",
+    "dreamReportExplainer": "Dream तुमचे खाते पार्श्वभूमीवर व्यवस्थित करते. तुमच्या संभाषणांमधील टायपो आणि चुकीची ऐकलेली नावे दुरुस्त करते, डुप्लिकेट विलीन करते आणि तुम्ही ज्याविषयी बोलता त्याला स्मृती आणि सुचवलेल्या कार्यांमध्ये रूपांतरित करते.",
+    "dreamReportPassExplainer": "प्रत्येक रन म्हणजे एक फेरी: मागील वेळेनंतर तुमच्या खात्यात काय बदलले याची एक तपासणी. Dream ने केलेला कोणताही बदल तुम्ही अलीकडील बदलांमध्ये पूर्ववत करू शकता.",
+    "googleTasksDueDateOnly": "तुमची कार्ये तुमच्या Google Tasks खात्याशी सिंक होतात. Google Tasks फक्त अंतिम तारीख ठेवते, वेळ नाही, त्यामुळे तुम्ही सेट केलेल्या वेळेत Omi चे स्वतःचे रिमाइंडर तुम्हाला तरीही अलर्ट करतात.",
+    "phoneRecordingsPickerTitle": "डिव्हाइसवरील रेकॉर्डिंग्ज",
+    "phoneRecordingsPickerHint": "क्लाउडवर ट्रान्स्क्राइब करण्यासाठी रेकॉर्डिंग्ज निवडा. तुम्ही पुष्टी करेपर्यंत काहीही पाठवले जात नाही.",
+    "phoneRecordingsSearch": "दिवस किंवा वेळेनुसार शोधा",
+    "phoneRecordingFromOmi": "Omi कडून",
+    "phoneRecordingsSelected": "{count, plural, =1{1 रेकॉर्डिंग निवडले आहे} other{{count} रेकॉर्डिंग्ज निवडले आहेत}}",
+    "phoneRecordingsSendDuration": "क्लाउडवर {duration} पाठवा",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1 रेकॉर्डिंग क्लाउडवर पाठवायचे का?} other{{count} रेकॉर्डिंग्ज क्लाउडवर पाठवायचे का?}}",
+    "storageSavedBackupsTitle": "सेव्ह केलेल्या संभाषणांचे बॅकअप",
+    "storageSavedBackupsSubtitle": "तुमची संभाषणे आधीच सेव्ह केली आहेत. या फोनवरील कॉपी हटवल्याने जागा मोकळी होते, पण डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर पुन्हा मिळवता येणार नाहीत.",
+    "storageDeleteBackups": "या फोनवरील बॅकअप हटवा",
+    "storageDeleteBackupsTitle": "{duration} चे संभाषण बॅकअप हटवू?",
+    "storageDeleteBackupsMessage": "तुमची सेव्ह केलेली संभाषणे तशीच राहतील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर या कॉपींमधून पुन्हा मिळवता येणार नाहीत. हे हटवताना सिंक थांबते.",
+    "storageDeleteAllBackupsNote": "सेव्ह केलेल्या संभाषण बॅकअपचे {duration} देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.",
+    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नाही",
+    "restoreNoPlanHint": "कोणतीही सक्रिय योजना आढळली नाही. तुमच्या खरेदीत Pro समाविष्ट आहे का? लिंक किंवा कोडसाठी तुमचा ऑर्डर ईमेल तपासा.",
+    "restoreEnterCode": "कोड प्रविष्ट करा",
+    "shopifyClaimUsed": "ही ऑफर आधीच वापरली गेली आहे.",
+    "shopifyClaimHasPlan": "तुमच्याकडे आधीच सक्रिय योजना आहे.",
+    "shopifyClaimRevoked": "ही ऑफर आता उपलब्ध नाही.",
+    "shopifyClaimInvalid": "हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.",
+    "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
+    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे."
 }

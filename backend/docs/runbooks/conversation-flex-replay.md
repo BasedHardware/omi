@@ -1,22 +1,41 @@
 # Conversation Flex and outline cache replay
 
 SCA-4247 uses the existing Luna lanes.
-Cloud Tasks CAPTURE_END structure and L1 fanout opt in using the recording
-close time. An admitted phase has at most 57 seconds of gateway time, with
-Standard reserves of 40 seconds for structure and 24 for L1. A phase with a
-positive budget too short for Flex uses Standard within that budget.
-With the default-on switch, interactive, catch-up, pusher socket, sync
-finalization, silent backfill, server recovery and derive calls use Standard
-unless they enter an eligible durable scope with time remaining. Tool turns,
-streaming requests, BYOK, and caller-selected tiers are excluded from scoped
-Flex. The gateway can retry one receipt-free upstream Flex HTTP 429 when another
-useful attempt fits. In scoped mode, only a confirmed receipt-free 429 can use
-the Standard reserve. Any other Flex failure ends scoped dispatch. Standard
-retries and failover share the caller's original deadline. Flex timeouts end
-dispatch in both modes because the provider may bill the timed-out call.
+Structure gets a shared budget at the notes step for durable Cloud Tasks
+CAPTURE_END, [inline background rollover](../listen_pusher_pipeline/changes/2026-12-17-background-notes-flex.md)
+and automatic SYNC_UPDATE outbox work. Waited and promoted work, keyed notes,
+streaming, BYOK and caller-selected tiers stay outside this path. Only
+conv-structure accepts scoped tool turns. Its 110-second window shrinks across
+the agent and one-shot recovery. Agent turns also leave five seconds for
+transport before forced submit. A 75-second submit point allows up to 30 seconds
+of Flex and 40 of Standard. Below 52 seconds, send no structure budget.
+The gateway retries at most one confirmed receipt-free Flex 429 when it fits.
+A scoped structure, summary, memory-lane, action-item or app-result timeout can
+spend the Standard reserve even if the first attempt also bills. Attempts share
+the original request deadline.
+
+SCA-4247 uses `flex_first` with a required backend budget for structure, outline,
+app results and action items, plus scoped `flex` for `memories` and `memory-l2`.
+Removing a lane from `LLM_GATEWAY_FLEX_FIRST_LANES` returns it to Standard.
+Setting `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off` disables outline, app results
+and action items. None uses legacy Flex when scoped retries are disabled.
+Deploy the matching gateway code and list together. Restore the prior list
+before rolling back to a gateway without the background-only guard.
+
+Only bounded background notes leases admit short tasks (27s cap, 14s Standard)
+and app results (57s cap, 40s Standard). Automatic finalization also admits app
+results alongside memory lanes (`memory_l1`, `memories`, `memory_l2`) in the
+shared derived-effects window. All non-baseline expansions (`conv-structure`,
+`memories`, `memory-l2`, 58–60s outline windows, `conv-app-result`,
+`conv-action-items`, and >110s V3 summaries) require healthy fleet admission
+(`<5%` Flex HTTP 429 in `flex_admission.py`). At 60s and above the existing
+outline policy applies. Keep the 15s publication reserve. Compare matched 24h
+Standard cost shares by lane and combined after full serving. Stop expansion
+above 5% Flex HTTP 429 or below a 60% relative reduction in Standard share.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
-non-manual outline with headroom before close + 2 hours. It reserves 45 seconds
+non-manual outline with headroom before close + 2 hours, or one already past it
+(nothing is left to protect there). It reserves 45 seconds
 for Standard and 15 for publication, with at most 110 seconds of gateway time
 per builder pass. A foreground open can take the existing lease during the
 background model call. The old token cannot publish, although a provider call
@@ -24,32 +43,50 @@ already in flight can still charge. The Flex attempt has its own counter and
 leaves both realtime attempts available. On a background gateway timeout the
 builder can publish the deterministic outline within its publication budget.
 The fallback stays out of the result cache so an open can try Standard.
+Check [recording-detail recovery](../listen_pusher_pipeline/changes/2026-12-10-v3-flex-outline-open-recovery.md)
+separately from summary takeover when validating an open race.
 
 Set `LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off` in the gateway and backend to disable
-scoped Flex and use legacy Flex-first for configured lanes. Legacy Flex-first
+scoped Flex. Structure never enters legacy Flex-first. Other configured lanes may. Legacy Flex-first
 can fall back to Standard on non-timeout failures. To roll a lane back to
 Standard, exclude it from `LLM_GATEWAY_FLEX_FIRST_LANES`. Set the lane list to
 `off` to disable every listed lane and turn off the separate outline Flex arm
-for an all-Standard rollback. The outline experiments default off.
-Release owns enabling `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=on` in the backend and
-gateway and `OMI_OUTLINE_CACHE_PREFIX=on` in the backend after Margin GO and the
-paired replay. Enable each arm independently, starting on the approved replay
-cohort. Before expanding to eligible live outlines, confirm foreground p95/p99,
-the close + 2h deadline, and net spend against matched Standard traffic. Margin
-checks the first full 24-hour cohort window before authorizing expansion.
-Set either key to `off` to roll its arm back.
+for an all-Standard rollback. `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` (backend and
+gateway) and `OMI_OUTLINE_CACHE_PREFIX` (backend) served on in production and
+graduated to a code default of on on 2026-12-17 (David approval). Set either key
+to `off` to roll its arm back without a redeploy.
 
-SCA-6906 also uses the outline Flex switch for V3 summaries. Only eligible
-finished background summaries in bounded Cloud Tasks deliveries can send a
-Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
+V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX`
+(SCA-6906). It defaults off, so turning outline Flex on in the gateway leaves
+summaries on Standard. The backend still sends the summary budget while
+`LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` is on in the backend; only the gateway
+summary switch spends it on Flex. The paired replay turns both gateway switches on.
+The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
+Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
+counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins
+`LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items`.
+Restore `omi:auto:memory-l1` alone to roll back all four background-only Flex-first lanes.
+
+An eligible leased summary can add 42 seconds once to a 120-second Cloud
+Tasks pass. Up to 147 seconds reach the gateway (105 Flex and 42 Standard),
+bounded by remaining pass time less five seconds and by close + two hours
+less 15 seconds while that deadline is still ahead. The SDK timeout is 152
+seconds with no retries. If the original pass cannot fit 12 seconds of Flex,
+42 of Standard and five of transport, it gets no extension. Publication and
+subsequent memory admission keep the same pass clock; the v3 memory stage opens
+its shared memory scope (`memory_l1`, `memories`, `memory_l2`) whenever at least
+42 seconds remain. Compare [summary latency from speech landing](../listen_pusher_pipeline/changes/2026-11-30-v3-summary-latency-observability.md)
+and check [continuation after a settled summary](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)
+when a later stage runs out of time.
 An explicit recording detail open can take over the model lease and use the
 Standard summary-open lane. The previous token cannot persist a result. The gateway requires the
 summary-specific budget header, which old backends do not send. Roll the
 foreground backend services to the preemption-capable revision before the
 background task handler starts sending the new header.
 `LLM_GATEWAY_FLEX_FIRST_LANES` does not admit either V3 summary lane.
-First-open generation gating is independent. Keep both the backend and gateway
-Flex switches off to roll back scoped V3 summary and outline dispatch.
+First-open generation gating is independent. Set the gateway summary switch off to
+roll back summary Flex alone. Keep the backend and both gateway Flex switches off
+to roll back scoped V3 summary and outline dispatch.
 
 The gateway now applies an explicit cache policy to
 `omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
@@ -117,16 +154,19 @@ an authorized provider-backed replay.
 The replay models an explicit recording-detail open after a terminal
 background outline timeout. The builder publishes a deterministic fallback
 outside the result cache. A later explicit open runs Standard in a separate
-request with `OMI_V3_SUMMARY_FIRST_OPEN_GATING=off`. The route probe covers both
+request. The route probe covers both
 the detail GET and the summary stream. It verifies that Standard fills the
 outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
 
-The summary timeout cases end the background dispatch after one Flex attempt.
-Those cases model no summary publication, a missed deadline, and pending
-extraction. An explicit outline recovery does not recover the timed-out
-summary in this replay.
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` is retired (2026-12-17): the backend no longer
+reads it, and setting it has no effect. `OMI_V3_UNOPENED_DELAY` (SCA-3655) replaces
+it. Ignore any later instruction in this runbook to enable it.
+
+The summary timeout cases spend the Standard reserve after the timed-out Flex
+attempt and publish the Standard answer. The timed-out Flex attempt stays in the
+record with indeterminate usage.
 
 ## Gateway readback
 
@@ -140,10 +180,40 @@ Release is contingent on the paired gate, SCA-3677 transcript access, SCA-3655
 open promotion, and SCA-3657 chat/search freshness. The local deterministic
 transport and concurrency checks do not measure model quality or served spend.
 
-`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With it off, summary
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With both first-open switches off, summary
 reads keep the existing generation path, background enrichment proceeds
 without waiting for a detail open, and the existing background processing
 marker retains its queue semantics. Enable only after SCA-3677 preserves
 full MCP and API agent read access to deferred conversations. Set the
 switch back to `off` to restore the default behavior. The switch is
 independent of the background Flex recovery and outline switches.
+
+## On-demand first summary (SCA-3655)
+
+Deploy the detail and streaming readers before setting `OMI_V3_UNOPENED_DELAY=on` on a canary builder.
+The switch defaults off. Admission excludes MCP keys, OAuth grants and developer keys, including revoked
+credentials still present: hosted MCP and API/OAuth accounts stay fully eager. The answer lives in Redis
+`v3:agent_reader:{uid}` (`database/agent_reader.py`): every authenticated hosted MCP request stamps `1` for
+30 days, so an active MCP account costs admission no Firestore read. Every other admission checks credentials
+(at most three indexed one-document reads). Cache only positive results for 30 days. A failed lookup keeps
+eager processing. Manual Finish, rewrites of written notes and hidden rows stay eager.
+Late speech on an unopened card still waits for its first open.
+
+An admitted automatic conversation publishes its transcript, title and outline as `completed` and carries
+`v3_unopened=True` with `v3_process_pending=False`. There is no deadline: no pending scan, sweep, retry or
+memory redrive reads or wakes it. Only an explicit GUI open (detail read or summary stream with
+`X-Omi-Recording-Detail: 1`) releases it, in one transaction that clears `v3_unopened`, restores
+`v3_process_pending` and queues the summary as user-ended; the stream writes the summary in the foreground and
+the queued task reuses it for memories. Before enabling, verify on the deployed Flutter build that
+opening a completed outline from Home returns `tile_state=writing` and streams the summary without a refresh.
+
+A conversation never opened never pays for its summary or memories. A conversation already deferred
+stays deferred after its owner's first MCP call: agent reads never promote it
+(SCA-3677). Turning the switch off stops new admissions; rows already deferred still wait for an open.
+
+Compare a full day of like-for-like traffic. Split `omi_conversations_v3_wakes_total` by source
+(`summary_open`) and result, and confirm no sweep wake touches a deferred row. Check fresh transcript list,
+search and detail counts against control and ensure agent reads cause zero promotions. Compare matched client
+open-to-first-text and open-to-summary p50, p95 and p99 by platform and recording length. Stop admission on a
+regression. Compare gateway estimated USD/day for outline, summary, foreground summary and memory L1 by tier,
+including retries, adjusted for volume and overlapping Flex changes.

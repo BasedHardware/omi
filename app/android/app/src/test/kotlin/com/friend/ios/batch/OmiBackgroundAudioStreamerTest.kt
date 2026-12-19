@@ -51,6 +51,8 @@ class OmiBackgroundAudioStreamerTest {
         fun refuse(code: Int) = listener.onFailure(this, IllegalStateException("refused"),
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("refused").build())
         fun values() = frames.map { it[0].toInt() }
+        fun ids() = frames.map { (it[0].toInt() and 0xff) or ((it[1].toInt() and 0xff) shl 8) }
+        fun closeCleanly(code: Int) = listener.onClosed(this, code, "")
     }
 
     private class Harness {
@@ -573,5 +575,45 @@ class OmiBackgroundAudioStreamerTest {
         h.frame(2)
         assertEquals(2, h.renewals.size)
         assertTrue(h.sockets.isEmpty())
+    }
+
+    // SCA-9445 review F4: this stream is the only copy of the audio it carries, so a 1013 close must not add a
+    // reconnect delay. A cooldown queued past the 200 frame bound at 100 frames/s, and handback cleared it.
+    private fun Harness.idFrame(id: Int) =
+        streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, id.toByte(), (id shr 8).toByte()))
+
+    @Test fun `a 1013 close reconnects on the next frame and numbered frames survive a delayed open`() {
+        val h = Harness()
+        h.idFrame(0)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        // 100 frames/s; the new socket takes 1.5 s to open.
+        for (id in 1..150) {
+            h.idFrame(id)
+            assertEquals("reconnect starts on the first frame after the close", 2, h.sockets.size)
+            h.time += 10
+        }
+        h.sockets.last().open()
+        assertEquals((1..150).toList(), h.sockets.last().ids())
+        assertEquals(listOf(0), h.sockets.first().ids())
+    }
+
+    @Test fun `unlock after a 1013 reconnect drops no numbered frame`() {
+        val h = Harness()
+        h.idFrame(0)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        for (id in 1..100) {
+            h.idFrame(id)
+            if (id == 10) h.sockets.last().open()
+            h.time += 10
+        }
+        // Unlock: Flutter takes the stream back on the next frame.
+        h.foreground = true
+        h.prefs.values["nativeBleForegroundReady"] = true
+        h.idFrame(101)
+        assertEquals(2, h.sockets.size)
+        assertTrue(h.sockets.last().closed)
+        assertEquals((1..100).toList(), h.sockets.last().ids())
     }
 }

@@ -4,7 +4,10 @@ import logging
 import math
 import threading
 import time
+import traceback
 from enum import Enum
+from functools import partial
+from typing import NamedTuple
 
 from config import batch_ready_count_cap
 from config.firestore_read_levers import lever_enabled
@@ -35,7 +38,7 @@ from database.batch_pipeline_store import (
 from utils.batch_pipeline.leader import TIMELINESS_LEASE_GRACE_SECONDS, TIMELINESS_METRICS, LeaderLease
 from utils.batch_pipeline.contracts import Priority, WORK_OUTCOMES
 from utils.observability.reasons import AdmissionHoldReason, ReasonFamily, reason_label
-from utils.lifecycle_metrics import PhaseMetrics
+from utils.lifecycle_metrics import DEFAULT_REFRESH_SECONDS, PhaseMetrics
 from utils.batch_pipeline import vendor_route_metrics as vendor_metrics, record_wal_metrics
 from utils.batch_pipeline.fresh_guard import FreshGuard
 from utils.batch_pipeline.delivered_share import DeliveredShare
@@ -193,12 +196,11 @@ def record_privacy_stop(stop: str) -> None:
     ).inc()
 
 
-# Per tick: eight count aggregations (one read per 1,000 index entries, minimum one each) and three head reads.
-VENDOR_HELD_REFRESH_SECONDS = 300.0
-
 LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep', Priority.BACKLOG: 'backlog'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
 PARK_REASONS = frozenset({'privacy', 'pool_duration'})
+# Retired dead-head reasons (utils/batch_pipeline/deleted_head.py, SCA-9622).
+PURGE_REASONS = frozenset({'conversation_deleted', 'recording_privacy_changed'})
 
 
 def age_seconds(started: float | None, now: float) -> float:
@@ -210,6 +212,11 @@ def age_seconds(started: float | None, now: float) -> float:
 
 
 QUEUE_SAMPLE_FRESH_SECONDS = 60.0
+# The age and HPA capacity gauges refresh at most every 45 s (3 x METRICS_SAMPLE_SECONDS) and are
+# stamped when their Firestore reads start, so reads that end more than 15 s late blanked the
+# capacity series between refreshes (FailedGetExternalMetric). 90 s tolerates one slow refresh
+# and stays inside the adapter's 120 s capacity cutoff (#28590).
+CAPACITY_SAMPLE_FRESH_SECONDS = 90.0
 # The queue sampler's admissible ready count is capped at the HPA saturation point (SCA-6363); one
 # uncapped count per priority this often keeps the backlog series true for dashboards.
 READY_UNCAPPED_SAMPLE_SECONDS = 300.0
@@ -242,13 +249,35 @@ class _HeldAgeGauge(Gauge):
                 yield metric
 
 
+class _Census(NamedTuple):
+    epoch: object
+    started: float
+    timestamp: float
+    token: str
+    counts: dict
+    # A bounded ring census (due rows over MAX_ROWS) is a capped reachable count with
+    # head-only exclusions, so it publishes no growth term above its own count.
+    bounded: bool = False
+
+    def excluded(self, priority):
+        row = self.counts[priority]
+        return sum(row.values()) - row.get(None, 0)
+
+    def ready(self, priority, total):
+        # Treat all net growth as reachable so bursts need not wait for the
+        # next privacy walk. Only a complete walk may lower the baseline.
+        if self.bounded:
+            return self.counts[priority].get(None, 0)
+        return max(self.counts[priority].get(None, 0), total - self.excluded(priority))
+
+
 class _ClaimableMetrics:
     """Publish a single immutable generation to a scrape. Never block the HPA heartbeat."""
 
     def __init__(self, registry, scope, leader):
         self.scope, self.leader = scope, leader
+        self.capacity: tuple[object, float, float, dict[int, int]] | None = None
         self.clear()
-        self.due = 0.0
         self.future = None
         registry.register(self)
 
@@ -256,6 +285,26 @@ class _ClaimableMetrics:
         # Invalidates an in-flight reader even if its lease survives a sampler reset.
         self.epoch = object()
         self.generation = None
+        self.capacity = None
+        self.due = 0.0
+
+    def release(self):
+        self.clear()
+        self.leader.release()
+
+    def current(self):
+        generation = self.generation
+        if generation is None:
+            return None
+        epoch, started, token = generation.epoch, generation.started, generation.token
+        if (
+            epoch is not self.epoch
+            or time.monotonic() - started >= claimable_ready.CENSUS_TTL
+            or self.leader.token != token
+            or not self.leader.is_current_holder()
+        ):
+            return None
+        return generation
 
     def refresh(self, store):
         primary = getattr(store, 'primary', store)
@@ -266,20 +315,27 @@ class _ClaimableMetrics:
         if observed < self.due or (self.future is not None and not self.future.done()):
             return
         self.due = observed + claimable_ready.INTERVAL
-        self.clear()
+        # Keep the last complete generation visible during a same-token renewal.
+        # Its own deadline, lease loss or a failed walk still invalidates it.
         try:
             self.future = submit_with_context(db_executor, self._run, primary, observed, self.epoch)
         except Exception:
+            self.clear()
             logging.getLogger(__name__).warning('event=batch_claimable outcome=submission_failed')
 
     def _run(self, store, submitted, epoch):
         budget = claimable_ready.Budget()
         try:
-            if (
-                epoch is not self.epoch
-                or time.monotonic() - submitted >= QUEUE_SAMPLE_FRESH_SECONDS
-                or not self.leader.acquire()
-            ):
+            if epoch is not self.epoch or time.monotonic() - submitted >= QUEUE_SAMPLE_FRESH_SECONDS:
+                return
+            if not self.leader.acquire():
+                # A failed election spent no census budget. Retry on the next queue sample.
+                if epoch is self.epoch:
+                    self.due = 0.0
+                return
+            if epoch is not self.epoch:
+                # The sampler reset between the initial epoch check and acquisition.
+                self.leader.release()
                 return
             token = self.leader.token
             if not token or not self.leader.is_current_holder():
@@ -295,35 +351,45 @@ class _ClaimableMetrics:
             ):
                 raise claimable_ready.Incomplete('invalid counts')
             if epoch is self.epoch and self.leader.token == token and self.leader.is_current_holder():
-                self.generation = epoch, started, timestamp, token, counts
+                self.generation = _Census(epoch, started, timestamp, token, counts, budget.bounded)
                 logging.getLogger(__name__).info(
-                    'event=batch_claimable outcome=complete rows=%d points=%d', budget.rows, budget.points
+                    'event=batch_claimable outcome=%s rows=%d points=%d reachable=%d',
+                    'bounded' if budget.bounded else 'complete',
+                    budget.rows,
+                    budget.points,
+                    sum(row.get(None, 0) for row in counts.values()),
                 )
         except Exception as error:
-            self.clear()
+            # A failed walk still spent its read budget. Keep its scheduled interval.
+            if epoch is self.epoch:
+                self.generation = None
+                self.capacity = None
             logging.getLogger(__name__).warning(
-                'event=batch_claimable outcome=unavailable rows=%d points=%d exception_type=%s',
+                'event=batch_claimable outcome=unavailable rows=%d points=%d exception_type=%s reason=%s',
                 budget.rows,
                 budget.points,
                 type(error).__name__,
+                str(error).replace(' ', '_') if isinstance(error, claimable_ready.Incomplete) else 'rpc_or_internal',
             )
 
     def collect(self):
-        generation = self.generation
+        generation = self.current()
         if generation is None:
             return
-        epoch, started, timestamp, token, counts = generation
-        if (
-            epoch is not self.epoch
-            or time.monotonic() - started >= QUEUE_SAMPLE_FRESH_SECONDS
-            or self.leader.token != token
-            or not self.leader.is_current_holder()
-        ):
+        observed, census_at, counts = generation.started, generation.timestamp, generation.counts
+        timestamp = census_at
+        capacity = self.capacity
+        # Never combine a new census with a refresh capped for its predecessor.
+        # The census itself is also a complete count at its snapshot time.
+        totals = {}
+        if capacity is not None and capacity[0] is generation:
+            _, observed, timestamp, totals = capacity
+        if time.monotonic() - observed >= claimable_ready.CAPACITY_TTL:
             return
         scope = ['worker_release', 'namespace']
         ready = GaugeMetricFamily(
             'omi_batch_pipeline_claimable_ready_units',
-            'Due units reachable by batch pulls in the shadow snapshot',
+            'Reachable units at census plus positive per-priority ready growth',
             labels=[*scope, 'priority'],
         )
         excluded = GaugeMetricFamily(
@@ -333,16 +399,28 @@ class _ClaimableMetrics:
         )
         clock = GaugeMetricFamily(
             'omi_batch_pipeline_claimable_refreshed_at_seconds',
-            'Start of the last complete shadow snapshot',
+            'Start of the complete capacity sample backing the claimable estimate',
+            labels=scope,
+        )
+        census_clock = GaugeMetricFamily(
+            'omi_batch_pipeline_claimable_census_at_seconds',
+            'Start of the last complete gate census',
+            labels=scope,
+        )
+        bounded = GaugeMetricFamily(
+            'omi_batch_pipeline_claimable_bounded',
+            'Whether the census is the capped ring walk used when due rows exceed the row budget',
             labels=scope,
         )
         for priority in claimable_ready.PRIORITIES:
             labels = [*self.scope, LABELS[priority]]
-            ready.add_metric(labels, counts[priority].get(None, 0))
+            ready.add_metric(labels, generation.ready(priority, totals.get(priority, 0)))
             for reason in claimable_ready.REASONS:
                 excluded.add_metric([*labels, reason], counts[priority].get(reason, 0))
         clock.add_metric(list(self.scope), timestamp)
-        yield from (ready, excluded, clock)
+        census_clock.add_metric(list(self.scope), census_at)
+        bounded.add_metric(list(self.scope), int(generation.bounded))
+        yield from (ready, excluded, clock, census_clock, bounded)
 
 
 class QueueMetrics:
@@ -355,9 +433,12 @@ class QueueMetrics:
         capacity_sampling: bool = False,
         min_refresh_seconds: float = 0.0,
         oldest_leader=None,
+        worker_sampler_leader: LeaderLease | None = None,
         live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
+        retry_min_refresh_seconds: float = 0.0,
+        lifecycle_refresh_seconds: float = DEFAULT_REFRESH_SECONDS,
         uncapped_leader=None,
         claimable_leader=None,
     ):
@@ -376,11 +457,16 @@ class QueueMetrics:
             else None
         )
         self.oldest_leader = oldest_leader
+        self.worker_sampler_leader = worker_sampler_leader
         self.live_ready_leader = live_ready_leader
-        # Every worker pod samples the capped count; only this lease's holder takes the 300 s uncapped one.
+        # When the worker sampler election is bypassed, this lease owns the 300 s uncapped count.
         self.uncapped_leader = uncapped_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
+        self.retry_min_refresh_seconds = retry_min_refresh_seconds
+        self.lifecycle_refresh_seconds = lifecycle_refresh_seconds
+        self._retry_due = 0.0
+        self._retry_observed = None
         self._held_due = 0.0
         self._provider_observed = None
         self._oldest_lock = threading.Lock()
@@ -532,8 +618,21 @@ class QueueMetrics:
             registry=registry,
         )
         self._timeliness_due = 0.0
-        self.record_pending = PhaseMetrics('omi_batch_record_pending', ['state'], registry=registry)
-        self.nojob = PhaseMetrics('omi_record_seal_nojob', ['kind'], registry=registry)
+        phase_gauge = partial(_FreshQueueGauge, fresh=self._worker_sample_visible)
+        self.record_pending = PhaseMetrics(
+            'omi_batch_record_pending',
+            ['state'],
+            registry=registry,
+            gauge_factory=phase_gauge,
+            refresh_seconds=lifecycle_refresh_seconds,
+        )
+        self.nojob = PhaseMetrics(
+            'omi_record_seal_nojob',
+            ['kind'],
+            registry=registry,
+            gauge_factory=phase_gauge,
+            refresh_seconds=lifecycle_refresh_seconds,
+        )
         self.oldest_age = _FreshQueueGauge(
             'omi_batch_pipeline_oldest_age_seconds',
             'Oldest admitted uncommitted item age',
@@ -553,7 +652,10 @@ class QueueMetrics:
             'Age since first compute failure; alert above 600 seconds',
             ['priority', 'worker_release', 'namespace'],
             registry=registry,
-            fresh=lambda: self._sample_fresh(self._oldest_observed),
+            fresh=lambda: self._sample_fresh(
+                self._retry_observed,
+                max(CAPACITY_SAMPLE_FRESH_SECONDS, self.retry_min_refresh_seconds + QUEUE_SAMPLE_FRESH_SECONDS),
+            ),
         )
         self.sampler_observed_at = Gauge(
             'omi_batch_pipeline_sampler_observed_at_seconds',
@@ -689,6 +791,12 @@ class QueueMetrics:
             ['outcome'],
             registry=registry,
         )
+        self.completed_units = Counter(
+            'omi_batch_rollout_completed_units_total',
+            'Newly settled successful Batch compute units, including silence.',
+            ['engine'],
+            registry=registry,
+        ).labels('python')
 
         self.head_not_found = Counter(
             'omi_batch_pipeline_head_not_found_total',
@@ -735,6 +843,12 @@ class QueueMetrics:
             ['priority', 'reason', 'worker_release', 'namespace'],
             registry=registry,
         )
+        self.head_purged = Counter(
+            'omi_batch_pipeline_head_purged_total',
+            'Dead ready FIFO heads retired to privacy_blocked: deleted conversation, or sync-off recording (SCA-9622)',
+            ['priority', 'reason', 'worker_release', 'namespace'],
+            registry=registry,
+        )
 
     def record_service(self, service: str, *, age: float | None = None) -> None:
         if service not in ('fresh', 'protected', 'recent', 'deep', 'backlog'):
@@ -754,6 +868,8 @@ class QueueMetrics:
             self.predecessor_ready_age.labels(LABELS[priority], *self.scope).observe(age)
         elif event.startswith('parked_') and event[len('parked_') :] in PARK_REASONS:
             self.head_parked.labels(LABELS[priority], event[len('parked_') :], *self.scope).inc()
+        elif event.startswith('purged_') and event[len('purged_') :] in PURGE_REASONS:
+            self.head_purged.labels(LABELS[priority], event[len('purged_') :], *self.scope).inc()
         elif event == 'head_not_found':
             self.head_not_found.labels(LABELS[priority], *self.scope).inc()
         elif event == 'budget_exhausted':
@@ -782,27 +898,35 @@ class QueueMetrics:
                     self._refresh_due = previous
             raise
 
-    def _sample_fresh(self, observed: float | None) -> bool:
+    def _worker_sample_visible(self) -> bool:
+        leader = self.worker_sampler_leader
+        return leader is None or not lever_enabled('batch_metrics_oldest_leader') or leader.allows_advisory_work()
+
+    def _sample_fresh(self, observed: float | None, max_age: float = CAPACITY_SAMPLE_FRESH_SECONDS) -> bool:
         return not lever_enabled('batch_metrics_oldest_leader') or (
-            observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+            self._worker_sample_visible() and observed is not None and time.monotonic() - observed < max_age
         )
 
     def _uncapped_elected(self) -> bool:
-        # A local lease check, no read. Without a lease (tests, injected stores) each process samples.
+        # The elected worker already owns capacity sampling. Checking the pump
+        # lease here as well would lose the dashboard count when the leaders differ.
+        if self.worker_sampler_leader is not None and lever_enabled('batch_metrics_oldest_leader'):
+            return self.worker_sampler_leader.allows_advisory_work()
         leader = self.uncapped_leader
         return leader is None or leader.is_current_holder()
 
     def _uncapped_fresh(self) -> bool:
-        # Its own clock only: a pod that lost the lease stops exporting once its last sample ages out.
+        # The dashboard count has a longer freshness window than the HPA count.
         observed = self._uncapped_observed
         return (
-            observed is not None
+            self._worker_sample_visible()
+            and observed is not None
             and time.monotonic() - observed < READY_UNCAPPED_SAMPLE_SECONDS + QUEUE_SAMPLE_FRESH_SECONDS
         )
 
     def _forget_queue_sample(self) -> None:
         if self.claimable is not None:
-            self.claimable.clear()
+            self.claimable.release()
         # Remove only this process's labelled children. A follower never writes
         # a synthetic zero, and cannot change another process's leader sample.
         for gauge in (
@@ -824,56 +948,105 @@ class QueueMetrics:
         vendor_metrics.HELD_OLDEST_AGE.set(0)
         self._held_due = 0.0
         self._provider_observed = None
+        self._retry_observed, self._retry_due = None, 0.0
         self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
         self._live_ready_attempted = None
         self._uncapped_observed, self._uncapped_due = None, 0.0
 
     def _refresh(self, store: Store, now: float) -> None:
         elected = lever_enabled('batch_metrics_oldest_leader')
-        # The old serving reservation still bounds all its other samplers.
-        # This independent reservation affects only fleet queue queries.
+        worker_owner = True
+        worker_leader = self.worker_sampler_leader
         with self._oldest_lock:
-            if not elected or now >= self._oldest_due:
+            if elected and worker_leader is not None:
+                # Renew even between queue samples. Expired holders stop
+                # exporting fleet gauges at scrape time, even if stalled.
+                was_owner = worker_leader.allows_advisory_work()
+                worker_owner = worker_leader.acquire() and worker_leader.allows_advisory_work()
+                if self._oldest_due and (not was_owner or not worker_owner):
+                    self._forget_queue_sample()
+                    self.record_pending.reset()
+                    self.nojob.reset()
+                    self._oldest_due = 0.0
+            if worker_owner and (not elected or now >= self._oldest_due):
                 if elected and self.oldest_leader is not None and not self.oldest_leader.acquire():
                     self._forget_queue_sample()
                 else:
                     self._refresh_queue(store, now)
                 self._oldest_due = now + self.oldest_min_refresh_seconds
-        # Timeliness elects its own fleet role on serving and worker planes;
-        # lifecycle and projection keep their existing per-instance schedules.
+        # Timeliness has its own role shared with serving. Projection sampling
+        # also keeps its existing schedule.
         if isinstance(store, FirestoreStore):
-            from database.lifecycle_metrics_queries import record_pending, nojob
+            if worker_owner:
+                from database.lifecycle_metrics_queries import record_pending, nojob
 
-            self.record_pending.refresh(now, lambda: record_pending(store.client, store.namespace, now))
-            self.nojob.refresh(now, lambda: nojob(store.client, store.namespace))
+                self.record_pending.refresh(now, lambda: record_pending(store.client, store.namespace, now))
+                self.nojob.refresh(now, lambda: nojob(store.client, store.namespace))
             self.refresh_timeliness(store, now)
             self.refresh_projection(store, now)
         self.sampler_observed_at.labels(*self.scope).set(now)
 
     def _refresh_queue(self, store: Store, now: float) -> None:
+        # Publish the complete scaling sample before the advisory age scans.
+        self._refresh_capacity(store, now)
         observed = time.monotonic()
-        # Collect every query before changing gauges. Failed refresh retains last
-        # values and does not advance freshness; adapters must reject stale data.
         samples = []
         for priority in Priority:
             pending = store.oldest(int(priority), ready_only=False)
             ready = store.oldest(int(priority), ready_only=True)
-            samples.append((priority, pending, ready, store.oldest_retry(int(priority))))
+            samples.append((priority, pending, ready))
+        for priority, pending, ready in samples:
+            self.oldest_age.labels(LABELS[priority], *self.scope).set(age_seconds(pending, now))
+            self.ready_age.labels(LABELS[priority], *self.scope).set(max(0.0, now - ready) if ready is not None else 0)
+        self.refreshed_at.labels(*self.scope).set(now)
+        self._oldest_observed = observed
+        self._refresh_retry_age(store, now)
+        self._refresh_live_ready(store, now)
+        self._refresh_vendor_held(store, now)
+        if self.claimable is not None:
+            self.claimable.refresh(store)
+
+    def _refresh_retry_age(self, store: Store, now: float) -> None:
+        observed = time.monotonic()
+        if lever_enabled('batch_metrics_oldest_leader') and now < self._retry_due:
+            return
+        # A failed scan can still bill reads. Keep its interval and expire the
+        # previous sample on its own clock rather than borrowing queue freshness.
+        self._retry_due = now + self.retry_min_refresh_seconds
+        try:
+            samples = [(priority, store.oldest_retry(int(priority))) for priority in Priority]
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=batch_retry_age_sample outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            return
+        for priority, retry in samples:
+            self.retry_age.labels(LABELS[priority], *self.scope).set(age_seconds(retry, now))
+        self._retry_observed = observed
+
+    def _refresh_capacity(self, store: Store, now: float) -> None:
+        observed = time.monotonic()
         capacity = []
         # The HPA sums the three priorities and saturates at maxReplicas; past the chart-rendered cap
         # every count yields maxReplicas (tests/unit/test_batch_ready_count_cap.py), so a count capped
-        # there scales identically (SCA-6363). Every READY_UNCAPPED_SAMPLE_SECONDS the uncapped_leader holder
-        # takes one uncapped sample for the dashboard series. No cap (unset, or the kill switch off) samples
-        # uncapped every time, as before.
+        # there scales identically (SCA-6363). The sampler takes one uncapped dashboard count per
+        # READY_UNCAPPED_SAMPLE_SECONDS. With no cap (unset or disabled), every sample is uncapped.
         cap = batch_ready_count_cap.hpa_cap() if batch_ready_count_cap.enabled() else None
         uncapped = cap is None or (observed >= self._uncapped_due and self._uncapped_elected())
         # Older injected stores may expose only the age contract. Their absent
         # capacity clock stays never-observed, so no adapter can fabricate zero.
+        generation = self.claimable.current() if self.claimable is not None else None
         sampler = getattr(store, 'ready_for_capacity', None)
         if self.capacity_sampling and callable(sampler):
             try:
                 for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
-                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=cap)
+                    # Only the census holder needs headroom above parked stock.
+                    # Reuse the existing three aggregates. The original HPA gauge
+                    # stays capped below, even if this query sees more rows.
+                    limit = cap
+                    if not uncapped and generation is not None:
+                        limit += generation.excluded(priority)
+                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=limit)
                     if type(count) is not int or count < 0:
                         raise ValueError('nonnegative integer capacity count required')
                     capacity.append((priority, count))
@@ -885,12 +1058,6 @@ class QueueMetrics:
                 logging.getLogger(__name__).warning(
                     'event=batch_capacity_sample outcome=unavailable exception_type=%s', type(error).__name__
                 )
-        for priority, pending, ready, retry in samples:
-            self.oldest_age.labels(LABELS[priority], *self.scope).set(age_seconds(pending, now))
-            self.ready_age.labels(LABELS[priority], *self.scope).set(max(0.0, now - ready) if ready is not None else 0)
-            self.retry_age.labels(LABELS[priority], *self.scope).set(age_seconds(retry, now))
-        self.refreshed_at.labels(*self.scope).set(now)
-        self._oldest_observed = observed
         if capacity:
             for priority, count in capacity:
                 labels = (LABELS[priority], *self.scope)
@@ -900,17 +1067,19 @@ class QueueMetrics:
                     self.ready_units_uncapped.labels(*labels).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
+            if self.claimable is not None and generation is not None:
+                self.claimable.capacity = generation, observed, now, dict(capacity)
             if uncapped:
                 self._uncapped_observed = observed
                 self._uncapped_due = observed + READY_UNCAPPED_SAMPLE_SECONDS
-        self._refresh_live_ready(store, now)
-        self._refresh_vendor_held(store, now)
-        if self.claimable is not None:
-            self.claimable.refresh(store)
 
     def _live_ready_fresh(self) -> bool:
         observed = self._live_ready_attempted
-        return observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+        return (
+            self._worker_sample_visible()
+            and observed is not None
+            and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+        )
 
     def _live_ready_sample_fresh(self) -> bool:
         return self._live_ready_observed is not None and self._live_ready_fresh()
@@ -924,7 +1093,11 @@ class QueueMetrics:
         primary = getattr(store, 'primary', store)
         if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
             return
-        if self.live_ready_leader is None or not self.live_ready_leader.is_current_holder():
+        if self.worker_sampler_leader is not None and lever_enabled('batch_metrics_oldest_leader'):
+            can_sample = self.worker_sampler_leader.allows_advisory_work()
+        else:
+            can_sample = self.live_ready_leader is not None and self.live_ready_leader.is_current_holder()
+        if not can_sample:
             self._clear_live_ready_sample()
             return
         self._live_ready_attempted = time.monotonic()
@@ -933,8 +1106,16 @@ class QueueMetrics:
         except Exception as error:
             self._live_ready_attempted = time.monotonic()
             self.live_ready_stale.labels(*self.scope).set(1)
+            # Identify the failing read without logging provider messages or job data.
+            frames = traceback.walk_tb(error.__traceback__)
+            sampler_line = next(
+                (line for frame, line in frames if frame.f_code.co_name == 'sample_live_ready'),
+                0,
+            )
             logging.getLogger(__name__).warning(
-                'event=batch_live_ready_sample outcome=unavailable exception_type=%s', type(error).__name__
+                'event=batch_live_ready_sample outcome=unavailable exception_type=%s sampler_line=%d',
+                type(error).__name__,
+                sampler_line,
             )
             return
         for gauge, value in zip(
@@ -947,12 +1128,12 @@ class QueueMetrics:
     def _refresh_vendor_held(self, store: Store, now: float) -> None:
         """Feed ``vendor_route_metrics.held_units``, which had no producer: the gauges read 0 over a real stock.
 
-        Runs on the queue sampler's (leader-elected) path, at most every VENDOR_HELD_REFRESH_SECONDS.
+        Runs on the elected queue sampler. The lifecycle cadence also gates provider-stage reads.
         A failed read keeps the last values; it never publishes a synthetic zero.
         """
         if not isinstance(store, FirestoreStore) or now < self._held_due:
             return
-        self._held_due = now + VENDOR_HELD_REFRESH_SECONDS
+        self._held_due = now + self.lifecycle_refresh_seconds
         from database.lifecycle_metrics_queries import vendor_held
 
         try:
@@ -982,9 +1163,14 @@ class QueueMetrics:
         self._provider_observed = time.monotonic()
 
     def _provider_fresh(self) -> bool:
-        # Two missed ticks expire the sample; a follower that lost the lease stops exporting it.
+        # Allow the existing freshness grace, including when the worker lifecycle interval is longer.
         observed = self._provider_observed
-        return observed is not None and time.monotonic() - observed < 2 * VENDOR_HELD_REFRESH_SECONDS + 60
+        return (
+            self._worker_sample_visible()
+            and observed is not None
+            and time.monotonic() - observed
+            < max(2 * DEFAULT_REFRESH_SECONDS, self.lifecycle_refresh_seconds) + QUEUE_SAMPLE_FRESH_SECONDS
+        )
 
     def _timeliness_sample_visible(self) -> bool:
         # A stalled replica must not combine its old breach with another
@@ -1146,4 +1332,6 @@ class QueueMetrics:
     def record_completed_audio(self, outcome: str, seconds: float) -> None:
         if outcome not in WORK_OUTCOMES:
             raise ValueError('invalid completion outcome')
+        if outcome in {'success', 'silence', 'no_recoverable_speech'}:
+            self.completed_units.inc()
         self.completed_audio.labels(outcome).inc(seconds)

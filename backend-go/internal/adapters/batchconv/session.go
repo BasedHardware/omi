@@ -20,10 +20,11 @@ const sessionBinding = "sync_batch_session_id"
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
-	Docs  *docstore.Store
-	Codec crypt.Codec
-	Clock clock.Clock
-	Count func(path, operation string, n int)
+	Docs               *docstore.Store
+	Codec              crypt.Codec
+	Clock              clock.Clock
+	Count              func(path, operation string, n int)
+	ObserveAmbientText func(seconds float64)
 }
 
 var _ session.ConversationWriter = SessionWriter{}
@@ -141,11 +142,17 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"summary_due_at": nil, "summary_first_pending_at": nil,
 		"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
 		"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
-		"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
+		"finished_at": partTime(row.CaptureEnd), "sync_recorded_end_at": partTime(row.CaptureEnd), "data_protection_level": level,
 		"recording": false, "deleted": false, "discarded": false, "has_content": false,
 		"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
 		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
+	}
+	if row.Metadata.UntrustedCapture {
+		fields["capture_time_trust"] = "untrusted"
+		if shouldQuarantineUntrustedCapture(row, policy) {
+			stampQuarantineFields(fields, nil, policy, s.Clock.Now())
+		}
 	}
 	if row.Metadata.Source == "" {
 		fields["source"] = "omi"
@@ -181,17 +188,19 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		}
 		return "", nil, nil
 	}
+	// Without a target, time overlap alone cannot identify the recording device.
+	if row.Metadata.ClientDeviceID == "" {
+		return "", nil, nil
+	}
 	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
+			{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID},
 			{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
 			"data_protection_level", sessionBinding}}
-	if row.Metadata.ClientDeviceID != "" {
-		overlap.Filters = append(overlap.Filters, docstore.Filter{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID})
-	}
 	matches, err := s.scan(tx, path, user, overlap)
 	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
 		return "", nil, err
@@ -260,10 +269,17 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err != nil {
 		return err
 	}
-	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans); handled {
-		return updateErr
+	// Keep observations local to the winning write attempt. A replayed
+	// revision, an abandoned transaction or a tombstone contributes nothing.
+	var added map[string]bool
+	if s.ObserveAmbientText != nil && row.Finish == nil && !row.Metadata.UntrustedCapture {
+		added = make(map[string]bool)
+	}
+	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
+		return s.observeFlush(chunks, added, updateErr)
 	}
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
+		clear(added)
 		var stored map[string]any
 		found, readErr := s.read(tx, "flush", ref, &stored)
 		if readErr != nil {
@@ -278,7 +294,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
 			return nil
 		}
-		fields, readErr := s.sessionFields(row, spans, stored)
+		fields, readErr := s.sessionFields(row, spans, stored, added)
 		if readErr != nil {
 			return readErr
 		}
@@ -288,12 +304,29 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if errors.Is(err, docstore.ErrMissing) {
 		return session.ErrDeleted
 	}
-	return err
+	return s.observeFlush(chunks, added, err)
 }
 
-func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan) (bool, error) {
+func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]bool, err error) error {
+	if err != nil || len(added) == 0 {
+		return err
+	}
+	now := s.Clock.Now()
+	for _, c := range chunks {
+		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
+			continue
+		}
+		lag := c.ReceivedAt.Sub(partTime(c.CaptureEnd))
+		if lag >= 0 && lag <= 15*time.Minute {
+			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
+		}
+	}
+	return nil
+}
+
+func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() {
+	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first
@@ -301,7 +334,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	// so retries read current fields and recover any intervening edits.
 	fields, encodeErr := s.sessionFields(row, spans, map[string]any{
 		"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart),
-	})
+	}, added)
 	if encodeErr != nil {
 		return true, encodeErr
 	}
@@ -317,17 +350,26 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	return false, nil
 }
 
-func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any) (map[string]any, error) {
+func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool) (map[string]any, error) {
 	logical, err := decode(s.Codec, row.UID, stored)
 	if err != nil {
 		return nil, err
 	}
 	clockOrigin := partTime(row.CaptureStart)
-	finish := partTime(row.CaptureEnd)
+	closeAt := partTime(row.CaptureEnd)
+	finish := closeAt
 	if row.Live {
 		clockOrigin = value[time.Time](stored, "started_at")
 		if current := value[time.Time](stored, "finished_at"); current.After(finish) {
 			finish = current
+		}
+		// Preserve later recorded evidence on a live target without using its finish as a clock source.
+		currentClose := value[time.Time](stored, "sync_recorded_end_at")
+		if currentClose.IsZero() {
+			currentClose = value[time.Time](stored, "last_speech_at")
+		}
+		if currentClose.After(closeAt) {
+			closeAt = currentClose
 		}
 	}
 	segments := rules.RebuildSession(logical, clockOrigin, spans)
@@ -335,12 +377,29 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	for i, segment := range segments {
 		wireSegments[i] = segment
 	}
+	if added != nil && !deliberateFinish(stored) {
+		previous := value[[]any](logical, transcriptField)
+		for _, scope := range speakerScopes(wireSegments) {
+			added[scope] = true
+		}
+		for _, scope := range speakerScopes(previous) {
+			delete(added, scope)
+		}
+	}
 	fields := map[string]any{
 		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,
-		"has_content": len(segments) > 0, "sync_batch_session_revision": row.Revision,
+		"sync_recorded_end_at": closeAt,
+		"has_content":          len(segments) > 0, "sync_batch_session_revision": row.Revision,
 		"sync_content_revision":     value[int64](stored, "sync_content_revision") + 1,
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
+	}
+	if row.Metadata.UntrustedCapture {
+		fields["capture_time_trust"] = "untrusted"
+	}
+	if isPrePairingQuarantined(stored) {
+		clear(added)
+		stampQuarantineFields(fields, stored, nil, s.Clock.Now())
 	}
 	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)

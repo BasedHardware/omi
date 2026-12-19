@@ -33,10 +33,13 @@ below. A successful dependency check alone cannot establish liveness during drai
 | --- | --- | --- | --- |
 | apid | /healthz | /readyz | Batch ops :9090. The candidatescontrol demo serves both on the API listener and checks the deletion marker for readiness. |
 | apiddiff | — | — | Local comparison CLI |
+| apidreplay | — | — | Test-only package: replays the recorded-Python W1 corpus against apid units |
+| audiomerged | /healthz | /readyz | Opt-in worker. Ops port defaults to 9090. Readiness checks for drain only. |
 | batchcompare | — | — | Offline comparison CLI |
 | batchreplayd | — | — | Replay protocol only |
 | batchshadowd | /health | /ready | Serve mode checks startup, dependencies and shutdown |
 | gatewayd | /healthz | /readyz | Ops :9091. Proof configuration has no registered dependency checks. |
+| gpufeed | — | — | Pod-local GPU feeder CLI (no HTTP listener; drives local Python workers over Unix socket) |
 | jobd | /healthz (store ping) | — | A store failure also fails this check. No separate process probe. |
 | listend | /healthz | /readyz | :8080. /livez aliases liveness. Drain keeps liveness at 200 and flips readiness to 503. |
 | maintd | — | — | One-shot maintenance job |

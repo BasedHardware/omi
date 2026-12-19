@@ -8,6 +8,7 @@ from prometheus_client import Counter
 from config import record_partial as config
 from config import record_seal_repair as repair_config
 from config.record_audio import record_identity, require_record_audio_barrier
+from database import record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -15,6 +16,7 @@ from database.record_producer_marker import pushd_marker_patch
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
@@ -149,6 +151,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             row=row,
             job=job,
         )
+        observation['paused'] = custody.seal_fields(row)
         tx.put('jobs', selected_segment, job)
         tx.flush()
         raw.update(
@@ -156,6 +159,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             {
                 'record_audio_closed': False,
                 'record_audio_partial': mark,
+                **observation['paused'],
                 'record_upload_sessions': {},
                 **pushd_marker_patch(row, {}),
             },
@@ -164,6 +168,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
 
     try:
         result = run_transactional(store.client, commit, transient=True)
+        if result == 'partial_finished' and observation.get('paused'):
+            custody.observe(custody.SEALS)
         if result == 'partial_finished' and observation.get('expired'):
             lease_metrics.EXPIRED_SEALED.inc()
         if result == 'upload_pending' and observation.get('would'):
@@ -206,6 +212,7 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         # Attach the encrypted plan to the coordinator's normal audio outbox.
         if run.get('plan_uri'):
             job['audio_uri'] = run['plan_uri']
+        sync_input_age_deleted(job)
         tx.put('jobs', segment, job)
         tx.flush()
         raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})

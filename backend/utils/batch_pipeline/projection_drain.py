@@ -34,6 +34,9 @@ from config.record_latency import record_followup_wake_enabled
 # BATCH_PIPELINE_SERVING_PROJECTION_SWEEP each tick) or None. A passive owner
 # hold is safe only while that sweep will re-request the owner.
 _recurring_sweep: str | None = None
+# BATCH_PIPELINE_SWEEP_LEADER_ONLY: whether this process's last periodic pass held the sweep lease.
+# A process that does not hold it runs no recurring sweep.
+_sweep_lead = True
 
 
 def set_recurring_sweep(mode: str | None) -> None:
@@ -41,8 +44,13 @@ def set_recurring_sweep(mode: str | None) -> None:
     _recurring_sweep = mode
 
 
+def note_sweep_lead(leads: bool) -> None:
+    global _sweep_lead
+    _sweep_lead = leads
+
+
 def recurring_sweep_active() -> bool:
-    return _recurring_sweep == 'serving' and serving_projection_sweep_enabled()
+    return _recurring_sweep == 'serving' and serving_projection_sweep_enabled() and _sweep_lead
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held

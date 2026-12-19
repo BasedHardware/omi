@@ -933,7 +933,7 @@ async def run_pass(
     judge=None,
     request_deadline=None,
 ):
-    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
         report = {'status': 'not_admitted', 'reason': 'account_pending_deletion'}
         if not dry_run:
             record_pass(report)
@@ -941,7 +941,7 @@ async def run_pass(
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        return {'status': 'not_admitted', 'reason': 'usage_budget_exhausted'}
+        return {'status': 'not_admitted', 'reason': 'cloud_admission_refused'}
     if not enabled():
         report = {'status': 'not_admitted', 'reason': 'disabled'}
         if not dry_run:

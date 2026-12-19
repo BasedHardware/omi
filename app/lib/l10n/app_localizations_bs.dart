@@ -291,7 +291,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ovo će kombinovati $count razgovora u jedan. Sav sadržaj će biti spojen i regenerisan.';
+    return 'Ovo će kombinovati $count razgovora u jedan. Originalni razgovori će biti izbrisani i ne mogu se vratiti.';
   }
 
   @override
@@ -477,7 +477,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get integrations => 'Integracije';
 
   @override
-  String get feedbackBug => 'Povratna informacija / Bug';
+  String get suggestFeature => 'Predloži funkciju';
 
   @override
   String get helpCenter => 'Centar za pomoć';
@@ -958,16 +958,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used od $limit reči korišćene ovaj mesec';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used od $limit uvida dobijenih ovaj mesec';
-  }
-
-  @override
   String get visibility => 'Vidljivost';
 
   @override
@@ -980,10 +970,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži razgovore kraće od praga';
 
   @override
-  String get showDiscardedConversations => 'Prikaži odbijene razgovore';
+  String get showDiscardedConversations => 'Prikaži filtrirane razgovore';
 
   @override
-  String get showDiscardedConversationsDesc => 'Uključi razgovore označene kao odbijeni';
+  String get showDiscardedConversationsDesc =>
+      'Uključi filtrirane razgovore i razgovore s bukom u pozadini na početnom ekranu';
 
   @override
   String get shortConversationThreshold => 'Prag kratkog razgovora';
@@ -4590,9 +4581,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nema specifičnog pristupa podacima konfiguriranog.';
 
   @override
-  String get basicPlanDescription => '300 premium minuta + neograničeno na uređaju';
-
-  @override
   String get minutes => 'minute';
 
   @override
@@ -5864,10 +5852,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get cloudProvider => 'Pružalac usluga u oblaku';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minuta mjesečno. Odaberite „Na uređaju“ za neograničenu besplatnu transkripciju.';
-
-  @override
   String get viewUsage => 'Prikaži upotrebu';
 
   @override
@@ -5944,10 +5928,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Drenaža baterije će se značajno povećati.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minuta mjesečno. Odaberite „Na uređaju“ za neograničenu besplatnu transkripciju. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7675,6 +7655,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count alata uspešno povezano';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Za ovu vezu potrebna je nova prijava.';
 
   @override
   String get mcpConnectionFailed => 'Nije uspelo povezivanje na MCP server';
@@ -10209,6 +10192,17 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nezavršeni zadaci: $count',
+      one: 'Imate 1 nezavršen zadatak',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12604,7 +12598,8 @@ class AppLocalizationsBs extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Još nema prolaza';
 
   @override
-  String get dreamReportEmptyBody => 'Dream otprilike jednom na sat pregleda šta se promijenilo u vašem računu.';
+  String get dreamReportEmptyBody =>
+      'Dream pokreće prolaz u pozadini kada se nakupi nova aktivnost, ili svaki put kada dodirnete Pokreni sada.';
 
   @override
   String get dreamReportScheduled => 'Zakazano';
@@ -14127,16 +14122,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dostigli ste limit za ovaj mjesec. Vaše snimke su sačuvane i biće transkribovane nakon što se limit resetuje $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nove snimke će se transkribovati na ovom telefonu. Snimke na čekanju biće transkribovane nakon što se limit resetuje $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Snimak, $time';
   }
@@ -14158,18 +14143,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration na čekanju';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
   }
 
   @override
@@ -15263,6 +15238,19 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše godišnje plaćanje od $yearly nije prošlo. $date ili kasnije prebacit ćemo vas na mjesečni plan po cijeni od $monthly mjesečno. Ažurirajte karticu da ostanete na godišnjem ili otkažite u $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sada ste na mjesečnom planu';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date naplaćeno je $price i plan se obnavlja mjesečno. Otkažite u $settings. Za povrat novca pišite na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Vaš Omi plan nije počeo. Ažurirajte karticu da ga uključite.';
 
   @override
@@ -15352,12 +15340,7 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Iskoristili ste $minutes minuta za ovaj mjesec';
-  }
-
-  @override
-  String get freeCapBody => 'Omi i dalje snima. Odaberite kako nastaviti s transkripcijom.';
+  String get freeCapBody => 'Omi i dalje snima.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15370,6 +15353,12 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribuje vaše snimke na čekanju';
+
+  @override
+  String get planChoiceRowTitle => 'Omi i dalje snima';
+
+  @override
+  String get planChoiceRowSubtitle => 'Odaberite kako nastaviti s transkripcijom';
 
   @override
   String get freeCapPhoneSubtitle => 'Besplatno. Ostaje uključeno dok se ne vratite.';
@@ -15448,6 +15437,9 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Otpremanja koja čekaju na serveru';
+
+  @override
+  String get syncSectionUploaded => 'Otpremljeno';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš audio je siguran na vašem uređaju ili telefonu';
@@ -15726,19 +15718,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get batteryRestartToRefresh => 'Ponovo pokrenite Omi radi osvježavanja';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Obradit će se $date kada se obnove vaši minuti';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ili ih obradite odmah nadogradnjom plana';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Obradit će se $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Pritisnite i držite red da imenujete ko govori.';
 
   @override
@@ -15960,7 +15939,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snima razgovor. Prvo ga završite, pa se vratite da naučite Omi svom glasu.';
+      'Omi trenutno snima razgovor. Otvorite ga na vrhu ekrana Početna i dodirnite „Završi razgovor“, pa se vratite da naučite Omi svom glasu.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16424,6 +16403,12 @@ class AppLocalizationsBs extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Završi razgovor i nauči';
 
   @override
+  String get voiceProfileOmiPaused => 'Vaš Omi je pauziran. Nastavite snimanje da naučite Omi svoj glas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nije moguće nastaviti snimanje. Pokušajte ponovo.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Nije moguće završiti razgovor. Pokušajte ponovo.';
 
   @override
@@ -16514,21 +16499,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Ništa ne čeka na obradu';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Biće obrađen besplatno nakon obnove vaših minuta $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Biće obrađen besplatno nakon obnove vaših minuta $date. Obradite ga sada koristeći minute za ovaj mjesec ili nadogradite paket.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Biće obrađen besplatno nakon $date, ili nadogradite paket da ga obradite sada';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Preuzimaj samo tokom punjenja';
@@ -17207,6 +17177,58 @@ class AppLocalizationsBs extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Priprema $doneString od $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Sačuvano: $savedString od $totalString datoteka. Nije moguće pročitati: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nema dovoljno slobodnog prostora. Za čuvanje ovog zvuka potrebno je oko $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Snimci koje nije moguće povezati s vašim računom: $count',
+      one: '1 snimku nije moguće povezati s vašim računom',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Možda potiču s drugog računa koji je korišten na ovom telefonu.',
+      one: 'Možda potiče s drugog računa koji je korišten na ovom telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Preuzmi sve';
 
   @override
@@ -17344,4 +17366,223 @@ class AppLocalizationsBs extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ovi snimci trenutno nisu dostupni za transkripciju u oblaku. Pokušajte ponovo kasnije.';
+
+  @override
+  String get checkingRecording => 'Provjera snimanja…';
+
+  @override
+  String get noFailedRecordings => 'Nema neuspjelih snimanja';
+
+  @override
+  String get reprocessShort => 'Ponovo obradi';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count izvora',
+      one: '1 izvor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekat nije dostupan';
+
+  @override
+  String get taskProjectNew => 'Novi projekat';
+
+  @override
+  String get taskProjectRename => 'Preimenuj projekat';
+
+  @override
+  String get taskProjectArchive => 'Arhiviraj projekat';
+
+  @override
+  String get taskProjectRestore => 'Vrati projekat';
+
+  @override
+  String get taskProjectAnchor => 'Odaberite nedodijeljeni zadatak za početak ovog projekta.';
+
+  @override
+  String get taskProjectName => 'Naziv projekta';
+
+  @override
+  String get taskProjectMove => 'Premjesti u projekat';
+
+  @override
+  String get taskProjectError => 'Nije uspjelo ažuriranje projekta. Pokušajte ponovo.';
+
+  @override
+  String get taskProjectLoadError => 'Učitavanje projekata nije uspjelo.';
+
+  @override
+  String get taskProjectPartial =>
+      'Neke zadatke nije bilo moguće premjestiti. Provjerite da li projekat i zadaci dijele isti cilj.';
+
+  @override
+  String get taskProjectArchived => 'Arhivirano';
+
+  @override
+  String get taskProjectMismatch => 'Odaberite otvoreni projekat s istim ciljem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodato u $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nije bilo moguće kreirati novi projekat. Ovaj zadatak možda već ima projekat.';
+
+  @override
+  String get projectCreateAction => 'Kreiraj projekat';
+
+  @override
+  String get projectFirstTask => 'Prvi zadatak';
+
+  @override
+  String get projectChooseTask => 'Odaberi postojeći zadatak';
+
+  @override
+  String get projectNoProjects => 'Još nema projekata';
+
+  @override
+  String get projectEmptyHint => 'Grupišite povezane zadatke u projekat kako bi ostali zajedno.';
+
+  @override
+  String get projectAlreadyExists => 'Projekat sa ovim nazivom već postoji.';
+
+  @override
+  String get projectArchivedHint => 'Vratite ovaj projekat prije dodavanja zadataka.';
+
+  @override
+  String get projectSavedTaskRetry => 'Zadatak je sačuvan. Pokušajte ponovo da biste završili kreiranje projekta.';
+
+  @override
+  String get projectUseTask => 'Koristi ovaj zadatak';
+
+  @override
+  String get projectChooseTitle => 'Odaberi zadatak';
+
+  @override
+  String get projectCreatedFeedback => 'Projekat je kreiran';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekat';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeka otpremanje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Samo na uređaju';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream posprema vaš račun u pozadini. Ispravlja tipfelere i pogrešno prepoznata imena u vašim razgovorima, spaja duplikate i pretvara ono o čemu razgovarate u uspomene i predložene zadatke.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Svako pokretanje je jedan prolaz: jedna provjera šta se promijenilo u vašem računu od prošlog puta. Svaku promjenu koju Dream napravi možete opozvati u Nedavnim promjenama.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaši zadaci se sinhronizuju sa vašim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, tako da vas podsjetnici aplikacije Omi i dalje obavještavaju u vrijeme koje ste postavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Snimke na uređaju';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Odaberite snimke za transkripciju u oblaku. Ništa se ne šalje dok ne potvrdite.';
+
+  @override
+  String get phoneRecordingsSearch => 'Pretraži po danu ili vremenu';
+
+  @override
+  String get phoneRecordingFromOmi => 'Sa Omi uređaja';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Odabrano je $count snimaka',
+      one: 'Odabrana je 1 snimka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Pošalji $duration u oblak';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Poslati $count snimaka u oblak?',
+      one: 'Poslati 1 snimku u oblak?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sačuvane rezervne kopije razgovora';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaši razgovori su već sačuvani. Brisanje ovih kopija sa telefona oslobađa prostor, ali kratke praznine koje je transkripcija na uređaju preskočila više nije moguće vratiti.';
+
+  @override
+  String get storageDeleteBackups => 'Izbriši rezervne kopije sa ovog telefona';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Izbrisati $duration rezervnih kopija razgovora?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Vaši sačuvani razgovori ostaju. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti iz ovih kopija. Sinhronizacija se pauzira dok se one brišu.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Takođe briše $duration rezervnih kopija sačuvanih razgovora. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Historija konekcije nije dostupna';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktivan plan nije pronađen. Uključuje li vaša kupovina Pro? Provjerite email o porudžbi za link ili kod.';
+
+  @override
+  String get restoreEnterCode => 'Unesite kod';
+
+  @override
+  String get shopifyClaimUsed => 'Ova ponuda je već iskorištena.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Već imate aktivan plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ova ponuda više nije dostupna.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ovaj link je nevažeći. Provjerite email o porudžbi za originalni link.';
+
+  @override
+  String get shopifyClaimFailed => 'Nije bilo moguće aktivirati Omi Pro. Pokušajte ponovo.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktivan do $date.';
+  }
 }

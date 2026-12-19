@@ -290,7 +290,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'นี่จะรวม $count บทสนทนาเป็นหนึ่งเดียว เนื้อหาทั้งหมดจะถูกรวมและสร้างใหม่';
+    return 'นี่จะรวม $count บทสนทนาเป็นหนึ่งเดียว บทสนทนาต้นฉบับจะถูกลบและไม่สามารถกู้คืนได้';
   }
 
   @override
@@ -475,7 +475,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get integrations => 'การเชื่อมต่อ';
 
   @override
-  String get feedbackBug => 'คำติชม / รายงานข้อผิดพลาด';
+  String get suggestFeature => 'เสนอฟีเจอร์';
 
   @override
   String get helpCenter => 'ศูนย์ช่วยเหลือ';
@@ -955,16 +955,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'ใช้ไป $used จาก $limit คำในเดือนนี้';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'ได้รับข้อมูลเชิงลึก $used จาก $limit รายการในเดือนนี้';
-  }
-
-  @override
   String get visibility => 'การมองเห็น';
 
   @override
@@ -977,10 +967,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get showShortConversationsDesc => 'แสดงบทสนทนาที่สั้นกว่าเกณฑ์';
 
   @override
-  String get showDiscardedConversations => 'แสดงบทสนทนาที่ถูกทิ้ง';
+  String get showDiscardedConversations => 'แสดงบทสนทนาที่กรองแล้ว';
 
   @override
-  String get showDiscardedConversationsDesc => 'รวมบทสนทนาที่ถูกทำเครื่องหมายว่าทิ้ง';
+  String get showDiscardedConversationsDesc =>
+      'รวมบทสนทนาที่กรองแล้วและบทสนทนาที่มีเสียงรบกวนจากเบื้องหลังไว้ในหน้าหลัก';
 
   @override
   String get shortConversationThreshold => 'เกณฑ์บทสนทนาสั้น';
@@ -4561,9 +4552,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'ไม่มีการกำหนดค่าการเข้าถึงข้อมูลเฉพาะ';
 
   @override
-  String get basicPlanDescription => '300 นาทีพรีเมียม + ไม่จำกัดบนอุปกรณ์';
-
-  @override
   String get minutes => 'นาที';
 
   @override
@@ -5825,9 +5813,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cloudProvider => 'ผู้ให้บริการคลาวด์';
 
   @override
-  String get premiumMinutesInfo => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด';
-
-  @override
   String get viewUsage => 'ดูการใช้งาน';
 
   @override
@@ -5903,9 +5888,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'การใช้แบตเตอรี่จะเพิ่มขึ้นอย่างมาก';
-
-  @override
-  String get premiumMinutesMonth => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด ';
 
   @override
   String get audioProcessedLocally =>
@@ -7620,6 +7602,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'เชื่อมต่อ $count เครื่องมือสำเร็จ';
   }
+
+  @override
+  String get mcpSignInNeeded => 'การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่';
 
   @override
   String get mcpConnectionFailed => 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้';
@@ -10130,6 +10115,17 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'คุณมีงานที่ยังไม่เสร็จ $count งาน',
+      one: 'คุณมีงานที่ยังไม่เสร็จ 1 งาน',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12516,7 +12512,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ยังไม่มีรอบการทำงาน';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ตรวจดูสิ่งที่เปลี่ยนในบัญชีของคุณประมาณชั่วโมงละครั้ง';
+  String get dreamReportEmptyBody =>
+      'Dream จะทำรอบตรวจในเบื้องหลังเมื่อกิจกรรมใหม่สะสมมากพอ หรือทุกครั้งที่คุณแตะ “เรียกใช้เดี๋ยวนี้”';
 
   @override
   String get dreamReportScheduled => 'ตามกำหนดเวลา';
@@ -14031,16 +14028,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว การบันทึกของคุณถูกเก็บไว้และจะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'การบันทึกใหม่จะถูกถอดความเป็นข้อความบนโทรศัพท์นี้ การบันทึกที่รออยู่จะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'การบันทึก, $time';
   }
@@ -14062,18 +14049,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration กำลังรอ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
   }
 
   @override
@@ -15165,6 +15142,19 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'การชำระเงินรายปีจำนวน $yearly ของคุณไม่สำเร็จ ตั้งแต่วันที่ $date เป็นต้นไป เราจะย้ายคุณไปยังแพ็กเกจรายเดือนในราคา $monthly ต่อเดือน อัปเดตบัตรของคุณเพื่อใช้แพ็กเกจรายปีต่อ หรือยกเลิกได้ที่ $settings';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'ตอนนี้คุณใช้แพ็กเกจรายเดือนแล้ว';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'เมื่อวันที่ $date เรียกเก็บเงิน $price และจะต่ออายุทุกเดือน ยกเลิกได้ที่ $settings หากต้องการขอเงินคืน โปรดเขียนถึง $email';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน';
 
   @override
@@ -15254,12 +15244,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'คุณใช้ $minutes นาทีของเดือนนี้ครบแล้ว';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ยังบันทึกอยู่ เลือกวิธีถอดเสียงต่อ';
+  String get freeCapBody => 'Omi ยังบันทึกอยู่';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15272,6 +15257,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ยังบันทึกอยู่';
+
+  @override
+  String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';
 
   @override
   String get freeCapPhoneSubtitle => 'ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ';
@@ -15350,6 +15341,9 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'อัปโหลดที่กำลังรออยู่บนเซิร์ฟเวอร์';
+
+  @override
+  String get syncSectionUploaded => 'อัปโหลดแล้ว';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'เสียงของคุณปลอดภัยบนอุปกรณ์หรือโทรศัพท์ของคุณ';
@@ -15627,19 +15621,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'จะประมวลผลในวันที่ $date เมื่อจำนวนนาทีของคุณต่ออายุ';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'หรืออัปเกรดแพ็กเกจเพื่อประมวลผลทันที';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'ประมวลผลในวันที่ $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
 
   @override
@@ -15861,7 +15842,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ โปรดบันทึกให้เสร็จก่อน แล้วค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
+      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ เปิดบทสนทนานั้นที่ด้านบนของหน้าหลักแล้วแตะ “จบบทสนทนา” จากนั้นค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16323,6 +16304,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'จบบทสนทนาและสอน';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi ของคุณหยุดชั่วคราวอยู่ กดบันทึกต่อเพื่อสอนเสียงของคุณให้ Omi';
+
+  @override
+  String get voiceProfileCouldNotResume => 'บันทึกต่อไม่ได้ โปรดลองอีกครั้ง';
+
+  @override
   String get voiceProfileCouldNotEnd => 'จบบทสนทนาไม่ได้ โปรดลองอีกครั้ง';
 
   @override
@@ -16411,21 +16398,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ประมวลผลฟรีหลัง $date หรืออัปเกรดเพื่อประมวลผลตอนนี้';
-  }
 
   @override
   String get onDeviceChargingOnly => 'ดาวน์โหลดเฉพาะขณะชาร์จ';
@@ -17096,6 +17068,58 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'กำลังเตรียม $doneString จาก $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'บันทึกแล้ว $savedString จาก $totalString ไฟล์ อ่านไม่ได้ $failedString ไฟล์';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'พื้นที่ว่างไม่พอ การบันทึกเสียงนี้ต้องใช้พื้นที่ว่างประมาณ $gigabytesString GB';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'มีการบันทึก $count รายการที่จับคู่กับบัญชีของคุณไม่ได้',
+      one: 'มีการบันทึก 1 รายการที่จับคู่กับบัญชีของคุณไม่ได้',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'อาจมาจากบัญชีอื่นที่เคยใช้ในโทรศัพท์เครื่องนี้',
+      one: 'อาจมาจากบัญชีอื่นที่เคยใช้ในโทรศัพท์เครื่องนี้',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'ดาวน์โหลดทั้งหมด';
 
   @override
@@ -17233,4 +17257,222 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
+
+  @override
+  String get checkingRecording => 'กำลังตรวจสอบการบันทึก…';
+
+  @override
+  String get noFailedRecordings => 'ไม่มีการบันทึกที่ล้มเหลว';
+
+  @override
+  String get reprocessShort => 'ประมวลผลใหม่';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count แหล่งข้อมูล',
+      one: '1 แหล่งข้อมูล',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'โปรเจกต์';
+
+  @override
+  String get taskProjectUnknown => 'โปรเจกต์ไม่พร้อมใช้งาน';
+
+  @override
+  String get taskProjectNew => 'โปรเจกต์ใหม่';
+
+  @override
+  String get taskProjectRename => 'เปลี่ยนชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectArchive => 'จัดเก็บโปรเจกต์';
+
+  @override
+  String get taskProjectRestore => 'กู้คืนโปรเจกต์';
+
+  @override
+  String get taskProjectAnchor => 'เลือกงานที่ยังไม่ได้มอบหมายเพื่อเริ่มโปรเจกต์นี้';
+
+  @override
+  String get taskProjectName => 'ชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectMove => 'ย้ายไปยังโปรเจกต์';
+
+  @override
+  String get taskProjectError => 'ไม่สามารถอัปเดตโปรเจกต์ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String get taskProjectLoadError => 'ไม่สามารถโหลดโปรเจกต์ได้';
+
+  @override
+  String get taskProjectPartial => 'ย้ายบางงานไม่สำเร็จ กรุณาตรวจสอบว่าโปรเจกต์และงานมีเป้าหมายเดียวกัน';
+
+  @override
+  String get taskProjectArchived => 'จัดเก็บแล้ว';
+
+  @override
+  String get taskProjectMismatch => 'เลือกโปรเจกต์ที่เปิดอยู่ซึ่งมีเป้าหมายเดียวกัน';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'เพิ่มไปยัง $name แล้ว';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว';
+
+  @override
+  String get projectCreateAction => 'สร้างโปรเจกต์';
+
+  @override
+  String get projectFirstTask => 'งานแรก';
+
+  @override
+  String get projectChooseTask => 'เลือกงานที่มีอยู่';
+
+  @override
+  String get projectNoProjects => 'ยังไม่มีโปรเจกต์';
+
+  @override
+  String get projectEmptyHint => 'จัดกลุ่มงานที่เกี่ยวข้องไว้ในโปรเจกต์เพื่อให้อยู่ด้วยกัน';
+
+  @override
+  String get projectAlreadyExists => 'มีโปรเจกต์ที่ชื่อนี้อยู่แล้ว';
+
+  @override
+  String get projectArchivedHint => 'กู้คืนโปรเจกต์นี้ก่อนเพิ่มงาน';
+
+  @override
+  String get projectSavedTaskRetry => 'บันทึกงานแล้ว ลองอีกครั้งเพื่อสร้างโปรเจกต์ให้เสร็จ';
+
+  @override
+  String get projectUseTask => 'ใช้งานนี้';
+
+  @override
+  String get projectChooseTitle => 'เลือกงาน';
+
+  @override
+  String get projectCreatedFeedback => 'สร้างโปรเจกต์แล้ว';
+
+  @override
+  String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'กำลังรออัปโหลด';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'อยู่ในอุปกรณ์เท่านั้น';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream จัดระเบียบบัญชีของคุณให้เรียบร้อยในเบื้องหลัง โดยจะแก้ไขคำพิมพ์ผิดและชื่อที่ได้ยินผิดในบทสนทนาของคุณ รวมรายการที่ซ้ำกันเข้าด้วยกัน และเปลี่ยนสิ่งที่คุณพูดถึงให้กลายเป็นความทรงจำและงานที่แนะนำ';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'แต่ละรอบการทำงานคือหนึ่งรอบตรวจ: การตรวจดูสิ่งที่เปลี่ยนแปลงในบัญชีของคุณตั้งแต่รอบก่อนหน้า ในหน้า “การเปลี่ยนแปลงล่าสุด” คุณสามารถเลิกทำการเปลี่ยนแปลงใด ๆ ที่ Dream ทำได้';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'งานของคุณจะซิงค์ไปยังบัญชี Google Tasks ของคุณ โดย Google Tasks จะเก็บวันครบกำหนดไว้แต่ไม่เก็บเวลา ดังนั้นการแจ้งเตือนของ Omi เองจึงยังคงแจ้งคุณตามเวลาที่คุณตั้งไว้';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'การบันทึกเสียงในเครื่อง';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'เลือกการบันทึกเสียงที่ต้องการให้ถอดข้อความในคลาวด์ จะไม่มีอะไรถูกส่งจนกว่าคุณจะยืนยัน';
+
+  @override
+  String get phoneRecordingsSearch => 'ค้นหาตามวันหรือเวลา';
+
+  @override
+  String get phoneRecordingFromOmi => 'จาก Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'เลือกการบันทึกเสียงไว้ $count รายการ',
+      one: 'เลือกการบันทึกเสียงไว้ 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ส่ง $duration ไปยังคลาวด์';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ส่งการบันทึกเสียง $count รายการไปยังคลาวด์ใช่ไหม',
+      one: 'ส่งการบันทึกเสียง 1 รายการไปยังคลาวด์ใช่ไหม',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'ข้อมูลสำรองบทสนทนาที่บันทึกไว้';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'บทสนทนาของคุณถูกบันทึกไว้แล้ว การลบสำเนาในโทรศัพท์เหล่านี้จะช่วยเพิ่มพื้นที่ว่าง แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้';
+
+  @override
+  String get storageDeleteBackups => 'ลบข้อมูลสำรองจากโทรศัพท์เครื่องนี้';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'ลบข้อมูลสำรองบทสนทนา $duration หรือไม่';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'บทสนทนาที่บันทึกไว้ของคุณจะยังอยู่ครบถ้วน แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนจากสำเนาเหล่านี้ได้อีก การซิงค์จะหยุดชั่วคราวระหว่างการลบ';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'จะลบข้อมูลสำรองบทสนทนาที่บันทึกไว้ $duration ด้วย ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้อีกต่อไป';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'ประวัติการเชื่อมต่อไม่พร้อมใช้งาน';
+
+  @override
+  String get restoreNoPlanHint =>
+      'ไม่พบแผนที่ใช้งานอยู่ การซื้อของคุณมี Pro รวมอยู่หรือไม่ กรุณาตรวจสอบลิงก์หรือโค้ดในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get restoreEnterCode => 'ป้อนโค้ด';
+
+  @override
+  String get shopifyClaimUsed => 'ข้อเสนอนี้ถูกใช้สิทธิ์ไปแล้ว';
+
+  @override
+  String get shopifyClaimHasPlan => 'คุณมีแผนที่ใช้งานอยู่แล้ว';
+
+  @override
+  String get shopifyClaimRevoked => 'ข้อเสนอนี้ไม่พร้อมใช้งานอีกต่อไปแล้ว';
+
+  @override
+  String get shopifyClaimInvalid => 'ลิงก์นี้ไม่ถูกต้อง กรุณาตรวจสอบลิงก์ต้นฉบับในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get shopifyClaimFailed => 'ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ใช้งานได้ถึง $date';
+  }
 }

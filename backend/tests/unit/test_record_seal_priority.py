@@ -101,7 +101,7 @@ def test_coordinator_orders_urgent_first_deduplicates_and_keeps_existing_budget(
     cursors = {}
 
     class Frontier:
-        def __init__(self, client, secret, *, jobs=False, urgent=False):
+        def __init__(self, client, secret, *, jobs=False, urgent=False, partition=None):
             self.writes = []
             cursors[(jobs, urgent)] = self
 
@@ -383,7 +383,7 @@ def test_ordinary_reserve_survives_sustained_urgent_backlog_and_returns_unused_c
     allocation = max(1, workers // 2)
     reserve = max(1, allocation // 4)
     expected_ordinary = min(reserve, ordinary_count)
-    normal = RepairCursor(client, b'k' * 32, jobs=True)
+    normal = RepairCursor(client, b'k' * 32, jobs=True, partition=(0, 1))
     # An exhausted ordinary pass can be empty while urgent has independent work.
     normal.write(
         {

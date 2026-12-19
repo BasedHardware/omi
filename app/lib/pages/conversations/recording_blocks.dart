@@ -1,4 +1,12 @@
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
+
+/// Calls of [groupRecordingBlocks] (foreground work budget).
+@visibleForTesting
+int groupRecordingBlocksCallsForTesting = 0;
 
 /// Offline Sync lists recordings, not backup files. Capture writes a file every
 /// 75 s on the phone and the device hands storage over in fixed chunks, so one
@@ -94,6 +102,7 @@ bool _copiedFromDevice(Wal wal) =>
 /// that stopped part way leaves copied pieces beside the rest still on the device, and both are one
 /// recording still on its way.
 List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDeviceCopies = false}) {
+  groupRecordingBlocksCallsForTesting++;
   final blocks = <List<Wal>>[];
   final open = <(String, bool), List<Wal>>{};
   for (final wal in newestFirst) {
@@ -111,3 +120,135 @@ List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDevic
   }
   return [for (final wals in blocks) RecordingBlock(wals)];
 }
+
+/// [groupRecordingBlocks] for a list rebuilt on every notify: regroups only when a row, or a field
+/// the grouping reads, changed. Blocks read their state live, so a reused block never shows stale status.
+class RecordingBlocksMemo {
+  /// Test-only: how many groupings ran.
+  static int groupings = 0;
+  List<(Wal, String, WalStorage, WalStorage?, int, int)>? _input;
+  List<RecordingBlock> _blocks = const [];
+
+  List<RecordingBlock> of(List<Wal> newestFirst) {
+    final previous = _input;
+    if (previous != null && previous.length == newestFirst.length) {
+      var same = true;
+      for (var i = 0; i < newestFirst.length && same; i++) {
+        final w = newestFirst[i], p = previous[i];
+        same = identical(p.$1, w) &&
+            p.$2 == w.device &&
+            p.$3 == w.storage &&
+            p.$4 == w.originalStorage &&
+            p.$5 == w.timerStart &&
+            p.$6 == w.seconds;
+      }
+      if (same) return _blocks;
+    }
+    groupings++;
+    _input = [for (final w in newestFirst) (w, w.device, w.storage, w.originalStorage, w.timerStart, w.seconds)];
+    return _blocks = groupRecordingBlocks(newestFirst);
+  }
+}
+
+/// The files the multi-file Pending list groups into rows: everything not synced, except a backup
+/// copy of a saved conversation that is only waiting its turn (internal custody, ruling David 2026-12-14).
+List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
+      for (final w in newestFirst)
+        if (w.syncDisplayState != WalSyncDisplayState.synced &&
+            !((w.syncDisplayState == WalSyncDisplayState.waiting ||
+                    w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                walIsConversationCopy(w)))
+          w
+    ];
+
+/// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
+/// file can join two failed pieces, so select the actions only after grouping the whole row.
+class PendingRecordingBlocks {
+  final _memo = RecordingBlocksMemo();
+  (WalDerivedViews, int, int, String)? _key;
+  List<RecordingBlock> rows = const [];
+  int attentionCount = 0;
+  int retryableCount = 0;
+
+  void update(WalDerivedViews views, List<Wal> Function() newestFirst, String uid) {
+    final key = (views, views.recordingRevision, views.sortRevision, uid);
+    if (_key == key) return;
+    final pending = offlineSyncListWals(newestFirst());
+    rows = _memo.of(pending);
+
+    // The card groups only attention files. A waiting file can join them in the list and sheet,
+    // but must not merge two failures on the card. Reuse the rows when every file needs attention.
+    final attention = views.attention;
+    attentionCount = attention.isEmpty
+        ? 0
+        : attention.length == pending.length
+            ? rows.length
+            : groupRecordingBlocks(attention).length;
+
+    // The sheet discloses only failures the owner can retry, never a hold or a backup.
+    bool canRetry(Wal w) {
+      final owner = w.ownerUid;
+      if (owner != null && owner != 'legacy' && owner != uid) return false;
+      if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
+      return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
+    }
+
+    retryableCount = rows.where((row) => row.wals.any(canRetry)).length;
+    _key = key;
+  }
+}
+
+/// Group before selecting status. A manual hold can join two pieces of audio but
+/// only the other pieces can determine the automatic upload status.
+List<Wal> automaticRecordingMembers(List<Wal> members, String uid) {
+  if (uid.isEmpty) return members;
+  bool manual(Wal w) =>
+      w.ownerUid == uid &&
+      walIsUserHeldCandidate(w) &&
+      (w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying);
+  if (!members.any(manual)) return members;
+  return members.where((w) => !manual(w)).toList();
+}
+
+bool _blockAwaitsServer(RecordingBlock block, String uid) {
+  final automatic = automaticRecordingMembers(block.wals, uid);
+  if (automatic.isEmpty) return false;
+  final rep = RecordingBlock(automatic).representative;
+  return rep.status == WalStatus.uploaded && !rep.serverHeld && walsAwaitServerConfirmation(automatic);
+}
+
+/// Reuses a result derived from [WalDerivedViews.stalledUploadsAt]. That list keeps its identity
+/// until an upload expires, a server confirmation renews one, a row changes state or the inventory
+/// changes, so progress notifications and timer ticks return the last result without regrouping.
+class StalledSnapshotMemo<T, K> {
+  StalledSnapshotMemo(this._compute);
+
+  final T Function(List<Wal> stalled, K key) _compute;
+  WalDerivedViews? _views;
+  List<Wal>? _stalled;
+  K? _key;
+  late T _value;
+
+  @visibleForTesting
+  int computes = 0;
+
+  T of(WalDerivedViews views, K key) {
+    final stalled = views.stalledUploadsAt();
+    if (identical(views, _views) && identical(stalled, _stalled) && key == _key) return _value;
+    _views = views;
+    _stalled = stalled;
+    _key = key;
+    computes++;
+    return _value = _compute(stalled, key);
+  }
+}
+
+/// Recordings the multi-file list labels as waiting on the server. Groups the list's own rows
+/// first, so files that are fresh still join a recording the way they do in the list.
+StalledSnapshotMemo<int, ({String uid, int heldRevision})> stalledRecordingCount(
+        List<Wal> Function() listNewestFirst) =>
+    StalledSnapshotMemo((stalled, key) {
+      if (stalled.isEmpty) return 0;
+      final blocks = groupRecordingBlocks(offlineSyncListWals(listNewestFirst()));
+      return blocks.where((block) => _blockAwaitsServer(block, key.uid)).length;
+    });

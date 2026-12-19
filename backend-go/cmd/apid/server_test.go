@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -40,6 +38,33 @@ func TestListenAddress(t *testing.T) {
 	}
 }
 
+// The canary NEG needs the pod address; only read-only serving may bind it.
+func TestPodListenerOnlyForReadOnly(t *testing.T) {
+	const units = "--allowlist=desktop,updates"
+	for _, args := range [][]string{
+		{"--mode=all", units, "--listen=0.0.0.0:8080"},
+		{"--mode=read-only", units, "--listen=0.0.0.0:0"},
+		{"--mode=read-only", units, "--listen=[::]:8080"},
+		{"--mode=read-only", units, "--listen=10.0.0.1:8080"},
+		{"--mode=all", units, "--ops-listen=0.0.0.0:9090"},
+		{"--mode=read-only", units, "--ops-listen=10.0.0.1:9090"},
+		{"--mode=read-only", units, "--ops-listen=0.0.0.0:0"},
+		{"--dump-routes", "--listen=0.0.0.0:8080"}} {
+		if _, err := parseArgs(args); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	opt, err := parseArgs([]string{"--mode=read-only", units, "--listen=0.0.0.0:8080"})
+	if err != nil || opt.addr != "0.0.0.0:8080" || opt.ops != "127.0.0.1:9090" {
+		t.Fatalf("pod listener %+v, %v", opt, err)
+	}
+	// Managed Prometheus scrapes the ops port from the pod address.
+	opt, err = parseArgs([]string{"--mode=read-only", units, "--listen=0.0.0.0:8080", "--ops-listen=0.0.0.0:9090"})
+	if err != nil || opt.ops != "0.0.0.0:9090" {
+		t.Fatalf("pod ops listener %+v, %v", opt, err)
+	}
+}
+
 func TestBootRejectsInvalidConfig(t *testing.T) {
 	keys, _ := firebaseFixture(t, "demo-apid", "user")
 	for _, tc := range []struct{ project, host, file string }{
@@ -62,35 +87,6 @@ func TestBootRejectsInvalidConfig(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
 			t.Errorf("config %+v: %v", tc, err)
 		}
-	}
-}
-
-func TestFixture(t *testing.T) {
-	path, _ := firebaseFixture(t, "demo-apid", "user")
-	keys, err := loadFixture(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var set struct {
-		Keys []json.RawMessage `json:"keys"`
-	}
-	if err := json.Unmarshal(keys, &set); err != nil {
-		t.Fatal(err)
-	}
-	key := string(set.Keys[0])
-	for _, bad := range []string{"{", `{"keys":[]}`, strings.Repeat(" ", 65537) + string(keys),
-		`{"keys":[` + key + "," + key + "]}", strings.ReplaceAll(string(keys), "demo-key", ""),
-		strings.ReplaceAll(string(keys), "RS256", "RS512"), strings.ReplaceAll(string(keys), `"sig"`, `"enc"`),
-		`{"keys":[{"kty":"RSA","n":"AQ","e":"AQAB","kid":"small"}]}`} {
-		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := loadFixture(path); err == nil {
-			t.Error("accepted invalid key set")
-		}
-	}
-	if !json.Valid(keys) {
-		t.Fatal("boot snapshot changed")
 	}
 }
 
@@ -187,14 +183,5 @@ func TestServeDrains(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("shutdown stalled")
-	}
-}
-
-func TestRegistryFixtureRequiresEmulator(t *testing.T) {
-	keys, _ := firebaseFixture(t, "demo-apid", "fixture")
-	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
-	var b batch
-	if err := b.configureAuth(make(apix.Authenticators), "demo-apid", ""); err == nil {
-		t.Fatal("accepted local fixture without an emulator")
 	}
 }

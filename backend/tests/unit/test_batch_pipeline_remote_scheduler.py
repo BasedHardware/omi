@@ -61,7 +61,7 @@ def claim():
 
 
 @contextmanager
-def go_server(respond):
+def go_server(respond, *, advertise_recheck: bool = True):
     calls = []
 
     class GoHandler(BaseHTTPRequestHandler):
@@ -73,6 +73,8 @@ def go_server(respond):
             data = json.dumps({'version': 1, **result}).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
+            if advertise_recheck:
+                self.send_header('X-Omi-Batch-Recheck', '1')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -111,7 +113,7 @@ def test_remote_pull_uses_fresh_capacity_and_preserves_pinned_lease_identity():
         assert calls == [
             (
                 'pull',
-                {'version': 1, 'limit': 3, 'backfill_slots': 2, 'max_item_seconds': 60, 'wait_ms': 250},
+                {'version': 1, 'limit': 3, 'backfill_slots': 2, 'max_item_seconds': 60, 'wait_ms': 0},
                 'Bearer local-jwt',
             )
         ]
@@ -315,7 +317,12 @@ def test_go_result_upload_is_generation_scoped_and_keeps_measured_silence(monkey
     assert uri.speech_seconds == 0 and uri.endswith('#41')
 
 
-def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypatch):
+@pytest.mark.parametrize('setting', [None, 'true'])
+def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypatch, setting):
+    if setting is None:
+        monkeypatch.delenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', setting)
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1')
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://go.invalid')
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'synthetic-go')
@@ -327,6 +334,8 @@ def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypat
     async def supervise(pump, state, stop, **kwargs):
         assert isinstance(pump, MixedSchedulerPump)
         assert pump.scheduler.store is store
+        assert pump.metrics.ready_units._name == 'omi_batch_pipeline_admissible_ready_units'
+        assert kwargs['sample_queue'] and kwargs['worker_sampler_lease'] is not None
         assert await pump.run_once(maintain=False) == 0
 
     monkeypatch.setattr(runtime, 'supervise', supervise)
@@ -334,3 +343,108 @@ def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypat
         monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
         asyncio.run(runtime.run_process(store, object(), CollectorRegistry(), runtime.RuntimeState()))
     assert [action for action, *_ in calls] == ['pull']
+
+
+@pytest.mark.asyncio
+async def test_empty_go_probe_falls_through_to_ready_local_without_long_poll():
+    queue = Scheduler(MemoryStore())
+    assert queue.enqueue(item('local', priority=0), time.time())
+
+    def respond(action, body):
+        return 200, {'leases': []}
+
+    with go_server(respond) as (client, calls):
+        worker = SimpleNamespace(process_batch=lambda items: [WorkResult(items[0].segment_id, 'gs://synthetic/result')])
+        pump = MixedSchedulerPump(queue, worker, remote=client, capacity=lambda: PoolCapacity(time.time(), 1))
+        assert await pump.run_once(maintain=False) == 1
+        assert [(action, body['wait_ms']) for action, body, _ in calls] == [('pull', 0)]
+        assert queue.store.rows['jobs', 'local']['state'] == 'committed'
+
+
+def test_go_only_requires_a_compute_endpoint_before_starting_models(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', 'false')
+    monkeypatch.delenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
+    monkeypatch.setattr(runtime, 'load_worker', lambda _: pytest.fail('loaded models without a scheduler'))
+    with pytest.raises(ValueError, match='Go compute'):
+        asyncio.run(runtime.run_process(MemoryStore(), object(), CollectorRegistry(), runtime.RuntimeState()))
+
+
+def test_go_only_worker_runs_remote_and_idle_flights_without_firestore(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://go.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'synthetic-go')
+    monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_PROCESSES', '1')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_PIPELINE_DEPTH', '1')
+    monkeypatch.setenv('BATCH_PIPELINE_NAMESPACE', 'batch_pipeline_dev')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'synthetic')
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'x' * 32)
+    monkeypatch.setenv('PORT', '0')
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Go-only worker touched the local queue or Firestore')
+
+    monkeypatch.setattr(runtime, 'get_data_plane_firestore_client', forbidden)
+    monkeypatch.setattr(runtime.FirestoreStore, 'client', property(forbidden))
+    for name in ('advertise', 'LeaderLease', 'QueueMetrics', 'Scheduler', 'register_runtime_percent'):
+        monkeypatch.setattr(runtime, name, forbidden)
+    segment = 'a' * 64
+    owner = hashlib.sha256(IDENTITY['owner_id'].encode()).hexdigest()
+    prefix = f'batch-pipeline/batch_pipeline_dev/session-staging/owners/{owner}/{segment}/'
+    lease = claim()
+    lease['segment_id'] = lease['item']['segment_id'] = segment
+    lease['item']['audio']['uri'] = f'gs://synthetic/{prefix}audio'
+    uploads = []
+    blob = SimpleNamespace(generation=41, upload_from_string=lambda data, **kwargs: uploads.append(kwargs))
+    bucket = SimpleNamespace(blob=lambda name: blob)
+    monkeypatch.setattr(runtime, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
+    monkeypatch.setattr(runtime, 'shutdown_executors', lambda: None)
+    monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: SimpleNamespace(persist=forbidden))
+    monkeypatch.setattr(pump_module.Pump, '_maintain', forbidden)
+    monkeypatch.setattr(pump_module.Pump, 'sample_metrics', forbidden)
+    supervise = runtime.supervise
+
+    async def exercise(pump, state, stop, **kwargs):
+        assert pump.metrics is pump.leader is pump.shadow is None
+        assert not kwargs['sample_queue'] and kwargs['worker_sampler_lease'] is None
+        model = pump.worker.worker
+        pump.worker.synchronize = lambda: None
+        pump.worker.memory_probe = None
+        model.process_batch = lambda items, **kw: [WorkResult(segment, model.persist(items[0], {'speech_seconds': 1}))]
+        pump.poll_seconds = 0.01
+        task = asyncio.create_task(supervise(pump, state, stop, **kwargs))
+        try:
+            await asyncio.wait_for(asyncio.to_thread(idle.wait, 3), 4)
+            assert idle.is_set() and state.ready and state.ticked_at
+        finally:
+            stop.set()
+            await task
+        assert not state.ready
+
+    idle = threading.Event()
+
+    def respond(action, body):
+        if action == 'pull':
+            if len(calls) == 1:
+                return 200, {'leases': [lease]}
+            idle.set()
+            return 200, {'leases': []}
+        if action == 'authorize':
+            return 200, {'allowed': [segment], 'retry_after': {}, 'held_reason': {}}
+        if action == 'heartbeat':
+            return 200, {'lease_until': UNTIL}
+        assert action == 'complete'
+        return 200, {'disposition': 'result_ready', 'changed': True}
+
+    monkeypatch.setattr(runtime, 'supervise', exercise)
+    with go_server(respond) as (client, calls):
+        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
+        runtime.main()
+    (result,) = [body['result']['object'] for action, body, _ in calls if action == 'complete']
+    assert result['uri'].startswith(f'gs://synthetic/{prefix}results/') and result['generation'] == 41
+    assert len(uploads) == 1 and uploads[0]['if_generation_match'] == 0

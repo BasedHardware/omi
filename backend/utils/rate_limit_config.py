@@ -80,7 +80,7 @@ _BOOST_EXEMPT_DEFAULT = (
     "dev:memories,dev:memories_write_burst,dev:conversations,dev:conversations_from_segments,"
     "mcp:oauth_url_client,mcp:oauth_url_client_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
     "conversations:task-presence,google_calendar:selection,diagnostics:chunk-upload,"
-    "conversations:historical_summary_open,conversations:historical_summary_open_daily"
+    "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify"
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 
@@ -105,13 +105,16 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "spaces:mutations": (120, 3600),
     "users:surface_state": (60, 60),  # Multiple devices plus foreground transitions; metadata only.
     "users:budget_choice": (6, 60),  # Shared GET/PUT ceiling before monthly usage reads.
+    "sync:held_local_replay": (120, 60),  # Owner-authenticated local replay of allowance-held units.
     # A plans sheet opens on user intent; bound accidental polling before provider reads.
     "storefront:plans": (12, 60),
     # Each attempt looks up a promotion code; a low ceiling stops code guessing.
     "payments:redeem_code": (10, 3600),
     # No-card prepaid code redemption: a low per-uid ceiling stops code guessing.
     "payments:prepaid_code": (10, 3600),
+    "payments:shopify_grant_claim": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls
     "conversations:create": (10, 3600),
@@ -208,6 +211,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # pages is tens of requests per session; this cap only exists to stop a
     # hot loop.
     "static_map:get": (240, 3600),
+    "phone:verify": (5, 3600),
     # Memories — single LLM call each
     "memories:create": (60, 3600),
     # Memory batch writes — each request can create up to 100 memories, so the

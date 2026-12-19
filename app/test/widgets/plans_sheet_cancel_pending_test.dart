@@ -51,9 +51,7 @@ class _Usage extends UsageProvider {
         transcriptionSecondsUsed: current.transcriptionSecondsUsed,
         transcriptionSecondsLimit: current.transcriptionSecondsLimit,
         wordsTranscribedUsed: current.wordsTranscribedUsed,
-        wordsTranscribedLimit: current.wordsTranscribedLimit,
         insightsGainedUsed: current.insightsGainedUsed,
-        insightsGainedLimit: current.insightsGainedLimit,
         availablePlans: current.availablePlans,
       ),
     );
@@ -61,7 +59,11 @@ class _Usage extends UsageProvider {
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     sessions.add(priceId);
     if (sessionError != null) throw sessionError!;
     return sessionResult;
@@ -144,9 +146,7 @@ Future<_Usage> _pump(
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ),
   );
   usage.debugSetAvailablePlans({

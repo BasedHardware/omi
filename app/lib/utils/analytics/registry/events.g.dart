@@ -7,14 +7,15 @@ sealed class RegisteredEvent {
 }
 
 final class WalSpeechRetentionObserved extends RegisteredEvent {
-  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals});
+  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals, this.transcriptOnlyEarlyRemovals});
   final int flaggedCount;
   final int flaggedEstimatedBytes;
   final int flaggedEarlyAgeRemovals;
+  final int? transcriptOnlyEarlyRemovals;
   @override
   String get wireName => "WAL Speech Retention Observed";
   @override
-  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals};
+  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals, if (transcriptOnlyEarlyRemovals != null) "transcript_only_early_removals": transcriptOnlyEarlyRemovals!};
 }
 
 enum OnDeviceTranscriptionUsedRoute {
@@ -2356,7 +2357,13 @@ enum PendantVoiceQuestionDroppedReason {
   sendInFlight("send_in_flight"),
   audioSaveFailed("audio_save_failed"),
   autoEndGrace("auto_end_grace"),
-  codecLookupFailed("codec_lookup_failed");
+  codecLookupFailed("codec_lookup_failed"),
+  tutorialConsumed("tutorial_consumed"),
+  chatQuota("chat_quota"),
+  sendFailed("send_failed"),
+  unknownButtonState("unknown_button_state"),
+  noFlutterEngine("no_flutter_engine"),
+  noButtonListener("no_button_listener");
   const PendantVoiceQuestionDroppedReason(this.wireName);
   final String wireName;
 }
@@ -3943,19 +3950,21 @@ final class SubscriptionPaymentIssueMonthlyFailed extends RegisteredEvent {
 }
 
 final class SubscriptionQuietRowShown extends RegisteredEvent {
-  const SubscriptionQuietRowShown();
+  const SubscriptionQuietRowShown({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class SubscriptionQuietRowTapped extends RegisteredEvent {
-  const SubscriptionQuietRowTapped();
+  const SubscriptionQuietRowTapped({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class PlanMinutesWarningShown extends RegisteredEvent {
@@ -4809,6 +4818,64 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   Map<String, Object> get properties => {};
 }
 
+final class HomeMacCardShown extends RegisteredEvent {
+  const HomeMacCardShown();
+  @override
+  String get wireName => "Home Mac Card Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeMacCardTapped extends RegisteredEvent {
+  const HomeMacCardTapped();
+  @override
+  String get wireName => "Home Mac Card Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeMacCardDismissed extends RegisteredEvent {
+  const HomeMacCardDismissed();
+  @override
+  String get wireName => "Home Mac Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeTasksCardShown extends RegisteredEvent {
+  const HomeTasksCardShown({required this.count});
+  final int count;
+  @override
+  String get wireName => "Home Tasks Card Shown";
+  @override
+  Map<String, Object> get properties => {"count": count};
+}
+
+final class HomeTasksCardTapped extends RegisteredEvent {
+  const HomeTasksCardTapped({required this.count});
+  final int count;
+  @override
+  String get wireName => "Home Tasks Card Tapped";
+  @override
+  Map<String, Object> get properties => {"count": count};
+}
+
+final class HomeTasksCardDismissed extends RegisteredEvent {
+  const HomeTasksCardDismissed();
+  @override
+  String get wireName => "Home Tasks Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class SettingsGetMacTapped extends RegisteredEvent {
+  const SettingsGetMacTapped();
+  @override
+  String get wireName => "Settings Get Mac Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
 final class HomeSampleConversationShown extends RegisteredEvent {
   const HomeSampleConversationShown();
   @override
@@ -5020,4 +5087,60 @@ final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
   String get wireName => "Onboarding Second Paywall Answered";
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
+enum LockedUplinkParkIntervalUnparkReason {
+  experimentOff("experiment_off"),
+  appInFront("app_in_front"),
+  debounce("debounce"),
+  transcriptVisible("transcript_visible"),
+  notPendantLive("not_pendant_live"),
+  notOmi("not_omi"),
+  notOpus("not_opus"),
+  walUnsupported("wal_unsupported"),
+  noDurableCustody("no_durable_custody"),
+  walRefused("wal_refused"),
+  retentionRisk("retention_risk"),
+  storageBackpressure("storage_backpressure"),
+  voiceCommand("voice_command"),
+  onboarding("onboarding"),
+  customStt("custom_stt"),
+  call("call"),
+  batchMode("batch_mode"),
+  keepAudioLocal("keep_audio_local"),
+  endPending("end_pending"),
+  autoSyncOff("auto_sync_off"),
+  appResumed("app_resumed"),
+  end("end"),
+  button("button"),
+  sessionChanged("session_changed"),
+  batchModeChanged("batch_mode_changed"),
+  nativeFallback("native_fallback"),
+  routeChanged("route_changed"),
+  systemSurface("system_surface"),
+  other("other");
+  const LockedUplinkParkIntervalUnparkReason(this.wireName);
+  final String wireName;
+}
+
+enum LockedUplinkParkIntervalParkKind {
+  dart("dart"),
+  native("native");
+  const LockedUplinkParkIntervalParkKind(this.wireName);
+  final String wireName;
+}
+
+final class LockedUplinkParkInterval extends RegisteredEvent {
+  const LockedUplinkParkInterval({required this.durationS, required this.unparkReason, required this.parkKind, required this.bursts, this.entryWaitS, this.nativeAttempts, this.heldDispatches});
+  final int durationS;
+  final LockedUplinkParkIntervalUnparkReason unparkReason;
+  final LockedUplinkParkIntervalParkKind parkKind;
+  final int bursts;
+  final int? entryWaitS;
+  final int? nativeAttempts;
+  final int? heldDispatches;
+  @override
+  String get wireName => "Locked Uplink Park Interval";
+  @override
+  Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts, if (entryWaitS != null) "entry_wait_s": entryWaitS!, if (nativeAttempts != null) "native_attempts": nativeAttempts!, if (heldDispatches != null) "held_dispatches": heldDispatches!};
 }

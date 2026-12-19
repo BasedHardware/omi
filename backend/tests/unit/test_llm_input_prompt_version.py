@@ -25,6 +25,8 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
     'notes': (
         'utils/summary_quality.py',
         'utils/llm/notes_agent_prompt.py',
+        'utils/llm/notes_agent_serving.py',
+        'utils/conversations/notes_agent_tools.py',
         'config/notes_detail.py',
         'utils/llm/conversation_notes_prompts.py',
         'utils/llm/notes_packet.py',
@@ -105,7 +107,17 @@ PINNED: dict[str, dict[str, str]] = {
         # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
         'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
         # notes-17 applies normalized output-language instructions to every notes writer.
-        'notes-17': '08e244304c77edd20aaf10b89e67af5e0bb7e4a0564e8539097c3365bb96336f',
+        # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
+        # post-generation language filtering. Existing checkpoints stay reusable.
+        # #28583 re-pins notes-17 in place: held-summary mode binds max_tokens/max_retries=0
+        # without changing ordinary notes prompt text or output, so existing checkpoints stay reusable.
+        # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
+        # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
+        # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
+        # SCA-9633 / SCA-4247 re-pins notes-17 in place. agent_window and background_flex scope Flex
+        # transport budgets for notes/action-items/app-results without changing notes prompt inputs,
+        # turn budget, or output schema, so completed notes-17 checkpoints remain reusable.
+        'notes-17': 'bb339f10c1e9c8c88bd875f181cbce6a8767e5fde457ada30a52d0449f73301e',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -113,7 +125,10 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
+    # Removed unused model classes only. L1 prompt inputs and output schema are unchanged.
+    # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
+    # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {'l1-1': '200d08de1761e19c8748ee474394b58677bf2af83aeb3edf93e90ddcccb5cb2a'},
 }
 
 

@@ -327,6 +327,64 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                     cluster.execute(**kwargs)
                 self.assertEqual(cluster.commands, [])
 
+    def test_admission_url_rollback_moves_only_between_unset_and_the_reviewed_host(self):
+        # SCA-5987 Track 1A rollback: the CAS writer returns authorize-compute to backend-sync.
+        key = "BATCH_PIPELINE_ADMISSION_API_URL"
+        integration = "https://backend-integration-hhibjajaja-uc.a.run.app"
+        for change in ({"key": key, "from": integration, "to": None}, {"key": key, "from": "", "to": integration}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": integration, "to": "https://backend-sync-hhibjajaja-uc.a.run.app"},
+            {"key": key, "from": "", "to": "https://attacker.example"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_dispatch_grant_window_moves_only_to_a_reviewed_0_15_or_60(self):
+        # SCA-5987 PR C: David's recorded window (60 s) is the reviewed production value, so the writer
+        # moves only unset <-> "60"; any other reviewed value would allow only unset <-> itself.
+        key = "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS"
+        for change in ({"key": key, "from": None, "to": "60"}, {"key": key, "from": "60", "to": None}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for to in ("15", "0"):
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": to}, reviewed)
+        prod = "".join(
+            line
+            for line in reviewed(env.PROD_VALUES).splitlines(keepends=True)
+            if not line.startswith("dispatchGrantMaxAgeSeconds:")
+        )
+        for value in ("0", "15", "60"):
+            read = lambda path, value=value: (
+                prod + f'dispatchGrantMaxAgeSeconds: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": None}):
+                self.assertEqual(env.reviewed_change(change, read), (key, change["from"], change["to"]))
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": "30" if value != "30" else "15"}, read)
+        for bad in ("30", "120", "true", " 15", "15 ", "060"):
+            read = lambda path, bad=bad: (
+                prod + f'dispatchGrantMaxAgeSeconds: "{bad}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": bad}, read)
+
+    def test_phrase_boosting_arms_only_from_a_reviewed_true(self):
+        # SCA-9157: unset (off) until a values PR records "true" after backend-integration serves the owner cohort.
+        key = "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED"
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "true"}, reviewed)  # No reviewed value yet.
+        for value, admitted in (("true", True), ("false", False), ("1", False), ("True", False)):
+            read = lambda path, value=value: (
+                reviewed(path) + f'parakeetPhraseBoostingEnabled: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": ""}):
+                if admitted:
+                    self.assertEqual(env.reviewed_change(change, read), (key, change["from"], change["to"]))
+                else:
+                    with self.assertRaises(ValueError):
+                        env.reviewed_change(change, read)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)
@@ -639,6 +697,7 @@ class WorkflowTest(unittest.TestCase):
             {"ENV_CHANGE": ""},
             {"EXPECTED_WORKER_RESOURCE_VERSION": ""},
             {"DEPTH_OPERATION": "invalid"},
+            {"T4_OPERATION": "apply"},
             {"ENV_BASELINE": "{}"},
         ):
             with self.subTest(changes=changes):
@@ -658,6 +717,7 @@ class WorkflowTest(unittest.TestCase):
         for mode, extra in (
             ("standard", {}),
             ("publish-only", {}),
+            ("worker-t4-repin", {"CANDIDATE_DIGEST": DIGEST, "LIVE_BASELINE": "{}"}),
             ("worker-depth-only", {"TARGET_DEPTH": "4", "EXPECTED_CURRENT_DEPTH": "3", **depth}),
         ):
             with self.subTest(mode=mode):

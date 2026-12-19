@@ -274,6 +274,10 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             'utils.conversations.factory',
             deserialize_conversations=MagicMock(return_value=[]),
         ),
+        'utils.conversations.search': _module(
+            'utils.conversations.search',
+            keyword_search_conversation_ids=MagicMock(return_value=[]),
+        ),
         'utils.conversations.render': _module(
             'utils.conversations.render',
             conversations_to_string=MagicMock(return_value=''),

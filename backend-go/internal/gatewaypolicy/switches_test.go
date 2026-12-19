@@ -21,6 +21,7 @@ func TestParseSwitches(t *testing.T) {
 		EnvOutlineExplicitCache:  "off",
 		EnvBackgroundFlexRetry:   "0",
 		EnvBackgroundOutlineFlex: "on",
+		EnvBackgroundSummaryFlex: "off",
 		EnvFlexFirstLanes:        "omi:auto:memories, omi:auto:conv-structure,",
 		EnvFlexFirstTimeoutMs:    " 3000 ",
 		EnvPTModel:               " gemini-3.8-flash ",
@@ -29,7 +30,7 @@ func TestParseSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseSwitches: %v", err)
 	}
-	if !switches.DreamOnDemand || switches.OutlineExplicitCache || switches.BackgroundFlexRetry || !switches.BackgroundOutlineFlex {
+	if !switches.DreamOnDemand || switches.OutlineExplicitCache || switches.BackgroundFlexRetry || !switches.BackgroundOutlineFlex || switches.BackgroundSummaryFlex {
 		t.Errorf("two-way switches = %+v", switches)
 	}
 	if !switches.FlexFirstOverride || len(switches.FlexFirstLanes) != 2 || !switches.FlexFirstLanes["omi:auto:memories"] {
@@ -40,6 +41,21 @@ func TestParseSwitches(t *testing.T) {
 	}
 	if switches.PTOverrides["gemini-2.5-flash"] != rules.OverrideInactive || switches.PTOverrides["gemini-3.8-flash"] != rules.OverrideAuto {
 		t.Errorf("overrides = %v", switches.PTOverrides)
+	}
+}
+
+// Outline Flex graduated to default on; only an explicit off word rolls it back.
+func TestParseSwitchesOutlineFlexDefaultsOn(t *testing.T) {
+	config := loadCompiled(t).Config()
+	switches, err := ParseSwitches(config, lookupFrom(map[string]string{}))
+	if err != nil || !switches.BackgroundOutlineFlex || switches.BackgroundSummaryFlex {
+		t.Errorf("defaults: %+v, %v; want outline Flex on and summary Flex off", switches, err)
+	}
+	for _, value := range []string{"off", "false", "0", "no", " OFF "} {
+		switches, err := ParseSwitches(config, lookupFrom(map[string]string{EnvBackgroundOutlineFlex: value}))
+		if err != nil || switches.BackgroundOutlineFlex {
+			t.Errorf("%q: %+v, %v; want outline Flex off", value, switches, err)
+		}
 	}
 }
 
@@ -63,6 +79,7 @@ func TestParseSwitchesRefusesNonsense(t *testing.T) {
 		{"an unknown word for the outline cache switch", EnvOutlineExplicitCache, "disabled"},
 		{"an unknown word for the background Flex switch", EnvBackgroundFlexRetry, "maybe"},
 		{"an unknown word for the outline Flex switch", EnvBackgroundOutlineFlex, "enabled"},
+		{"an unknown word for the summary Flex switch", EnvBackgroundSummaryFlex, "enabled"},
 		{"a flex-first lane that is not configured", EnvFlexFirstLanes, "omi:auto:conv-structure,omi:auto:typo"},
 		{"a flex-first timeout that is not a number", EnvFlexFirstTimeoutMs, "10s"},
 		{"a flex-first timeout of zero", EnvFlexFirstTimeoutMs, "0"},

@@ -11,6 +11,7 @@ This module provides functions for merging multiple conversations into one.
 from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
+from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.record_wal_storage import canonical_regional_bucket
 
 import copy
@@ -311,10 +312,12 @@ def perform_merge_async(
         # generation per object per run (the 10-16..19 CloneObject burst).
         # The bridge copy skips a destination already holding the same bytes
         # and preconditions concurrent writers on the destination generation.
+        # strict: step 9 deletes every source's audio, so a failure to build the
+        # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
         copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
         merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, skip_existing=True)
+            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
             if copy_sources
             else []
         )
@@ -355,6 +358,7 @@ def perform_merge_async(
         # Historical tier (T1+): a merge of old backfill stays summary-only, so the
         # owner's merge cannot buy derived effects the tier withholds.
         historical = any(historical_tier.is_historical(c) for c in sorted_convs)
+        placement_run = next((c.get(PLACEMENT_RUN_FIELD) for c in sorted_convs if c.get(PLACEMENT_RUN_FIELD)), None)
 
         # Discarded: only if ALL are discarded
         discarded = all(c.get("discarded", False) for c in sorted_convs)
@@ -425,7 +429,10 @@ def perform_merge_async(
         # default is omitted, never stamped: persist is merge=True, so a
         # dumped None would become an explicit Firestore key.
         checkpoint()
-        lifecycle_service.create_processing_conversation(uid, omit_null_processing_state(new_conversation.model_dump()))
+        merged_stub = omit_null_processing_state(new_conversation.model_dump())
+        if placement_run:
+            merged_stub[PLACEMENT_RUN_FIELD] = placement_run
+        lifecycle_service.create_processing_conversation(uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
         # Fingerprint-named task: dedups with the enqueue process_conversation may

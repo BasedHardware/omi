@@ -310,6 +310,40 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     assert QUEUE_PATH not in database.rows  # Succeeded and not re-armed: the queue document is dropped.
 
 
+def test_deletion_between_summary_effects_stops_the_next_effect(database, monkeypatch):
+    now = datetime.now(timezone.utc)
+    dead_letter(database, now=now - timedelta(hours=1))
+    database.rows[QUEUE_PATH]['due_at'] = now - timedelta(minutes=1)
+    snapshot = queue_snapshot('c1', due=now - timedelta(minutes=1))
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit, after=None: [snapshot])
+    monkeypatch.setattr(sweep, 'read_product', lambda reader, uid, cid: dict(PRODUCT))
+    deleting = False
+    checked = []
+
+    def deletion(uid, *, fresh):
+        checked.append((uid, fresh))
+        return deleting
+
+    async def first_effect():
+        nonlocal deleting
+        deleting = True
+
+    async def second_effect():
+        pytest.fail('ran an effect after deletion began')
+
+    def runner(uid, item_id, operation, tasks, **kwargs):
+        store.finish(uid, operation, 'succeeded', item_id)
+        operation['state'] = 'succeeded'
+        tasks.add_task(first_effect)
+        tasks.add_task(second_effect)
+
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', deletion)
+    result = asyncio.run(sweep.run_pass(runner, now=now))
+    assert result['succeeded'] == 1
+    assert checked == [(UID, True)] * 4
+    assert deleting
+
+
 def test_a_deletion_marker_after_the_claim_stops_the_paid_retry(database, monkeypatch):
     item_id = dead_letter(database)
     outcome, operation, claimed_item = claim(database)
@@ -387,3 +421,68 @@ def test_meter_tokens_scopes_records():
         usage_tracker._token_meter.get().append(('m', 1, 2))
     assert meter == [('m', 1, 2)]
     assert usage_tracker._token_meter.get() is None
+
+
+@pytest.mark.parametrize(
+    'outcomes, expected', [(['error'], 503), (['failed'], 503), (['failed', 'succeeded'], 200), ([], 200)]
+)
+def test_scheduler_reports_no_progress_and_counts_only_real_work(monkeypatch, outcomes, expected):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from prometheus_client import REGISTRY
+    from routers import summary_auto_retry as route
+
+    app = FastAPI()
+    app.include_router(route.router)
+    app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
+    monkeypatch.setattr(queue, 'forget', lambda *a: None)
+    rows = [queue_snapshot(cid) for cid in outcomes]
+    monkeypatch.setattr(queue, 'due_page', lambda *a, **kw: rows)
+
+    def claim(uid, cid):
+        if cid == 'error':
+            raise RuntimeError('unreadable claim')
+        return 'claimed', {'state': cid, 'conversation_id': cid}, None
+
+    monkeypatch.setattr(sweep, '_claim_one', claim)
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
+    monkeypatch.setattr(route, 'run_claimed_retry', lambda *a, **kw: None)
+
+    def value(name):
+        return REGISTRY.get_sample_value('omi_recovery_' + name, {'component': 'summary_auto_retry'}) or 0
+
+    names = ['attempted_total', 'succeeded_total', 'failed_total']
+    before = [value(name) for name in names]
+    success = value('last_success_timestamp_seconds')
+    result = TestClient(app).post('/v2/summary-auto-retry/sweep')
+    assert result.status_code == expected
+    assert result.json()['candidates'] == len(rows)
+    assert [value(name) - old for name, old in zip(names, before)] == [
+        len(rows),
+        outcomes.count('succeeded'),
+        outcomes.count('failed') + outcomes.count('error'),
+    ]
+    if 'succeeded' in outcomes:
+        assert value('last_success_timestamp_seconds') > 0
+    elif outcomes:
+        assert value('last_success_timestamp_seconds') == success
+
+
+def test_scheduler_reports_a_failed_scan_as_503(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import summary_auto_retry as route
+
+    app = FastAPI()
+    app.include_router(route.router)
+    app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
+
+    def unreadable(*a, **kw):
+        from google.api_core.exceptions import ServiceUnavailable
+
+        raise ServiceUnavailable('firestore unavailable')
+
+    monkeypatch.setattr(queue, 'due_page', unreadable)
+    result = TestClient(app).post('/v2/summary-auto-retry/sweep')
+    assert result.status_code == 503
+    assert result.json() == {'error': 1}

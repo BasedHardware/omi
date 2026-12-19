@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -646,6 +647,67 @@ void main() {
     }
     expect(events.any((e) => e['result'] == 'background'), isTrue);
     expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
+  });
+
+  // iOS lag trace (2026-12-16): a scheduled census statted every Documents file (28.5 s of
+  // File::Stat and 25 s of concurrent GC on its worker in a 75 s window) while David scrolled.
+  test('a touch holds the scheduled census start until the screen is left alone', () async {
+    var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    var scans = 0;
+    final sync = await ledger(
+      clock: () => clock,
+      reclaimOff: () async => true,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.testNoteUserTouch(const PointerMoveEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(scans, 0, reason: 'no directory walk starts beside a scroll');
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'a held start does not spend the 15-minute clock');
+
+    // Hover and other pointer kinds are not a scroll.
+    clock = clock.add(orphanCensusStartQuiet);
+    sync.testNoteUserTouch(const PointerHoverEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    for (var i = 0; i < 200 && scans == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(scans, 1);
+    expect(sync.orphanRecoveryDueNow, isFalse);
+  });
+
+  test('a census worker pauses while held and still stops promptly when cancelled', () async {
+    Future<RecordingOrphanCensus> paced(RecordingCensusCancellation cancellation) => captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: {'active': []},
+          phoneSeconds: now,
+          currentOwner: 'owner-a',
+          bounded: true,
+          cancellation: cancellation,
+        );
+
+    final held = RecordingCensusCancellation();
+    held.holdUntil(DateTime.now().add(const Duration(milliseconds: 800)));
+    final watch = Stopwatch()..start();
+    final result = await paced(held);
+    watch.stop();
+    held.dispose();
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(700), reason: 'the worker waited out the hold');
+    expect(result.owner, 'owner-a');
+
+    final cancelled = RecordingCensusCancellation();
+    cancelled.holdUntil(DateTime.now().add(const Duration(minutes: 5)));
+    final stopped = Stopwatch()..start();
+    final pass = paced(cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    cancelled.cancel();
+    await expectLater(pass, throwsA(isA<RecordingCensusCancelled>()));
+    cancelled.dispose();
+    expect(stopped.elapsed, lessThan(const Duration(seconds: 5)), reason: 'a hold never outlives a cancel');
   });
 
   final receiptFrames = List.generate(50, (i) => [i]);
@@ -1975,6 +2037,41 @@ void main() {
     },
   );
 
+  test('startup purges tombstoned coverage files even without matching WAL rows', () async {
+    await saveDeletedAccountUids(['deleted-a', 'deleted-b']);
+    final store = WalCoverageFileStore(
+      () async => dir.path,
+      legacyRead: (_) => '',
+      legacyWrite: (_, __) async => true,
+      legacyRemove: (_) async => true,
+    );
+    final waits = WalCoverageWaits(DateTime.now, store.read, store.write, purgeOwner: store.purgeOwner);
+    final folder = await Directory('${dir.path}/${WalCoverageFileStore.folder}').create();
+    Future<List<File>> seed(String owner) async {
+      final hash = sha256.convert(utf8.encode(jsonEncode(owner)));
+      return [
+        for (final suffix in ['json', 'jsonl'])
+          await File('${folder.path}/walCoverageWaitsV1.$hash.$suffix').writeAsString(owner),
+      ];
+    }
+
+    final deleted = [...await seed('deleted-a'), ...await seed('deleted-b')];
+    final kept = await seed('owner-a');
+    final sync = LocalWalSyncImpl(_Listener(), purgeCoverageWaits: waits.purgeOwner);
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    sync.start();
+    await sync.walReady;
+    for (final file in deleted) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in kept) {
+      expect(await file.readAsString(), 'owner-a');
+    }
+  });
+
   test(
     'empty deleted-owner receipt archives skip the index reference snapshot',
     () async {
@@ -3192,29 +3289,32 @@ void main() {
             'wals': [row('existing.bin')],
           });
           await audio(name(now));
-          late LocalWalSyncImpl sync;
-          sync = await ledger(
+          final history = Wal.fromJson(row('memory-only.bin')..[policy] = true);
+          final events = <Map<String, Object?>>[];
+          late List<Wal> target;
+          final sync = await ledger(
+            events: events,
             scan: () async {
               final result = await census();
-              final history = Wal.fromJson(
-                row('memory-only.bin')..[policy] = true,
-              );
-              switch (bucket) {
-                case 'active':
-                  sync.testWals.add(history);
-                case 'retired':
-                  sync.testRetiredWals.add(history);
-                case 'foreign':
-                  sync.testForeignWals.add(history);
-              }
+              target.add(history);
               return result;
             },
           );
+          // walReady precedes startup native intake. Queue behind its scan so owner
+          // reconciliation cannot move the injected row and invalidate the census.
+          await sync.intakeNativeRecordings();
+          target = switch (bucket) {
+            'active' => sync.testWals,
+            'retired' => sync.testRetiredWals,
+            'foreign' => sync.testForeignWals,
+            _ => throw StateError(bucket),
+          };
           await sync.recoverOrphanAudio();
-          expect(
-            sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
-            isTrue,
-          );
+          expect(target, contains(history));
+          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          expect(misses, hasLength(1), reason: 'Recovery events: $events');
+          expect(misses.single.filePath, name(now));
+          expect(misses.single.holdForUser, isTrue);
         },
       );
     }
@@ -4151,6 +4251,89 @@ void main() {
     expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, 720);
     await sync.recoverOrphanAudio();
     expect(sync.testWals.length, 720);
+  });
+
+  test('uploads the server already holds and terminal rows leave the 720 threshold free', () async {
+    // Dec 2026: a phone with thousands of rows waiting on a server processing
+    // backlog adopted nothing, while its orphans aged past the upload window.
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 2000; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+        for (final status in ['corrupted', 'outsideRecoveryWindow', 'unsupportedAudio'])
+          for (var i = 0; i < 300; i++) {...row('$status$i.bin'), 'status': status},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan && w.status == WalStatus.miss).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+    expect(sync.testWals.where((w) => w.status == WalStatus.uploaded).length, 2000);
+  });
+
+  test('rows still waiting to upload, including refused retries, keep the 720 threshold', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 700; i++) {...row('existing$i.bin'), 'status': 'miss'},
+        for (var i = 0; i < 18; i++) {...row('refused$i.bin'), 'status': 'uploadRejected'},
+        for (var i = 0; i < 500; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
+  });
+
+  test('phone-only and held rows never upload on their own, so they leave the 720 threshold free', () async {
+    // Dec 2026: thousands of on-device backups of saved conversations held the count at the cap.
+    Map<String, Object?> phoneOnly(String file, {Object? conversation}) => {
+          ...row(file),
+          'status': 'miss',
+          'on_device_only': true,
+          'captured_on_device_only': true,
+          if (conversation != null) 'conversation_id': conversation,
+        };
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1500; i++) phoneOnly('backup$i.bin', conversation: 'saved$i'),
+        for (var i = 0; i < 300; i++) phoneOnly('ondevice$i.bin'),
+        for (var i = 0; i < 300; i++) {...row('held$i.bin'), 'status': 'miss', 'hold_for_user': true},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+  });
+
+  test('cloud-uploadable rows still hit the 720 threshold beside phone-only backups', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1000; i++)
+          {...row('backup$i.bin'), 'status': 'miss', 'on_device_only': true, 'conversation_id': 'saved$i'},
+        for (var i = 0; i < 718; i++) {...row('existing$i.bin'), 'status': 'miss'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
   test('daily cap survives a fresh ledger instance', () async {

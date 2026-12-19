@@ -29,6 +29,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
+import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
@@ -44,6 +45,8 @@ from utils.sync.repeat_work_metrics import record_feature
 from utils.task_intelligence import reminder_policy
 from database import notes_quality_repair
 from utils.observability.fallback import record_fallback
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from utils.observability.reasons import NotesQualityRepairReason, ReasonFamily, reason_label
 
 SKIPPED = Counter(
@@ -300,6 +303,16 @@ def observe_foreground_completion(row: dict[str, Any] | None):
 
 
 def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
+    with margin_attribution.conversation_scope(getattr(conversation, 'id', None)):
+        try:
+            return (yield from _notes_steps(uid, conversation, prefix, generate, hashes, **kwargs))
+        except openai.BadRequestError as error:
+            if error.param != 'conversation_cap':
+                raise
+            raise margin_attribution.SummaryCapReached from error
+
+
+def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
     open_loop_out = kwargs.pop('open_loop_out', None)
     if kwargs.get('task_intelligence_capture') and reminder_policy.enabled():
         kwargs['reminder_source'] = reminder_policy.source_input(conversation)
@@ -451,11 +464,19 @@ def invalidate_l1(uid: str, conversation: Any, *, db_client: Any = None) -> bool
 def l1_input(uid: str, conversation: Any, inputs: Any, *, db_client: Any = None) -> tuple[str | None, bool]:
     if not dedupe_enabled():
         return None, False
-    digest = fingerprint(
-        'l1',
-        (inputs),
-    )
-    matched = _matches(_stored(uid, conversation, db_client=db_client).get(L1_HASH), 'l1', inputs, digest)
+    digest = fingerprint('l1', inputs)
+    saved = _stored(uid, conversation, db_client=db_client).get(L1_HASH)
+    matched = _matches(saved, 'l1', inputs, digest)
+    # A display translation can land after extraction. Neither the L1 prompt
+    # nor quote/subject binding consumes it. Prove the previous, untranslated
+    # input exactly without changing any stored keys or the source segments.
+    if saved and not matched and 'prefix' in inputs and 'segments' in inputs and memory_model_call_reuse_enabled():
+        segments = inputs['segments']
+        if any(getattr(segment, 'translations', None) for segment in segments):
+            original = {**inputs, 'segments': [s.model_copy(update={'translations': []}) for s in segments]}
+            if saved == fingerprint('l1', original):
+                memory_call_reuse.SKIPPED.labels('memory-l1', 'translations_added').inc()
+                matched = True
     if matched:
         SKIPPED.labels(feature='l1').inc()
     else:

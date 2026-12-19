@@ -566,7 +566,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     # The LLM identity does not determine the resolved transcription budget.
     from utils.subscription import TranscriptionAllowance
 
-    basic_limits = users_router.PlanLimits(transcription_seconds=600, words_transcribed=8000)
+    basic_limits = users_router.PlanLimits(transcription_seconds=600)
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
     ), patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)), patch.object(
@@ -588,11 +588,12 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     assert response.subscription.limits.insights_gained is None
     assert response.insights_gained_used == 0
     assert response.insights_gained_limit == 0
-    # Transcription comes from the resolver; the existing words budget is preserved.
+    # Usage counts remain visible to released clients.
     assert response.subscription.limits.transcription_seconds == 600
     assert response.transcription_seconds_used == 120
     assert response.transcription_seconds_limit == 600
-    assert response.words_transcribed_limit == 8000
+    assert response.subscription.limits.words_transcribed is None
+    assert response.words_transcribed_limit == 0
     assert response.words_transcribed_used == 500
     assert response.cloud_screen_vectors is False
     real_subscription_authority.assert_called_once_with('uid1', provision=False)
@@ -785,7 +786,7 @@ def test_usage_quota_http_uses_the_validated_request_provider(monkeypatch, provi
         'fingerprints': {provider: hashlib.sha256(key.encode()).hexdigest()} if provider else {},
     }
     monkeypatch.setattr(byok, 'get_cached_byok_state', lambda uid: state)
-    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token: 'uid1')
+    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token, **_: 'uid1')
 
     async def authenticated_uid():
         return 'uid1'
@@ -1033,9 +1034,9 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     }
 
 
-def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup():
-    """The real `get_user_valid_subscription` never returns None for an expired paid plan: it hands
-    back a fresh basic subscription, so such a user gets basic's managed minutes, not nothing (S16)."""
+def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(monkeypatch):
+    """An expired paid plan gets Basic and no new cloud seconds."""
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import importlib.util
     import time
 
@@ -1060,7 +1061,7 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     ), patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         subscription_module, 'get_byok_key', MagicMock(return_value=None)
     ), patch.object(
-        subscription_module, 'get_monthly_usage_for_subscription', MagicMock(return_value={'transcription_seconds': 0})
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1069,16 +1070,15 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
         remaining = subscription_module.get_remaining_transcription_seconds('expired-plus-uid')
 
     assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == (
-        'managed',
-        18_000,
-        'plan_within_allowance',
+        'on_device',
+        0,
+        'plan_allowance_exhausted',
     )
-    assert remaining == 18_000
+    assert remaining == 0
 
 
-def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowance():
-    """An enrolled BYOK request with an LLM key but no Deepgram key takes the early metered branch,
-    which reads usage; the allowance must come from that same read, not a second one (S16)."""
+def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})
@@ -1102,6 +1102,8 @@ def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowa
         ),
     ), patch.object(
         subscription_module, 'get_monthly_usage_for_subscription', usage_reads
+    ), patch.object(
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1111,10 +1113,11 @@ def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowa
 
     assert usage_reads.call_count == 1
     assert response.transcription_seconds_used == 17_000
+    assert 'free_minutes_warning' not in response.model_dump()
     assert response.transcription_allowance.model_dump() == {
-        'mode': 'managed',
-        'remaining_seconds': 1_000,
-        'reason': 'plan_within_allowance',
+        'mode': 'on_device',
+        'remaining_seconds': 0,
+        'reason': 'plan_allowance_exhausted',
     }
 
 
@@ -1141,18 +1144,50 @@ def test_get_memory_summary_rating_route_requires_auth():
 
 
 def test_get_memory_summary_rating_returns_stored_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value={'value': 1}) as fetch:
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+    rating_patch = patch.object(
+        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
+    )
+    owner_patch = patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value={})
+    with rating_patch as fetch, owner_patch:
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     fetch.assert_called_once_with('mem-1')
     assert result == {'has_rating': True, 'rating': 1}
 
 
-def test_get_memory_summary_rating_without_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=None):
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+@pytest.mark.parametrize('stored_rating', [None, {'uid': 'another-owner', 'value': 1}])
+def test_get_memory_summary_rating_without_an_owned_score(stored_rating):
+    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=stored_rating):
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     assert result == {'has_rating': False}
+
+
+@pytest.mark.parametrize('owner_record', [None, {'deleted': True}])
+def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record):
+    rating_patch = patch.object(
+        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
+    )
+    owner_patch = patch.object(
+        users_router.conversations_db, 'get_conversation_raw_snapshot', return_value=owner_record
+    )
+    with rating_patch, owner_patch as read:
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
+
+    assert result == {'has_rating': False}
+    read.assert_called_once_with('owner', 'mem-1', field_paths=['deleted'])
+
+
+def test_chat_rating_reporting_requires_a_saved_owner_rating():
+    update_patch = patch.object(users_router.chat_db, 'update_message_rating', return_value=None)
+    score_patch = patch.object(users_router, 'set_chat_message_rating_score')
+    report_patch = patch.object(users_router, 'record_chat_message_feedback')
+    with update_patch as update, score_patch as score, report_patch as report:
+        assert users_router.set_chat_message_analytics('message', 1, uid='owner') == {'status': 'ok'}
+
+    update.assert_called_once_with('owner', 'message', 1)
+    score.assert_not_called()
+    report.assert_not_called()
 
 
 @pytest.mark.parametrize(

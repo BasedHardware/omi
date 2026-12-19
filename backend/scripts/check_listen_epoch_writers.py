@@ -21,6 +21,7 @@ still escape this structural scan; production shadow
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,8 @@ CONVERSATION_MODULE_MARKERS = (
 WRITE_METHODS = frozenset({'update', 'set', 'create', 'update_conversation'})
 DELETE_METHODS = frozenset({'delete', 'recursive_delete'})
 BUMP_HELPERS = frozenset({'bump_conversation_epoch', 'bump_conversation_epochs'})
+# Text pre-filter: a unit without one of these attribute calls cannot be a candidate.
+WRITE_CALL = re.compile(r'\.\s*(?:' + '|'.join(sorted(WRITE_METHODS | DELETE_METHODS)) + r')\b')
 
 BUMP = 'bump'
 NOT_LIVE = 'not_live'
@@ -85,6 +88,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
+    'backend/database/apps.py::apply_versioned_app_review': _writer(
+        NOT_LIVE,
+        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
+    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
@@ -92,6 +99,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
         NOT_LIVE,
         'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
+    ),
+    'backend/database/batch_pipeline_intake.py::admit': _writer(
+        NOT_LIVE,
+        "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",
     ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
@@ -339,6 +350,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc (import_jobs.py:51,59)',
     ),
+    'backend/database/import_jobs.py::claim_import_job_for_processing': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/import_jobs.py::reap_stale_import_job_if_stale': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,
         'Takeover: writes a new listen_batch_producer token/phase active/boundary_at on an open in_progress row (listen_batch_reconnect.py:105-119; _open :27-33)',
@@ -478,10 +497,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) the users/{uid} doc (users.py:2527-2528)',
     ),
-    'backend/database/vector_db.py::upsert_memory_vector': _writer(
-        NOT_LIVE,
-        "The 'status' key is Pinecone memory-vector metadata (vector_db.py:494), upserted to Pinecone at :505. No Firestore conversation row is written.",
-    ),
     'backend/database/vector_db.py::upsert_memory_vectors_batch': _writer(
         NOT_LIVE,
         "The 'status' key is Pinecone metadata in a batch upsert (vector_db.py:547). No conversation row is written.",
@@ -489,14 +504,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/action_items.py::_batch_mutation_response': _writer(
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
-    ),
-    'backend/routers/action_items.py::delete_conversation_action_items': _writer(
-        NOT_LIVE,
-        "Deletes action_items docs (database/action_items.py:1071). 'status'/'deleted' appear only in a read guard (:1012) and the response (:1025).",
-    ),
-    'backend/routers/apps.py::refresh_app_manifest': _writer(
-        NOT_LIVE,
-        "Writes the app doc (apps.py:1283 update_app_in_db). 'status' is in the response only.",
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
@@ -531,7 +538,7 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
     ),
-    'backend/routers/payment.py::upgrade_subscription_endpoint': _writer(
+    'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,
         "The 'status' dicts are Stripe data and responses. Its only conversation write is unlock_all_conversations, which sets is_locked=False (database/conversations.py:5697). It never sets a closed flag or status.",
     ),
@@ -566,6 +573,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
+    ),
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,
@@ -787,9 +798,18 @@ def _calls_bump(unit: ast.AST) -> bool:
 def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
-    tree = ast.parse(source, filename=relative_path)
+    return _tree_candidates(ast.parse(source, filename=relative_path), source, relative_path)
+
+
+def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
+    lines = source.splitlines()
     helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
+    found = {}
+    for name, unit in _units(tree):
+        start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
+        if WRITE_CALL.search('\n'.join(lines[start - 1 : unit.end_lineno])) and _candidate(unit, helpers):
+            found[f'{relative_path}::{name}'] = unit
+    return found
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
@@ -831,11 +851,22 @@ def source_files() -> list[Path]:
 
 
 def scan() -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
-    paths = source_files()
+    """Parse each source file once, and only a file that can hold a candidate (a
+    conversation marker and a write call) or a bump owner (a bump helper's name)."""
     found: dict[str, ast.AST] = {}
-    for path in paths:
-        found.update(candidates(path.read_text(encoding='utf-8'), path.relative_to(REPO_ROOT).as_posix()))
-    return found, all_units(paths)
+    units: dict[str, ast.AST] = {}
+    for path in source_files():
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding='utf-8')
+        if not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
+            continue
+        if not WRITE_CALL.search(source) and not any(helper in source for helper in BUMP_HELPERS):
+            continue
+        tree = ast.parse(source, filename=relative)
+        units.update({f'{relative}::{name}': unit for name, unit in _units(tree)})
+        if relative != EPOCH_MODULE:
+            found.update(_tree_candidates(tree, source, relative))
+    return found, units
 
 
 def main() -> int:

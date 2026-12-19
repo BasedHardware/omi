@@ -1,6 +1,6 @@
 """Slice D runtime switches for the multi-vendor provider stage (vendor_route_contracts.FLAGS).
 
-All four are read per call, never snapshotted at import. Malformed or out-of-range numbers keep
+Switches are read per call, never snapshotted at import. Malformed or out-of-range numbers keep
 the default; nothing here can make a vendor call that today's routing would not make.
 """
 

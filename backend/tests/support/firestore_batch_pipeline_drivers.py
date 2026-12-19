@@ -51,6 +51,11 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.missing_target_placement_reads.committed_between',
+            domains={'namespace': namespaces},
+            base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
+        ),
+        DriverEntry(
             'database.record_wal_handoff.pending_sample',
             domains={'namespace': namespaces},
         ),
@@ -176,6 +181,28 @@ def entries():
                 'exclude': (frozenset(), 'in-memory deduplication only; no query shape change'),
             },
         ),
+        CoveredByEntry(
+            'database.record_pushd_inventory.marked_conversations',
+            covered_by=(
+                'database.record_pushd_inventory.inventory_count',
+                'database.record_pushd_inventory.marked_paths',
+            ),
+            reason='shared builder executed by the count and projected path drivers',
+            expect_observed=False,
+            body_digest='d68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.count_receipt',
+            neutrals={'clock': (lambda: 100.0, 'receipt timestamp'), 'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.inventory_count',
+            neutrals={'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.marked_paths',
+            neutrals={'timeout': (10, 'RPC deadline only')},
+        ),
         DriverEntry(
             'utils.batch_pipeline.record_seal_sweeper.discover_pending',
             # SCA-7909: the run pages past parked rows; the cursor is the implicit (available_at, __name__) order.
@@ -189,7 +216,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
             # cap=None is the kill-switch-off (uncapped) shape; an int adds only a limit (SCA-6363).
-            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'cap': [None, 1968]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'cap': [None, 1968], 'since': [None, 0.5]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
@@ -211,7 +238,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.ready_for_capacity',),
             reason='thin adapter forwards the client, namespace, priority, availability cutoff and count cap',
             expect_observed=False,
-            body_digest='4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
+            body_digest='bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',
@@ -325,10 +352,18 @@ def entries():
         ),
         CoveredByEntry(
             'database.batch_pipeline_staging.reap',
-            covered_by=('database.batch_pipeline_staging.unsettled',),
-            reason='guarded scan (SCA-7909) pages the sole query through unsettled; rows run in transactions',
+            covered_by=('database.batch_pipeline_staging._due_page',),
+            reason='guarded scan (SCA-7909) pages the sole query through _due_page; rows run in transactions',
             expect_observed=False,
-            body_digest='4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
+            body_digest='9bf12bc7afe521dca1a19badb0a717d7d8e8d2c805d9ecec929a330b8fa00c82',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_staging._due_page',
+            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 14, tzinfo=timezone.utc), 'cursor')]},
+            neutrals={
+                'before': (datetime(2026, 10, 15, tzinfo=timezone.utc), 'timestamp operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
         ),
         DriverEntry(
             'database.batch_pipeline_staging.unsettled',
@@ -359,6 +394,23 @@ def entries():
                 'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates',
+            domains={
+                'namespace': namespaces,
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (64, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_language_candidates',
+            domains={
+                'namespace': namespaces,
+                'owner_id': ['synthetic-owner', None],
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (8, 'bounded page size')},
         ),
         DriverEntry(
             'utils.batch_pipeline.parked_sweep.parked_page',

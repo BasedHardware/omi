@@ -326,6 +326,10 @@ LIFECYCLE_INVARIANT_TESTS = (
     'tests/unit/test_lifecycle_invariants.py',
 )
 LIFECYCLE_SOURCE_REGRESSION_TESTS = {
+    # Area and workflow mappings already cover these sources, so their import
+    # dependents are not consulted. Keep these queue regressions additive.
+    'backend/utils/batch_pipeline/pump.py': ('tests/unit/test_batch_read_origin_thread_hops.py',),
+    'backend/utils/conversations/search.py': ('tests/unit/test_paid_user_conversation_unlock_recovery.py',),
     'backend/utils/batch_pipeline/scheduler.py': ('tests/unit/test_batch_pipeline_scheduler.py',),
     'backend/utils/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
     'backend/database/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
@@ -375,6 +379,8 @@ AREA_TESTS = (
         (),
         (
             'tests/unit/test_backend_runtime_env_validator.py',
+            # Pins BATCH_FINAL_PASS_ENABLED on every production host and its rollback rules.
+            'tests/unit/test_batch_final_pass_runtime.py',
             'tests/unit/test_batch_pipeline_chart.py',
             'tests/unit/test_config_train.py',
             'tests/unit/test_runtime_env_sources.py',

@@ -23,6 +23,11 @@
         "flaggedEarlyAgeRemovals": {
           "type": "int",
           "wire_name": "flagged_early_age_removals"
+        },
+        "transcriptOnlyEarlyRemovals": {
+          "type": "int",
+          "wire_name": "transcript_only_early_removals",
+          "optional": true
         }
       },
       "consumers": [
@@ -3677,7 +3682,13 @@
             "send_in_flight",
             "audio_save_failed",
             "auto_end_grace",
-            "codec_lookup_failed"
+            "codec_lookup_failed",
+            "tutorial_consumed",
+            "chat_quota",
+            "send_failed",
+            "unknown_button_state",
+            "no_flutter_engine",
+            "no_button_listener"
           ]
         }
       },
@@ -5833,7 +5844,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -5846,7 +5863,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -7585,6 +7608,107 @@
       "correlation": null
     },
     {
+      "id": "homeMacCardShown",
+      "wire_name": "Home Mac Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardTapped",
+      "wire_name": "Home Mac Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardDismissed",
+      "wire_name": "Home Mac Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardShown",
+      "wire_name": "Home Tasks Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardTapped",
+      "wire_name": "Home Tasks Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardDismissed",
+      "wire_name": "Home Tasks Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "settingsGetMacTapped",
+      "wire_name": "Settings Get Mac Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeSampleConversationShown",
       "wire_name": "Home Sample Conversation Shown",
       "status": "active",
@@ -7888,6 +8012,86 @@
       },
       "consumers": [
         "onboarding-trial-paywall-placement"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "lockedUplinkParkInterval",
+      "wire_name": "Locked Uplink Park Interval",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "durationS": {
+          "type": "int",
+          "wire_name": "duration_s"
+        },
+        "unparkReason": {
+          "type": "enum",
+          "wire_name": "unpark_reason",
+          "values": [
+            "experiment_off",
+            "app_in_front",
+            "debounce",
+            "transcript_visible",
+            "not_pendant_live",
+            "not_omi",
+            "not_opus",
+            "wal_unsupported",
+            "no_durable_custody",
+            "wal_refused",
+            "retention_risk",
+            "storage_backpressure",
+            "voice_command",
+            "onboarding",
+            "custom_stt",
+            "call",
+            "batch_mode",
+            "keep_audio_local",
+            "end_pending",
+            "auto_sync_off",
+            "app_resumed",
+            "end",
+            "button",
+            "session_changed",
+            "batch_mode_changed",
+            "native_fallback",
+            "route_changed",
+            "system_surface",
+            "other"
+          ]
+        },
+        "parkKind": {
+          "type": "enum",
+          "wire_name": "park_kind",
+          "values": [
+            "dart",
+            "native"
+          ]
+        },
+        "bursts": {
+          "type": "int",
+          "wire_name": "bursts"
+        },
+        "entryWaitS": {
+          "type": "int",
+          "wire_name": "entry_wait_s",
+          "optional": true
+        },
+        "nativeAttempts": {
+          "type": "int",
+          "wire_name": "native_attempts",
+          "optional": true
+        },
+        "heldDispatches": {
+          "type": "int",
+          "wire_name": "held_dispatches",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "locked-uplink-park"
       ],
       "correlation": null
     }

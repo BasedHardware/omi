@@ -6,12 +6,12 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -20,12 +20,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -41,6 +45,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
@@ -48,10 +53,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/api/users"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type constructor func(*batch) (apix.Unit, error)
@@ -130,14 +138,53 @@ func (b *batch) review() (apix.Unit, error) {
 	return u, nil
 }
 
+// chats signs chat file thumbnails from Python's signed URL cache only: apid has no signer
+// (its identity lacks signBlob and the chat-files bucket), so a cache miss refuses the page
+// (503), counted from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec)
+	thumbs := &chatsessionstore.Thumbnails{Bucket: os.Getenv("BUCKET_CHAT_FILES")}
+	if b.redis != nil {
+		thumbs.Cache = chatsessionstore.RedisURLCache{Redis: b.redis}
+	}
+	if b.metrics != nil {
+		refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_chat_thumbnail_unsigned_total",
+			Help: "Chat history pages apid refused (503) holding a thumbnail Python's signed URL cache could not answer."})
+		if err := b.metrics.Register(refused); err != nil {
+			return apix.Unit{}, err
+		}
+		thumbs.Refused = refused.Inc
+	}
+	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
 	return chatsessions.Unit(s, s), nil
 }
 
 func (b *batch) conversations() (apix.Unit, error) {
-	return conversations.Unit(conversationviews.New(b.docs, crypt.New(b.secret)), clock.System{}), nil
+	if b.metrics != nil && b.conversationReads == nil {
+		m, err := conversationviews.NewReadMetrics(b.metrics)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		b.conversationReads = m
+	}
+	list := b.conversationList
+	if b.flags != nil {
+		list.ExperimentEnabled = syncreceipts.Gate{Snapshot: b.flags.Snapshot}.Enabled
+	}
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
+		WithList(list, clock.System{}, b.conversationReads)
+	return conversations.Unit(views, clock.System{}), nil
+}
+
+// taskPresence serves the one pure-read route of pipelinehttp. Presence reads the document
+// store and, when Redis is configured, Python's 15-second result cache; it needs no clock or
+// cursor key.
+func (b *batch) taskPresence() (apix.Unit, error) {
+	u := pipelinehttp.Unit(pipelinehttp.Ports{Store: pipelinehttpstore.Store{DB: b.docs, Redis: b.redis}})
+	u.Name = "task-presence"
+	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool { return r.Pattern != "/v1/conversations/task-presence" })
+	return u, nil
 }
 
 func (b *batch) folders() (apix.Unit, error) {
@@ -154,13 +201,15 @@ func (b *batch) goals() (apix.Unit, error) {
 }
 
 func (b *batch) insights() (apix.Unit, error) {
-	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, time.Hour)), nil
+	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, b.cursorTTL)), nil
 }
 
 func (b *batch) tasks() (apix.Unit, error) {
 	c := clock.System{}
 	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
-	if err != nil || b.mode == ModeReadOnly {
+	// Route-scoped serving wires no resolution, so a listed staged-tasks route fails the
+	// binding check at boot rather than serving without it.
+	if err != nil || b.mode == ModeReadOnly || b.mode == ModeRoutes {
 		return u, err
 	}
 	if b.mode == 0 {
@@ -171,6 +220,23 @@ func (b *batch) tasks() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) userMigration() (apix.Unit, error) {
+	if b.docs == nil {
+		return userstail.MigrationUnit(nil), nil
+	}
+	if err := crypt.Check(b.secret); err != nil {
+		return apix.Unit{}, err
+	}
+	store := userstailstore.Store{Docs: b.docs, Codec: crypt.New(b.secret)}
+	return userstail.MigrationUnit(userstailstore.BatchMigration{Store: store}), nil
+}
+
+func (b *batch) userAudio() (apix.Unit, error) {
+	store := sessionstore.New(b.audioPool, b.jobs)
+	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	return userstail.AudioUnit(store), nil
 }
 
 func (b *batch) users() (apix.Unit, error) {

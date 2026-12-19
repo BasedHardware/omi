@@ -8,8 +8,9 @@ from typing import List, Optional
 import redis
 
 from models import TranscriptSegment
+from redis_tls import redis_client
 
-r = redis.Redis(
+r = redis_client(
     host=os.getenv('REDIS_DB_HOST'),
     port=int(os.getenv('REDIS_DB_PORT')) if os.getenv('REDIS_DB_PORT') is not None else 6379,
     username=(os.getenv('REDIS_DB_USERNAME') or '').strip() or 'default',

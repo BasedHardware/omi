@@ -61,6 +61,17 @@ class Scope(unittest.TestCase):
             self.assertTrue(applies, name)
             self.assertIn(name, reason)
 
+    def test_flutter_backend_client_scope_on_prs_and_merge_groups(self):
+        for path, expected in (
+            ("app/lib/backend/http/api/x.dart", True),
+            ("app/lib/backend/schema/x.dart", True),
+            ("app/lib/pages/home/page.dart", False),
+            ("app/lib/backendish/x.dart", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.decide([path])[0], expected)
+                self.assertEqual(self.decide([], event="merge_group", group_files=[path])[0], expected)
+
     def test_a_rename_out_of_the_suite_still_applies(self):
         # The files query prints previous_filename too, so the old path arrives as its own line.
         self.assertTrue(self.decide(["archive/old.py", "backend/utils/old.py"])[0])
@@ -329,7 +340,9 @@ class EmulatorWorkflow(unittest.TestCase):
 
     def test_the_scope_step_gates_the_proofs_and_keeps_the_check_reporting(self):
         self.assertIn("\n      - id: scope\n", EMULATOR)
-        self.assertIn("if: steps.scope.outputs.applies != 'false'", EMULATOR)
+        # The scope job decides once; proof shards start only where it applies.
+        self.assertIn("applies: ${{ steps.scope.outputs.applies }}", EMULATOR)
+        self.assertIn("needs.scope.outputs.applies != 'false'", EMULATOR)
         self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
         self.assertIn("--paths-preset emulator-proofs", EMULATOR)
         self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events

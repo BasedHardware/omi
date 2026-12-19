@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  // The app is in front unless a test says otherwise; an unreported lifecycle is not.
+  TestWidgetsFlutterBinding.ensureInitialized().handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final state = ListenClientState.instance;
 
   setUp(() => state.resetForTest(foreground: true));
@@ -23,9 +24,13 @@ void main() {
     expect(state.value.transcriptVisible, isTrue);
   });
 
-  test('the notification shade (inactive) still counts as in front', () {
+  test('only resumed is in front: inactive and an unreported lifecycle are not', () {
     state.onLifecycle(AppLifecycleState.inactive);
+    expect(state.value.foreground, isFalse);
+    state.onLifecycle(AppLifecycleState.resumed);
     expect(state.value.foreground, isTrue);
+    state.onLifecycle(null);
+    expect(state.value.foreground, isFalse, reason: 'an iOS background launch has no lifecycle yet');
   });
 
   test('closing the page, or closing it twice, never goes negative', () {

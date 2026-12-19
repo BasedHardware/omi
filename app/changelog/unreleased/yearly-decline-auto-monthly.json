@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The automatic move of a declined yearly plan to monthly, its Home notice and its confirmation row are behind the yearly-decline-step-down test, which has no rule; no reader sees a change."
+}

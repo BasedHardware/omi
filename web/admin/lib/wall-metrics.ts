@@ -53,7 +53,6 @@ import {
   SAAS_MONTHLY_USD,
   sonioxBalanceInputs,
   SONIOX_GAP_FLAG,
-  SONIOX_UNAVAILABLE_REASON,
   sonioxSeriesBroken,
   STT_MONTHLY_USD,
   STT_SOURCE,
@@ -90,10 +89,15 @@ export const WALL_DEFINITIONS = [
     "USD/customer/30d",
     "Health",
   ],
-  ["cost.gross_margin_pct", "Gross margin · goal 60%", "percent", "Revenue"],
+  [
+    "cost.gross_margin_pct",
+    "Blended gross margin · diagnostic",
+    "percent",
+    "Revenue",
+  ],
   [
     "cost.variable_margin_pct",
-    "Variable margin · goal 50%",
+    "Variable margin · diagnostic",
     "percent",
     "Revenue",
   ],
@@ -265,7 +269,7 @@ const NULL_REASONS: Partial<Record<MetricId, string>> = {
   "revenue.payer_churn":
     "Payer month/lapse history missing; distinct-payer snapshots required",
   "cost.gross_margin_pct":
-    "Revenue/cost coverage incomplete; recognized revenue, STT and fees required; 60% is a goal",
+    "Revenue/cost coverage incomplete; recognized revenue, STT and fees required; a unit-economics diagnostic, not Margin 50 (trial-adjusted gross margin, basis 2026-12-18.1)",
   "cost.variable_margin_pct":
     "Snapshot stat not built; the wall computes it (health series frame variableMargin): MRR vs the trailing-7d variable-cost run rate, D−2",
   "health.crash_free":
@@ -829,7 +833,7 @@ export async function computeWall(
           // missing lines; the stack keeps its labelled fallbacks.
           const sonioxUnavailable =
             vendorBalanceResult.status === "rejected"
-              ? SONIOX_UNAVAILABLE_REASON
+              ? wallFailure("Soniox vendorBalance", vendorBalanceResult.reason)
               : null;
           const modulateUnavailable =
             modulateResult.status === "rejected"

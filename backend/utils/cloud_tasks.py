@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import tasks_v2
 from google.oauth2 import id_token
@@ -428,6 +428,15 @@ def get_listen_finalization_tasks_max_attempts() -> int:
     return int(os.getenv('LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS', get_sync_tasks_max_attempts()))
 
 
+class TaskBindingError(RuntimeError):
+    """An incomplete or invalid binding prevented a Cloud Tasks request."""
+
+
+def _require_queue_name(queue: str) -> None:
+    if '/' in queue:
+        raise TaskBindingError('Cloud Tasks requires a bare queue name')
+
+
 def enqueue_named_task(
     queue: str,
     url: str,
@@ -437,16 +446,19 @@ def enqueue_named_task(
     audience: Optional[str] = None,
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
+    timeout: Optional[float] = None,
 ) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
     Cloud Tasks deduplicates named tasks. Any other failure raises.
 
+    ``timeout`` bounds the create call with no client retry; unset keeps the library default.
     Returns False when the name was refused as a duplicate, True when this call created the task."""
     project = os.getenv('SYNC_TASKS_PROJECT', '')
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
-        raise RuntimeError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+        raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+    _require_queue_name(queue)
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)
@@ -466,7 +478,8 @@ def enqueue_named_task(
         schedule_time=timestamp_pb2.Timestamp(seconds=schedule_at) if schedule_at is not None else None,
     )
     try:
-        client.create_task(parent=parent, task=task)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
+        bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
+        client.create_task(parent=parent, task=task, **bounded)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
         logger.info('task %s already enqueued, skipping duplicate', task_id)
         return False
@@ -482,6 +495,7 @@ def named_task_exists(queue: str, task_id: str) -> bool:
     project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
     if not all((project, location, queue, task_id)):
         raise RuntimeError('Cloud Tasks watchdog binding is incomplete')
+    _require_queue_name(queue)
     client = _get_tasks_client()
     try:
         client.get_task(
@@ -522,6 +536,26 @@ def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Op
         return None
     due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
     return task.dispatch_count, due if isinstance(due, datetime) else None
+
+
+def run_named_task_now(queue: str, task_id: str) -> bool:
+    """Dispatch a scheduled named task now instead of at its schedule time.
+
+    False when the task is gone (it already ran) or is not in a state to be forced; True when
+    Cloud Tasks accepted the dispatch. Any other failure raises."""
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        client.run_task(
+            request=tasks_v2.RunTaskRequest(name=client.task_path(project, location, queue, task_id)),
+            retry=None,
+            timeout=3,
+        )
+    except (NotFound, FailedPrecondition):
+        return False
+    return True
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:
@@ -816,4 +850,61 @@ def verify_listen_finalization_cloud_tasks_oidc(request: Request) -> int:
         request,
         audience=_listen_finalization_audience(),
         invoker_sa=_listen_finalization_invoker_sa(),
+    )
+
+
+IMPORT_JOBS_PATH = '/v2/internal/imports/limitless/run'
+
+
+def _import_jobs_handler_url() -> str:
+    return os.getenv('IMPORT_JOBS_HANDLER_URL', '').strip()
+
+
+def _import_jobs_oidc_audience() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_OIDC_AUDIENCE', '').strip() or _import_jobs_handler_url()
+
+
+def _import_jobs_invoker_sa() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_INVOKER_SA', '').strip() or _invoker_sa()
+
+
+def is_import_jobs_dispatch_configured() -> bool:
+    """True when durable Cloud Tasks dispatch is configured for Limitless import chunks."""
+    return bool(
+        os.getenv('SYNC_TASKS_PROJECT', '').strip()
+        and os.getenv('SYNC_TASKS_LOCATION', '').strip()
+        and os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip()
+        and _import_jobs_handler_url()
+        and _import_jobs_invoker_sa()
+    )
+
+
+def enqueue_limitless_import_task(job_id: str, cursor_index: int, *, attempt: int = 0) -> bool:
+    """Enqueue one named Limitless import chunk task.
+
+    The task name embeds ``cursor_index`` (and optional ``attempt``) so chunk
+    handoffs deduplicate without colliding with earlier or later chunks.
+    """
+    if not job_id:
+        raise ValueError('job_id must be non-empty')
+    cursor = int(cursor_index)
+    task_id = f'limitless-import-{job_id}-c{cursor}'
+    if attempt:
+        task_id += f'-a{int(attempt)}'
+    return enqueue_named_task(
+        os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip(),
+        _import_jobs_handler_url(),
+        task_id,
+        {'job_id': job_id, 'cursor_index': cursor},
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
+    )
+
+
+def verify_import_jobs_cloud_tasks_oidc(request: Request) -> int:
+    """FastAPI dependency for the Limitless import Cloud Tasks worker route."""
+    return verify_configured_cloud_tasks_oidc(
+        request,
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
     )

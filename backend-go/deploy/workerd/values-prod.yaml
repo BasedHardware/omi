@@ -5,8 +5,14 @@ firestoreServiceAccount: workerd-runtime@based-hardware.iam.gserviceaccount.com
 image:
   digest: ""
 replicaCount: 2
+# SCA-4373 (David Zhang, 2026-12-14): memory limit 512Mi -> 2Gi for the external Go Batch ramp (156 MiB admission
+# payloads). Replicas and CPU stay put: the workerd-install preflight compares live and candidate `.spec.replicas`.
 resources:
-  requests: {cpu: 250m, memory: 128Mi}
-  limits: {memory: 512Mi}
+  requests: {cpu: 250m, memory: 256Mi}
+  limits: {memory: 2Gi}
 podMonitoring:
   enabled: true
+# SCA-9678: workerd admits native Record before the Python route (#29079/#29087) sends any; rollback "off".
+intake:
+  nativeRecord: "on"
+  routeMetrics: "true"

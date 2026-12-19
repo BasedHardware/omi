@@ -37,6 +37,7 @@ on:
       - 'backend/Dockerfile.roles'
       - '.dockerignore'
       - 'backend/scripts/**'
+      - 'backend/cloud-run-guard.json'
       # The composed manifest carries the Pusher runtime projection that
       # admission compares semantically, and its composer writes it.
       - 'backend/deploy/runtime_env.yaml'
@@ -122,6 +123,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Validate Pusher runtime capability admission before publishing
         run: |
@@ -400,4 +403,4 @@ jobs:
           retention-days: 30
 
       - name: Show Output
-        run: echo "Pusher deployed and semantically qualified in development; production still requires a protected attributable-canary receipt"
+        run: echo "Pusher deployed and semantically qualified in development"

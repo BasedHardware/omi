@@ -1,7 +1,8 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 4b47ee7533e30fdd4546894c47fc0325545bad2a899d49efa1e3b04d50b60832
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 64a5159c7da696e9e564d097f27ba90c217879aaacfae11fb460037514a0c67e
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -41,6 +42,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -109,6 +111,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -148,6 +151,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
   @override
   void initState() {
     super.initState();
@@ -176,7 +180,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
               debugShowCheckedModeBanner: F.env == Environment.dev,
               title: F.title,
               navigatorKey: MyApp.navigatorKey,
-              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
                 AppLocalizations.delegate,
@@ -198,9 +202,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   child: KeyedSubtree(key: ValueKey(brightness), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
-                return ExperimentalDesignScope(
-                  child: SessionReplayScope(
-                    child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                return PrimaryLanguageSync(
+                  child: ExperimentalDesignScope(
+                    child: SessionReplayScope(
+                      child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                    ),
                   ),
                 );
               },

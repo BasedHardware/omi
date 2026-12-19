@@ -14,6 +14,7 @@ from config.backend_sync_callers import validate_pushd_callers
 from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
+from config.request_timeouts import sync_jobs_path_timeouts
 
 load_backend_env()  # No-op if no env files exist (production); stage + local overrides otherwise
 install_google_adc_guard()
@@ -54,7 +55,7 @@ from routers import messaging  # also used directly for the adapter runtime belo
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
-from utils import mcp_daily_rollup
+from utils import auto_monthly_runner, mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -72,6 +73,8 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
+from utils.batch_pipeline import go_paid_release
+from utils.batch_pipeline.realtime_webhooks import drain_batch_realtime_webhooks
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
     is_conversation_batch_purge_dispatch_configured,
@@ -176,10 +179,12 @@ methods_timeout = {
 
 # Keep the in-request Cloud Tasks pipeline cap below its 1800s lock TTL so no lock expires under live work.
 paths_timeout = {
+    "/v1/mcp/chat/wait": 60,  # Allow a 50s authenticated wake plus connection and authorization checks.
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
     "/v2/pipeline-ledger/census": 60,  # Bounded owner window read; fail closed rather than hold the request.
-    "/v2/sync-jobs/run": os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500),
+    **sync_jobs_path_timeouts(),
+    "/v2/internal/imports/limitless/run": os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500),
     "/v2/dream-agent/sweep": 150,  # Enabled Dream routes use the 1710s cap in TimeoutMiddleware.
     "/v2/candidate-integrations/sweep": 90,  # Sweep stops at 50s; Scheduler allows 120s.
     "/v2/summary-auto-retry/sweep": 600,  # Two waves of 165 s reprocess budgets; Scheduler allows 600s.
@@ -274,6 +279,11 @@ async def startup_event():
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     register_device_signal_metrics()
+    if os.getenv('K_SERVICE') == 'backend-integration':
+        # These metric families otherwise load on the first Finish.
+        from utils.conversations.v3 import fast_finish
+
+        fast_finish.register_metrics()
     install_month_shadow()
     if directory:
         # Keep the optional worker runtime out of the default app's import closure.
@@ -346,6 +356,9 @@ def _start_maintenance() -> None:
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
+    # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
+    # The same timer tells the notifications job, which has no flag store, whether that rule is on.
+    start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')
     # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(
         run_blocking(erasure_executor, _drain_conversation_batch_purges),
@@ -354,6 +367,9 @@ def _start_maintenance() -> None:
     start_background_task(
         _periodic_conversation_batch_purge_reconcile(), name='periodic_conversation_batch_purge_reconcile'
     )
+    # Only hosts that can reach workerd compete for this lease; elsewhere a won tick would do nothing.
+    if go_paid_release.session_log_configured():
+        start_background_task(_periodic_go_paid_release_reconcile(), name='periodic_go_paid_release_reconcile')
     if is_conversation_batch_purge_dispatch_configured():
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
@@ -420,6 +436,26 @@ def _reconcile_batch_erasure():
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
+
+
+def reconcile_go_paid_releases():
+    return {'answered': go_paid_release.reconcile()}
+
+
+async def _periodic_go_paid_release_reconcile(interval_seconds: int = go_paid_release.RECONCILE_INTERVAL_SECONDS):
+    """Retry owed paid-plan releases of parked Go chunks under their own lease."""
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            result = await run_blocking(
+                db_executor, _run_fsr_loop, 'reconcile_go_paid_releases', reconcile_go_paid_releases, interval_seconds
+            )
+            if result.get('answered'):
+                logger.info(f"Periodic Go paid release reconciliation: {result}")
+        except Exception as e:
+            logger.error(f"Periodic Go paid release reconciliation failed: {e}")
 
 
 def _drain_conversation_batch_purges():
@@ -656,6 +692,8 @@ async def shutdown_event():
             pass
     if (serving_task := getattr(app.state, 'batch_pipeline_serving', None)) is not None:
         await stop_serving(serving_task)
+    # After the last projection producer stops; deliveries need db_executor, which interpreter exit closes.
+    await drain_batch_realtime_webhooks()
     await batch_pressure.stop()
     await flush_active(timeout=30.0)
     await drain_background_tasks(timeout=10.0)

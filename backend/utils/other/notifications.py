@@ -22,12 +22,14 @@ import database.notifications as notification_db
 import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
 from utils.daily_summary_validation import require_daily_summary
 from utils.executors import db_executor, open_loops_executor, postprocess_executor, run_blocking
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
+from utils.llm.background_flex import daily_recap_flex
 from config.refactor_modes import serving_for
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
 from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
@@ -35,15 +37,21 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other import daily_summary_paged
+from utils.other.first_week_silence_push import run_first_week_silence_pass
 from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
+from utils.other.skip_day_silence_push import run_skip_day_silence_pass
 from utils.other.summary_ready_push import run_summary_ready_pass
 from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MODE_OFF
 from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
 from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
 from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
+from utils.other.wear_reactivation import run_wear_reactivation_pass
+from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY_PASS_TIMEOUT_SECONDS
+from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
 from utils.other import recap_window
@@ -102,7 +110,7 @@ _DECLINE_LOCKED = 'locked'
 _DECLINE_NO_CONVERSATIONS = 'no_conversations'
 # daily_recap.generate's budget decline; a budget-declined recap spends no
 # sibling-step tokens either.
-_DECLINE_USAGE_BUDGET = 'usage_budget_exhausted'
+_DECLINE_USAGE_BUDGET = 'cloud_admission_refused'
 # The window held conversations, but none this job may summarize (all ``is_locked``, none
 # carried transcript content, or nothing carried summary body content — titles alone).
 # Distinct from ``no_conversations`` because the owner *was*
@@ -219,7 +227,7 @@ def _legacy_generate_and_store_daily_summary(
     the day never got a recap at all.
     """
     if not generated_compute_allowed(uid, 'daily_summary'):
-        return None, False, 'usage_budget_exhausted'
+        return None, False, 'cloud_admission_refused'
 
     from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
 
@@ -255,6 +263,9 @@ def _legacy_generate_and_store_daily_summary(
             conversations_data = conversations_db.get_conversations(
                 uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
             )
+        conversations_data = [
+            convo_data for convo_data in (conversations_data or []) if not is_pre_pairing_quarantined(convo_data)
+        ]
         fingerprint = None
         if serving_for('NOTES_PACKET_V2_MODE', uid):
             fingerprint = input_fingerprint(conversations_data or [])
@@ -559,12 +570,11 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
 
 
 async def _run_push_passes(run_locked: bool) -> None:
-    """The silent-device pass, the deferred trial decline pass, then the summary-ready pass, one
-    after the other in one task.
-
-    Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
-    that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The run lock is held up to the three timeouts.
+    """The silent-device, trial decline, summary-ready, first-week, skip-day and wear reactivation
+    passes, one after the other in one task, each off by env or Omi rule. Neither a failure nor a
+    hang costs the recap. A pass that timed out may still hold its 8 workers, so the trial pass
+    skips a tick after a silent-device timeout and the last two after a first-week timeout. The
+    reactivation pass is last: any other wear push of the day is claimed when it looks.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -576,7 +586,14 @@ async def _run_push_passes(run_locked: bool) -> None:
             silent_timed_out = isinstance(error, TimeoutError)
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
     await _run_trial_decline_deferred_push(silent_timed_out)
+    await _run_auto_monthly_pushes(silent_timed_out)
     await run_summary_ready_pass(run_locked)
+    if await run_first_week_silence_pass(run_locked):
+        # Its workers may still be busy: the skip-day pass skips the tick, as the trial pass does.
+        logger.warning('skip_day_silence_push pass skipped reason=first_week_pass_timed_out')
+        return
+    await run_skip_day_silence_pass(run_locked)
+    await run_wear_reactivation_pass(run_locked)
 
 
 async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
@@ -590,6 +607,20 @@ async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
         await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
+
+
+async def _run_auto_monthly_pushes(silent_timed_out: bool) -> None:
+    """The automatic-move pushes held for the night (test yearly-decline-step-down).
+
+    One Redis EXISTS and nothing else while none waits; with no rule in the flag store none ever does.
+    Skipped for a tick after a silent pass timeout, like the trial pass.
+    """
+    if silent_timed_out:
+        return
+    try:
+        await asyncio.wait_for(run_auto_monthly_pushes(), timeout=AUTO_MONTHLY_PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('auto_monthly_pushes pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification(*, run_locked: bool = True) -> DailySummaryCronOutcome:
@@ -738,6 +769,21 @@ async def _send_daily_summary_cohorts(*, run_locked: bool) -> DailySummaryCronOu
         )
 
     await save()
+    if daily_summary_paged.eligible(cohorts):
+        return await daily_summary_paged.PagedTick(
+            now,
+            cohorts,
+            deadline=deadline,
+            clock=monotonic,
+            checkpoint=can_checkpoint,
+            send=_send_bulk_summary_notification,
+            read_page=notification_db.get_daily_summary_recipients_page,
+            read_retries=notification_db.get_daily_summary_recipients_by_uid,
+            new_stats=DailySummaryJobStats,
+            max_abandoned=DAILY_SUMMARY_MAX_ABANDONED_USERS,
+            fallback=_record_daily_summary_fallback,
+            outcome=DailySummaryCronOutcome,
+        ).serve()
     errors = []
     abandoned = 0
     while active and monotonic() < deadline and abandoned < DAILY_SUMMARY_MAX_ABANDONED_USERS:
@@ -958,7 +1004,7 @@ def _backfill_recent_daily_summaries(uid, display_date, tz_name: Optional[str]) 
             generated += 1
 
 
-def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name) -> None:
+def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name, model_deadline=None) -> None:
     """The open-loops daily pass as a sibling step of the recap (fail-open).
 
     One structured result per user per local day, dispatched only after the
@@ -975,7 +1021,17 @@ def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_n
     try:
         from utils.open_loops.daily import run_daily_pass
 
-        outcome = run_daily_pass(uid, date_str=date_str, start_utc=start_date_utc, end_utc=end_date_utc, tz=tz_name)
+        # The dispatcher hands the pass the absolute deadline it started the
+        # wait with; a direct caller gets one from here.
+        model_deadline = model_deadline or monotonic() + OPEN_LOOPS_PASS_BUDGET_SECONDS
+        outcome = run_daily_pass(
+            uid,
+            date_str=date_str,
+            start_utc=start_date_utc,
+            end_utc=end_date_utc,
+            tz=tz_name,
+            model_deadline=model_deadline,
+        )
         if outcome != 'ran':
             logger.info('open_loops_daily_pass_skipped uid=%s date=%s reason=%s', uid, date_str, outcome)
     except Exception as error:
@@ -1039,6 +1095,11 @@ def _start_open_loops_passes(pass_requests: List[Tuple[Any, ...]]) -> List['asyn
         uid, date_str, start_date_utc, end_date_utc, tz_name = request
         try:
             async with queue.slots:
+                # The budget starts when the slot is held, and the worker gets the
+                # same absolute deadline: a worker thread that opens late (the queue
+                # can outlive an abandoned awaiter) must not start a fresh budget
+                # the dispatcher no longer has.
+                deadline = monotonic() + OPEN_LOOPS_PASS_BUDGET_SECONDS
                 await asyncio.wait_for(
                     run_blocking(
                         open_loops_executor,
@@ -1048,6 +1109,7 @@ def _start_open_loops_passes(pass_requests: List[Tuple[Any, ...]]) -> List['asyn
                         start_date_utc,
                         end_date_utc,
                         tz_name,
+                        deadline,
                     ),
                     timeout=OPEN_LOOPS_PASS_BUDGET_SECONDS,
                 )
@@ -1151,9 +1213,10 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
     since_last = recap_window.since_last_enabled()
-    summary_data, created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
-    )
+    with daily_recap_flex():  # cron only; on-demand recaps stay Standard
+        summary_data, created, declined = _generate_and_store_daily_summary(
+            uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
+        )
     # Count current-day generation only, never the backfill walk. A generated
     # recap can also fail delivery; these are distinct recipient outcomes.
     if created:
@@ -1339,25 +1402,15 @@ async def _send_bulk_summary_notification(
             else:
                 counters.succeeded += 1
 
-        # Open-loops passes for the users whose recaps just completed — after
-        # the batch barrier, so recap ordering and metrics are already
-        # settled. Queued, not awaited: the next batch runs while they do, and
-        # send_daily_summary_notification drains them once after every cohort.
-        # Past the job deadline they are dropped loudly and not retried (the
-        # next tick serves a different local hour); the user's loops stay in
-        # the store for the next day's pass.
+        # Queue passes after recap accounting, even if this batch crossed the
+        # deadline. The deadline stops new batches. The job's final drain
+        # bounds the wait for passes from all completed batches.
         pass_requests = [result for result in results if not isinstance(result, BaseException) and result is not None]
-        if pass_requests and (deadline is None or monotonic() < deadline):
+        if pass_requests:
+            late = deadline is not None and monotonic() >= deadline
             _start_open_loops_passes(pass_requests)
-        elif pass_requests:
-            _record_daily_summary_fallback(
-                from_mode='open_loops_daily_pass', to_mode='skipped', reason='timeout', outcome='degraded'
-            )
-            logger.info(
-                'open_loops_daily_passes_dropped reason=job_budget count=%d hour=%s',
-                len(pass_requests),
-                target_hour,
-            )
+            if late:
+                logger.info('open_loops_daily_passes_late_enqueued count=%d hour=%s', len(pass_requests), target_hour)
 
         if counters.timed_out >= DAILY_SUMMARY_MAX_ABANDONED_USERS:
             # Abandoned threads still occupy postprocess_executor slots. Past this

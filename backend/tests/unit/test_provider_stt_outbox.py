@@ -267,6 +267,101 @@ def test_sweep_age_gate_preserves_old_rows_and_counts(box, monkeypatch, age, set
         assert box.client.versions == versions
 
 
+@pytest.mark.parametrize(
+    'reason, rewoken', [('funding_hold', 1), ('vendor_hold', 1), ('not_due', 0), ('lease_held', 0)]
+)
+def test_sweep_recovers_a_lost_hold_wake_at_any_age(box, monkeypatch, reason, rewoken):
+    """A hold's audio is kept, so its row must not go silent once it is older than the age gate (#27930)."""
+    from utils.observability.sweep_age import SKIPPED
+
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
+    claim = box.outbox.claim_key(ROW, enqueue(box, now=100).wake_token, 100, now=101)
+    assert box.outbox.defer(claim, 200, reason, now=102)
+    box.woken.clear()
+    counter = SKIPPED.labels(queue='provider-stt', reason='max_age')
+    before = counter._value.get()
+    counts = box.outbox.sweep(now=100 + 120 * 86400)
+    assert counts.errors == 0 and counts.rewoken == rewoken
+    assert len(box.woken) == rewoken and counter._value.get() - before == 1 - rewoken
+
+
+@pytest.mark.parametrize('hold', ['funding_hold', 'vendor_hold'])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_sweep_recovers_a_released_or_failed_over_hold_after_not_due_defer(box, monkeypatch, hold, legacy):
+    """Once held, a follow-up slot-wait or failover defer keeps sweep recovery past day 60 (#27930)."""
+    from utils.observability.sweep_age import SKIPPED
+
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
+    claim = box.outbox.claim_key(ROW, enqueue(box, now=100).wake_token, 100, now=101)
+    held_token = box.outbox.defer(claim, 200, hold, now=102)
+    assert held_token is not None
+    if legacy:
+        row(box).pop('hold_retained', None)  # Pre-existing live hold written before hold_retained existed.
+    release_now = 100 + 120 * 86400
+    released_claim = box.outbox.claim_key(ROW, held_token, 100, now=release_now)
+    assert box.outbox.defer(released_claim, release_now + 30, 'not_due', now=release_now + 1)
+    assert row(box)['deferred_reason'] == 'not_due'
+    assert row(box)['hold_retained'] is True
+    box.woken.clear()  # Simulate the follow-up wake being lost after the Firestore commit.
+    counter = SKIPPED.labels(queue='provider-stt', reason='max_age')
+    before = counter._value.get()
+    counts = box.outbox.sweep(now=release_now + REWAKE_AFTER_SECONDS + 60)
+    assert counts.errors == 0 and counts.rewoken == 1
+    assert len(box.woken) == 1 and counter._value.get() == before
+
+
+@pytest.mark.parametrize(
+    'suffix, retained',
+    [
+        ('owners/synthetic/segment.enc', True),
+        ('session-staging/owners/synthetic/segment.enc', False),
+    ],
+)
+def test_rearm_job_marks_kept_running_failover_candidate_as_hold_retained(box, monkeypatch, suffix, retained):
+    """Re-arming an old kept provider_running job preserves sweep recovery across failover defers (#27930)."""
+    from database import outbox_provider_stt
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    class Tx:
+        def set(self, ref, data):
+            ref.store.write(ref.key, data)
+
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
+    monkeypatch.setattr(outbox_provider_stt.firestore, 'transactional', lambda fn: fn)
+    box.client.transaction = lambda max_attempts=3: Tx()
+    enqueue(box, now=100, available_at=100)
+    job_key = ('batch_pipeline_test_jobs', ROW)
+    box.client.write(
+        job_key,
+        {
+            'state': 'provider_running',
+            'owner_id': OWNER,
+            'enqueued_at': 100.0,
+            'audio_uri': f'gs://{STAGING_BUCKET}/{suffix}',
+        },
+    )
+    job_ref = SimpleNamespace(
+        id=ROW,
+        get=lambda transaction=None, timeout=None, retry=None: SimpleNamespace(
+            to_dict=lambda: dict(box.client.rows[job_key])
+        ),
+    )
+    orig_get = Doc.get
+    monkeypatch.setattr(
+        Doc, 'get', lambda self, transaction=None, timeout=None, retry=None: orig_get(self, transaction)
+    )
+    rearm_now = 100 + 120 * 86400
+    fresh = box.outbox._rearm_running(job_ref, cutoff=rearm_now - 3600, now=rearm_now)
+    assert fresh is not None
+    assert bool(row(box).get('hold_retained')) is retained
+    # Simulate _reconcile failing over to provider_pending with a 'not_due' defer whose wake is lost.
+    claim = box.outbox.claim_key(ROW, fresh['task_token'], 100, now=rearm_now + 1)
+    assert box.outbox.defer(claim, rearm_now + 30, 'not_due', now=rearm_now + 2)
+    box.woken.clear()
+    counts = box.outbox.sweep(now=rearm_now + REWAKE_AFTER_SECONDS + 60)
+    assert counts.errors == 0 and counts.rewoken == int(retained)
+
+
 def test_ancient_sweep_keeps_existing_privacy_discard(box, monkeypatch):
     from utils.observability.sweep_age import SKIPPED
 
@@ -375,3 +470,24 @@ def test_administrative_closure_of_parked_work_does_not_claim_runnable_progress(
     final = box.outbox.claim_key(ROW, token, 100, now=110)
     assert box.outbox.ack(final, reason, now=111)
     assert events == ['in', 'parked']
+
+
+def test_open_sweep_keeps_running_repair_across_retry_but_not_defer(box):
+    token = enqueue(box).wake_token
+    row(box)['running_wake_sequence'] = 1
+    assert box.outbox.sweep(now=800).rewoken == 1
+    assert box.woken[-1] == token and row(box)['running_wake_sequence'] == 2
+    claim = box.outbox.claim_key(ROW, token, 1800, now=801)
+    assert isinstance(claim, Claim)
+    assert box.outbox.claim_key(ROW, token, 1800, now=802) is Outcome.BUSY
+    assert box.outbox.sweep(now=1500).rewoken == 0
+    assert box.outbox.release(claim, 'dependency_warming', now=1501)
+    assert box.outbox.sweep(now=1502).rewoken == 1
+    assert box.woken[-1] == token and row(box)['running_wake_sequence'] == 3
+    claim = box.outbox.claim_key(ROW, token, 1800, now=1503)
+    assert isinstance(claim, Claim)
+    deferred = box.outbox.defer(claim, 1600, 'not_due', now=1504)
+    assert deferred and deferred != token
+    assert box.outbox.claim_key(ROW, token, 1800, now=1600) is Outcome.STALE
+    assert box.outbox.sweep(now=2200).rewoken == 1
+    assert box.woken[-1] != deferred and 'running_wake_sequence' not in row(box)

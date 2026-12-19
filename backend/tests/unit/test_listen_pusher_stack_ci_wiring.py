@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +29,12 @@ _APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acq
 # Each step therefore generates its source list and passes an apt config that
 # disables /etc/apt/sources.list.d.
 _REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
-_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+# Each attempt is sliced (`timeout`) below the step ceiling: a slow but
+# progressing index fetch must resume on the next attempt instead of the step
+# clock killing it (FC-wall-clock-kill-of-progressing-install).
+_REDIS_APT_UPDATE = (
+    f'sudo timeout --kill-after=5s "${{slice}}s" apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+)
 _REDIS_APT_INSTALL = (
     f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
     f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
@@ -165,7 +171,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert (
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
     )
-    assert "  merge_group:\n    types: [checks_requested]\n" in trigger
+    # Not a required check, so it holds no merge-queue runners (2026-12-16).
+    assert "\n  merge_group:" not in trigger
     assert 'paths:' not in trigger
 
     assert '  scope:\n' in workflow
@@ -322,7 +329,11 @@ def test_sparse_checkouts_retry_lazy_blob_hydration() -> None:
         assert recover['env']['TARGET_SHA'] == '${{ inputs.nightly_main_sha || github.sha }}', job_name
         assert recover['env']['SPARSE_PATTERNS'] == ' '.join(patterns), job_name
         run = recover['run']
-        assert 'for attempt in 1 2 3' in run, job_name
+        deadline = re.search(r'retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)', run)
+        assert deadline is not None, job_name
+        assert int(deadline.group(1)) >= 240, job_name
+        assert 'while :; do' in run, job_name
+        assert 'sleep_for=$(( remaining / 2 ))' in run, job_name
         assert '--filter=blob:none --depth=1 origin "$TARGET_SHA"' in run, job_name
         assert 'git sparse-checkout set "${sparse_paths[@]}"' in run, job_name
         assert 'git checkout --progress --force "$TARGET_SHA"' in run, job_name
@@ -355,6 +366,84 @@ def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     assert workflow.count(_REDIS_APT_INSTALL) == 2
     assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
+    # A mirror caught mid-rsync rejects its own index with "File has unexpected
+    # size ... Mirror sync in progress?" and apt exits 100 (run 49860701902).
+    # Acquire::Retries refetches the same pre-sync file, so the refresh itself has
+    # to be re-run; keep that loop wired in both gauntlet jobs.
+    assert workflow.count(f'until {_REDIS_APT_UPDATE}') == 2
+
+
+def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
+    """A workspace mirror serves its previous index while it rsyncs.
+
+    apt reconciles that index against the size and hash the release file
+    published, so it exits 100 with "File has unexpected size ... Mirror sync in
+    progress?" (run 49860701902) before the install runs. Acquire::Retries cannot
+    recover it - the retry refetches the same pre-sync file - so every workflow
+    that generates its own signed Ubuntu source list has to re-run the refresh.
+    Derive the set from that source list instead of naming files, so a workflow
+    that adopts the pattern cannot re-introduce a bare single call.
+    """
+
+    offenders = []
+    self_sourced = []
+    for path in sorted((_REPO_ROOT / '.github' / 'workflows').glob('*.yml')):
+        text = path.read_text(encoding='utf-8')
+        if 'ubuntu-archive-keyring.gpg' not in text:
+            continue
+        self_sourced.append(path.name)
+        for number, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if 'apt-get' not in stripped or ' update' not in stripped:
+                continue
+            # Either the refresh sits directly in an enclosing `until`, or the
+            # step hands it to its own bounded retry helper (`recycle_download`).
+            if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
+                offenders.append(f'{path.name}:{number}: {stripped}')
+
+    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
+
+
+def test_every_self_sourced_ubuntu_refresh_bounds_attempts_inside_its_step_ceiling() -> None:
+    """A slow but progressing fetch must finish inside the step, not be killed by it.
+
+    Backend Emulator Proofs run 50074703162 attempt 2 (job 154384459971) fetched
+    the ~29 MB of signed indexes in 2 min 6 s at 231 kB/s and the step's
+    2-minute ceiling killed it while it was still producing bytes, so the
+    mirror-sync retry on the next line never got to run. Slice each attempt
+    under the ceiling and keep the refresh deadline inside it, so a slow runner
+    resumes the index partials and only a refresh that never lands fails.
+    """
+
+    offenders = []
+    over_ceiling = []
+    for path in sorted((_REPO_ROOT / '.github' / 'workflows').glob('*.yml')):
+        text = path.read_text(encoding='utf-8')
+        if 'ubuntu-archive-keyring.gpg' not in text:
+            continue
+        document = yaml.safe_load(text)
+        for job_name, job in (document.get('jobs') or {}).items():
+            for step in (job or {}).get('steps') or []:
+                run = step.get('run') or ''
+                if 'ubuntu-archive-keyring.gpg' not in run:
+                    continue
+                for line in run.splitlines():
+                    stripped = line.strip()
+                    # The call that refreshes the indexes, whichever shape wraps it.
+                    if 'apt-get' not in stripped or ' update' not in stripped:
+                        continue
+                    if 'timeout ' not in stripped:
+                        offenders.append(f'{path.name}:{job_name}: {stripped}')
+                deadline = re.search(r'refresh_deadline=\$\(\( SECONDS \+ (\d+) \)\)', run)
+                if deadline is None:
+                    continue
+                ceiling = step.get('timeout-minutes')
+                if not ceiling or ceiling * 60 <= int(deadline.group(1)):
+                    over_ceiling.append(f'{path.name}:{job_name}: {deadline.group(0)}')
+
+    assert not offenders, 'slice each apt index refresh attempt under the step ceiling:\n' + '\n'.join(offenders)
+    assert not over_ceiling, 'the step ceiling must cover the refresh deadline:\n' + '\n'.join(over_ceiling)
 
 
 def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> None:

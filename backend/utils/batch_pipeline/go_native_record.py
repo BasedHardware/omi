@@ -1,8 +1,8 @@
 """Route a sealed native recording to the Go session log (Go Batch Phase 2a, SCA-4373).
 
-Default off (``GO_BATCH_NATIVE_RECORD_ROUTE``) and limited to explicitly listed
-internal owners (``GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST``) whose engine pin is
-already ``go``. Off, or for any other owner, nothing here reads or writes.
+Protected and external owners have separate default-off switches. An external
+live-only owner can start a handoff atomically with the first native claim.
+With the routes off, existing claims still settle.
 
 Custody is one durable fact: the record's sync content ledger row. Python's
 ``admit`` answers ``busy`` for any non-empty row, so a Go fence there keeps the
@@ -46,7 +46,7 @@ terminal status or an operator recovers it. Automatic recovery from absence
 needs a workerd-enforced admission deadline (follow-up).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import io
 import logging
@@ -56,7 +56,20 @@ import wave
 
 from prometheus_client import Counter
 
-from config.go_batch import native_record_cohort_contains, native_record_owner_listed, session_log_configured
+from config.batch_pipeline import Priority
+from config.go_batch import (
+    external_native_record_enabled,
+    native_record_cohort_contains,
+    native_record_owner_listed,
+    protected_native_record_enabled,
+    session_log_configured,
+)
+from config.record_audio import record_identity, require_record_audio_barrier
+from config.record_drain import record_intake_priority
+from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
+from database import record_pause_custody as custody
+from database.batch_go_privacy import GO_BATCH_CUSTODY
+from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
@@ -115,8 +128,53 @@ for _outcome in OUTCOMES:
     ROUTES.labels(_outcome)
 
 
+# Keep the existing outcome series stable. Only fixed ineligibility reasons enter this counter.
+_INELIGIBLE = Counter(
+    'omi_batch_pipeline_go_native_record_ineligible_total', 'Native Record declines by first gate', ['reason']
+)
+_DECLINES = {
+    reason: _INELIGIBLE.labels(reason)
+    for reason in (
+        'not_native',
+        'partial',
+        'discarded',
+        'byok',
+        'wal_present',
+        'revision',
+        'profile_distrust',
+        'server_batch_only_declared',
+        'server_batch_only_auto',
+        'language',
+        'units',
+        'too_long',
+        'external_route',
+        'recording_policy',
+        'claim_changed',
+        'other',
+    )
+}
+_SKIPPED = Counter(
+    'omi_batch_pipeline_go_native_record_skipped_total', 'Sealed Record attempts outside the native cohort', ['stage']
+)
+_CALLER_SKIP = _SKIPPED.labels('caller')
+_RECHECK_SKIP = _SKIPPED.labels('recheck')
+
+
+def _count(counter):
+    try:
+        counter.inc()
+    except Exception:
+        pass  # Attribution cannot change custody or prevent admission.
+
+
+def observe_caller_skip():
+    _count(_CALLER_SKIP)
+
+
 def _observe(outcome, content, reason='-'):
     ROUTES.labels(outcome).inc()
+    if outcome == 'ineligible':
+        _count(_DECLINES.get(reason, _DECLINES['other']))
     # A one-way record prefix only: never an owner, conversation or payload.
     logger.info('event=go_native_record outcome=%s reason=%s record=%s', outcome, reason, str(content or '-')[:16])
 
@@ -189,7 +247,7 @@ def finish_evidence(current, revision):
 
 def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
-    from config.server_batch import UNSUPPORTED
+    from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
 
     revision = current.get('record_upload_revision')
@@ -200,16 +258,25 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     # A discarded target has a restore obligation workerd cannot honor yet.
     if current.get('deleted') or current.get('discarded'):
         return 'discarded'
-    if current.get('uses_custom_stt') or (pending.get('policy') or {}).get('provider_reason') == 'byok':
+    if current.get('uses_custom_stt') or (
+        (pending.get('policy') or {}).get('provider_reason') == 'byok'
+        and pending.get('record_validated_byok') is not True
+    ):
         return 'byok'
     # WAL custody stays on Python; never mix lanes for one recording.
     if current.get('record_wal_handoff_present'):
         return 'wal_present'
     if type(revision) is not int or revision < 1:
         return 'revision'
-    # Python proves these whole-unit (multi + language classification); Go does not yet.
-    if untrusted_pin or current.get('server_batch_only') is True:
-        return 'untrusted_language'
+    # Profile distrust forces multi. Otherwise Python proves the snapshot's auto language only.
+    if untrusted_pin:
+        return 'profile_distrust'
+    snapshot = pending.get('record_snapshot') or {}
+    if snapshot.get('server_batch_only') is True or current.get('server_batch_only') is True:
+        language = snapshot.get('language') if snapshot else current.get('language')
+        if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
+            return 'server_batch_only_auto'
+        return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
     if not units:
@@ -277,15 +344,33 @@ def _hold(store, segment, handle, now):
     store.run(body)
 
 
-def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token, *, lease_until):
+def _claim(
+    store,
+    uid,
+    content,
+    segment,
+    marker,
+    now,
+    prior_handle,
+    prior_token,
+    *,
+    lease_until,
+    external_evidence=None,
+    enroll=False,
+):
     """Write the Go fence and marker before workerd sees audio.
 
     ``lease_until`` is stored as ``submit_lease_until``; the caller derives its
     send cutoff from this same value.
 
     ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
-    present that is not the exact one ``resume()`` proved terminal.
+    present that is not the exact one ``resume()`` proved terminal. ``stale``
+    when the current pin or reservation no longer permits this submission.
     """
+
+    # Resolve the runtime bucket outside the Firestore transaction.
+    external = external_native_record_enabled(uid)
+    protected = protected_native_record_enabled(uid)
 
     def body(tx):
         latest = tx.get('jobs', segment)
@@ -294,6 +379,84 @@ def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token,
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
             return 'live'
+        # Audio preparation can outlive a handback or a partial reseal.
+        # Serialize the claim with both the pin transition and the coordinator.
+        owner = tx.get('owners', privacy_owner_key(uid))
+        pin = read_pin(owner)
+        if enroll:
+            if (
+                pin.engine != 'python'
+                or pin.epoch + 1 != marker['engine_epoch']
+                or EXTERNAL_PIN in owner
+                or 'go_batch_handback_cursor' in owner
+                or fence
+            ):
+                return 'stale'
+        elif not pin.admits_go or pin.epoch != marker['engine_epoch']:
+            return 'stale'
+        elif EXTERNAL_PIN not in owner and (not protected or latest.get('record_validated_byok') is True):
+            return 'stale'
+        cid = latest.get('conversation_id')
+        if (
+            not cid
+            or latest.get('owner_id') != uid
+            or latest.get('partial_coordinator')
+            or latest.get('record_content_id') != content
+            or record_identity(uid, cid) != (content, segment)
+        ):
+            return 'stale'
+        row = tx.get('conversations', f'{uid}/{cid}')
+        barrier = require_record_audio_barrier(row)
+        if (
+            barrier['record_upload_revision'] != marker['upload_revision']
+            or barrier['record_lane_owner'] != 'batch_live_v1'
+            or barrier['record_audio_partial']
+            or row.get('record_wal_handoff_present')
+            or row.get('deleted')
+            or row.get('discarded')
+            or row.get('uses_custom_stt')
+        ):
+            return 'stale'
+        if enroll or EXTERNAL_PIN in owner:
+            if not external or external_evidence is None or (not enroll and owner[EXTERNAL_PIN] is not True):
+                return 'stale'
+            # Account funding can change while the worker prepares the WAV.
+            account = tx.get('users', uid)
+            generation, language, byok = external_evidence
+            if (latest.get('record_validated_byok') is True) != byok or not _external_account_allowed(account, byok):
+                return 'stale'
+            snapshot = latest.get('record_snapshot') or {}
+            if (
+                latest.get('privacy_generation') != generation
+                or snapshot.get('language') != language
+                or row.get('language') != language
+                or snapshot.get('server_batch_only')
+                or (row.get('external_data') or {}).get('server_batch_only')
+                or (not byok and (latest.get('policy') or {}).get('provider_reason') == 'byok')
+                or not row.get('private_cloud_sync_enabled')
+                or record_intake_priority(barrier['finished_at'], now, gpu=True) != Priority.FRESH
+            ):
+                return 'stale'
+            if enroll:
+                try:
+                    require_go_cohort(uid, account)
+                except GoCohortRefused:
+                    return 'stale'
+                # As in begin_go_handoff, preserve the owner and mark it for
+                # privacy notices even after the rollout percentage closes.
+                key = privacy_owner_key(uid)
+                tx.put('go_custody', key, {GO_BATCH_CUSTODY: True})
+                tx.put(
+                    'owners',
+                    key,
+                    {
+                        **owner,
+                        'batch_engine': 'to_go',
+                        'batch_engine_epoch': marker['engine_epoch'],
+                        EXTERNAL_PIN: True,
+                        'handoff_started_at': datetime.fromtimestamp(now, timezone.utc),
+                    },
+                )
         tx.put(
             'content',
             _fence_key(uid, content),
@@ -310,6 +473,8 @@ def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token,
                 'routed_at': now,
             },
         )
+        if custody.exposed(row):
+            latest[custody.EXPOSED] = True
         latest[MARKER] = marker
         latest['available_at'] = now + POLL_SECONDS
         tx.put('jobs', segment, latest)
@@ -365,22 +530,25 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
     return store.run(body)
 
 
-def _close(store, segment, handle, status, now):
+def _close(store, segment, handle, status, now, current):
     def body(tx):
         latest = tx.get('jobs', segment)
         marker = latest.get(MARKER) or {}
         if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
-            return False
+            return False, None
         latest.update(
             state='committed',
             merge_pending=False,
             completed_at=now,
             **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},
         )
+        outcome = custody.stamp(latest, current, 'go_claimed')
         tx.put('jobs', segment, latest)
-        return True
+        return True, outcome
 
-    return store.run(body)
+    closed, outcome = store.run(body)
+    custody.finalized(outcome)
+    return closed
 
 
 async def _read_fence(store, uid, content):
@@ -395,7 +563,7 @@ async def _status(uid, handle):
     return (None if reply is None else reply.get('status')), (reply or {})
 
 
-async def _settle(store, uid, content, segment, fence, now):
+async def _settle(store, uid, content, segment, fence, now, current):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
     state, status = await _status(uid, handle)
@@ -426,7 +594,7 @@ async def _settle(store, uid, content, segment, fence, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
     if state == 'completed':
-        if await run_blocking(db_executor, _close, store, segment, handle, status, now):
+        if await run_blocking(db_executor, _close, store, segment, handle, status, now, current):
             _observe('completed_partial' if status.get('failed_segments') else 'completed', content)
         return {'outcome': 'go_completed', 'job_id': handle}
     await run_blocking(db_executor, _hold, store, segment, handle, now)
@@ -482,7 +650,7 @@ async def resume(store, pending, current, *, now=None):
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
         _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
-    return await _settle(store, uid, content, segment, fence, now)
+    return await _settle(store, uid, content, segment, fence, now, current)
 
 
 async def route(
@@ -493,6 +661,7 @@ async def route(
     read,
     *,
     untrusted_pin=False,
+    provider_finish=False,
     verified_terminal_handle=None,
     verified_terminal_token=None,
     now=None,
@@ -505,6 +674,7 @@ async def route(
     """
     uid = pending['owner_id']
     if not native_record_cohort_contains(uid):
+        _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
     content, segment = pending['record_content_id'], pending['segment_id']
@@ -533,18 +703,35 @@ async def route(
         _observe('held_reseal', content, reason if reason != '-' else outcome)
         return {'outcome': 'go_held'}
 
+    byok = pending.get('record_validated_byok') is True
+    external_evidence = None
+    if (
+        external_native_record_enabled(uid)
+        and not provider_finish
+        and record_intake_priority(current.get('finished_at'), now, gpu=True) == Priority.FRESH
+    ):
+        external_evidence = (pending['privacy_generation'], current.get('language'), byok)
+    if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
+        return await decline('ineligible', 'external_route')
     reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
         return await decline('transport_unconfigured')
-    if not await run_blocking(db_executor, _recording_allowed, store, uid):
+    if not await run_blocking(
+        db_executor, _recording_allowed, store, uid, external=external_evidence is not None, byok=byok
+    ):
         return await decline('ineligible', 'recording_policy')
     from utils.batch_pipeline.go_session_intake import owner_pin
 
     pin = await run_blocking(db_executor, owner_pin, uid, store)
-    if pin.engine != 'go':
+    enroll = external_evidence is not None and not fence and pin.engine == 'python' and pin.epoch < 2**63 - 1
+    if enroll:
+        if not await run_blocking(sync_executor, go_session.native_record_ready, uid):
+            return await decline('transport_unconfigured', 'native_not_ready')
+    elif not pin.admits_go:
         return await decline('pin_not_go')
+    epoch = pin.epoch + 1 if enroll else pin.epoch
     revision = current['record_upload_revision']
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
@@ -560,7 +747,7 @@ async def route(
                     start,
                     'gpu',
                     {
-                        'engine_epoch': pin.epoch,
+                        'engine_epoch': epoch,
                         'privacy_generation': pending['privacy_generation'],
                         'language': current.get('language') or 'multi',
                         'source': current.get('source') or 'omi',
@@ -575,7 +762,7 @@ async def route(
             return await decline('audio_unavailable', type(error).__name__)
         # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
         finish = await run_blocking(sync_executor, finish_evidence, current, revision)
-        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish}
+        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
         handle = upload.handle()
         token = uuid.uuid4().hex
         # Minted from the clock now, after audio preparation; never earlier than ``now``.
@@ -584,7 +771,7 @@ async def route(
             'handle': handle,
             'claim_token': token,
             'upload_revision': revision,
-            'engine_epoch': pin.epoch,
+            'engine_epoch': epoch,
             'routed_at': now,
         }
         claimed = await run_blocking(
@@ -599,7 +786,11 @@ async def route(
             verified_terminal_handle,
             verified_terminal_token,
             lease_until=lease_until,
+            external_evidence=external_evidence,
+            enroll=enroll,
         )
+        if claimed == 'stale':
+            return await decline('ineligible', 'claim_changed')
         if claimed == 'live':
             _observe('held_live_fence', content)
             return {'outcome': 'go_held'}
@@ -616,7 +807,7 @@ async def route(
                 record=record,
                 send_by=send_deadline(lease_until),
             )
-        except GoAdmissionRefused:
+        except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
             result = await run_blocking(
                 db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True
@@ -643,8 +834,20 @@ async def route(
     return {'outcome': 'go', 'job_id': handle}
 
 
-def _recording_allowed(store, uid) -> bool:
+def _external_account_allowed(user, byok: bool) -> bool:
+    from database.batch_account_authority_schema import account_recording_policy_denies, data_protection_denies
+
+    if not user or account_recording_policy_denies(user) or data_protection_denies(user):
+        return False
+    if byok:
+        state = user.get('byok')
+        return isinstance(state, dict) and state.get('active') is True
+    return not requires_python_byok(user)
+
+
+def _recording_allowed(store, uid, *, external: bool, byok: bool) -> bool:
     from database.batch_account_authority_schema import account_recording_policy_denies
 
     snapshot = store.client.collection('users').document(uid).get(timeout=2, retry=None)
-    return not account_recording_policy_denies(snapshot.to_dict() or {})
+    user = snapshot.to_dict() or {}
+    return _external_account_allowed(user, byok) if external else not account_recording_policy_denies(user)

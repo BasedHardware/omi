@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "ಇದು {count} ಸಂವಾದನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಎಲ್ಲಾ ವಿಷಯವಸ್ತುಗಳು ಮರ್ಜ್ ಮತ್ತು ಪುನರ್ನಿರ್ಮಾಣ ಮಾಡಲಾಗುತ್ತದೆ.",
+    "mergeConversationsMessage": "ಇದು {count} ಸಂವಾದಗಳನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಮೂಲ ಸಂವಾದಗಳನ್ನು ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ಅವುಗಳನ್ನು ಮರುಸ್ಥಾಪಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "ಅಭಿಪ್ರಾಯ / ದೋಷ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ",
     "helpCenter": "ಸಹಾಯ ಕೇಂದ್ರ",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1098,34 +1095,12 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} of {limit} ಪದ ಈ ತಿಂಗಳು ಬಳಕೆ",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} of {limit} ಸೂಚನೆ ಈ ತಿಂಗಳು ಗುಳಿದ",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "ಗೋಚರತೆ",
     "visibilitySubtitle": "ನಿಮ್ಮ ಪಟ್ಟಿಯಲ್ಲಿ ಯಾವ ಸಂವಾದ ಕಾಣಿಸಬೇಕೆ ತಿ ನಿಯಂತ್ರಿಸಿ",
     "showShortConversations": "ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ತೋರಿಸಿ",
     "showShortConversationsDesc": "ಮಾಪಕ ಕಡಿಮೆ ಸಂವಾದ ಪ್ರದರ್ಶನ",
-    "showDiscardedConversations": "ತ್ಯಜ್ಯ ಸಂವಾದ ತೋರಿಸಿ",
-    "showDiscardedConversationsDesc": "ತ್ಯಜ್ಯಮಾಡುವ ಸಂವಾದ ಒಳಗೊಂಡಿರುತ್ತವೆ",
+    "showDiscardedConversations": "ಫಿಲ್ಟರ್ ಮಾಡಿದ ಸಂವಾದಗಳನ್ನು ತೋರಿಸಿ",
+    "showDiscardedConversationsDesc": "ಫಿಲ್ಟರ್ ಮಾಡಿದ ಮತ್ತು ಹಿನ್ನೆಲೆ ಶಬ್ದದ ಸಂವಾದಗಳನ್ನು ಹೋಮ್‌ನಲ್ಲಿ ಸೇರಿಸಿ",
     "shortConversationThreshold": "ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ಮಾಪಕ",
     "shortConversationThresholdSubtitle": "ಈ ಕಡಿಮೆ ಸಂವಾದ ಮೆತುಲ್ತೆ ಅವನ ಎತ್ತು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಲಾಗುವುದಿಲ್ಲ",
     "durationThreshold": "ಅವಧಿ ಮಾಪಕ",
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 ಪ್ರೀಮಿಯಮ್ ನಿಮಿಷಗಳು + ಅನಿಯಮಿತ ಆನ್-ಡಿವೈಸ್",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "ನಿಮಿಷಗಳು",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ಬಳಕೆ ವಿವರಿಸಿ",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "ಬ್ಯಾಟರಿ ಕ್ಷರಣವು ಗಮನಾರ್ಹವಾಗಿ ಹೆಚ್ಚುತ್ತದೆ.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ಆಡಿಯೋ ಸ್ಥಳೀಯವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಮೊಬೈಲ್ ಇಂಟರ್‌ನೆಟ್ ಇಲ್ಲದೇ ಕೆಲಸ ಮಾಡುತ್ತದೆ, ಹೆಚ್ಚು ಖಾಸಗಿ, ಆದರೆ ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಕೆ ಮಾಡುತ್ತದೆ.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ಈ ಸಂಪರ್ಕಕ್ಕೆ ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಬೇಕಾಗಿದೆ.",
     "mcpConnectionFailed": "MCP ಸರ್ವರ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ವಿಫಲ",
     "authorizingMcpServer": "ಪ್ರಮಾಣೀಕರಣ ನಡೆಯುತ್ತಿದೆ…",
     "whereDidYouHearAboutOmi": "ಆಪ್ತಾ ನಿಮ್ಮನ್ನು ಎಲ್ಲಿಂದ ಕಂಡುಕೊಂಡಿರಿ?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "ಇನ್ನೂ ಯಾವುದೇ ವ್ಯಕ್ತಿಗಳಿಲ್ಲ",
     "deleteTasksTitle": "{count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಅಳಿಸುವುದೇ?} other{{count} ಕಾರ್ಯಗಳನ್ನು ಅಳಿಸುವುದೇ?}}",
     "tasksCountLabel": "{count, plural, =1{1 ಕಾರ್ಯ} other{{count} ಕಾರ್ಯಗಳು}}",
+    "homeUnresolvedTasks": "{count, plural, =1{ನಿಮ್ಮಲ್ಲಿ 1 ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯವಿದೆ} other{ನಿಮ್ಮಲ್ಲಿ {count} ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯಗಳಿವೆ}}",
     "sharedTasksAdded": "{count, plural, =1{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ 1 ಕಾರ್ಯವನ್ನು ಸೇರಿಸಲಾಗಿದೆ} other{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ {count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಲಾಗಿದೆ}}",
     "sharedTasksAddButton": "{count, plural, =1{1 ಕಾರ್ಯ ಸೇರಿಸಿ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಿ}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ}}",
@@ -11259,7 +11224,7 @@
     "dreamReportIdle": "ನೋಡಲು ಇನ್ನೂ ಹೊಸದೇನೂ ಇಲ್ಲ.",
     "dreamReportLoadFailed": "Dream ವರದಿಯನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
     "dreamReportEmptyTitle": "ಇನ್ನೂ ಪಾಸ್‌ಗಳಿಲ್ಲ",
-    "dreamReportEmptyBody": "ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಏನು ಬದಲಾಗಿದೆ ಎಂದು Dream ಸುಮಾರು ಗಂಟೆಗೊಮ್ಮೆ ನೋಡುತ್ತದೆ.",
+    "dreamReportEmptyBody": "ಹೊಸ ಚಟುವಟಿಕೆ ಸಂಗ್ರಹವಾದಾಗ ಅಥವಾ ನೀವು ಈಗ ರನ್ ಮಾಡಿ ಟ್ಯಾಪ್ ಮಾಡಿದಾಗಲೆಲ್ಲ, Dream ಹಿನ್ನೆಲೆಯಲ್ಲಿ ಒಂದು ಪಾಸ್ ಚಲಾಯಿಸುತ್ತದೆ.",
     "dreamReportScheduled": "ನಿಗದಿತ",
     "dreamReportManual": "ಹಸ್ತಚಾಲಿತ",
     "dreamReportFailed": "ವಿಫಲವಾಗಿದೆ ({error})",
@@ -11696,16 +11661,12 @@
     "onDeviceMeterLineHours": "{percent}% ಬಳಕೆಯಾಗಿದೆ · ಸುಮಾರು {hours} ಗಂಟೆ ರೆಕಾರ್ಡಿಂಗ್ ಉಳಿದಿದೆ · {reset}",
     "onDeviceGetMoreUsage": "ಹೆಚ್ಚಿನ ಬಳಕೆಯನ್ನು ಪಡೆಯಿರಿ",
     "onDeviceGettingSpeechReady": "ಮಾತನ್ನು ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ · {percent}%",
-    "heldAudioSavedBody": "ನೀವು ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ. ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಲಾಗಿದೆ ಮತ್ತು ಮಿತಿ {date} ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ.",
-    "heldAudioPhoneChosenBody": "ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ. ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಮಿತಿ {date} ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ.",
     "heldAudioRecordingTitle": "ರೆಕಾರ್ಡಿಂಗ್, {time}",
     "heldAudioRecordingSubtitle": "{duration} · ಲಿಪ್ಯಂತರಕ್ಕಾಗಿ ಕಾಯುತ್ತಿದೆ",
     "heldAudioLiveTitle": "ಕ್ಲೌಡ್ ಲಿಪ್ಯಂತರ ವಿರಾಮದಲ್ಲಿದೆ",
     "heldAudioLiveBody": "ನೀವು ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ. Omi ರೆಕಾರ್ಡ್ ಮಾಡುವುದನ್ನು ಮುಂದುವರಿಸುತ್ತದೆ.",
     "heldAudioRecordedSinceLimit": "ಮಿತಿಯ ನಂತರ {minutes} ನಿಮಿಷ ರೆಕಾರ್ಡ್ ಆಗಿದೆ",
-    "heldAudioTranscribesOn": "ಮಿತಿ {date} ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ",
     "heldAudioWaiting": "{duration} ಕಾಯುತ್ತಿದೆ",
-    "heldAudioWaitingOn": "ಮಿತಿ {date} ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ",
     "heldAudioCardTitle": "{duration} ಪ್ರತಿಲೇಖನಕ್ಕಾಗಿ ಕಾಯುತ್ತಿದೆ",
     "heldAudioAndMore": "{count, plural, =1{ಮತ್ತು ಇನ್ನೂ 1} other{ಮತ್ತು ಇನ್ನೂ {count}}}",
     "heldAudioRecovering": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಲಿಪ್ಯಂತರಿಸಲಾಗುತ್ತಿದೆ",
@@ -12111,6 +12072,9 @@
     "referralClaimShort": "ಪಡೆಯಿರಿ",
     "paymentDeclinedTitle": "ನಿಮ್ಮ ಕಾರ್ಡ್ ನಿರಾಕರಿಸಲಾಗಿದೆ",
     "paymentDeclinedMonthlyMessage": "ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ {plan} ಅನ್ನು ತಿಂಗಳಿಗೆ {price} ಗೆ ಮರಳಿ ಪಡೆಯಿರಿ",
+    "paymentDeclinedAutoMonthlyMessage": "ನಿಮ್ಮ {yearly} ವಾರ್ಷಿಕ ಪಾವತಿ ಯಶಸ್ವಿಯಾಗಲಿಲ್ಲ. {date} ರಂದು ಅಥವಾ ನಂತರ ನಾವು ನಿಮ್ಮನ್ನು ತಿಂಗಳಿಗೆ {monthly} ಬೆಲೆಯ ಮಾಸಿಕ ಯೋಜನೆಗೆ ಬದಲಾಯಿಸುತ್ತೇವೆ. ವಾರ್ಷಿಕ ಯೋಜನೆಯಲ್ಲಿ ಉಳಿಯಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ {settings} ನಲ್ಲಿ ರದ್ದುಮಾಡಿ.",
+    "monthlyMoveTitle": "ನೀವು ಈಗ ಮಾಸಿಕ ಯೋಜನೆಯಲ್ಲಿದ್ದೀರಿ",
+    "monthlyMoveMessage": "{date} ರಂದು {price} ವಿಧಿಸಲಾಗಿದೆ ಮತ್ತು ಇದು ಪ್ರತಿ ತಿಂಗಳು ನವೀಕರಣಗೊಳ್ಳುತ್ತದೆ. {settings} ನಲ್ಲಿ ರದ್ದುಮಾಡಿ. ಮರುಪಾವತಿಗಾಗಿ {email} ಗೆ ಬರೆಯಿರಿ.",
     "trialChargeDeclinedMessage": "ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.",
     "paymentDeclinedMessage": "{plan} ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ",
     "hasLinkedTasksLabel": "ಲಿಂಕ್ ಮಾಡಿದ ಕಾರ್ಯಗಳಿವೆ",
@@ -12131,12 +12095,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ಉಚಿತ ನಿಮಿಷವನ್ನು} other{{limit} ಉಚಿತ ನಿಮಿಷಗಳನ್ನು}} ಬಳಸಲಾಗಿದೆ",
     "freeMinutesResets": "{date} ರಂದು ಮರುಹೊಂದಿಕೆ",
-    "freeCapTitle": "ಈ ತಿಂಗಳ {minutes} ನಿಮಿಷಗಳನ್ನು ಬಳಸಿದ್ದೀರಿ",
-    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ.",
+    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "ಅನಿಯಮಿತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್",
     "freeCapProAccuracy": "ಅತ್ಯುತ್ತಮ ನಿಖರತೆ",
     "freeCapProWaiting": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡುತ್ತದೆ",
+    "planChoiceRowTitle": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ",
+    "planChoiceRowSubtitle": "ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ",
     "freeCapPhoneSubtitle": "ಉಚಿತ. ನೀವು ಹಿಂದಕ್ಕೆ ಬದಲಿಸುವವರೆಗೆ ಆನ್ ಆಗಿರುತ್ತದೆ.",
     "transcribingOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಆಗುತ್ತಿದೆ",
     "getPro": "Pro ಪಡೆಯಿರಿ",
@@ -12161,6 +12126,7 @@
     "finishBackToHome": "ಹೋಮ್‌ಗೆ ಹಿಂತಿರುಗಿ",
     "conversationSummaryWhenItEnds": "ಈ ಸಂಭಾಷಣೆ ಮುಗಿದಾಗ ಸಾರಾಂಶ",
     "deviceUploadsWaitingOnServer": "ಸರ್ವರ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿರುವ ಅಪ್‌ಲೋಡ್‌ಗಳು",
+    "syncSectionUploaded": "ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ",
     "deviceUploadsWaitingOnServerSubtitle": "ನಿಮ್ಮ ಆಡಿಯೋ ನಿಮ್ಮ ಸಾಧನ ಅಥವಾ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ",
     "conversationSummaryThrough": "{time} ವರೆಗಿನ ಸಾರಾಂಶ",
     "conversationRecentTranscript": "ಇತ್ತೀಚಿನ ಪ್ರತಿಲಿಪಿ",
@@ -12241,9 +12207,6 @@
     "deletedRecordingWillBeProcessed": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಸಂಸ್ಕರಣೆ ಮುಂದುವರಿಯುತ್ತದೆ. ಸಂಭಾಷಣೆ ಕಾಣಿಸಿಕೊಂಡ ನಂತರ ಅದನ್ನು ಅಳಿಸಬಹುದು.",
     "deleteRecordingKeepsConversation": "ಇಲ್ಲಿ ಅಳಿಸಿದರೆ ಫೋನ್‌ನಲ್ಲಿರುವ ಪ್ರತಿ ಅಳಿಯುತ್ತದೆ. ಈಗಾಗಲೇ ಲಿಪ್ಯಂತರಿಸಿದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳ ಸಂಭಾಷಣೆಗಳು ಉಳಿಯುತ್ತವೆ.",
     "batteryRestartToRefresh": "ರಿಫ್ರೆಶ್ ಮಾಡಲು Omi ಅನ್ನು ಮರುಪ್ರಾರಂಭ ಮಾಡಿ",
-    "onTheWayAllowanceHeldTitle": "ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಣವಾಗುವ {date} ರಂದು ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ",
-    "onTheWayAllowanceHeldUpgrade": "ಅಥವಾ ಪ್ಲಾನ್ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡುವ ಮೂಲಕ ತಕ್ಷಣ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ",
-    "onTheWayDayProcessesOn": "{date} ರಂದು ಪ್ರಕ್ರಿಯೆ",
     "transcriptHoldLineHint": "ಯಾರು ಮಾತನಾಡುತ್ತಿದ್ದಾರೆ ಎಂದು ಹೆಸರಿಸಲು ಸಾಲನ್ನು ಒತ್ತಿ ಹಿಡಿಯಿರಿ.",
     "experimentalDesign": "ಪ್ರಾಯೋಗಿಕ ವಿನ್ಯಾಸ",
     "experimentalDesignDescription": "ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೊಸ ವಿನ್ಯಾಸವನ್ನು ಪ್ರಯತ್ನಿಸಿ.",
@@ -12329,7 +12292,7 @@
     "firstMemoryFreeTalkPhone": "ಮಾತನಾಡಲು ಪ್ರಾರಂಭಿಸಿ. ಸದ್ಯಕ್ಕೆ Omi ನಿಮ್ಮ ಫೋನ್ ಮೂಲಕ ಆಲಿಸುತ್ತದೆ.",
     "consentPromiseEncrypted": "ಕಳುಹಿಸುವಾಗ ಮತ್ತು ಸಂಗ್ರಹಿಸುವಾಗ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗುತ್ತದೆ.",
     "deviceUploadingQueue": "{duration} ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ",
-    "voiceProfileRecordingInProgress": "Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಅದನ್ನು ಮೊದಲು ಮುಗಿಸಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.",
+    "voiceProfileRecordingInProgress": "Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಮುಖಪುಟದ ಮೇಲ್ಭಾಗದಲ್ಲಿ ಅದನ್ನು ತೆರೆಯಿರಿ ಮತ್ತು “ಸಂವಾದ ಆತೊಡೆತು” ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.",
     "speakerClipStop": "ಕ್ಲಿಪ್ ನಿಲ್ಲಿಸಿ",
     "localAudioKeepAlwaysSubtitle": "ಎಲ್ಲಾ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರುತ್ತವೆ.",
     "firstMemoryTranscriptPlaceholder": "ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಮಾತುಗಳು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.",
@@ -12438,6 +12401,8 @@
     "peopleDeletePartial": "ಎಲ್ಲರನ್ನೂ ಅಳಿಸಲಾಗಲಿಲ್ಲ: {deleted}/{total} ಜನರನ್ನು ಅಳಿಸಲಾಗಿದೆ. ಉಳಿದವರಿಗಾಗಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     "voiceProfileEndToTeach": "Omi ಈಗ ಸಂವಾದವನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಅದನ್ನು ಅಂತ್ಯಗೊಳಿಸಿ; Omi ಎಂದಿನಂತೆ ಉಳಿಸಿ, ನಂತರ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಆಲಿಸುತ್ತದೆ.",
     "voiceProfileEndAndTeach": "ಸಂವಾದ ಅಂತ್ಯಗೊಳಿಸಿ ಮತ್ತು ಕಲಿಸಿ",
+    "voiceProfileOmiPaused": "ನಿಮ್ಮ Omi ವಿರಾಮಗೊಳಿಸಲಾಗಿದೆ. Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ರೆಕಾರ್ಡಿಂಗ್ ಮರುಪ್ರಾರಂಭಿಸಿ.",
+    "voiceProfileCouldNotResume": "ರೆಕಾರ್ಡಿಂಗ್ ಮರುಪ್ರಾರಂಭಿಸಲು ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     "voiceProfileCouldNotEnd": "ಸಂವಾದವನ್ನು ಅಂತ್ಯಗೊಳಿಸಲು ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     "voiceSetupReadyEmpty": "ಸಂಭಾಷಣೆಯಲ್ಲಿ ಯಾರಾದರೂ ಒಬ್ಬರ ಹೆಸರನ್ನು ಹೇಳಿ, Omi ಅವರ ಧ್ವನಿಯನ್ನು ಕಲಿಯುತ್ತದೆ",
     "storageOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ",
@@ -12460,9 +12425,6 @@
     "heldProcessPartial": "{processed} ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳಲ್ಲಿ {left} ಸೇರಲಿಲ್ಲ.",
     "heldProcessNoMinutes": "ಈ ತಿಂಗಳು ನಿಮಿಷಗಳು ಉಳಿದಿಲ್ಲ",
     "heldProcessNothingWaiting": "ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಯಾವುದೂ ಕಾಯುತ್ತಿಲ್ಲ",
-    "cloudHeldAudioStatus": "{date} ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ",
-    "heldConversationBody": "{date} ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ ಅಥವಾ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.",
-    "onTheWayCloudHeldSubtitle": "{date} ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ, ಅಥವಾ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ",
     "onDeviceChargingOnly": "ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
     "onDeviceModelChoice": "ಮಾದರಿ",
     "onDeviceModelChoiceBody": "ಪ್ರತಿಯೊಂದು ಮಾದರಿಯು ಬೇರೆ ಬೇರೆ ಭಾಷೆಗಳನ್ನು ಬೆಂಬಲಿಸುತ್ತದೆ. ನೀವು ಬಳಸುವ ಮಾದರಿಯನ್ನು ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತದೆ.",
@@ -12649,6 +12611,11 @@
     "homeSampleConversationLine1": "ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.",
     "homeSampleConversationLine2": "ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
     "homeSampleConversationLine3": "ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.",
+    "phoneOnlySavePreparing": "ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ {done}/{total}",
+    "phoneOnlySavePartial": "ಉಳಿಸಲಾಗಿದೆ: {saved}/{total} ಫೈಲ್‌ಗಳು. ಓದಲಾಗದವು: {failed}.",
+    "phoneOnlySaveNoSpace": "ಸಾಕಷ್ಟು ಖಾಲಿ ಸ್ಥಳವಿಲ್ಲ. ಈ ಆಡಿಯೊ ಉಳಿಸಲು ಸುಮಾರು {gigabytes} GB ಖಾಲಿ ಸ್ಥಳ ಬೇಕು.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ಇದು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯದ್ದಾಗಿರಬಹುದು.} other{ಇವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯವಾಗಿರಬಹುದು.}}",
     "phoneOnlyDownloadAll": "ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
     "captureCheckSttKey": "API ಕೀ ಪರಿಶೀಲಿಸಿ",
     "captureSttAudioRefused": "ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ",
@@ -12687,5 +12654,64 @@
     "syncPhoneReviewBody": "ಈ ಫೋನ್‌ನ {duration} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ Omi ಗೆ ಕಳುಹಿಸಬೇಕೆ? ಇದಕ್ಕೆ ಕ್ಲೌಡ್ ನಿಮಿಷಗಳು ಬಳಕೆಯಾಗುತ್ತವೆ.",
     "syncSendToCloud": "ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸಿ",
     "syncKeepOnPhone": "ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಿ",
-    "syncPhoneReviewFailed": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+    "syncPhoneReviewFailed": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "checkingRecording": "ರೆಕಾರ್ಡಿಂಗ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+    "noFailedRecordings": "ವಿಫಲವಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಲ್ಲ",
+    "reprocessShort": "ಮರುಪ್ರಕ್ರಿಯೆ",
+    "chatSourcesCount": "{count, plural, =1{1 ಮೂಲ} other{{count} ಮೂಲಗಳು}}",
+    "taskProjects": "ಪ್ರಾಜೆಕ್ಟ್‌ಗಳು",
+    "taskProjectUnknown": "ಪ್ರಾಜೆಕ್ಟ್ ಲಭ್ಯವಿಲ್ಲ",
+    "taskProjectNew": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್",
+    "taskProjectRename": "ಪ್ರಾಜೆಕ್ಟ್ ಮರುಹೆಸರಿಸಿ",
+    "taskProjectArchive": "ಪ್ರಾಜೆಕ್ಟ್ ಆರ್ಕೈವ್ ಮಾಡಿ",
+    "taskProjectRestore": "ಪ್ರಾಜೆಕ್ಟ್ ಮರುಸ್ಥಾಪಿಸಿ",
+    "taskProjectAnchor": "ಈ ಪ್ರಾಜೆಕ್ಟ್ ಪ್ರಾರಂಭಿಸಲು ನಿಯೋಜಿಸದ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
+    "taskProjectName": "ಪ್ರಾಜೆಕ್ಟ್ ಹೆಸರು",
+    "taskProjectMove": "ಪ್ರಾಜೆಕ್ಟ್‌ಗೆ ಸರಿಸಿ",
+    "taskProjectError": "ಪ್ರಾಜೆಕ್ಟ್ ನವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "taskProjectLoadError": "ಪ್ರಾಜೆಕ್ಟ್‌ಗಳನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
+    "taskProjectPartial": "ಕೆಲವು ಕಾರ್ಯಗಳನ್ನು ಸರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಪ್ರಾಜೆಕ್ಟ್ ಮತ್ತು ಕಾರ್ಯಗಳು ಒಂದೇ ಗುರಿಯನ್ನು ಹಂಚಿಕೊಂಡಿವೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ.",
+    "taskProjectArchived": "ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ",
+    "taskProjectMismatch": "ಒಂದೇ ಗುರಿಯುಳ್ಳ ತೆರೆದ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
+    "taskProjectAuto": "{name}ಗೆ ಸೇರಿಸಲಾಗಿದೆ",
+    "taskProjectCreateFailed": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.",
+    "projectCreateAction": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಿ",
+    "projectFirstTask": "ಮೊದಲ ಕಾರ್ಯ",
+    "projectChooseTask": "ಇರುವ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectNoProjects": "ಇನ್ನೂ ಯಾವುದೇ ಪ್ರಾಜೆಕ್ಟ್‌ಗಳಿಲ್ಲ",
+    "projectEmptyHint": "ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟುಕೊಳ್ಳಲು ಪ್ರಾಜೆಕ್ಟ್‌ನಲ್ಲಿ ಗುಂಪುಗೂಡಿಸಿ.",
+    "projectAlreadyExists": "ಈ ಹೆಸರಿನ ಪ್ರಾಜೆಕ್ಟ್ ಈಗಾಗಲೇ ಇದೆ.",
+    "projectArchivedHint": "ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸುವ ಮೊದಲು ಈ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಮರುಸ್ಥಾಪಿಸಿ.",
+    "projectSavedTaskRetry": "ಕಾರ್ಯ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "projectUseTask": "ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ",
+    "projectChooseTitle": "ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
+    "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್",
+    "syncDetailsWaitingToUpload": "ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ",
+    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ",
+    "dreamReportExplainer": "Dream ಹಿನ್ನೆಲೆಯಲ್ಲಿ ನಿಮ್ಮ ಖಾತೆಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸುತ್ತದೆ. ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳಲ್ಲಿನ ಟೈಪೋ ದೋಷಗಳು ಮತ್ತು ತಪ್ಪಾಗಿ ಕೇಳಿದ ಹೆಸರುಗಳನ್ನು ಸರಿಪಡಿಸುತ್ತದೆ, ನಕಲುಗಳನ್ನು ವಿಲೀನಗೊಳಿಸುತ್ತದೆ ಮತ್ತು ನೀವು ಮಾತನಾಡುವ ವಿಷಯಗಳನ್ನು ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸೂಚಿಸಲಾದ ಕಾರ್ಯಗಳಾಗಿ ಪರಿವರ್ತಿಸುತ್ತದೆ.",
+    "dreamReportPassExplainer": "ಪ್ರತಿ ರನ್ ಒಂದು ಪಾಸ್ ಆಗಿದೆ: ಕೊನೆಯ ಬಾರಿಯಿಂದ ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಏನು ಬದಲಾಗಿದೆ ಎಂಬುದರ ಒಂದು ಪರಿಶೀಲನೆ. Dream ಮಾಡುವ ಯಾವುದೇ ಬದಲಾವಣೆಯನ್ನು ನೀವು ಇತ್ತೀಚಿನ ಬದಲಾವಣೆಗಳಲ್ಲಿ ರದ್ದುಗೊಳಿಸಬಹುದು.",
+    "googleTasksDueDateOnly": "ನಿಮ್ಮ ಕಾರ್ಯಗಳು ನಿಮ್ಮ Google Tasks ಖಾತೆಗೆ ಸಿಂಕ್ ಆಗುತ್ತವೆ. Google Tasks ಕೊನೆಯ ದಿನಾಂಕವನ್ನು ಮಾತ್ರ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ, ಸಮಯವನ್ನಲ್ಲ; ಆದ್ದರಿಂದ ನೀವು ಹೊಂದಿಸಿದ ಸಮಯದಲ್ಲಿ Omi ಯ ಸ್ವಂತ ಜ್ಞಾಪನೆಗಳು ನಿಮ್ಮನ್ನು ಇನ್ನೂ ಎಚ್ಚರಿಸುತ್ತವೆ.",
+    "phoneRecordingsPickerTitle": "ಸಾಧನದಲ್ಲಿನ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು",
+    "phoneRecordingsPickerHint": "ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಆಯ್ಕೆ ಮಾಡಿ. ನೀವು ಖಚಿತಪಡಿಸುವವರೆಗೆ ಏನೂ ಕಳುಹಿಸಲಾಗುವುದಿಲ್ಲ.",
+    "phoneRecordingsSearch": "ದಿನ ಅಥವಾ ಸಮಯದ ಮೂಲಕ ಹುಡುಕಿ",
+    "phoneRecordingFromOmi": "Omi ಯಿಂದ",
+    "phoneRecordingsSelected": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ಆಯ್ಕೆ ಮಾಡಲಾಗಿದೆ} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಆಯ್ಕೆ ಮಾಡಲಾಗಿದೆ}}",
+    "phoneRecordingsSendDuration": "ಕ್ಲೌಡ್‌ಗೆ {duration} ಕಳುಹಿಸಿ",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸುವುದೇ?} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸುವುದೇ?}}",
+    "storageSavedBackupsTitle": "ಉಳಿಸಿದ ಸಂವಾದಗಳ ಬ್ಯಾಕಪ್‌ಗಳು",
+    "storageSavedBackupsSubtitle": "ನಿಮ್ಮ ಸಂವಾದಗಳು ಈಗಾಗಲೇ ಉಳಿಸಲಾಗಿವೆ. ಈ ಫೋನ್ ನಕಲಗಳನ್ನು ಅಳಿಸುವುದರಿಂದ ಜಾಗ ಖಾಲಿಯಾಗುತ್ತದೆ, ಆದರೆ ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.",
+    "storageDeleteBackups": "ಈ ಫೋನ್‌ನಿಂದ ಬ್ಯಾಕಪ್‌ಗಳನ್ನು ಅಳಿಸಿ",
+    "storageDeleteBackupsTitle": "{duration} ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳನ್ನು ಅಳಿಸಿ?",
+    "storageDeleteBackupsMessage": "ನಿಮ್ಮ ಉಳಿಸಿದ ಸಂವಾದಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಈ ನಕಲಗಳಿಂದ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ. ಅವು ಅಳಿಸುವಾಗ ಸಿಂಕ್ ತಾತ್ಕಾಲಿಕವಾಗಿ ನಿಲ್ಲುತ್ತದೆ.",
+    "storageDeleteAllBackupsNote": "ಉಳಿಸಿದ ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳ {duration} ಅನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.",
+    "diagnosticsHistoryUnavailable": "ಸಂಪರ್ಕ ಇತಿಹಾಸ ಲಭ್ಯವಿಲ್ಲ",
+    "restoreNoPlanHint": "ಯಾವುದೇ ಸಕ್ರಿಯ ಯೋಜನೆ ಕಂಡುಬಂದಿಲ್ಲ. ನಿಮ್ಮ ಖರೀದಿಯಲ್ಲಿ Pro ಸೇರಿದೆಯೇ? ಲಿಂಕ್ ಅಥವಾ ಕೋಡ್‌ಗಾಗಿ ನಿಮ್ಮ ಆರ್ಡರ್ ಇಮೇಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸಿ.",
+    "restoreEnterCode": "ಕೋಡ್ ನಮೂದಿಸಿ",
+    "shopifyClaimUsed": "ಈ ಆಫರ್ ಅನ್ನು ಈಗಾಗಲೇ ಪಡೆಯಲಾಗಿದೆ.",
+    "shopifyClaimHasPlan": "ನಿಮ್ಮ ಬಳಿ ಈಗಾಗಲೇ ಸಕ್ರಿಯ ಯೋಜನೆ ಇದೆ.",
+    "shopifyClaimRevoked": "ಈ ಆಫರ್ ಈಗ ಲಭ್ಯವಿಲ್ಲ.",
+    "shopifyClaimInvalid": "ಈ ಲಿಂಕ್ ಅಮಾನ್ಯವಾಗಿದೆ. ಮೂಲ ಲಿಂಕ್‌ಗಾಗಿ ನಿಮ್ಮ ಆರ್ಡರ್ ಇಮೇಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸಿ.",
+    "shopifyClaimFailed": "Omi Pro ಪಡೆಯಲು ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "shopifyClaimSuccess": "Omi Pro {date} ವರೆಗೆ ಸಕ್ರಿಯವಾಗಿದೆ."
 }

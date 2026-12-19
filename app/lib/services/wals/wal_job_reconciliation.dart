@@ -1,7 +1,8 @@
 part of 'local_wal_sync.dart';
 
 extension _WalJobCompletion on LocalWalSyncImpl {
-  Future<SyncLocalFilesResponse> _reconcileUploadedWals({Map<String, SyncJobFetch>? receipts}) async {
+  Future<SyncLocalFilesResponse> _reconcileUploadedWals(
+      {Map<String, SyncJobFetch>? receipts, bool Function()? dispatchHeld}) async {
     final generation = _sessionGeneration;
     final resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
@@ -68,6 +69,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
     for (var i = 0; i < entries.length; i += maxConcurrent) {
       final slice = entries.sublist(i, min(i + maxConcurrent, entries.length));
       if (SyncRateLimiter.instance.isLimited || !_isCurrent(generation)) break;
+      // Parking can begin during cancellation or a previous GET. Finish applying received receipts
+      // and persist earlier results below, but leave unpolled jobs due for the next window.
+      if (waited == null && dispatchHeld?.call() == true) break;
       final fetched =
           await Future.wait(slice.map((e) async => (e.key, e.value, waited?[e.key] ?? await _jobStatusFetcher(e.key))));
       if (!_isCurrent(generation)) return resp;
@@ -160,9 +164,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
             if (terminalPolicy == SyncJobTerminalPolicy.wait) {
               // Only an authoritative pending reply renews the card's span.
               // Transient/missing replies retain custody without claiming active work.
-              // Parked behind the monthly allowance: keep when it will process for the UI.
-              final heldUntil =
-                  s.reasonCode == 'allowance_held' && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Parked behind the monthly allowance. The current server sends no `retry_after`
+              // with it, so the reason alone marks the hold; any later answer without it clears it.
+              final allowanceHeld = s.reasonCode == 'allowance_held';
+              final heldUntil = allowanceHeld && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
               // Held for good on the server: the phone keeps its copy and this handle, and the
               // recording stops reading as waiting. Any other pending answer clears the mark.
               final serverHeld = s.serverHeld;
@@ -179,6 +184,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 if ((w.allowanceHeldUntil - heldUntil).abs() > 3600 ||
                     (heldUntil == 0) != (w.allowanceHeldUntil == 0)) {
                   w.allowanceHeldUntil = heldUntil;
+                  changed = true;
+                }
+                if (w.allowanceHeld != allowanceHeld) {
+                  w.allowanceHeld = allowanceHeld;
                   changed = true;
                 }
               }
@@ -238,6 +247,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
+                w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
@@ -312,7 +322,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           missingConfirmationJobs: missingConfirmationJobs);
     }
     if (changed) {
-      await _saveWalsToFile(generation);
+      if (await _saveWalsToFile(generation)) {
+        await _refreshWatchCoverageFor(_wals);
+      }
       _notifyUpdated(generation);
     }
     if (heldChanged && _isCurrent(generation)) heldRevision.value++;

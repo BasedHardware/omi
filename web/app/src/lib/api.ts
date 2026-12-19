@@ -8,6 +8,7 @@ import {
 } from './planStorefront';
 import {
   invalidateCache,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
@@ -271,7 +272,19 @@ export async function getConversations(
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${mode === 'poll' ? '?status_poll=1' : ''}`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -2073,13 +2086,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;

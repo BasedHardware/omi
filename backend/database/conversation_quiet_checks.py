@@ -25,6 +25,7 @@ from database.quiet_check_retirement import (
 from database._client import get_firestore_client
 from database import conversation_finalization_jobs as jobs_db
 from models.conversation_continuity import continuation_timeout
+from config.capture_retention import RETAINED_AT
 from config.refactor_modes import serving_for, quiet_empty_exit_enabled
 from config.server_batch import owned, proven_empty
 from config import listen_reconnect
@@ -90,7 +91,7 @@ def arm_quiet_check(
     def arm(transaction: Any) -> dict[str, Any] | None:
         row = row_ref.get(transaction=transaction).to_dict() or {}
         job = job_ref.get(transaction=transaction).to_dict() or {}
-        if not python_owns_finalization(row):
+        if RETAINED_AT in row or not python_owns_finalization(row):
             return None
         if row.get('source') not in QUIET_SOURCES or row.get('status') != 'in_progress':
             return None
@@ -108,6 +109,18 @@ def arm_quiet_check(
             return None
         requires_keys = bool(requires_byok or row.get('listen_finalization_requires_byok'))
         now = _now()
+        # The conversation outlives quiet-job history. A sweep may resume a
+        # parked empty capture only once its lease can be evaluated again.
+        parked = row.get('closed_batch_lease_review_at') is not None
+        if (
+            parked
+            and jobs_db.recovery_admission_refusal(uid, row, now) == jobs_db.CLOSED_BATCH_EMPTY
+            and jobs_db.recording_session_lease_expiry(
+                transaction, row_ref.parent.parent.collection('recording_sessions'), uid, conversation_id, row, now
+            )
+            is None
+        ):
+            return None
         due = max(now, deadline)
         existing_due = job.get('due_at')
         if job.get('status') == QUIET_CHECK_STATUS and isinstance(existing_due, datetime) and existing_due <= due:
@@ -142,6 +155,7 @@ def arm_quiet_check(
             {
                 'listen_quiet_timeout_seconds': quiet_timeout(timeout),
                 'listen_finalization_requires_byok': requires_keys,
+                **({'closed_batch_lease_review_at': firestore.DELETE_FIELD} if parked else {}),
             },
         )
         transaction.set(job_ref, updated)
@@ -160,7 +174,8 @@ def arm_quiet_check(
 def quiet_empty_candidate(row: dict[str, Any]) -> bool:
     """Metadata fence; storage emptiness and lease expiry are separate proofs."""
     return bool(
-        proven_empty(row)
+        RETAINED_AT not in row
+        and proven_empty(row)
         and not row.get('has_content')
         and not row.get('audio_files')
         and not row.get('record_audio_partial')
@@ -216,6 +231,10 @@ def _evaluate_quiet_check(
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': FINALIZATION_OWNER_REFUSAL if row else 'missing_conversation'}
+        if RETAINED_AT in row:
+            stage_quiet_retirement(transaction, job)
+            transaction.update(job_ref, quiet_done_fields(now))
+            return {'status': 'done', 'reason': 'retained_without_transcription'}
         deadline = quiet_deadline(row, job.get('quiet_timeout_seconds'), uid=job['uid'])
         lease_expiry = jobs_db.recording_session_lease_expiry(
             transaction,
@@ -230,7 +249,8 @@ def _evaluate_quiet_check(
         # Empty live generations must keep their obligation until their owner
         # leaves, since content may arrive after the first scheduled wake.
         empty = refusal == 'no_content' and serving_for('LIFECYCLE_V2_MODE', job['uid'])
-        enabled_empty_exit = quiet_empty_exit_enabled() and refusal == 'no_content'
+        closed_empty = refusal == jobs_db.CLOSED_BATCH_EMPTY
+        enabled_empty_exit = (quiet_empty_exit_enabled() and refusal == 'no_content') or closed_empty
         ready = lease_expiry is not None and not active and deadline is not None and deadline <= now
         end_due = listen_reconnect.end_due(row, now)
         # Quiet checks can publish the close barrier for a drained producer
@@ -246,7 +266,7 @@ def _evaluate_quiet_check(
         empty_exit = bool(
             enabled_empty_exit
             and ready
-            and quiet_empty_candidate(row)
+            and (closed_empty or quiet_empty_candidate(row))
             and empty_storage_proof is not None
             and empty_storage_proof(transaction, job['uid'], job['conversation_id'])
         )
@@ -259,18 +279,19 @@ def _evaluate_quiet_check(
             except Exception:
                 pass  # Telemetry cannot alter admission.
         if refusal is not None and not (
-            awaiting_archive or (refusal == 'no_content' and (active or empty or empty_exit))
+            closed_empty or awaiting_archive or (refusal == 'no_content' and (active or empty or empty_exit))
         ):
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': refusal}
-        if (
+        unknown_closed_lease = closed_empty and lease_expiry is None and deadline is not None and deadline <= now
+        if unknown_closed_lease or (
             enabled_empty_exit
             and empty
             and (lease_expiry is None or (ready and owned(row) and row.get('server_batch_audio_received') is not False))
         ):
-            # Base V2 would retry forever: no attempt/deadline budget exists on
-            # quiet checks. Park the row, retire this obligation, name its exit.
+            if unknown_closed_lease:
+                transaction.update(row_ref, {'closed_batch_lease_review_at': now})
             reason = (
                 'record_orphan_repair'
                 if lease_expiry is not None and row.get('server_batch_audio_received') is True
@@ -299,6 +320,8 @@ def _evaluate_quiet_check(
             'reconcile_after_at': due,
             'updated_at': now,
         }
+        if closed_empty and not empty_exit:
+            ready = False
         if ready and owned(row) and end_due:
             patch: dict[str, Any] = {'server_batch_audio_closed': True}
             if not listen_reconnect.enabled():
@@ -309,7 +332,7 @@ def _evaluate_quiet_check(
         return updated | {
             'job_id': job_id,
             'status': ('empty_ready' if empty else 'ready') if ready else 'deferred',
-            **({'empty_exit': 'proven_empty_storage'} if empty_exit else {}),
+            **({'empty_exit': 'closed_batch' if closed_empty else 'proven_empty_storage'} if empty_exit else {}),
             'recording_session_id': (row.get('external_data') or {}).get('recording_session_id'),
             'recovery_cutoff': (
                 now

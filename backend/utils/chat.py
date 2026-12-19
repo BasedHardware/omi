@@ -364,7 +364,7 @@ def process_voice_message_segment(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
-    chat_db.add_message(uid, message.model_dump())
+    chat_db.add_message(uid, message.model_dump(), voice_upload=True)
 
     # not support plugin
     app = None
@@ -438,9 +438,10 @@ def build_stream_error_reply(
     surfaced to the client.
     """
     ai_message = _new_stream_error_message(app_id, chat_session)
+    # Persist before linking: a failed write must not leave a dangling session id.
+    chat_db.add_message(uid, ai_message.model_dump())
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
-    chat_db.add_message(uid, ai_message.model_dump())
     return ResponseMessage(**ai_message.model_dump(), ask_for_nps=False)
 
 
@@ -533,7 +534,11 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump())
+    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True)
+
+    from database.voice_chat_wake import publish_voice_message
+
+    await publish_voice_message(uid, message.id)
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
@@ -569,9 +574,12 @@ async def process_voice_message_segment_stream(
 
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
+        if chat_session:
+            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
         # Convert memories defensively — a non-mapping member or a doc missing
         # structured/created_at must not raise here: add_message already
         # persisted this id, and a throw abandons the write while a fresh
@@ -650,7 +658,13 @@ async def process_voice_message_segment_stream(
 
     try:
         async for chunk in execute_graph_chat_stream(
-            uid, messages, app, cited=False, callback_data=callback_data, platform=platform
+            uid,
+            messages,
+            app,
+            cited=False,
+            callback_data=callback_data,
+            platform=platform,
+            voice_message_id=message.id,
         ):
             if chunk:
                 if chunk.startswith('error: '):

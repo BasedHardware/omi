@@ -243,6 +243,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/record_pause_custody.py:collection": {
+    "policy": "storage",
+    "reason": "Paused-capture custody telemetry: one transactional by-id read of lane, close and deletion flags to stamp an exposure marker; never reads transcript or user content and never serves a product read."
+  },
   "backend/database/record_notes_hold.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -258,6 +262,10 @@
   "backend/database/record_projection_rebuild.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/record_pushd_inventory.py:collection_group": {
+    "policy": "storage",
+    "reason": "Hourly custody rollback counts one indexed producer marker per row; bounded reconciliation projects document paths and rechecks the producer map transactionally."
   },
   "backend/database/record_seal_worker.py:collection": {
     "policy": "storage",
@@ -343,6 +351,14 @@
     "policy": "storage",
     "reason": "First-week close-out page reads only the stored window end and counting key of an uncounted conversation; no content, identity or transcript leaves the page."
   },
+  "backend/database/skip_day_silence_push.py:collection_group": {
+    "policy": "storage",
+    "reason": "Skip-day silence push wearer index: reads only the creation time, end fields and client platform of pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
+  },
+  "backend/database/wear_reactivation.py:collection": {
+    "policy": "storage",
+    "reason": "Wear reactivation owner index: reads only the creation time, end fields, client platform and recording ids of one account's newest pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
+  },
   "backend/database/outbox_firestore.py:collection": {
     "policy": "storage",
     "reason": "Producer-side first-week scheduling reads only creation, stored-window, and processing-tier metadata; it does not expose conversation content."
@@ -427,6 +443,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/routers/developer.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Delete-time raw parent lookup for tombstoned partial-lake retry and sync_merged_from donor inventory snapshot in DELETE /v1/dev/user/conversations/{conversation_id}; never returned on product reads."
+  },
   "backend/routers/developer.py:get_conversations_by_id": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
@@ -494,6 +514,10 @@
   "backend/routers/users.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
+  },
+  "backend/routers/users.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Owner-scoped existence and deletion projection, with no conversation data returned on the wire."
   },
   "backend/routers/users.py:get_in_progress_conversation": {
     "policy": "both",
@@ -598,6 +622,10 @@
   "backend/scripts/repair_recovery_dead_letter_untitled.py:document_path": {
     "policy": "operator",
     "reason": "Explicit offline repair/operator tool; no product read surface."
+  },
+  "backend/scripts/retain_closed_captures.py:collection_group": {
+    "policy": "operator",
+    "reason": "SCA-9909 one-time retention migration. Only projected lifecycle metadata and aggregate counts, with a revision fence on marker-only writes."
   },
   "backend/scripts/scan_wake_word_variants.py:collection": {
     "policy": "operator",
@@ -819,6 +847,10 @@
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
   },
+  "backend/utils/conversations/speaker_label_rerun.py:get_conversation": {
+    "policy": "both",
+    "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; the labels-only run never calls a model for notes, writes speaker fields and atomically arms v3_memory_pending only on unknown->known owner discovery."
+  },
   "backend/utils/conversations/speaker_resolution.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
@@ -874,6 +906,10 @@
   "backend/utils/conversations/v3/summary.py:user_conversations": {
     "policy": "both",
     "reason": "Owner-scoped v3 projection/summary/pending transactions through the explicit recording-aware storage helper."
+  },
+  "backend/utils/conversations/v3/unopened.py:user_conversations": {
+    "policy": "conversations",
+    "reason": "An explicit GUI open of a validated visible detail releases only its owner's pending V3 projection at the same revision."
   },
   "backend/utils/developer_item_reads.py:get_conversation": {
     "policy": "conversations",
@@ -1094,5 +1130,37 @@
   "backend/routers/support_ops.py:get_conversation": {
     "policy": "operator",
     "reason": "Internal IAM-only support API: one owner-scoped by-id read of a conversation the customer asked support to look at (customer_consent=true), audited in support_actions before the read; never a product read surface."
+  },
+  "backend/utils/sync/held_local_replay.py:get_conversation": {
+    "policy": "both",
+    "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
+  },
+  "backend/utils/enrichment/held_backlog.py:collection": {
+    "policy": "both",
+    "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
+    "policy": "storage",
+    "reason": "Operator release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
+  },
+  "backend/database/missing_target_placement_reads.py:collection": {
+    "policy": "both",
+    "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
+    "policy": "both",
+    "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
+  },
+  "backend/scripts/missing_target_release.py:collection": {
+    "policy": "operator",
+    "reason": "Operator release of one account's held missing-target units: lists that owner's cards of one placement run (recovery_run_id) by state, and undo or redo sets only their Home flag; never returns conversation content."
+  },
+  "backend/database/device_pairing_state.py:collection": {
+    "policy": "both",
+    "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set; never reads transcript or user content."
+  },
+  "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
+    "policy": "operator",
+    "reason": "Operator mixed daily-summary regeneration script: inspects carried conversation IDs solely to strip pre_pairing_quarantined IDs from preserved recap window metadata; never prints or exposes conversation content."
   }
 }

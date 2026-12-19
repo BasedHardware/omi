@@ -2,6 +2,19 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Correcting an early title from the first notes
+
+`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with
+150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview
+supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual
+edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+
+## Daily synthesis coverage
+
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and
+money episodes get a free highlight or an overview mention; extra threads fold into the last of ten
+highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+
 ## Manual End and builder lock contention
 
 The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
@@ -49,6 +62,9 @@ later, the builder also updates eligible short cards already loaded in that pass
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
 Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+A completed titled automatic card that Home has listed for more than 24 hours stays listed when its window is
+rebuilt, whatever these rules say, unless other listed cards show at least half of its words
+([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
 
 Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
 shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
@@ -63,15 +79,14 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
-app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
-and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
-in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
-when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
-of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
-The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
-counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
-then begun to wait.
+With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
+qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
+or an open conversation's last speech falls within 5 minutes of it.
+`GET /v1/conversations/{id}` shares [4 s](changes/2026-12-17-pending-audio-detail-budget.md) across unit pages
+and overlap checks. Only confirmed absence returns 404 and removes the card. Failed reads return 503 with
+`Retry-After: 2`. The list keeps its 1.5 s timeout per read and still serves stored rows on failure.
+The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
@@ -103,7 +118,7 @@ to restore the previous cut and silence rules; rows already written keep their b
 Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
 held cut can get one immediate wake when its last awaited batch transcript projects. The
 authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
-speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+speech commit); it uses `conversations-v3-user` (falling back to `conversations-v3` on enqueue failure).
 Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
@@ -199,8 +214,9 @@ those chunks to the Soniox file API first, which answers in about half the time;
 Soniox failure the rest of that pass uses the default provider.
 
 For a native explicit Finish (`v3_native_manual_stop`), the provisional writer is deliberately skipped:
-notes require the canonical whole-record ledger proof. The same fast-finish mode and Soniox owner bucket
-instead select canonical Soniox provider jobs, split into five-minute units at retained-audio admission.
+notes require the canonical whole-record ledger proof. For `config.server_batch.UNSUPPORTED` languages only
+(Parakeet and auto languages keep the GPU lane unless `BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED=false`), the
+same mode and Soniox owner bucket select canonical Soniox jobs, split into five-minute units at admission.
 The ordinary provider-STT outbox, consent/funding checks, privacy fences, ordered merge and all-sibling
 completion still own the transcript and readiness proof. This replaces GPU transcription rather than
 paying for a duplicate provisional pass. Automatic and partial captures keep their existing route.
@@ -208,7 +224,7 @@ The long-owner canary and three-hour ceiling apply; canonical paid attempts use 
 vendor caps rather than the provisional duplicate-audio daily budget. Failures follow the canonical
 provider attempt ledger and configured vendor failover/held redrive, never the provisional pass retry.
 The provisional CHUNKED switch does not affect this canonical native route.
-Setting the Soniox percent to zero restores GPU routing for new native admissions; admitted jobs keep
+Setting the Soniox percent to zero restores GPU routing for new unsupported-language native admissions; admitted jobs keep
 their immutable provider route. The provider-stt queue is served by backend-integration, so its image
 must contain this change. Measure End to the persisted notes, not the outline's one-line preview.
 
@@ -243,7 +259,7 @@ creates only its earliest ordinary wake (race retry, unfinished group, held End)
 its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
 or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
 the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
-or `off` restores every wake.
+or `off` restores every wake. `passes` enables only C2 and C3 (see the changes note for the ramp).
 
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
 landing stamps and content revisions against the transaction's reads. A changed source stays pending
@@ -316,7 +332,8 @@ may go past the origin bound:
 - past `CONVERSATIONS_V3_DERIVED_BYTES` (16 MiB) by `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES` (default 8 MiB).
 
 The row room never exceeds what the batch cap can commit: at most `LOCKED_MAX_BATCHES` x (449 - loaded
-sources) rows in all, so 2,694 at the defaults, and fewer as sources load. This is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
+sources) rows in all, so 2,694 at the defaults, and fewer as sources load. At production's 16 batches the allowance
+is the bound: 3,072 rows. This is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
 retire, retired and settle writes, and the byte and pointer splits on prepared rows are not known at load
 time. A closure that needs more batches for those reasons still parks at the commit's batch cap
 (`LockedBatchCap`, before any transaction), which stays the backstop. The load
@@ -325,7 +342,7 @@ overflow, counting a row each time a claim read or an interval query returns it.
 pass's own builder lease token; a stale pass charges nothing and gets the origin bound.
 
 Rewritable rows keep the original bound. Such a closure may commit in at most
-`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` (default 6) projection batches. Otherwise the commit raises
+`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` (default 6; production sets 16) projection batches. Otherwise the commit raises
 `LockedBatchCap` (`v3_derived_budget`) before any transaction and before anything is uploaded to the object
 lake, so a capped attempt leaves no uploaded copy behind. Preparation runs once with uploads deferred: a row the
 real offload test would offload carries a stand-in pointer at least as large as the real one, so the cap (and the
@@ -344,6 +361,8 @@ transcript-pointer replays alike, with each batch's pointers loaded from the lak
 listed owner's commit with pointer rows, inside the origin bound too), about 1.6M Firestore reads per listed owner per day. Lake object reads are
 separate: about one GET per decoded pointer row in the load (about 5.8k) plus at most 192 for the commit's preload,
 so about 0.12M per owner per day, and none while rows stay inline (prod admits no lake writes today).
+Those are the default's figures. At 16 batches an attempt reads at most about 166k, 3.3M per listed owner per day, or
+4.1M if every stored row is new (runbook, "Production is set to 16 batches").
 
 An empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES`,
 `CONVERSATIONS_V3_LOCKED_MAX_BATCHES` or `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` set to `0`, restores the origin
@@ -369,11 +388,11 @@ See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-re
 Its reconcile deliveries use `name_class="outline_open"` in the
 [delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
-routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
+Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
 composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
 reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
 off restores the generic 500 provider-failure path. Synchronous mobile processing

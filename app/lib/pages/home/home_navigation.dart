@@ -19,6 +19,20 @@ typedef HomeRouteOpener = Future<bool> Function(String route, {bool Function()? 
 /// deep link, let Home push the destination on top of itself — parent before child.
 abstract final class HomeNavigation {
   static HomeRouteOpener? _opener;
+
+  // A buyer may need to finish sign-in first. Never persist the claim token.
+  static void Function(HomeRouteOpener)? _pendingClaim;
+
+  static Future<void> openClaim(String route, {required bool Function() canOpen}) async {
+    if (!isHomeMounted) {
+      _pendingClaim = (opener) {
+        if (canOpen()) unawaited(opener(route, canOpen: canOpen));
+      };
+      return;
+    }
+    if (canOpen()) await openRoute(route, canOpen: canOpen);
+  }
+
   static void Function()? onHomeMounted;
 
   /// Whether a Home shell is mounted (it is the first route of the root navigator).
@@ -27,6 +41,9 @@ abstract final class HomeNavigation {
   /// Called by the Home page in `initState` / `dispose`.
   static void register(HomeRouteOpener opener) {
     _opener = opener;
+    final claim = _pendingClaim;
+    _pendingClaim = null;
+    if (claim != null) scheduleMicrotask(() => claim(opener));
     final callback = onHomeMounted;
     if (callback != null) scheduleMicrotask(callback);
   }
@@ -64,7 +81,7 @@ abstract final class HomeNavigation {
     }
     final opener = _opener;
     if (opener == null || (canOpen != null && !canOpen())) {
-      Logger.debug('HomeNavigation: no Home mounted; dropping $route');
+      Logger.debug('HomeNavigation: no Home mounted; dropping route');
       return false;
     }
     (navigator ?? globalNavigatorKey.currentState)?.popUntil((r) => r.isFirst);

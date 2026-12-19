@@ -45,6 +45,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "--probe" {
+		return apix.Probe(ctx, defaultOpsAddr, args[1:])
+	}
 	flags := flag.NewFlagSet("gatewayd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	printEnv := flags.Bool("print-env", false, "print every configuration key the binary reads, then exit")

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -25,6 +27,9 @@ type sessionGPU struct {
 	objects     batchobjects.SessionObjects
 	lease       time.Duration
 	maxAttempts int
+	language    languageGate
+	vendorSlots *prometheus.GaugeVec
+	slotSeconds *prometheus.CounterVec
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -100,6 +105,16 @@ func (s sessionGPU) Authorize(ctx context.Context, lease batch.ExternalLease) (b
 	return grant, err
 }
 
+func (s sessionGPU) Recheck(ctx context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
+	var grant batch.ComputeGrant
+	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
+		var err error
+		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
+		return err
+	})
+	return grant, err
+}
+
 func (s sessionGPU) scoped(ctx context.Context, lease batch.ExternalLease, fn func(queue.Admitting, session.IdempotencyKey, string) error) error {
 	key := session.IdempotencyKey(lease.Key.SegmentID)
 	if !sessionstore.ValidKey(key) || lease.Token <= 0 {
@@ -131,6 +146,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	}
 	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
 	if state == session.Failed {
+		s.store.ObserveGPUFailure()
 		s.deadLetter(ctx, a, key, receipt)
 	}
 	return nil
@@ -138,6 +154,9 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 
 func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
 	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
+	if err == nil && !changed && report.Action == rules.ComputeDefer {
+		changed, err = s.store.DeferAuthorizedGPU(ctx, a, key, token, report.RetryAfter)
+	}
 	if err != nil {
 		return err
 	}
@@ -254,7 +273,8 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		// Keep the acoustic observation in receipt validation. Empty recognition
 		// contributes neither transcript nor speech usage.
 		if len(payload.Words) == 0 {
-			return session.Result{Failed: true}, nil
+			// Match the phone retention threshold in batch_pipeline_projection.
+			return session.Result{SpeechDetectedNoText: speech >= 2}, nil
 		}
 	}
 	return session.Result{}, session.ErrInvalid

@@ -19,11 +19,14 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from database import conversation_tombstones
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
@@ -420,15 +423,31 @@ def get_shared_conversation_screenshots(conversation_id: str):
         return EMPTY_FRAME_SET
 
     try:
+        if account_deletion_blocks_user_work(uid):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+
+    try:
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if conversation is None or conversations_db.is_soft_deleted(conversation):
+    if (
+        conversation is None
+        or conversations_db.is_soft_deleted(conversation)
+        or is_pre_pairing_quarantined(conversation)
+    ):
         return EMPTY_FRAME_SET
 
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         return EMPTY_FRAME_SET
+
+    try:
+        if conversation_tombstones.is_deleted(uid, conversation_id):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
         return EMPTY_FRAME_SET

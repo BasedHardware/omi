@@ -513,6 +513,9 @@ class AppState: ObservableObject {
   let preferredMicrophoneReconnectMonitor = PreferredMicrophoneReconnectMonitor()
   /// Session-owned recovery budget survives microphone driver replacement.
   var silentMicRecoveryAttempts = 0
+  /// Restarts of a microphone driver that died / a system tap that stalled (SCA-8953).
+  var microphoneCaptureDeathBudget = CaptureRestartBudget()
+  var systemAudioTapStallBudget = CaptureRestartBudget()
   /// No microphone signal after bounded recovery; system audio can still be live.
   @Published var isMicrophoneSignalMissing = false
   var armedMicrophoneTransitionInFlight = false
@@ -639,6 +642,17 @@ class AppState: ObservableObject {
   /// Serializes segment persistence so a local duplicate replacement cannot race
   /// the original mic segment's upsert in SQLite.
   var transcriptPersistenceTail: Task<Void, Never>?
+  /// Segments that arrived before this recording's DB session existed. Local
+  /// capture starts before the session row is written (the row waits on an
+  /// off-main HAL lookup), so the opening words land here and are flushed to
+  /// the session when it is bound, or by the stop that adopts it.
+  var pendingSegmentsBeforeSession: [TranscriptionService.BackendSegment] = []
+  /// The recording's DB session creation. Resolves to the created row id (nil
+  /// when no row was written) so a stop can adopt a row that outlived it.
+  var sessionCreationTask: Task<Int64?, Never>?
+  /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
+  /// rebuild) during conversation rotation, so a stop can land in that await.
+  var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?
@@ -1135,8 +1149,6 @@ extension Notification.Name {
   static let goalCompleted = Notification.Name("goalCompleted")
   /// Posted to navigate to AI Chat page
   static let navigateToChat = Notification.Name("navigateToChat")
-  /// Posted to open the refer-a-friend sheet (top bar owns its presentation)
-  static let openReferralSheet = Notification.Name("openReferralSheet")
   static let navigateToTasks = Notification.Name("navigateToTasks")
   /// Posted by keyboard shortcuts to navigate sidebar. userInfo: ["rawValue": Int]
   static let navigateToSidebarItem = Notification.Name("navigateToSidebarItem")

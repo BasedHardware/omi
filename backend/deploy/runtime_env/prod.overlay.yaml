@@ -11,9 +11,14 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
-      # SCA-6906: ships off. Release turns it on (here and in prod_omi_llm_gateway_values.yaml) only after
-      # Margin GO and the paired replay in docs/runbooks/conversation-flex-replay.md.
-      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
+      # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # SCA-6906: background V3 summaries on scoped Flex; a Flex timeout spends the 42s Standard reserve
+      # (David 2026-12-16, wave 1b). Keep in sync with the chart. Use 'off' to roll back.
+      LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
+      # SCA-4247 / SCA-9633: conv-structure, outline, app results and action items require a background budget
+      # and healthy fleet Flex admission (<5% 429). Rollback: remove lanes or set 'off' here and in Helm.
+      LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -56,8 +61,17 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+        # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
+        GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
@@ -179,9 +193,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -190,8 +205,13 @@ overlay:
           value: 'true'
         SONIOX_WIRE_LEDGER:
           value: 'true'
+        SONIOX_IDLE_CLOSE_SECONDS:
+          value: '20'
+          category: rollout
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
+        LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
+          value: '0'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
         STT_FAILOVER_RECOVERY_ENABLED:
@@ -264,12 +284,6 @@ overlay:
         PARAKEET_WINDOW_MAX_EMPTY_STREAK:
           value: '4'
           category: reliability
-        MOBILE_STANDARD_BATCH_ENABLED:
-          value: 'true'
-          category: rollout
-        MOBILE_STANDARD_BATCH_PERCENT:
-          value: '0'
-          category: rollout
         STT_NO_TEXT_RESCUE_ENABLED:
           value: 'true'
           category: rollout
@@ -355,8 +369,17 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+        # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
+        GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
         # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
         # (run 47001650092); compression stays off until requalified
         # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
@@ -417,9 +440,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -449,7 +473,7 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-          value: 'true'
+          value: 'false'
           category: rollout
         TRANSCRIPTION_SHADOW_ENABLED:
           value: 'false'
@@ -543,7 +567,11 @@ overlay:
           category: rollout
     config_map:
       entries:
-        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
+        # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
+        # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
+        # Rollback: 'true' here and on the Cloud Run services below, then restart the GKE workloads.
+        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'false'}
         # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
         # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
         SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
@@ -585,6 +613,11 @@ overlay:
         STT_PRERECORDED_MODEL:
           source: literal
           value: parakeet,modulate-velma-2
+        # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14) is
+        # scoped to the listen deployment, not this shared map: pusher mounts the same
+        # configmap via envFrom and was not approved, so listen carries the true value
+        # in backend/charts/backend-listen/prod_omi_backend_listen_values.yaml, whose
+        # explicit env overrides envFrom. Rollback: set that chart value to 'false'.
         FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
           source: literal
           value: 'false'
@@ -606,6 +639,9 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
+      # set 'on' to resume desktop extraction/maintenance on Flex.
+      OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -658,6 +694,21 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
+          # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
+          SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
+            secret: SUPERWALL_CUSTOM_STORE_API_KEY
+            version: '1'
+          # SCA-9589 Shopify prepaid grants: Shopify admin webhook signing secret (store omidotme) for the
+          # orders/paid and refunds webhooks, and the shared Resend key for the claim email. backend-runtime
+          # holds secretAccessor on both (David, 2026-12-17).
+          SHOPIFY_WEBHOOK_SECRET:
+            secret: SHOPIFY_WEBHOOK_SECRET
+            version: latest
+          # Grant-only name: a plain RESEND_API_KEY would also switch on the share-by-email route here.
+          SHOPIFY_GRANT_RESEND_API_KEY:
+            secret: RESEND_API_KEY
+            version: latest
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -673,10 +724,12 @@ overlay:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
-          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '2'
+            version: '4'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -728,6 +781,30 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
+          # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
+          # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: &superwall_first_report_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report', category: reliability}
+          # Limitless import (#29225): POST /v1/import/limitless (backend) enqueues chunk tasks onto import-jobs;
+          # the OIDC worker runs on backend-integration (/v2/internal/imports/limitless/run).
+          IMPORT_JOBS_TASKS_QUEUE: &import_jobs_queue {value: import-jobs, category: reliability}
+          IMPORT_JOBS_HANDLER_URL: &import_jobs_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run', category: reliability}
+          # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
+          # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
+          # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
+          # four services; never delete the line (Cloud Run keeps omitted env entries).
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+          # SCA-4373: BYOK sync uploads enter Go only inside this percent; 0 keeps them on Python.
+          GO_BATCH_BYOK_SYNC_PERCENT: &go_batch_byok_sync_percent {value: '100', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
@@ -735,15 +812,21 @@ overlay:
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: &go_queue_erase_recovery_schema {value: public, category: service_discovery}
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: &go_queue_erase_recovery_queue_id {value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda, category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          # SCA-3921: Device Signals exporter, runbook step 1 (scoped RELEASE_GO 2026-12-12; omi-uc1 TTLs on).
+          # No client sends these events yet; client cohorts are a separate go-ahead. Rollback: 'off'.
+          CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT: {value: 'on', category: telemetry}
           # SCA-7232/SCA-7236: keep the exact-original WAL handoff dark on backend too (SCA-5807 keeps both
           # switches off in prod; backend-sync pins them). /v2/capture-receipts/upload is served here, and
           # the code default (on) refused every handoff and answered 503 before the coverage check.
           # Rollback: delete these two lines.
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -769,6 +852,10 @@ overlay:
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+          # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
+          # alone, owner percent unset; omi-deployer guarded canary, 60-min readback before the 5/25/100 owner ramp.
+          # Rollback: delete this line (unset).
+          OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -776,11 +863,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -843,7 +933,10 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -856,7 +949,10 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): the main
+          # app server writes paid_since and creates conversations, so it serves the
+          # guarantee as well. Rollback: set false.
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -870,11 +966,6 @@ overlay:
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
           # SCA-4102: named Home owners remain empty until all writer receipts,
           # client qualification, ordered shadow, clean legacy audit and Margin GO are recorded.
-          # Read-only referral campaign preview for Nik's three accounts (#24560). Claims, attribution and
-          # grants stay off until OMI_REFERRAL_CAMPAIGN_ENABLED. Rollback: drop this key.
-          OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS:
-            value: viUv7GtdoHXbK1UBCDlPuTDuPgJ2,kiTPO8XwMlOpFpb4x1diyMg213j2,UZXlf0K6KlNbPmkNwPH73krNwhj1
-            category: rollout
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
@@ -910,9 +1001,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -940,7 +1032,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1026,6 +1118,7 @@ overlay:
           POSTHOG_BILLING_API_KEY:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           POSTHOG_CAPTURE_MARK_TOKEN:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
@@ -1114,9 +1207,16 @@ overlay:
           NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
           NEW_OWNER_OFFER_COUPON_ID:
             value: omi-new-owner-first-year-199
-          # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
-          # cohort (one internal test account). Rollback: set 'off' and deploy.
-          PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
+          # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
+          # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
+          PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
+          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
+          # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
+          # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
+          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -1170,6 +1270,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1199,6 +1302,7 @@ overlay:
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+          OMI_MEMORY_SEARCH_MAX_SCAN_ROWS: {value: '1000', category: config}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync:
         flags:
@@ -1246,10 +1350,12 @@ overlay:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
-          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '2'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1266,13 +1372,28 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          # SCA-4373. Enable only after workerd serves the receipt endpoint, before any apid upload ramp.
+          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
           GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -1280,6 +1401,7 @@ overlay:
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -1296,6 +1418,9 @@ overlay:
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
@@ -1304,8 +1429,8 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1334,8 +1459,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           # SCA-4019: the quiet-check reconciler and finalization jobs read the same reconnect
@@ -1347,21 +1472,30 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h, clean) -> 25% (48 h) -> 100% on
           # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
-          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
-          # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
-          # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
-          # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
-          # Soniox (Modulate failover, no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
-          # overflows to Modulate past the GPU SLO; percent is the runtime ramp. Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED /
-          # BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
+          # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
+          # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
+          # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
+          # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
+          # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
+          # serves the builtin table.
+          BATCH_VENDOR_ROUTE_TABLE: &ja_modulate_1218 {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: &batch_vendor_language_split {value: 'true', category: ops_kill}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
@@ -1377,6 +1511,9 @@ overlay:
           # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1426,6 +1563,10 @@ overlay:
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
           BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
+          # Companion cap for #28512: pace held-audio recovery below the 60 h/h and 12000/h code defaults.
+          # Rollback: remove both lines (restores 60 audio hours/h and 12000 holds/h).
+          CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR: {value: '20', category: config}
+          CAP_HOLD_RECOVERY_HOLDS_PER_HOUR: {value: '3000', category: config}
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
@@ -1447,9 +1588,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1480,7 +1622,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1559,6 +1701,14 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
+          # roles/storage.objectAdmin on gs://memories-recordings.
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability
@@ -1610,6 +1760,13 @@ overlay:
             category: rollout
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             value: '100'
+          # Speaker resolution may run up to 120 s instead of 45 s, on backend-sync only. Above 45 s it goes
+          # only to v3 backfill of historical rows, capped so a v3 pass or request keeps 90 s for notes; every
+          # End and summary stays at 45 s (utils/conversations/speaker_budget.py). At 45 s, 81 of 182 long
+          # conversations (40+ segments) ran out of time in revalidation (Dec 13 17:22-18:22Z). Rollback: set
+          # '45'; never delete the line (Cloud Run keeps omitted entries). An empty, broken or >300 value falls
+          # back to 45.
+          CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS: {value: '120', category: config}
           NOTES_TIER_ESCALATION_ENABLED:
             value: 'true'
             category: rollout
@@ -1649,6 +1806,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1728,6 +1888,11 @@ overlay:
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+          # Margin-50 row 22E (SCA-8182): pushd's realtime app-integration routes, dark. The routes answer 503
+          # while ENABLED is false. Enabling needs David's dedicated PUSHD_APP_INTEGRATIONS_INVOKER_SA
+          # (R-20261022-01; empty here), its OIDC audience, and the authorization, headroom and retention approvals.
+          PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+          PUSHD_APP_INTEGRATIONS_INVOKER_SA: {value: '', category: service_auth}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
@@ -1739,10 +1904,12 @@ overlay:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
-          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '2'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1790,6 +1957,17 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1810,6 +1988,7 @@ overlay:
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -1839,11 +2018,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1885,14 +2067,23 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
-          # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
-          # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
-          # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
-          # Soniox (Modulate failover, no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
-          # overflows to Modulate past the GPU SLO; percent is the runtime ramp. Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED /
-          # BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
+          # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
+          # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
+          # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
+          # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
+          # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
+          # serves the builtin table.
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
+          BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
+          BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
@@ -1900,6 +2091,9 @@ overlay:
           # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1953,9 +2147,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1986,7 +2181,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -2126,6 +2321,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2209,6 +2407,7 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2217,10 +2416,12 @@ overlay:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
-          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '2'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2233,6 +2434,11 @@ overlay:
           OMI_PLUGIN_TRANSPORT_JSON:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
+          # #28410 / #28412 parked language pilot owner list (one uid, never in Git). Chief of Staff acting for
+          # Nik, Dec 17: one owner only; widening needs a new approval.
+          BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS:
+            secret: BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS
+            version: '1'
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
         - SONIOX_ORDERED_FINALIZE
@@ -2252,9 +2458,29 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
+          IMPORT_JOBS_TASKS_QUEUE: *import_jobs_queue
+          IMPORT_JOBS_HANDLER_URL: *import_jobs_url
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
+          # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
+            value: 'on'
+            category: rollout
+          GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -2262,6 +2488,8 @@ overlay:
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -2283,11 +2511,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
@@ -2321,6 +2552,9 @@ overlay:
           # floor (completions 34k/h -> 20k/h) and was rolled back; the pump is dark again. Explicit 'true'
           # because Cloud Run merges env (deleting the key would leave 'off'). Only the literal 'off' disables it.
           BATCH_PIPELINE_SERVING_PROJECTION_SWEEP: {value: 'true', category: ops_kill}
+          # SCA-7495 (2026-12-18): the projection sweep runs on the serving_sweep lease holder only, not on every
+          # instance (code default on; explicit because Cloud Run merges env). Kill switch: 'false'. Lease errors fail open.
+          BATCH_PIPELINE_SWEEP_LEADER_ONLY: {value: 'true', category: ops_kill}
           # BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST (#25673 canary) is a private uid binding:
           # it is omitted here and carried by name (backend/deploy/ops/live_only.yaml), so omi-deployer
           # copies the serving value. Change it through the fold-back path in runtime_env/README.md.
@@ -2340,8 +2574,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
@@ -2359,21 +2593,33 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           # Provider backlog release authority (#27639; David Zhang 2026-12-09):
-          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
-          # affected accounts (private sha256 owner digests carried via live_only.yaml
-          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
-          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          # single fenced heartbeat writer on backend-integration. Reach 0 is unlimited.
+          # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
+          # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
+          # 15000 step 2026-12-14 (SCA-8765; David Zhang anx event:ev-39ecac7bb9d130935ba5): guard
+          # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
+          # 25000 step 2026-12-15 (SCA-8765; David Zhang anx event:ev-215d4e39d6b1d27f145d): guard
+          # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
+          # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
+          # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-4917: the shipped table (vendor_route_table.prod.json, soniox-unsupported-1127). Vendor attempts run
-          # here, so this table sets the failover list and caps: Soniox has no cap (page omi-batch-soniox-daily-hours).
-          BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # SCA-4917: the shipped table (vendor_route_table.prod.json, ja-modulate-1218), the one it replaced and
+          # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
+          # no cap (page omi-batch-soniox-daily-hours).
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
+          BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
+          BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
@@ -2381,12 +2627,21 @@ overlay:
           # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
-          # a higher value falls back to the 1800 s default. GPU-lane admission runs on backend-sync and
-          # keeps 7200. Kill switch: '7200' restores the previous cycle.
+          # a higher value falls back to the 1800 s default. Kill switch: '7200' restores the previous cycle.
           BATCH_ALLOWANCE_HOLD_RETRY_SECONDS: {value: '86400', category: ops_kill}
+          # GPU-lane spend admission (authorize-compute) is also served here (SCA-5987 Track 1A, David
+          # 2026-12-14 A1) and keeps backend-sync's 2 h hold; the provider-STT lane above keeps 24 h. Same
+          # spend policy as backend-sync: the backfill day cap below is pinned to sync's value.
+          # Rollback: remove this line, the admission audience and the backfill pin (the worker falls back first).
+          BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS: {value: '7200', category: ops_kill}
+          # Binds only when SYNC_BACKFILL_ADMISSION_LIMITS=true; mirrors backend-sync for GPU admission parity.
+          SYNC_BACKFILL_GLOBAL_DAILY_HOURS: {value: '1665', category: rollout}
           # The outbox sweep repairs a lost wake only for rows younger than this. At the 14-day default a
           # held row whose 24 h due time crossed day 14 could lose its last wake with no repair. 30 days is
           # the staging bucket's lifecycle: repair stays available for as long as the audio can still be
@@ -2444,6 +2699,11 @@ overlay:
           BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
             value: https://backend-integration-hhibjajaja-uc.a.run.app
             category: service_auth
+          # The GPU worker's OIDC audience for authorize-compute only (SCA-5987 Track 1A). Every other worker
+          # route keeps BATCH_PIPELINE_WORKER_AUDIENCE, which stays empty here (403).
+          BATCH_PIPELINE_ADMISSION_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
           # Recovery must not wait behind legacy transcription retries.
           BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
             value: batch-quarantine-recovery
@@ -2495,9 +2755,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2611,6 +2872,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2640,6 +2904,14 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+          # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
+          # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
+          BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
@@ -2660,6 +2932,10 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
+          # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
+          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-4247 2026-12-18: cron daily recap off Flex with the desktop lanes (#29092 falsifier). Rollback: 'on'.
+          OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
@@ -2682,6 +2958,28 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): on sends only to accounts the
+          # flag store rule first-week-daily-silence-push enrolls; with the rule absent or inactive
+          # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
+          # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
+          # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
+          # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
+          # first-pendant cache (first:), day-long refusals (refused:) and its de-dup (dry_run:). 'on'
+          # needs Nik's go and the flag store rule (product/experiments/skip-day-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The experiments' arm enrollment. Their two rules (first-week-daily-silence-push,
+          # skip-day-silence-push) are the only flag store keys this job reads (2026-12-12 audit).
+          OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
+          OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
+          # Public project token admitting only the experiment's exposure and outcomes; the job's
+          # POSTHOG_PROJECT_API_KEY family stays off (Secret Manager holds 'disabled'), so its other
+          # product events (Push Token Status) keep not sending. Rollback: set the token to 'disabled'
+          # (a present invalid token keeps the events off; deploys merge env, so never delete it).
+          # Jobs may not set POSTHOG_HOST; the client's default host takes US-cloud events.
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
           # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}

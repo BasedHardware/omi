@@ -13,9 +13,11 @@ from typing import Any
 from enum import Enum
 
 from fastapi import HTTPException
+from config import historical_tier
+from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
 from config.merge_before_processing import enabled as merge_before_processing_enabled
-from utils.llm.background_flex import background_flex
+from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
@@ -34,6 +36,7 @@ from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
+from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -102,6 +105,8 @@ def _maybe_start_shadow(uid: str, conversation) -> None:
 
 def _save_summary_vector_fail_soft(uid: str, conversation) -> None:
     """Provider errors are counted by the writer; never propagate to finalization."""
+    if historical_tier.is_historical(conversation):
+        return
     if is_server_minimum(conversation):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_server_minimum').inc()
         return
@@ -202,6 +207,7 @@ async def finalize_persisted_conversation(
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     final_attempt: bool = False,
     background_flex_eligible: bool = False,
+    background_structure: bool = False,
 ) -> ConversationFinalizationDisposition:
     """Finalize persisted data once the caller has acquired the job lease.
 
@@ -235,6 +241,7 @@ async def finalize_persisted_conversation(
             trigger,
             final_attempt,
             background_flex_eligible,
+            background_structure,
             conversation_data,
             conversation,
         )
@@ -250,6 +257,7 @@ async def _finalize_admitted_conversation(
     trigger,
     final_attempt,
     background_flex_eligible,
+    background_structure,
     conversation_data,
     conversation,
 ) -> ConversationFinalizationDisposition:
@@ -313,25 +321,18 @@ async def _finalize_admitted_conversation(
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
             # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            try:
-                yielded = await run_blocking(
-                    db_executor,
-                    finalization_jobs_db.mark_finalization_retryable,
-                    finalization_job_id,
-                    dispatch_generation,
-                    lease_epoch,
-                    finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                    count_attempt=False,
-                )
-            except finalization_jobs_db.LiveArchiveWaitExpired:
-                # Bounded: fall through to the counted not-closed retry below.
-                logger.warning('event=live_archive_wait outcome=expired')
-            else:
-                return (
-                    ConversationFinalizationDisposition.deferred
-                    if yielded
-                    else ConversationFinalizationDisposition.fenced
-                )
+            yielded = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_retryable,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
+            )
+            return (
+                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
+            )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
@@ -460,7 +461,7 @@ async def _finalize_admitted_conversation(
         stage = 'processing'
         if conversation.status != ConversationStatus.completed:
             await warm_rollout_cohorts(uid)
-            if not silent_backfill:
+            if not silent_backfill and not historical_tier.is_historical(conversation):
                 _maybe_start_shadow(uid, conversation)
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
@@ -468,8 +469,9 @@ async def _finalize_admitted_conversation(
         if conversation.status != ConversationStatus.completed or finalization_pending(
             conversation_data, uid, finalization_job_id
         ):
-            with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'conv_structure'})
+            with (
+                structure_flex.background_close(background_flex_eligible or background_structure),
+                speaker_budget.path('end' if trigger is ProcessingTrigger.CLIENT_FINALIZE else 'finalization'),
             ):
                 conversation = await run_blocking(
                     lifecycle_executor(uid),
@@ -548,7 +550,7 @@ async def _finalize_admitted_conversation(
             lease_epoch,
             **claim_kwargs,
         )
-        if silent_backfill:
+        if silent_backfill or historical_tier.is_historical(conversation):
             if fanout['status'] == 'completed':
                 return ConversationFinalizationDisposition.completed
             if fanout['status'] == 'fenced':
@@ -691,7 +693,9 @@ async def _finalize_admitted_conversation(
             )
         elif derived_effects:
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=MEMORY_FEATURES | {'conv_app_result'},
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
         elif not lazy_effects and not getattr(conversation, 'discarded', False):
@@ -700,7 +704,9 @@ async def _finalize_admitted_conversation(
             # leaves the job retryable instead of dropping the source.
             stage = 'memory_extraction'
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=MEMORY_FEATURES,
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
         stage = 'integrations'

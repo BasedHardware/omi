@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run from a checkout with backend/.venv and the cached Firestore emulator.
+# --maintenance-notice repeats cohort 1 with a synthetic macOS banner rule.
+# The default run leaves the flag store unconfigured and exercises the inactive policy.
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 source ~/.local/omi-env.sh
@@ -11,12 +13,16 @@ case ${1:---all} in
             ./scripts/parity/run.sh --cohort "$cohort" || status=$?
         done
         exit "$status" ;;
+    --maintenance-notice)
+        export PARITY_MAINTENANCE_NOTICE=1
+        exec ./scripts/parity/run.sh --cohort 1 ;;
     --cohort)
         [[ ${2:-} =~ ^[123]$ ]] || exit 2
         exec env -i HOME="$HOME" PATH="$PATH" LC_ALL=C.UTF-8 COHORT="$2" REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}" \
+            PARITY_MAINTENANCE_NOTICE="${PARITY_MAINTENANCE_NOTICE:-0}" \
             ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/parity/run.sh --stores-ready ;;
     --stores-ready) ;;
-    *) echo "Usage: $0 [--all | --cohort 1|2|3]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--all | --cohort 1|2|3 | --maintenance-notice]" >&2; exit 2 ;;
 esac
 [[ $REDIS_TEST_ADDR == 127.0.0.1:* && $TEST_DATABASE_URL == postgres://postgres@127.0.0.1:* ]]
 out=$(mktemp -d "${TMPDIR:-/tmp}/parity-$COHORT.XXXXXXXX")
@@ -39,11 +45,15 @@ for port in [18102, 18104, 18103, 18105, 18080, 18081, 18085, 18089, 19099]:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(('127.0.0.1', port))
 PY
-go build -o "$out/" ./cmd/apid ./cmd/apiddiff ./cmd/gatewayd
+go build -o "$out/" ./cmd/apiddiff ./cmd/gatewayd
+go build -tags apidfixture -o "$out/" ./cmd/apid
 "$out/apid" --dump-routes --mode=all >"$out/all"
 export PARITY_DIR="$out" ADMIN_KEY=demo-admin-parity-only STT_SERVICE_MODELS=parakeet
 export GATEWAYD_LISTEN_ADDR=127.0.0.1:18104 GATEWAYD_OPS_ADDR=127.0.0.1:18105
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:18085 FIRESTORE_PROJECT=demo-parity
+if [[ ${PARITY_MAINTENANCE_NOTICE:-0} == 1 ]]; then
+    export OMI_FLAGS_FIRESTORE_PROJECT="$FIRESTORE_PROJECT" OMI_FLAGS_FIRESTORE_DATABASE=parity-flags
+fi
 export GOOGLE_CLOUD_PROJECT=demo-parity GCLOUD_PROJECT=demo-parity FIREBASE_PROJECT_ID=demo-parity
 export FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:19099 OMI_HARNESS_INSTANCE=parity
 export GCE_METADATA_HOST=127.0.0.1:1 GCE_METADATA_IP=127.0.0.1:1
@@ -51,6 +61,8 @@ export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127
 export REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT="${REDIS_TEST_ADDR##*:}" REDIS_DB_PASSWORD="$REDIS_TEST_PASSWORD"
 export APID_DATABASE_URL="$TEST_DATABASE_URL" APID_FIREBASE_JWKS_FILE="$out/jwks"
 export ENCRYPTION_SECRET=synthetic-fallback-secret-0123456789abcdef
+# Production serves the conversation list cursor at lever 100 (SCA-9191 capture-poll parity).
+export FIRESTORE_READ_LEVERS='{"conversation_list_cursor": 100}'
 export GATEWAYD_LOG_SALT=0123456789abcdef LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT=demo-parity
 export LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT=local OMI_LLM_GATEWAY_SERVICE_TOKEN=fake-parity-token
 export LLM_GATEWAY_ACCOUNTING_ENABLED=false

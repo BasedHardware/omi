@@ -1,5 +1,6 @@
 """Chat turn service shared by the app route and messaging workers."""
 
+from config.background_llm_switches import goals_background_llm_enabled
 from config.messaging import cohort_enabled
 from utils.messaging import app_awareness
 from utils.messaging.projection import surface_runtime
@@ -16,6 +17,8 @@ import base64
 from datetime import datetime, timezone
 from typing import Optional
 from utils.executors import db_executor, llm_executor, run_blocking
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 from utils.messaging.receipt_presentation import app_receipt_text
 from utils.chat_citations import resolve_conversation_citations
 from fastapi import HTTPException
@@ -262,6 +265,10 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     runtime = surface_runtime.get()
     if surface != 'app' and (runtime is None or runtime.surface != surface):
         raise PermissionError('Channel turns require an admitted surface runtime')
+    # Only a person typing in Ask Omi starts a typed-origin turn; re-entries and channel turns do not.
+    typed_origin = surface == 'app' and not isinstance(message, ReentryEvent)
+    if typed_origin:
+        feature_activity.note(uid, CHAT)
     if isinstance(message, ReentryEvent):
         if runtime is None or principal.task_id != message.task_id:
             raise PermissionError('Re-entry requires the originating task principal')
@@ -385,7 +392,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     _persist_message(uid, message.model_dump())
 
     # Check for goal progress (background) — rate-limited to one call per user per 5 min
-    if runtime is None and try_acquire_goal_extraction_lock(uid):
+    if runtime is None and goals_background_llm_enabled() and try_acquire_goal_extraction_lock(uid):
         llm_executor.submit(extract_and_update_goal_progress, uid, data.text)
 
     # Preserve the legacy optional app lookup, including its None input.
@@ -487,9 +494,12 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         )
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         _persist_message(uid, ai_message.model_dump())
+        if chat_session:
+            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
         for receipt in callback_data.get('action_receipts', ()):
             if receipt.reversible:
                 # Receipt persistence is loaded only for a write turn; read-only
@@ -599,7 +609,16 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 ask_for_nps = False
             if app_store is not None:
                 assert chat_session is not None
-                await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                try:
+                    await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                except Exception as record_exc:
+                    # Best-effort bookkeeping: the answer is already persisted,
+                    # so the client must still receive its done: frame.
+                    logger.warning(
+                        'chat stream app awareness record failed for uid=%s: %s',
+                        uid,
+                        type(record_exc).__name__,
+                    )
             response_message = ResponseMessage(**ai_message.model_dump())
             response_message.ask_for_nps = ask_for_nps
             encoded_response = base64.b64encode(bytes(response_message.model_dump_json(), 'utf-8')).decode('utf-8')
@@ -637,9 +656,18 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
 
         try:
             if data.time_zone:
-                chat_tz = await run_blocking(
-                    db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-                )
+                try:
+                    chat_tz = await run_blocking(
+                        db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
+                    )
+                except Exception as tz_exc:
+                    # Timezone sync is non-critical; keep the existing chat_tz
+                    # fallback rather than aborting an already-open stream.
+                    logger.warning(
+                        'chat stream time zone sync failed for uid=%s: %s',
+                        uid,
+                        type(tz_exc).__name__,
+                    )
             if runtime is None and chat_session is not None and cohort_enabled(uid):
                 app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
                 if app_runtime is not None:
@@ -659,6 +687,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 client_tz=chat_tz,
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
+                typed_message_id=message.id if typed_origin else None,
             )
             async with closing_async_stream(producer):
                 async for chunk in producer:

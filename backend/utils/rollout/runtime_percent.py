@@ -69,7 +69,7 @@ RUNTIME_PERCENT_ERROR_SECONDS = Gauge(
 )
 RUNTIME_PERCENT_VALUE = Gauge(
     'omi_runtime_percent',
-    'Effective runtime rollout percent after the TTL read and nesting clamp, including environment fallback.',
+    'Runtime rollout control after nesting clamp. Go Batch reports the cached control, not admission eligibility.',
     ['name', 'revision', 'revision_name'],
     registry=None,
     multiprocess_mode='liveall',
@@ -141,6 +141,9 @@ class _RampCache:
         self.error_since: float | None = None
 
     def _refresh(self, done: Future) -> None:
+        # Expiry runs from the read's start: a read that returns, or is installed,
+        # late never extends the life of the value it saw (SCA-9064).
+        started = time.monotonic()
         try:
             env = deployment_env()
             document = self.reader()
@@ -150,10 +153,9 @@ class _RampCache:
             # SDK errors can carry paths and payloads; keep the line content-free.
             logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
             with self.lock:
-                now = time.monotonic()
                 if self.error_since is None:
-                    self.error_since = now
-                self.expires = now + TTL_SECONDS
+                    self.error_since = time.monotonic()
+                self.expires = started + TTL_SECONDS
                 self.inflight = None
             _export(self.snapshot_now())
             done.set_result(None)
@@ -161,7 +163,7 @@ class _RampCache:
         with self.lock:
             self.loaded = loaded
             self.error_since = None
-            self.expires = time.monotonic() + TTL_SECONDS
+            self.expires = started + TTL_SECONDS
             self.inflight = None
         _export(self.snapshot_now())
         done.set_result(None)
@@ -262,7 +264,7 @@ def runtime_revision() -> str:
 
 
 def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
-    """The same runtime read and env parsers as the consuming config predicates.
+    """Export numeric controls using the consuming config parsers.
 
     Export the numeric controls even when a UID cohort/enable switch prevents a
     particular request from using them. Invalid summary config stays NaN so a
@@ -281,8 +283,12 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
-        store.GO_BATCH_BUCKET_PERCENT: percent(
-            store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source in ('firestore', 'lkg') else 0.0
+        # Idle scrapes can be 60s apart. Report the last Firestore control while
+        # refreshing; only admission needs a grant younger than the 30s TTL.
+        store.GO_BATCH_BUCKET_PERCENT: (
+            snapshot.percents.get(store.GO_BATCH_BUCKET_PERCENT, math.nan)
+            if snapshot.source == 'firestore'
+            else percent(store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source == 'lkg' else 0.0)
         ),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.

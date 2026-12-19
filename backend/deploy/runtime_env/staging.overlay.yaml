@@ -96,6 +96,9 @@ cloud_run:
     SHARE_EMAIL_FROM_ADDRESS: staging-no-send@based-hardware-dev.invalid
     BUCKET_BATCH_PIPELINE: based-hardware-dev-staging-batch
     BUCKET_SCREEN_FRAMES: based-hardware-dev-staging-batch
+    BUCKET_CHAT_FILES: ''
+    BUCKET_MEMORIES_RECORDINGS: ''
+    BUCKET_OMIGLASS: ''
     BATCH_PIPELINE_API_URL: '{run_url:backend-sync}'
     BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE: '{run_url:backend-integration}'
     BATCH_PIPELINE_WORKER_AUDIENCE: '{run_url:backend-sync}'
@@ -113,6 +116,10 @@ cloud_run:
     # (the queue name maps through queue_map).
     PROVIDER_STT_TASKS_HANDLER_URL: '{run_url:backend-integration}'
     PROVIDER_STT_TASKS_OIDC_AUDIENCE: '{run_url:backend-integration}'
+    # Superwall held first report: staging's own backend-integration twin (no Superwall key in staging, so nothing sends).
+    SUPERWALL_FIRST_REPORT_HANDLER_URL: '{run_url:backend-integration}/v2/internal/superwall/first-report'
+    # Limitless import chunk tasks: staging's own backend-integration twin (queue name maps through queue_map).
+    IMPORT_JOBS_HANDLER_URL: '{run_url:backend-integration}/v2/internal/imports/limitless/run'
     FIREBASE_SIGNER_SERVICE_ACCOUNT: staging-runtime@based-hardware-dev.iam.gserviceaccount.com
     # Vendor spend caps (staging uses dev's test keys).
     SONIOX_MONTHLY_CEILING_USD: '50'
@@ -147,6 +154,8 @@ cloud_run:
     audio-merge: staging-audio-merge
     account-deletion: staging-account-deletion
     conversation-erasure: staging-conversation-erasure
+    superwall-first-report: staging-superwall-first-report
+    import-jobs: staging-import-jobs
   # Secret bindings: prod env name -> staging Secret Manager secret (created by bootstrap_iam.sh).
   # Any prod secret binding not listed here is dropped in staging and reported by the
   # staging-mirrors-prod check as an allowlisted `secret_dropped` difference.
@@ -255,6 +264,11 @@ overlay:
           HOSTED_SPEAKER_EMBEDDING_API_URL: {category: service_discovery, value: 'http://127.0.0.1:9'}
       backend-integration:
         env:
+          # Mirrors prod: only backend-integration takes the GPU worker's authorize-compute audience (SCA-5987).
+          # Not in env_all, which would also move staging backend-sync's audience off its worker's token.
+          BATCH_PIPELINE_ADMISSION_AUDIENCE:
+            value: https://backend-integration-staging-1031333818730.us-central1.run.app
+            category: service_auth
           # SCA-4928: staging retains its 10-second Integration tick.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}

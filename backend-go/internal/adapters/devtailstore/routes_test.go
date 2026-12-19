@@ -76,6 +76,16 @@ func TestActions(t *testing.T) {
 	}
 }
 
+func TestKeywordOnlyConversationSearch(t *testing.T) {
+	f := openFixture(t)
+	f.seed(t, "conversations/c", doc{"created_at": f.s.Clock.Now(), "structured": doc{"title": "Topic"}})
+	f.results = Results{Keyword: true, Hits: []Hit{{ID: "c"}}}
+	d := f.request(t, http.MethodGet, conversations+"/search?query=Topic", "", 200)
+	if d["search_coverage"] != "keyword_only" || !strings.Contains(render(d), "Topic") {
+		t.Fatal(d)
+	}
+}
+
 func TestConversations(t *testing.T) {
 	f := openFixture(t)
 	f.seed(t, "conversations/c", doc{"created_at": f.s.Clock.Now(), "structured": doc{"overview": "ok"}, "transcript_segments": "secret", "folder_id": "f"})

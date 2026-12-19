@@ -214,12 +214,6 @@ struct SettingsSearchItem: Identifiable {
       keywords: ["upgrade", "buy", "pricing", "checkout", "omi pro", "pro"], section: .planUsage,
       icon: "creditcard", settingId: "planusage.purchase"),
 
-    // Referral
-    SettingsSearchItem(
-      name: "Refer a Friend", subtitle: "Share one free month of Omi Pro",
-      keywords: ["refer", "referral", "friend", "gift", "free month", "share link"],
-      section: .referral, icon: "gift", settingId: "referral.link"),
-
     // About
     SettingsSearchItem(
       name: "Software Updates", subtitle: "Check for and manage app updates",
@@ -398,7 +392,6 @@ enum SettingsSidebarRoutes {
     .permissions,
     .shortcuts,
     .advanced,
-    .referral,
     .about,
   ]
 }
@@ -579,7 +572,6 @@ struct SettingsSidebarItem: View {
     case .floatingBar: return "sparkles"
     case .shortcuts: return "keyboard"
     case .advanced: return "cpu"
-    case .referral: return "gift"
     case .about: return "info.circle"
     case .permissions: return PermissionNavSymbol.outline
     }
@@ -639,49 +631,6 @@ struct SettingsSidebarItem: View {
         )
       }
     }
-  }
-}
-
-// MARK: - Settings Subsection Item
-struct SettingsSubsectionItem: View {
-  let subsection: SettingsContentView.AdvancedSubsection
-  let isSelected: Bool
-  let iconWidth: CGFloat
-  let onTap: () -> Void
-
-  @State private var isHovered = false
-
-  var body: some View {
-    Button(action: onTap) {
-      HStack(spacing: OmiSpacing.sm) {
-        // Indentation spacer
-        Spacer()
-          .frame(width: iconWidth + 12)
-
-        Image(systemName: subsection.icon)
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(SettingsSelection.rowIcon(isSelected: isSelected))
-          .frame(width: 16)
-
-        Text(subsection.rawValue)
-          .scaledFont(size: OmiType.body, weight: SettingsSelection.rowWeight(isSelected: isSelected))
-          .foregroundColor(Ink.primary)
-
-        Spacer()
-      }
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.sm)
-      .contentShape(Rectangle())
-      .background(
-        RoundedRectangle(cornerRadius: SettingsGlassMetrics.controlRadius, style: .continuous)
-          .fill(SettingsSelection.rowFill(isSelected: isSelected, isHovering: isHovered))
-      )
-    }
-    .buttonStyle(.plain)
-    .onHover { hovering in
-      isHovered = hovering
-    }
-    .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
   }
 }
 

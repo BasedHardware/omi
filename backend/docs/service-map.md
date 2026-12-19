@@ -74,12 +74,14 @@ backend/
 Shared: Firestore, Redis
 
 backend (main.py)
+  ├── ws ──► pushd /v1/trigger/mirror (private-cloud custody comparison, off by default)
   ├── ws ──► pusher (pusher/) or the gated pushd candidate (backend-go/cmd/pushd)
   ├── ──────► diarizer (diarizer/)
   ├── ──────► vad (modal/; prod: zero)
   ├── ──────► parakeet (parakeet/)
   ├── ──────► modulate / soniox (managed API)
   ├── ──────► nllb-translation (nllb_translation/)
+  ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher
@@ -87,13 +89,15 @@ pusher
   └── ──────► parakeet / modulate / soniox (STT)
 
 pushd (Go, dark; chart replicas=0)
-  └── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  ├── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  └── ──────► backend-sync POST /internal/pushd/realtime-audio-bytes (same OIDC and gate; route disabled)
 
 backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)
   ├── ──────► Cloud Tasks queue `sync-backfill` ──► backend-sync-backfill POST /v2/sync-jobs/run (OIDC; historical lane)
   ├── ──────► Cloud Tasks queue `audio-merge` ──► POST /v2/audio-merge-jobs/run (OIDC, same service)
   ├── ──────► Cloud Tasks queue `account-deletion` ──► POST /v1/users/account-deletion-wipes/run; `conversation-erasure` ──► POST /v1/conversations/deletion-batch-purges/run (OIDC, same service)
+  ├── ──────► Cloud Tasks queue `import-jobs` ──► POST /v2/internal/imports/limitless/run (OIDC, workers role)
   └── ──────► Cloud Tasks queue `conversation-finalization` ──► POST /v1/conversation-finalization-jobs/run (OIDC, same service)
 
 Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and frame retention (`modal/frame_request_retention_job.py`).
@@ -116,7 +120,7 @@ STT policy: `config/stt_provider_policy.py`. Windowed live rollout: `docs/operat
 - Meeting identity reaches the summarization prompt through `utils/conversations/meeting_context.resolve_meeting_context`, called before `_get_structured`. Sources, best first: stored calendar-backed meeting (exact `redis_db` conversation→meeting mapping, else a time-overlap query over `users/{uid}/meetings`) → `calendar_meeting_context` on the create request → overlapping Google Calendar event (read-only) → stored on-device screen-derived identity → server-side conferencing-window OCR. Every layer degrades to no context; none may fail the conversation. Defaults on: `CONVERSATION_STORED_MEETING_CONTEXT_ENABLED`, `WAKE_WORD_ADJUDICATION_ENABLED`.
 - `users/{uid}/meetings` is populated only through `POST /v1/calendar/meetings`. The macOS client writes flag-gated EventKit identity as `system_calendar` and minimum on-device OCR-derived identity as `screen_activity` before conversation processing; the resolver always ranks a real calendar event above `screen_activity`.
 - Calendar capture (SCA-381): overlap retains scraps; `GET /v1/calendar/capture-gaps` surfaces gaps. See `.github/agent-docs/calendar-capture.md`.
-- **pusher** (`pusher/main.py`) — Receives audio via binary WebSocket protocol. Calls diarizer and the configured Parakeet/Modulate STT provider for speaker sample extraction (`utils/speaker_identification.py` → `utils/speaker_sample.py`).
+- **pusher** (`pusher/main.py`) — Receives audio via binary WebSocket protocol. Internal opcode 104 may mark a [background rollover](listen_pusher_pipeline/conversation-lifecycle.md#21-durable-finalization-ownership) for notes routing. Calls diarizer and the configured Parakeet/Modulate STT provider for speaker sample extraction (`utils/speaker_identification.py` → `utils/speaker_sample.py`).
 - **pushd** (`backend-go/cmd/pushd`) — Go listen/pusher replacement candidate, held at zero replicas and dark. Its realtime app integration adapter delegates to backend-sync's dedicated OIDC route; Python retains app ownership, webhook delivery and user-visible effects. Authorization and measured backend-sync headroom remain activation gates.
 - **diarizer** (`diarizer/main.py`) — `/v2/embedding`, `/v2/diarization`. Batch seam: `utils/stt/diarization.py`; naming: `utils/stt/speaker_match.py`. Backend/pusher use `HOSTED_SPEAKER_EMBEDDING_API_URL`.
 - **vad** (`modal/main.py`) — GPU `/v1/vad`; prod at zero, no HPA (2026-11-28); callers run local VAD. [Rollback](operational/streaming-gpu-retirement.md#hosted-vad-retirement-2026-11-28).

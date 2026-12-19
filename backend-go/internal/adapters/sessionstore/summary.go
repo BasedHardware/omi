@@ -21,11 +21,13 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
 
+const summaryTargetsSQL = `SELECT s.uid,s.session_id FROM sessions s WHERE ` + summaryEligible +
+	` ORDER BY COALESCE(s.summary_retry_at,s.last_chunk_at),s.uid,s.session_id LIMIT $3`
+
 // SummaryTargets lists sessions that are ready for summary dispatch.
 func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
 	// Order retries by their new due time so even a late poll rotates the batch.
-	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id FROM sessions s WHERE `+summaryEligible+
-		` ORDER BY COALESCE(s.summary_retry_at,s.last_chunk_at),s.uid,s.session_id LIMIT $3`, now.Add(-rules.SummaryIdle), now, limit)
+	rows, err := s.pool.Query(ctx, summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -55,9 +57,7 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	}
 	disposition, dispatchErr := outbox.EnqueueSession(ctx, a, row, now)
 	if errors.Is(dispatchErr, session.ErrDeleted) {
-		_, writeErr := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if writeErr != nil {
+		if writeErr := markSessionDeleted(ctx, tx, a.Tenant(), id); writeErr != nil {
 			return writeErr
 		}
 		return tx.Commit(ctx)

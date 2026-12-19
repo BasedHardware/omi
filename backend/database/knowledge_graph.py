@@ -15,6 +15,7 @@ from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none
 from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
+from config.on_demand_gates import kg_prune_enabled
 from database.firestore_read_origin import read_origin
 from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
@@ -951,8 +952,15 @@ def _prune_citations_from_row(
 
 @read_origin('task:kg_citation_prune')
 def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client: Any = None) -> int:
-    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations."""
+    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations.
+
+    ``OMI_KG_PRUNE_ENABLED=false`` (config.on_demand_gates) pauses it: the node and
+    edge sweeps below read the owner's whole graph on every retraction.
+    """
     if not memory_ids:
+        return 0
+    if not kg_prune_enabled():
+        logger.info('kg_citation_prune skipped reason=disabled retracted_memory_count=%d', len(memory_ids))
         return 0
     retracted = set(memory_ids)
     client = _firestore_client(db_client)

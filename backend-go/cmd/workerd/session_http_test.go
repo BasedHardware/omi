@@ -2,16 +2,15 @@ package main
 
 import (
 	"bytes"
-	"crypto/hmac"
+	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -19,78 +18,64 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
-	secret := []byte("synthetic-edge-key-at-least-32-bytes")
-	s := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}}
-	path := sessionStatusPath + "bp_go_example"
-	proof := func(method, path, subject string) string {
-		mac := hmac.New(sha256.New, secret)
-		mac.Write([]byte(method + "\n" + path + "\n" + subject))
-		return subject + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
+	audio := silentSessionWAV()
+	const uid = "owner"
+	keys := []session.IdempotencyKey{session.Key(uid, 100, sha256.Sum256(audio))}
+	body, err := json.Marshal(sessionAdmissionWire{
+		Version: 1, Files: 1, Lane: "fresh", ContentID: string(keys[0]), Keys: keys,
+		Chunks: []sessionAudioWire{{Bytes: audio, Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
-	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":125"))
-	if got := s.owner(request).uid; got != "owner" {
-		t.Fatal(got)
-	}
-	request.URL.Path += "-different"
-	if got := s.owner(request).uid; got != "" {
-		t.Fatal("proof reused on a different handle")
-	}
-	request.URL.Path = path
-	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":99"))
-	if got := s.owner(request).uid; got != "" {
-		t.Fatal("expired proof accepted")
-	}
-	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
-	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":125:byok"))
-	if got := s.owner(request).uid; got != "" {
-		t.Fatal("funding claim accepted outside admission")
-	}
-	enabled := s
-	enabled.byok = true
-	for _, tc := range []struct {
-		edge    sessionHTTP
-		claim   string
-		status  int
-		funding session.Funding
+	for _, test := range []struct {
+		err    error
+		status int
+		reason []string
+		tag    string
 	}{
-		{s, ":125:byok", http.StatusForbidden, ""},
-		{enabled, ":125:byok", http.StatusNoContent, session.BYOKFunded},
-		{enabled, ":125:platform", http.StatusNoContent, session.PlatformFunded},
-		{s, ":125:platform", http.StatusNoContent, session.PlatformFunded},
-		{enabled, ":125", http.StatusUnauthorized, ""},
-		{enabled, ":125:", http.StatusUnauthorized, ""},
-		{enabled, ":125:BYOK", http.StatusUnauthorized, ""},
-		{enabled, ":125:byok:platform", http.StatusUnauthorized, ""},
-		{enabled, ":125:already_paid", http.StatusUnauthorized, ""},
+		{sessionstore.ErrEpochSealed, http.StatusServiceUnavailable, []string{"epoch_sealed"}, "epoch_sealed"},
+		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}, "receipt_conflict"},
+		{session.ErrInvalid, http.StatusUnprocessableEntity, nil, "invalid_input"},
+		{queue.ErrErased, http.StatusGone, nil, "privacy"},
+		{session.ErrDeleted, http.StatusGone, nil, "deleted"},
+		{session.ErrExpired, http.StatusUnauthorized, nil, "expired"},
+		{errors.New("private detail"), http.StatusServiceUnavailable, nil, "store"},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
-		req.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, req.URL.Path, subject+tc.claim))
-		response := httptest.NewRecorder()
-		var funded session.Funding
-		tc.edge.authFunded(func(w http.ResponseWriter, _ *http.Request, proof sessionOwnerProof) {
-			funded = proof.funding
-			w.WriteHeader(http.StatusNoContent)
-		})(response, req)
-		if response.Code != tc.status || funded != tc.funding {
-			t.Errorf("%q byok=%t admission = %d %q, want %d %q", tc.claim, tc.edge.byok, response.Code, funded, tc.status, tc.funding)
+		var reasons, invalid []string
+		edge := sessionHTTP{
+			observeInvalid: func(detail string) { invalid = append(invalid, detail) },
+			admitUpload:    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error { return test.err },
+			observeCustody: func(reason string) { reasons = append(reasons, reason) },
 		}
-	}
-	// A BYOK proof signed for one owner cannot be replayed as another owner's.
-	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
-	signed := proof(http.MethodPost, sessionAdmissionPath, subject+":125:byok")
-	other := base64.RawURLEncoding.EncodeToString([]byte("other"))
-	request.Header.Set("X-Omi-Session-Owner", other+signed[len(subject):])
-	if got := enabled.owner(request); got.uid != "" || got.funding != "" {
-		t.Fatalf("re-addressed BYOK proof accepted: %+v", got)
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
+			sessionOwnerProof{uid: uid})
+		if tag := response.Header().Get("X-Omi-Session-Rejection"); tag != test.tag {
+			t.Errorf("rejection tag = %q, want %q", tag, test.tag)
+		}
+		var wantDetail string
+		switch test.tag {
+		case "receipt_conflict":
+			wantDetail = "receipt_conflict"
+		case "invalid_input":
+			wantDetail = "unknown"
+		}
+		if got := response.Header().Get("X-Omi-Session-Rejection-Detail"); got != wantDetail {
+			t.Errorf("detail = %q, want %q", got, wantDetail)
+		}
+		if (wantDetail == "" && len(invalid) != 0) || (wantDetail != "" && !slices.Equal(invalid, []string{wantDetail})) {
+			t.Errorf("unexpected invalid observations: %v", invalid)
+		}
+		if response.Code != test.status || !slices.Equal(reasons, test.reason) {
+			t.Errorf("admission with %v = status %d reasons %v, want %d %v", test.err, response.Code, reasons, test.status, test.reason)
+		}
 	}
 }
 
@@ -294,9 +279,15 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
 	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
 	result, err := speechResult(raw, 2, &receipt)
-	if err != nil || !result.Failed || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
+	if err != nil || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
 		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
 	}
+	*receipt.SpeechSeconds = 2
+	kept, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":2,"words":[]}`), 2, &receipt)
+	if err != nil || kept.Failed || !kept.SpeechDetectedNoText || kept.SpeechSeconds != 0 || kept.Payload != nil {
+		t.Fatalf("phone retention: %+v, %v", kept, err)
+	}
+	*receipt.SpeechSeconds = 1.5
 	receipt.Outcome = rules.Silence
 	if _, err := speechResult(raw, 2, &receipt); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("positive VAD accepted as silence: %v", err)
@@ -326,5 +317,88 @@ func TestSessionRejectsIncompleteEvidence(t *testing.T) {
 	}
 	if _, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// SCA-9064: the owner proof's expiry bounds acceptance, not only the request start.
+func TestSessionAdmissionRejectionTags(t *testing.T) {
+	edge := sessionHTTP{vendor: make(map[session.Route]sessionVendor)}
+	edge.vendor[session.Soniox] = &refusedVendor{}
+	for _, tc := range []struct {
+		tag    string
+		change func(*sessionAudioWire)
+	}{
+		{"wav", func(c *sessionAudioWire) { c.Bytes = nil }},
+		{"route", func(c *sessionAudioWire) { c.Route = "private-route" }},
+		{"epoch", func(c *sessionAudioWire) { c.Meta.EngineEpoch = 0 }},
+		{"generation", func(c *sessionAudioWire) { c.Meta.PrivacyGeneration = -1 }},
+		{"funding", func(c *sessionAudioWire) { c.Meta.Funding = session.BYOKFunded }},
+		{"capture", func(c *sessionAudioWire) { c.Capture = 1e11 }},
+		{"vendor_spans", func(c *sessionAudioWire) {
+			c.Route = session.Soniox
+			c.Meta.VendorSpans = []session.SpeechSpan{{End: 0.05}}
+		}},
+	} {
+		chunk := sessionAudioWire{Bytes: silentSessionWAV(), Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}
+		tc.change(&chunk)
+		body, err := json.Marshal(sessionAdmissionWire{Version: 1, Lane: "fresh", Files: 1, Chunks: []sessionAudioWire{chunk}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+		wantDetail := tc.tag
+		if tc.tag == "wav" {
+			wantDetail = "wav_header"
+		}
+		if got := response.Header().Get("X-Omi-Session-Rejection-Detail"); got != wantDetail {
+			t.Errorf("got detail %q, want %q", got, wantDetail)
+		}
+		if tag := response.Header().Get("X-Omi-Session-Rejection"); response.Code != http.StatusUnprocessableEntity || tag != tc.tag {
+			t.Errorf("got %d %q, want 422 %q", response.Code, tag, tc.tag)
+		}
+	}
+}
+
+func TestSessionAdmission422Detail(t *testing.T) {
+	wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh",
+		Keys:   []session.IdempotencyKey{session.Key("owner", 99, sha256.Sum256(nil))},
+		Chunks: []sessionAudioWire{{Bytes: silentSessionWAV(), Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}}
+	var observations []string
+	edge := sessionHTTP{
+		observeInvalid: func(detail string) { observations = append(observations, detail) },
+		admitUpload: func(_ context.Context, _ string, _ []sessionprivacy.Capture, _ float64, admit func() error) error {
+			return admit()
+		},
+	}
+	for _, tc := range []struct{ tag, detail string }{
+		{"invalid_input", "prepare_manifest_key"},
+		{"wav", "wav_header"},
+		{"manifest", "manifest_key"},
+	} {
+		switch tc.tag {
+		case "wav":
+			wire.Chunks[0].Bytes = []byte("private-audio")
+		case "manifest":
+			wire.Keys[0] = "private-key"
+		}
+		body, err := json.Marshal(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+		expected := httptest.NewRecorder()
+		batchComputeError(expected, http.StatusUnprocessableEntity)
+		if response.Body.String() != expected.Body.String() {
+			t.Fatalf("422 body changed: %s", response.Body.String())
+		}
+		if !slices.Equal(observations, []string{tc.detail}) {
+			t.Errorf("observed %v, want only %s", observations, tc.detail)
+		}
+		observations = nil
+		if response.Code != http.StatusUnprocessableEntity || response.Header().Get("X-Omi-Session-Rejection") != tc.tag || response.Header().Get("X-Omi-Session-Rejection-Detail") != tc.detail {
+			t.Errorf("want 422 %s/%s, got %d %v", tc.tag, tc.detail, response.Code, response.Header())
+		}
 	}
 }

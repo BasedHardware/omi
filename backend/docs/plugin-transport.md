@@ -15,11 +15,11 @@ grants before storing metadata.
 | `OMI_PLUGIN_SIGNER_JSON` | Backend issuers only | `{"kid":"k2","seed":"<base64url Ed25519 seed>"}`. The seed decodes to 32 raw bytes. |
 | `OMI_PLUGIN_VERIFY_KEYS` | Backend issuers and every verifier | JSON object mapping `kid` to base64url-encoded 32-byte raw Ed25519 public keys for that environment. Manage the integrity of this configuration as part of the deployment. |
 | `OMI_PLUGIN_APP_ID` | Standalone verifiers and pCloud | Registered app ID. The shared Zapier service can use `OMI_ZAPIER_APP_ID` and refuses conflicting values when both are set. |
-| `OMI_PLUGIN_COOKIE_SECRET` | The nine standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
-| `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The nine standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
+| `OMI_PLUGIN_COOKIE_SECRET` | The ten standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
+| `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The ten standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
 
-The registry accepts only `backup_audio` and `zapier_connection` as privileged
-capabilities. For example:
+The registry accepts only `backup_audio`, `zapier_connection` and `voice_origin`
+as privileged capabilities. For example:
 
 ```json
 {
@@ -86,6 +86,31 @@ saved-audio playback manifest. pCloud uses HEAD to recheck access before
 provider writes, including transcript-only jobs. It only fetches the audio
 manifest when the account enabled audio backup.
 
+A chat turn carries the stored ID of the message that started it. Chat tools of
+an app with `voice_origin` receive it in the signed payload (the query for GET
+tools) under exactly one field: `_omi_voice_message_id` when a voice message
+started the turn, `_omi_typed_message_id` when the user typed it in Ask Omi.
+Re-entries, messaging-channel turns and stateless reply generation carry
+neither. The backend drops any value the model supplied under either name.
+Other apps and MCP tools never receive them.
+
+A `voice_origin` tool response that is a JSON object may include
+`"omi_turn_handled": true`, but only when the app holds a receipt (routed or
+accepted and pending) for that exact message ID. The backend honors it only on a
+call that carried one of the two IDs. For the rest of that turn, every phone
+device tool (`search_contacts`, `propose_message`, `request_permission`)
+returns this result without reaching the phone:
+
+```json
+{"ok": false, "reason": "handled_by_app", "app_id": "<app id>", "error": "..."}
+```
+
+The model sees the app's `result` (else `message`) and a note to answer from
+the receipt. The state lives in one turn, so other turns of the same or other
+accounts are unaffected. A `voice_origin` app's tool descriptions also tell the
+model to call them before those device tools when the request may be the app's.
+Accounts without such an app see no prompt or tool change.
+
 The Zapier setup page validates its launch URL and binds its forms to the
 grant with a secure, host-only CSRF cookie. Connect and disconnect exchange
 the grant with the fixed backend origin at
@@ -117,7 +142,7 @@ both modes.
 | Backend issuers | Configure each runtime that serves app detail, enable or OAuth, chat tools, realtime delivery or finalized conversation fanout. Use the same registry, active signing key and public keyring in the environment. |
 | Shared Zapier service | The Cloud Run `plugins` workflow builds `plugins/Dockerfile` and serves the root `main:app`, which includes Zapier. Configure the public keyring, app ID and existing Redis on that shared service. Set `OMI_BASE_API_URL` to the intended HTTPS backend origin. |
 | Zapier JS integration | Authentication, actions and triggers currently point to `based-hardware--plugins-api.modal.run`. Release must confirm the v2 verifier serves that hostname or coordinate updating and publishing the Zapier integration. A Cloud Run revision alone does not switch JS traffic. |
-| Nine standalone OAuth apps | Deploy each from its own root under `plugins/`: Twitter Chat Tools, Slack, Google Calendar, Notion, Dropbox, Linear, Whoop, Hive and ClickUp. Each carries byte-identical verifier and wire modules. Verify its health probe, persistent replay store and stable cookie secret. Slack and ClickUp retain their post-OAuth session ownership. |
+| Ten standalone OAuth apps | Deploy each from its own root under `plugins/`: Twitter Chat Tools, Slack, Google Calendar, Notion, Dropbox, Linear, Whoop, Hive, ClickUp and GitHub. Each carries byte-identical verifier and wire modules. Verify its health probe, persistent replay store and stable cookie secret. Slack, ClickUp and GitHub retain their post-OAuth session ownership. GitHub binds only its settings pages, OAuth and setup status; its `/tools/*` routes keep the `GITHUB_TOOLS_SECRET` guard. |
 | pCloud | Deploy from `plugins/omi-pcloud-app` with the public keyring, existing volume and existing session and encryption configuration. Preserve job state and verify the worker at startup. |
 
 Coordinate a clean v1-to-v2 cutover for already registered apps. Stage the

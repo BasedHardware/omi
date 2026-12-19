@@ -56,7 +56,7 @@ func uploadHeaders() []string {
 
 // Unit returns all sync.py routes without mounting them.
 func Unit(p Ports) (apix.Unit, error) {
-	if p.Store == nil || p.Cache == nil || p.Blobs == nil || p.Processor == nil || p.Aux == nil || p.Clock == nil || len(p.Secret) == 0 {
+	if p.Store == nil || p.Cache == nil || p.Blobs == nil || p.Processor == nil || p.Aux == nil || p.Clock == nil || len(p.Secret) == 0 || p.ReceiptWait && p.Receipts == nil {
 		return apix.Unit{}, errors.New("incomplete sync configuration")
 	}
 	u := apix.Unit{Name: "synchttp", Reasons: []apix.Reason{"sync_response"}}
@@ -106,6 +106,13 @@ func routePolicy(method, path string) apix.Policy {
 		p.Headers = []string{"X-Omi-Custody-Repair-Protocol", "X-App-Version"}
 		if path == wait {
 			p.MaxBodyBytes = 1 << 20
+			// Only the per-account poll counter changes: a derived cache. The unit charges it
+			// after the receipt_long_poll check (Cache.Poll), so the shell does not.
+			p.Effect = apix.EffectReadWithCache
+		}
+		if path != release {
+			// Python charges admit_sync_job_poll in the handler; so does this package.
+			p.RateLimit = pollLimit()
 		}
 	case "/v1/sync-local-files":
 		p.Deprecated = true

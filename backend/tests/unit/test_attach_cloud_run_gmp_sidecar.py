@@ -1655,6 +1655,9 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     histograms = [
+        'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
+        'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds',
+        'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds',
         'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
         'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
         'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
@@ -1702,3 +1705,20 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
             value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
             assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])
+
+
+@pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
+def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
+    for name in (
+        'omi_recovery_attempted_total',
+        'omi_recovery_succeeded_total',
+        'omi_recovery_failed_total',
+        'omi_recovery_last_success_timestamp_seconds',
+        'omi_summary_auto_retry_total',
+        'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
+    ):
+        assert any(re.fullmatch(pattern, name) for pattern in keep), name

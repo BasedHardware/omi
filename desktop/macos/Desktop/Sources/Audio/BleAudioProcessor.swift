@@ -290,19 +290,10 @@ final class BleAudioProcessor {
     }
   }
 
-  /// Complete a reassembled frame
+  /// Complete a reassembled frame. Shares `processFrame` so Omi/OpenGlass
+  /// decode failures are counted and reported instead of silently dropped.
   private func completeFrame(_ frameBytes: [UInt8]) {
-    guard !frameBytes.isEmpty else { return }
-
-    totalFramesProcessed += 1
-
-    // Decode and deliver
-    let frameData = Data(frameBytes)
-    if let decoder = decoder {
-      if let samples = decoder.decode(frameData) {
-        deliverSamples(samples)
-      }
-    }
+    processFrame(Data(frameBytes))
   }
 
   /// Deliver decoded samples to delegate and publisher

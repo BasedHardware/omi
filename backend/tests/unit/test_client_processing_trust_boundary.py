@@ -534,6 +534,8 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('utils/conversations/process_conversation.py', '_store_deferred_conversation', 'dict'),
         # Storage payload strips the projection before the initial-create-only mutation.
         DumpSite('utils/conversations/process_conversation.py', '_store_budget_waiting', 'model_dump'),
+        # Custom-STT budget stop: transcript-only storage payload, projection stripped before persist.
+        DumpSite('utils/conversations/process_conversation.py', '_process_conversation_steps', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', '_normal_persist_payload', 'dict'),
         DumpSite('utils/conversations/meeting_context.py', 'store_meeting_context', 'model_dump'),
         # CalendarMeetingContext only; derived member context is
@@ -623,6 +625,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'recorded_end',
         # Server-authored receipt-clock provenance, not client display projection.
         'capture_time_trust',
+        'batch_ambient_clock',
         # Source-clock timezone metadata, not client-authored display text.
         'capture_timezone',
         'arrival_at',

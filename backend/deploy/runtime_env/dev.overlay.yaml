@@ -246,6 +246,11 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: SONIOX_API_KEY
+        # SCA-8182: optional ref; absent until the Secret Manager key is provisioned.
+        PUSHER_SHARED_SECRET:
+          secret:
+            name: dev-omi-backend-secrets
+            key: PUSHER_SHARED_SECRET
         GOOGLE_MAPS_API_KEY:
           secret:
             name: dev-omi-backend-secrets
@@ -389,6 +394,7 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PREPAID_CODE_REDEEM: {value: 'off', category: rollout}
@@ -536,6 +542,12 @@ overlay:
             value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: ''
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: ''
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
             category: rollout

@@ -499,11 +499,16 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                     level: 72,
                     nowMs: 11 * minute
                 ))
+                for tick in 1..<360 {
+                    precondition(!OmiBleEnergyPolicy.shouldPersistBatteryReading(
+                        previousLevel: 80, previousTimestampMs: 0, level: 79 + tick % 2, nowMs: Int64(tick) * 1000
+                    ))
+                }
                 precondition(OmiBleEnergyPolicy.shouldPersistBatteryReading(
-                    previousLevel: 80,
-                    previousTimestampMs: 0,
-                    level: 75,
-                    nowMs: minute
+                    previousLevel: 80, previousTimestampMs: 0, level: 79, nowMs: minute, chargingChanged: true
+                ))
+                precondition(OmiBleEnergyPolicy.shouldPersistBatteryReading(
+                    previousLevel: 80, previousTimestampMs: 5 * minute, level: 79, nowMs: 6 * minute
                 ))
                 precondition(OmiBleEnergyPolicy.shouldPersistBatteryReading(
                     previousLevel: 80,
@@ -515,7 +520,7 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                     previousLevel: 20,
                     previousTimestampMs: 0,
                     level: 19,
-                    nowMs: minute
+                    nowMs: 6 * minute
                 ))
                 let suiteName = "omi-ble-plist-\(UUID().uuidString)"
                 let defaults = UserDefaults(suiteName: suiteName)!

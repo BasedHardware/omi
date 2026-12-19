@@ -36,6 +36,11 @@ KNOWN_RAW = {
         'Operator-only support credit revoke: deletes one grant key of support_transcription_credit in a '
         'transaction guarded by the stored digest; audited in support_actions (SCA-5263).',
     ),
+    ('database/allowance_grace.py', 'write_grant.write', 'users', 'update'): (
+        1,
+        'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
+        'that rereads the account and refuses a deleting account or any credit already on record.',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',
@@ -43,6 +48,16 @@ KNOWN_RAW = {
     ('database/google_calendar_preferences.py', 'save_selection', 'users', 'update'): (
         1,
         'Exists-only update of selected calendar account preference fields.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'update'): (
+        1,
+        'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
+        'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
+        1,
+        'Shopify prepaid grant claim for a signed-in user with no profile yet: merge-set of subscription_promo '
+        'only, in the same read-first claim transaction; writes no privacy, deletion or Stripe field.',
     ),
     ('database/play_subscriptions.py', 'set_user_fields', 'users', 'update'): (
         1,
@@ -63,10 +78,6 @@ KNOWN_RAW = {
     ('database/notifications.py', 'set_mentor_notification_frequency', 'users', 'set'): (
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
-    ),
-    ('database/referrals.py', 'claim_referral_trial.apply', 'users', 'set'): (
-        1,
-        'Referral transaction may provision a profile. Preserve credit and entitlement preconditions.',
     ),
     ('database/speaker_auto_enroll.py', 'publish.commit', 'users', 'update'): (
         1,
@@ -139,9 +150,9 @@ KNOWN_RAW = {
         1,
         'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
-    ('database/users.py', '_s4_get_user_subscription_uncached', 'users', 'set'): (
+    ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
-        'Subscription fallback can provision a profile. Keep entitlement bootstrap behavior.',
+        'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
     ('database/users.py', 'set_user_location_context_consent', 'users', 'set'): (
         1,
@@ -151,6 +162,10 @@ KNOWN_RAW = {
         1,
         'Integration preference can provision a profile and remains observed.',
     ),
+    ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
+        1,
+        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
+    ),
     ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
         1,
         'Assistant voice metadata can provision a profile and remains observed.',
@@ -159,13 +174,9 @@ KNOWN_RAW = {
         1,
         'Voice confirmation can provision a root in its existing voice-pool transaction.',
     ),
-    ('routers/dream_cohort.py', 'record_channel', 'users', 'set'): (
+    ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
-        'Existing Dream channel enrollment may provision a root. Commit observer covers it.',
-    ),
-    ('utils/email/lifecycle.py', 'set_lifecycle_opted_out', 'users', 'set'): (
-        1,
-        'Email lifecycle opt-out may provision a root. Keep the existing opt-out path.',
+        'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
     ),
     ('scripts/canonical_apply_control_retry_emulator_test.py', '_cleanup', 'account_deletions', 'delete'): (
         1,

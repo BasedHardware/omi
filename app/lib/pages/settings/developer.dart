@@ -105,8 +105,15 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
       ),
     );
     if (selected == null || !mounted) return;
+    // A caption arrives as its own tiny text file in support mail, so the log name is the subject.
+    final copy = await DebugLogManager.shareableCopy(selected);
+    if (!mounted) return;
     final result = await SharePlus.instance.share(
-      ShareParams(files: [XFile(selected.path)], text: l10n.omiDebugLog, sharePositionOrigin: _shareOrigin()),
+      ShareParams(
+        files: [XFile(copy.path, mimeType: 'text/plain')],
+        subject: l10n.omiDebugLog,
+        sharePositionOrigin: _shareOrigin(),
+      ),
     );
     if (result.status == ShareResultStatus.success) Logger.debug('Log shared');
   }

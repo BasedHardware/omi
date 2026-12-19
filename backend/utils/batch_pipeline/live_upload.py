@@ -24,6 +24,7 @@ from config.batch_pipeline import (
     known_unsupported_batch_language,
     record_capture_eligible,
 )
+from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
@@ -35,9 +36,11 @@ from config.batch_pipeline_coverage_wait import (
     record_wait_memo_first_enabled,
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
+from database import record_wal_duplicate as duplicate_ledger
 from database.conversations import claim_record_lane_owner
+from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_store import FirestoreStore
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_capacity import CapacityExceeded
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.record_custody_append import resolve_target
@@ -56,6 +59,7 @@ from utils.batch_pipeline.live import OWNER, record_identity
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.batch_pipeline import record_wal_packet_diff
@@ -65,7 +69,7 @@ from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync import capture_receipt_telemetry, designed_refusal
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
-from utils.sync.record_token_lease import handoff_committed
+from utils.sync.record_token_lease import handoff_committed, receipt_replayed
 from utils.sync.legacy_dark import LegacySyncMode
 
 
@@ -379,6 +383,153 @@ async def _language_exclusion(store, uid, conversation):
     return reason, conversation.get('language') or user.get('language')
 
 
+async def _external_replay(store, pin, uid, cid, content_id, paths, source, device, session, claims, recovery):
+    """Replay prior custody or bind a byte-identical WAL to completed native Go work."""
+    content, segment = record_identity(uid, cid)
+    job = 'bp_' + content
+
+    def read(tx):
+        snapshots = {}
+        generation = read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=None,
+            snapshots=snapshots,
+            read_budget=tx.read_budget,
+        )
+        row = snapshots['conversations'][cid]
+        owner = tx.get('owners', privacy_owner_key(uid))
+        if (
+            owner.get(EXTERNAL_PIN) is not True
+            or read_pin(owner) != pin
+            or requires_python_byok(snapshots['user'])
+            or row.get('record_lane_owner') != OWNER
+            or row.get('deleted')
+            or row.get('sync_merged_into')
+            or row.get('source') != source
+            or row.get('client_device_id') != device
+            or row.get('uses_custom_stt')
+            or not row.get('private_cloud_sync_enabled')
+            or session
+            and (row.get('external_data') or {}).get('recording_session_id') != session
+        ):
+            return None
+        prior = tx.get('content', f'{uid}/{content_id}')
+        revision = row.get('record_upload_revision')
+        alias = None
+        if prior and RECEIPT_FIELD not in prior and prior.get('engine') != 'go':
+            intake = tx.get('intakes', job)
+            if not revision or not _current_attestation(intake, row):
+                return None
+            # Polling durable_status can redrive work. Only read a completed canonical receipt.
+            alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
+        held = bool(row.get('record_wal_handoff_present'))
+        native = None
+        if not prior and not held and not recovery and record_wal_route_enabled():
+            native = go_record_wal.completed_native(tx, uid, cid, content, segment, row, generation, pin)
+        return prior, generation, revision, held, alias, native
+
+    first = await run_blocking(db_executor, store.run_read_only, read)
+    if first is None:
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    prior, generation, revision, held, alias, native = first
+    status = None
+    if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
+        return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
+    if prior.get('engine') == 'go':
+        handle = prior.get('job_id')
+        # A projected sync receipt identifies the file bundle, not this live recording.
+        if prior.get('record_content_id') != content or prior.get('privacy_generation') != generation:
+            return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
+        if prior.get('status') == 'go_session_receipt' and isinstance(handle, str) and go_session.is_handle(handle):
+            status = await run_blocking(sync_executor, go_session.status, uid, handle)
+            if status and (
+                status.get('job_id') != handle
+                or status.get('total_files') != prior.get('native_unit_count', len(paths))
+            ):
+                status = None
+    elif prior:
+        if (
+            prior.get('dispatch_protocol') != 'batch_v1'
+            or prior.get('job_id') != job
+            or prior.get('record_content_id') != content
+        ):
+            return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
+        if RECEIPT_FIELD in prior:
+            if len(prior[RECEIPT_FIELD]['file_ids']) == len(paths):
+                status = await record_wal_duplicate.replay(store, uid, cid, source, device, content_id, session, claims)
+        else:
+            status = alias
+    elif held:
+        files = await run_blocking(sync_executor, record_wal_handoff.inspect_files, paths)
+        if files:
+            status = await run_blocking(
+                db_executor,
+                store.run_read_only,
+                lambda tx: record_wal_handoff.receipts.accepted_bundle(
+                    tx, uid, cid, files, generation, revision, source, device
+                ),
+            )
+    elif native:
+        handle = native[0]
+        count = await run_blocking(sync_executor, go_record_wal.native_unit_count, uid, paths, handle)
+        if count:
+            status = await run_blocking(sync_executor, go_session.status, uid, handle)
+            if (
+                not status
+                or status.get('job_id') != handle
+                or status.get('status') != 'completed'
+                or status.get('failed_segments') != 0
+                or status.get('total_files') != count
+            ):
+                return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
+
+            def bind(tx):
+                # Preserve the original content lookup through lost replies and epoch handback.
+                if read(tx) != first:
+                    return False
+                tx.put(
+                    'content',
+                    f'{uid}/{content_id}',
+                    {
+                        'engine': 'go',
+                        'engine_epoch': pin.epoch,
+                        'job_id': handle,
+                        'status': 'go_session_receipt',
+                        'record_content_id': content,
+                        'upload_revision': revision,
+                        'native_unit_count': count,
+                        'privacy_generation': generation,
+                        'expires_at': datetime.now(timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS),
+                    },
+                )
+                return True
+
+            if not await run_blocking(db_executor, store.run, bind):
+                return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            receipt_replayed()
+            return start_response(status)
+    if status and status.get('status') in ('queued', 'processing', 'completed'):
+        # Status/proof can span several reads. Discard it if deletion, repin,
+        # revision or the exact content receipt changed while it was in flight.
+        if await run_blocking(db_executor, store.run_read_only, read) == first:
+            response = start_response(status)
+            receipt_replayed()
+            return response
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    if prior:
+        return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
+    # A signed recovery grant cannot create new custody across engines. Keep
+    # retrying: "retain" permanently parks this WAL on the released client.
+    if recovery and not verify_coverage_recovery_handle(recovery, uid, device, cid, content_id):
+        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, path='coverage')
+    response.coverage_wait_conversation = cid
+    return response
+
+
 async def registered_record_response(
     *,
     uid,
@@ -396,7 +547,36 @@ async def registered_record_response(
     before_coverage=None,
     capture_claims=None,
     coverage_recovery_handle: str | None = None,
+    replay_pin=None,
 ) -> JSONResponse | RecordUploadRoute | None:
+    if replay_pin is not None:
+        owner = (loaded_conversation or {}).get('record_lane_owner')
+        if owner != OWNER or not conversation_id or not client_device_id or byok_enabled:
+            response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+        else:
+            try:
+                store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
+                response = await _external_replay(
+                    store,
+                    replay_pin,
+                    uid,
+                    conversation_id,
+                    content_id,
+                    paths,
+                    source,
+                    client_device_id,
+                    recording_session_id,
+                    capture_claims or {},
+                    coverage_recovery_handle,
+                )
+            except BatchPrivacyBlocked:
+                response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            except Exception:
+                response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
+        if response.status_code == 503:
+            go_session_intake.count_record_refusal(owner)
+        return response
+
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
         return None
@@ -501,13 +681,13 @@ async def registered_record_response(
         tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, [], None
+            return prior, [], None, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
-        return prior, jobs, _current_attestation(intake, row)
+        return prior, jobs, _current_attestation(intake, row), bool(intake.get('coalesce_group'))
 
     try:
-        prior, jobs, attestation = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return JSONResponse(
             status_code=409,
@@ -575,6 +755,7 @@ async def registered_record_response(
         before_coverage,
         envelope_allowed=envelope_allowed,
         attestation=attestation,
+        coalesced=coalesced,
     )
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
@@ -679,6 +860,7 @@ async def _answer_registered_upload(
     before_coverage,
     envelope_allowed=True,
     attestation=None,
+    coalesced=False,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -806,9 +988,13 @@ async def _answer_registered_upload(
         # request below it: the identical check still answers without decoding.
         return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
+    shadow_handle = None
     try:
         packet_state = None
-        if packet_mode != 'off':
+        if packet_mode == 'shadow':
+            # Read only local staged files before _covered() removes them; network diff runs detached after.
+            shadow_handle = await record_wal_packet_diff.prepare_shadow(paths)
+        elif packet_mode != 'off':
             # Before the PCM check: its decode removes the staged files the diff hashes.
             packet_state = await record_wal_packet_diff.evaluate(
                 mode=packet_mode,
@@ -819,6 +1005,9 @@ async def _answer_registered_upload(
                 paths=paths,
                 store=store,
                 attestation=attestation,
+                jobs=jobs,
+                artifacts_factory=lambda: artifacts_for(store),
+                coalesced=coalesced,
             )
         covered = packet_mode == 'enforce' and packet_state == 'matched'
         if not covered:
@@ -827,6 +1016,22 @@ async def _answer_registered_upload(
             covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
             if packet_state is not None:
                 record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+        if shadow_handle is not None:
+            record_wal_packet_diff.launch_shadow(
+                shadow_handle,
+                covered=covered,
+                uid=uid,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                paths=paths,
+                store=store,
+                attestation=attestation,
+                jobs=jobs,
+                artifacts_factory=lambda: artifacts_for(store),
+                coalesced=coalesced,
+            )
+            shadow_handle = None
         if not covered:
             if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
                 # Not a verdict on these bytes. No memo and no coverage ticket, so the
@@ -839,9 +1044,13 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
+            if not record_wal_handoff.receipts.python_owns_wal(tx, uid):
+                return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')
             tx.check_privacy(uid, (conversation_id,))
+            if original.get('dispatch_protocol') != 'batch_v1' or original.get('job_id') != 'bp_' + content:
+                return False
             if RECEIPT_FIELD in current:
                 # A concurrent settlement owns this alias. Retry reads its receipt.
                 return False
@@ -868,3 +1077,6 @@ async def _answer_registered_upload(
         # An erased/missing manifest cannot prove WAL coverage. Retain it;
         # never translate a storage/privacy failure into legacy compute.
         return _pending(failure_reason, content)
+    finally:
+        if shadow_handle is not None:
+            shadow_handle.release()

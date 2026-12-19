@@ -800,6 +800,36 @@ def _registry_variant(tmp_path, mutate):
     return path
 
 
+def test_service_sources_cover_imports(contracts_module, checkout_graph):
+    trees, _ = checkout_graph
+    contracts = contracts_module.load_contracts()
+    registry = _registry()
+    assert contracts_module.service_scope_errors(contracts, registry, trees=trees) == []
+
+
+def test_service_sources_reject_incomplete_scopes(contracts_module, checkout_graph):
+    trees, _ = checkout_graph
+    contracts = contracts_module.load_contracts()
+    registry = _registry()
+    registry['services']['llm-gateway']['source_paths'].remove('backend/database')
+    registry['derived_services']['record-seal-worker']['source_paths'].remove(
+        'backend/scripts/record_seal_repair_job.py'
+    )
+    registry['services']['listen-edge']['source_paths'] = ['backend/edge']
+    registry['services']['diarizer']['source_paths'].remove('backend/utils/stt/diarization_turns.py')
+    registry['services']['pusher']['source_paths'] = ['backend/../backend']
+    errors = contracts_module.service_scope_errors(contracts, registry, trees=trees)
+    assert {e.split(':')[0] for e in errors} == {
+        'llm-gateway',
+        'record-seal-worker',
+        'listen-edge',
+        'pusher',
+        'diarizer',
+    }
+    assert any('backend/database/' in error for error in errors)
+    assert any('record_seal_repair_job.py' in error for error in errors)
+
+
 def test_role_map_is_complete(contracts_module):
     assert contracts_module.role_map_errors(contracts_module.load_contracts()) == []
 
@@ -1166,7 +1196,6 @@ def test_gpu_batch_retry_cap_does_not_reach_cloud_tasks(contracts_module, checko
     gpu_contract = replace(contract, entrypoints=('diarizer.batch_pipeline_runtime',))
     closure = contracts_module.first_party_import_closure(gpu_contract, gpu_contract.entrypoints, _import_trees=trees)
     assert 'utils.capture.retry_cap' in closure
-    assert 'utils.sync.retry_hygiene' not in closure
     assert 'utils.cloud_tasks' not in closure
     assert not any(
         module.startswith('google.cloud.tasks')

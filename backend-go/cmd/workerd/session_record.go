@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -49,58 +50,60 @@ type sessionRecordWire struct {
 // returns the admitted kind, or the refusal status. Malformed evidence is
 // 422 whether or not record kinds are enabled; well-formed record evidence
 // is 403 while they are off.
-func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int) {
+func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int, string) {
 	kind, known := w.Kind.Normalize()
 	if !known {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_kind"
 	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
-			return "", http.StatusUnprocessableEntity
+			return "", http.StatusUnprocessableEntity, "record_external_evidence"
 		}
-		return kind, 0
+		return kind, 0, ""
 	}
 	if _, ok := rules.MergeRanges(nil, w.RecordRanges); !ok || len(w.RecordRanges) == 0 {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
 	}
 	if f := w.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
 		!slices.ContainsFunc(w.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_invalid_finish"
 	}
 	if kind == session.NativeRecord && slices.ContainsFunc(chunks, func(c sessionAudioWire) bool {
 		return c.Meta.ConversationID == "" || c.Meta.UntrustedCapture
 	}) {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_target"
 	}
 	if !enabled {
-		return "", http.StatusForbidden
+		return "", http.StatusForbidden, ""
 	}
-	return kind, 0
+	return kind, 0, ""
 }
 
 // recordPublisher publishes sessions by kind and promotes finished
 // recordings. A replacement that needs a rollover is parked rather than
 // retried every pass; the next phase hands it to the Python lane.
 type recordPublisher struct {
+	publicationSchedule
 	writer batchconv.RecordWriter
 	logger *slog.Logger
 	parked map[sessionprivacy.PublicationTarget]time.Time
 }
 
-func (p *recordPublisher) skip(target sessionprivacy.PublicationTarget, now time.Time) bool {
-	until, ok := p.parked[target]
-	if ok && now.After(until) {
-		delete(p.parked, target)
-		return false
-	}
-	return ok
+func (p *recordPublisher) sweep(now time.Time) {
+	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, until time.Time) bool {
+		return !now.Before(until)
+	})
 }
 
 func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {
+	p.deferUntil(target, now.Add(recordHandoffPark))
+}
+
+func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, until time.Time) {
 	if p.parked == nil {
 		p.parked = map[sessionprivacy.PublicationTarget]time.Time{}
 	}
-	p.parked[target] = now.Add(recordHandoffPark)
+	p.parked[target] = until
 }
 
 // promote records the promotion of every finished recording whose latest
