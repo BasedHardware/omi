@@ -192,6 +192,8 @@ worker:
   # Rollback: pipelineDepth 3 (values-only Helm roll).
   pipelineDepth: 3
   servingMetricsMinRefreshSeconds: 60
+  # SCA-3656: match the backend hosts' live record admission flag (deploy contract reader-split).
+  liveAdmissionEnabled: true
   # Matches the prod backend hosts (deploy contract reader-split invariant):
   # window allocation 100, replica recovery explicitly off, and the
   # independently-approved language recovery activation.
