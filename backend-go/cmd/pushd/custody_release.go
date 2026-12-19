@@ -90,6 +90,10 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 			c.forgetLease(cid)
 		}
 	}
+	return c.sealDrained(ctx, cid)
+}
+
+func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 	outcome, err := c.tokens.Seal(call, c.uid, cid)
 	cancel()

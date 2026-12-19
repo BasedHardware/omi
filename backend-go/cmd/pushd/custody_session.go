@@ -236,6 +236,17 @@ func (c *custodySession) refused(ctx context.Context, cid string) {
 	}
 }
 
+func (c *custodySession) skipWindow(cid string) bool {
+	if c.blocked[cid] {
+		return true
+	}
+	if cid != "" && c.deleted[cid] {
+		c.m.custodyWindows.WithLabelValues("deleted").Inc()
+		return true
+	}
+	return false
+}
+
 // flush commits retained windows in order. A window whose lease renewal is refused while
 // the lease serves stays retained: mid-session the receive loop waits for it, as Python
 // stops intake on the first refusal; at the tail it is held.
@@ -246,13 +257,8 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 	for len(c.retained) > 0 && !c.latched() {
 		sealed := c.retained[0]
 		w := sealed.Window()
-		if c.blocked[w.ConversationID] {
+		if c.skipWindow(w.ConversationID) {
 			c.retained = c.retained[1:]
-			continue
-		}
-		if c.deleted[w.ConversationID] && w.ConversationID != "" {
-			c.retained = c.retained[1:]
-			c.m.custodyWindows.WithLabelValues("deleted").Inc()
 			continue
 		}
 		if w.ConversationID != "" && !c.renew(ctx, w.ConversationID) {
