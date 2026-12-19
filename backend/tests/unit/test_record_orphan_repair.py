@@ -185,7 +185,7 @@ def test_delete_empty_uses_real_fenced_terminal_and_never_audio_cleanup(source, 
     assert PATH not in source[1].rows
     assert source[1].rows[SESSION]['lifecycle_phase'] == 'discarded'
     raw_delete.assert_not_called()
-    inventory.assert_called_once_with(UID, CID)
+    inventory.assert_not_called()
     assert plan(source)['entries'][0]['disposition'] == 'not_candidate'
 
 

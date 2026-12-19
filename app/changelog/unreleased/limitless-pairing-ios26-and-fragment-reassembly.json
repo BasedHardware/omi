@@ -1,0 +1,3 @@
+{
+  "change": "Pairing a Limitless Pendant on iOS 26.3 no longer fails right after you tap it in Apple's device sheet. When a Bluetooth packet is lost, the app no longer splices a gap into live Limitless Pendant audio, or into recordings an iPhone downloads from the pendant."
+}

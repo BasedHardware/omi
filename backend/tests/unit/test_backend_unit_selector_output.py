@@ -285,3 +285,23 @@ def test_queue_regressions_are_selected_on_the_pr(selector, source, regression):
 
     assert regression in selected
     assert len(selected) < len(selector['all_tests'])
+
+
+@pytest.mark.parametrize(
+    ('source', 'regression_test'),
+    [
+        # #24481/#24493: a chart edit reverted because the max-replacement replay went unselected.
+        (
+            'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml',
+            'tests/unit/test_batch_pipeline_hpa_max_replay.py',
+        ),
+        # b7cf37f3/12f0f7ed: a late-sync change reverted because the sync-burst test went unselected.
+        ('backend/utils/conversations/v3/late_sync.py', 'tests/unit/test_conversations_v3_sync_burst.py'),
+    ],
+)
+def test_revert_causing_edges_select_their_regression_test(selector, monkeypatch, source, regression_test):
+    # Pin the static edge: the import graph must not be what keeps these selected.
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '0')
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+
+    assert regression_test in selected

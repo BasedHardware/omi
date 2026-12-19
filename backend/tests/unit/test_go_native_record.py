@@ -108,7 +108,7 @@ def cohort(monkeypatch):
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', OWNER)
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid: True)
+    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external, byok: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
 
 
@@ -1208,3 +1208,263 @@ def test_native_reservation_does_not_open_malformed_fence(monkeypatch, engine, m
     with pytest.raises(GoAdmissionRequired):
         admit(cast(Any, store), [item], binding, NOW, namespace='synthetic', policy=BatchUnitPolicy(batch_enabled=True))
     assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'
+
+
+@pytest.fixture
+def external_record(cohort, monkeypatch):
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE')
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST')
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    store = store_with(pending_row(record_snapshot={'language': 'en'}))
+    store.rows[PIN]['go_batch_external'] = True
+    store.rows[TARGET]['private_cloud_sync_enabled'] = True
+    store.rows['users', OWNER] = {'byok': {'active': False}}
+    return store
+
+
+def external_submit(store):
+    return asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+    )
+
+
+@pytest.mark.parametrize('engine', ['go', 'to_go'])
+def test_external_record_replays_after_rollback_without_another_post(external_record, monkeypatch, engine):
+    store = external_record
+    store.rows[PIN]['batch_engine'] = engine
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+    from unittest.mock import patch
+
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda h: {'job_id': h, 'status': 'completed'}))
+    # Two units share one claim. Account and pin are two additional point reads
+    # outside the transaction adapter (stubbed by cohort).
+    with patch.object(
+        MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get
+    ) as reads, patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as writes:
+        result = external_submit(store)
+        assert (reads.call_count, writes.call_count) == (7, 3)
+    assert result and result['outcome'] == 'go'
+    assert posts[0]['kind'] == 'native_record' and 'content_id' not in posts[0]
+    assert store.rows[PIN]['batch_engine'] == engine
+    monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    store.rows[PIN]['batch_engine'] = 'to_python'
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW)) == {
+        'outcome': 'go_completed',
+        'job_id': result['job_id'],
+    }
+    assert len(posts) == 1 and store.rows[JOB]['state'] == 'committed'
+
+
+@pytest.mark.parametrize('raw', [None, 'off', 'ON', 'true', '1', ''])
+def test_external_record_requires_explicit_on(external_record, monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    else:
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', raw)
+    monkeypatch.setattr(external_record, 'run', lambda *a: pytest.fail('off must do no reads'))
+    assert external_submit(external_record) is None
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'protected',
+        'malformed',
+        'reverse',
+        'epoch',
+        'byok',
+        'deleted',
+        'language',
+        'generation',
+        'old',
+        'bucket',
+        'prior',
+    ],
+)
+def test_external_record_claim_rechecks_authority(external_record, monkeypatch, case):
+    store = external_record
+    if case == 'protected':
+        del store.rows[PIN]['go_batch_external']
+    elif case == 'malformed':
+        store.rows[PIN]['go_batch_external'] = 1
+    elif case == 'reverse':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    elif case == 'epoch':
+        store.rows[PIN]['batch_engine_epoch'] += 1
+    elif case == 'byok':
+        store.rows[JOB]['policy'] = {'provider_reason': 'byok'}
+    elif case == 'deleted':
+        store.rows[TARGET]['deleted'] = True
+    elif case == 'language':
+        store.rows[TARGET]['language'] = 'fr'
+    elif case == 'generation':
+        store.rows[JOB]['privacy_generation'] += 1
+    elif case == 'old':
+        store.rows[TARGET]['finished_at'] = datetime.fromtimestamp(1, timezone.utc)
+    elif case == 'bucket':
+        monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    elif case == 'prior':
+        store.rows[FENCE] = {'job_id': 'prior'}
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
+    pending = pending_row(record_snapshot={'language': 'en'})
+    assert (
+        asyncio.run(
+            go_native_record.route(store, pending, conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+        )
+        is None
+    )
+    assert store.rows.get(FENCE) == ({'job_id': 'prior'} if case == 'prior' else None)
+
+
+@pytest.mark.parametrize('reason', ['epoch_sealed', 'store'])
+def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record, monkeypatch, reason):
+    import httpx
+
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+
+    def reject(request):
+        return httpx.Response(503, headers={'X-Omi-Session-Rejection': reason})
+
+    with httpx.Client(transport=httpx.MockTransport(reject)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        result = external_submit(external_record)
+    if reason == 'epoch_sealed':
+        assert result is None and not external_record.rows[FENCE]
+        assert go_native_record.MARKER not in external_record.rows[JOB]
+    else:
+        assert result and result['outcome'] == 'go_pending'
+        assert external_record.rows[FENCE]['submit_state'] == 'ambiguous'
+
+
+@pytest.mark.parametrize('updated', [{}, {'byok': {'active': True}}, {'byok': None}])
+def test_external_record_funding_changes_while_building_audio(external_record, monkeypatch, updated):
+    store = external_record
+    read = reader()
+
+    def activate_during_read(ref):
+        store.rows['users', OWNER] = updated
+        return read(ref)
+
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('platform-funded submit'))
+    result = asyncio.run(
+        go_native_record.route(
+            store, store.rows[JOB], conversation(), units(), activate_during_read, now=SEALED.timestamp() + 1
+        )
+    )
+    assert result is None
+    assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
+
+
+@pytest.fixture
+def live_only(external_record, monkeypatch):
+    from database import batch_engine_pin
+
+    store = external_record
+    store.rows[PIN] = {'revision': 42}
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store: batch_engine_pin.read_pin(store.rows[PIN]))
+    monkeypatch.setattr(batch_engine_pin, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(batch_engine_pin, 'account_authority_writer_enabled', lambda: True)
+    return store
+
+
+def test_first_live_only_capture_enrolls_with_one_record_claim(live_only, monkeypatch):
+    store = live_only
+    requests = []
+
+    def call(method, path, uid, body=None, **kwargs):
+        requests.append(path)
+        assert uid == OWNER
+        if method == 'GET':
+            assert path == '/internal/batch/session-native-ready'
+            assert store.rows[PIN] == {'revision': 42}
+            return {'version': 1, 'native_record': True}
+        assert store.rows[PIN]['revision'] == 42
+        assert store.rows[PIN]['batch_engine'] == 'to_go'
+        assert store.rows[PIN]['go_batch_external'] is True
+        assert store.rows['go_custody', PIN[1]] == {'go_batch_custody': True}
+        assert store.rows[FENCE]['engine_epoch'] == store.rows[PIN]['batch_engine_epoch'] == 1
+        assert all(c['meta']['engine_epoch'] == 1 for c in json.loads(body)['chunks'])
+        return workerd([])(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', call)
+    result = external_submit(store)
+    assert result and result['outcome'] == 'go'
+    assert requests == ['/internal/batch/session-native-ready', go_session.ADMISSION_PATH]
+
+
+@pytest.mark.parametrize(
+    'reply',
+    [
+        None,
+        {'version': 1, 'ready': True},
+        {'version': 1, 'native_record': False},
+        {'version': 1, 'native_record': 1},
+        GoAdmissionUnavailable(),
+    ],
+)
+def test_unready_record_handler_never_enrolls(live_only, monkeypatch, reply):
+    def call(method, *a, **kw):
+        assert method == 'GET'
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(go_session, '_call', call)
+    assert external_submit(live_only) is None
+    assert live_only.rows[PIN] == {'revision': 42} and FENCE not in live_only.rows
+
+
+@pytest.mark.parametrize(
+    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt']
+)
+def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypatch, race):
+    from database import batch_engine_pin
+
+    store = live_only
+
+    def probe(method, *args, **kwargs):
+        assert method == 'GET'
+        if race == 'rollback':
+            monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+        elif race == 'epoch':
+            store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
+        elif race == 'ledger':
+            store.rows[FENCE] = {'job_id': 'python'}
+        elif race == 'legacy':
+            monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'on')
+        elif race == 'writer':
+            monkeypatch.setattr(batch_engine_pin, 'account_authority_writer_enabled', lambda: False)
+        elif race == 'byok':
+            store.rows['users', OWNER] = {'byok': {'active': True}}
+        elif race == 'deletion':
+            store.rows[TARGET]['deleted'] = True
+        elif race == 'byok_receipt':
+            store.rows[JOB]['record_validated_byok'] = True
+        return {'version': 1, 'native_record': True}
+
+    monkeypatch.setattr(go_session, '_call', probe)
+    assert external_submit(store) is None
+    assert store.rows[PIN].get('batch_engine', 'python') == 'python'
+    assert ('go_custody', PIN[1]) not in store.rows
+    assert store.rows.get(FENCE) == ({'job_id': 'python'} if race == 'ledger' else None)
+
+
+def test_record_custody_marker_merges_without_replacing_revocation_state():
+    from database.batch_pipeline_store import FirestoreTransaction
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    key = ('batch_pipeline_privacy', PIN[1])
+    client = StrictFirestore({key: {'generation': 7, 'account_epoch': 3}})
+    view = FirestoreTransaction(client, 'batch_pipeline_test_live', client.transaction())
+    view.put('go_custody', PIN[1], {'go_batch_custody': True})
+    view.flush()
+    assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}

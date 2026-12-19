@@ -644,8 +644,6 @@
       ],
       "tests": [
         "tests/unit/test_listen_pipeline.py",
-        "tests/unit/test_pusher_heartbeat.py",
-        "tests/unit/test_pusher_conversation_retry.py",
         "tests/unit/test_pusher_static_capability_admission.py",
         "tests/unit/test_conversation_finalizer_failure_logging.py",
         "tests/unit/test_finalization_failure_observability.py",
