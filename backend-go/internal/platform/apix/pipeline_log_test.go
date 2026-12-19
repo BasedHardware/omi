@@ -109,7 +109,10 @@ func TestQuietSuccessLogsOnlyFailures(t *testing.T) {
 	}
 	var statuses []float64
 	for _, line := range b.logs.lines(t) {
-		status, _ := line["status"].(float64)
+		status, ok := line["status"].(float64)
+		if !ok {
+			t.Fatalf("logged line has no numeric status: %v", line)
+		}
 		statuses = append(statuses, status)
 	}
 	if len(statuses) != 3 || statuses[0] != 500 || statuses[1] != 404 || statuses[2] != 500 {
