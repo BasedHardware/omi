@@ -36,19 +36,25 @@ from utils.sync.stage import InvalidSyncStage, current_stage
 
 router = APIRouter()
 
-_FAILURE_REASONS = ('empty', 'invalid', 'quarantined', 'interrupted')
 _HELD_FAILURES = Counter(
     'omi_held_replay_failures_total', 'Best-effort phone replay failures since the previous manifest', ['reason']
+)
+
+# Fixed wire order. Pre-bind every label so no incoming value can select a series.
+_FAILURE_COUNTERS = (
+    _HELD_FAILURES.labels(reason='empty'),
+    _HELD_FAILURES.labels(reason='invalid'),
+    _HELD_FAILURES.labels(reason='quarantined'),
+    _HELD_FAILURES.labels(reason='interrupted'),
 )
 
 
 def _record_failures(raw: str | None) -> None:
     # Reject the entire malformed sample without failing the manifest request.
-    # Labels are constants, never client input, job IDs or account identifiers.
     if raw and re.fullmatch(r'[0-9]{1,4}(?:,[0-9]{1,4}){3}', raw):
-        for reason, count in zip(_FAILURE_REASONS, raw.split(',')):
+        for counter, count in zip(_FAILURE_COUNTERS, raw.split(',')):
             if int(count):
-                _HELD_FAILURES.labels(reason=reason).inc(int(count))
+                counter.inc(int(count))
 
 
 held_replay_uid = auth.with_rate_limit(
