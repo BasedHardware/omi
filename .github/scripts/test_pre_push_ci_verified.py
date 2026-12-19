@@ -3,7 +3,7 @@
 
 Two layers. The unit tests pin the verdict for each GitHub answer. The hook
 tests run the real scripts/pre-push in a fixture repository with a fake `gh`
-on PATH and assert which branch the hook took: a green exact SHA ends the hook
+and assert which branch the hook took: a green exact SHA ends the hook
 before check selection; unknown, red and unreachable all reach the full suite.
 """
 
@@ -18,10 +18,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from git_bash import bash_executable, bash_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+from git_test_env import clean_git_env  # noqa: E402
 from pre_push_ci_verified import (  # noqa: E402
     DEPLOY_REGISTRY,
     NotVerified,
@@ -142,9 +146,9 @@ class VerdictTests(unittest.TestCase):
                 self.assertFalse(verdict(gh_api)[0])
 
     def test_deploy_registry_comes_only_from_github_main(self):
-        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text()
+        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text(encoding="utf-8")
         self.assertNotIn("git show", source)
-        self.assertNotIn("--registry-ref", (REPO_ROOT / "scripts/pre-push").read_text())
+        self.assertNotIn("--registry-ref", (REPO_ROOT / "scripts/pre-push").read_text(encoding="utf-8"))
 
     def test_non_ci_events_neither_certify_nor_block(self):
         scheduled = run("Nightly", "success", event="schedule")
@@ -215,8 +219,7 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("gcp_backend.yml", files)
 
 
-FAKE_GH = """#!{python}
-import json, os, sys
+FAKE_GH = """import json, os, sys
 mode = os.environ["FAKE_GH_MODE"]
 endpoint = [a for a in sys.argv[1:] if not a.startswith("-")][-1]
 sha = os.environ["FAKE_GH_SHA"]
@@ -224,18 +227,18 @@ if mode == "unreachable":
     sys.stderr.write("error connecting to api.github.com\\n")
     sys.exit(1)
 if endpoint.endswith("/status"):
-    print(json.dumps({{"state": "success"}}))
+    print(json.dumps({"state": "success"}))
 elif "actions/runs" in endpoint:
-    runs = {{
-        "green": [{{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
-                    "status": "completed", "conclusion": "success", "head_sha": sha}}],
-        "red": [{{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
-                  "status": "completed", "conclusion": "failure", "head_sha": sha}}],
+    runs = {
+        "green": [{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
+                    "status": "completed", "conclusion": "success", "head_sha": sha}],
+        "red": [{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
+                  "status": "completed", "conclusion": "failure", "head_sha": sha}],
         "unknown": [],
-    }}[mode]
-    print(json.dumps([{{"workflow_runs": runs}}]))
+    }[mode]
+    print(json.dumps([{"workflow_runs": runs}]))
 else:
-    print(json.dumps({{"sha": sha, "commit": {{"tree": {{"sha": os.environ["FAKE_GH_TREE"]}}}}}}))
+    print(json.dumps({"sha": sha, "commit": {"tree": {"sha": os.environ["FAKE_GH_TREE"]}}}))
 """
 
 # The suite's first step after CI verification is check selection; the stub
@@ -245,8 +248,25 @@ print("FULL-SUITE-REACHED", file=sys.stderr)
 sys.exit(3)
 """
 
-RESOLVER_STUB = """dev_harness_python() {{ printf '%s\\n' '{python}'; }}
-dev_harness_canonical_python() {{ printf '%s\\n' '{python}'; }}
+RESOLVER_STUB = """dev_harness_python() { printf '%s\\n' "$FIXTURE_PYTHON"; }
+dev_harness_canonical_python() { dev_harness_python; }
+"""
+
+# Windows CreateProcess cannot execute the extensionless Python fake on PATH.
+# Intercept only gh in the fixture process so it can never fall through to an
+# installed GitHub CLI. Leave the real verifier and its Git subprocess intact.
+WINDOWS_VERIFIER = """import subprocess, sys
+from pathlib import Path
+from verifier import main
+
+run = subprocess.run
+def fixture_run(argv, **kwargs):
+    if argv[0] == "gh":
+        argv = [sys.executable, str(Path(__file__).with_name("fake_gh.py")), *argv[1:]]
+    return run(argv, **kwargs)
+
+subprocess.run = fixture_run
+sys.exit(main())
 """
 
 
@@ -257,24 +277,35 @@ class HookTests(unittest.TestCase):
         repo = self.work / "repo"
         self.repo = repo
         self.git("init", "-q", str(repo), cwd=self.work)
-        for rel in ("scripts/pre-push", "scripts/pre_push_ci_verified.py", "scripts/pre-push-diff-base", "scripts/changed-files"):
+        self.bash = bash_executable()
+        for rel in ("scripts/pre-push", "scripts/pre-push-diff-base", "scripts/changed-files"):
             target = repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / rel, target)
         (repo / "scripts/dev-harness").mkdir()
-        (repo / "scripts/dev-harness/_resolve_python.sh").write_text(RESOLVER_STUB.format(python=sys.executable))
-        (repo / "scripts/pre_push_ci_prediction.py").write_text(FULL_SUITE_STUB)
+        self.python = bash_path(Path(sys.executable), self.bash)
+        (repo / "scripts/dev-harness/_resolve_python.sh").write_text(RESOLVER_STUB, encoding="utf-8", newline="\n")
+        (repo / "scripts/pre_push_ci_prediction.py").write_text(FULL_SUITE_STUB, encoding="utf-8")
+        (repo / "scripts/fake_gh.py").write_text(FAKE_GH, encoding="utf-8")
+        verifier = REPO_ROOT / "scripts/pre_push_ci_verified.py"
+        entry = repo / "scripts/pre_push_ci_verified.py"
+        self.path = os.environ["PATH"]
+        if os.name == "nt":
+            shutil.copy2(verifier, repo / "scripts/verifier.py")
+            entry.write_text(WINDOWS_VERIFIER, encoding="utf-8")
+        else:
+            shutil.copy2(verifier, entry)
+            bin_dir = self.work / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text('#!/bin/sh\nexec "$FIXTURE_PYTHON" scripts/fake_gh.py "$@"\n', encoding="utf-8", newline="\n")
+            gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+            self.path = f"{bin_dir}{os.pathsep}{self.path}"
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "fixture")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.sha = self.git("rev-parse", "HEAD")
         self.tree = self.git("rev-parse", "HEAD^{tree}")
-        bin_dir = self.work / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(FAKE_GH.format(python=sys.executable))
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
-        self.path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         result = subprocess.run(
@@ -290,24 +321,19 @@ class HookTests(unittest.TestCase):
 
     @staticmethod
     def clean_env() -> dict[str, str]:
-        env = dict(os.environ)
+        env = clean_git_env()
         # The hook under test must not inherit the caller's push context (lane push wrappers export these).
-        for key in (
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "PRE_PUSH_BASE_BRANCH",
-            "OMI_PR_BODY_FILE",
-        ):
+        for key in ("PRE_PUSH_BASE_BRANCH", "OMI_PR_BODY_FILE"):
             env.pop(key, None)
         return env
 
     def push(self, mode: str) -> subprocess.CompletedProcess:
         env = self.clean_env()
-        env.update(PATH=self.path, FAKE_GH_MODE=mode, FAKE_GH_SHA=self.sha, FAKE_GH_TREE=self.tree)
+        env.update(
+            PATH=self.path, FIXTURE_PYTHON=self.python, FAKE_GH_MODE=mode, FAKE_GH_SHA=self.sha, FAKE_GH_TREE=self.tree
+        )
         return subprocess.run(
-            ["bash", "scripts/pre-push", "origin", REMOTE],
+            [self.bash, "scripts/pre-push", "origin", REMOTE],
             cwd=self.repo,
             input=f"refs/heads/main {self.sha} refs/heads/main {'0' * 40}\n",
             capture_output=True,
@@ -318,7 +344,30 @@ class HookTests(unittest.TestCase):
 
     def log_lines(self) -> list[str]:
         log = self.repo / ".git" / "omi-pre-push-ci-verified.log"
-        return log.read_text().splitlines() if log.exists() else []
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def test_fixture_resolves_python_path_literally(self):
+        python = "/work/O'Brien \u6d4b\u8bd5/bin/python"
+        result = subprocess.run(
+            [self.bash, "-c", "source scripts/dev-harness/_resolve_python.sh && dev_harness_python"],
+            cwd=self.repo,
+            env={**self.clean_env(), "FIXTURE_PYTHON": python},
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        )
+        self.assertEqual(result.stdout, python + "\n")
+
+    def test_fixture_does_not_use_the_callers_object_store(self):
+        objects = self.work / "caller objects"
+        objects.mkdir()
+        with patch.dict(os.environ, GIT_OBJECT_DIRECTORY=str(objects), GIT_NAMESPACE="caller"):
+            self.git("hash-object", "-w", "scripts/pre-push")
+            self.assertEqual(list(objects.iterdir()), [])
+            self.assertNotIn("GIT_NAMESPACE", self.clean_env())
+            result = self.push("green")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ci-green: skipping the duplicated local suite", result.stdout)
 
     def test_green_exact_sha_skips_the_local_suite(self):
         result = self.push("green")
@@ -342,14 +391,10 @@ class HookTests(unittest.TestCase):
 
     def test_environment_cannot_force_the_skip(self):
         env_attempts = {"PRE_PUSH_CI_VERIFIED": "1", "PRE_PUSH_SKIP_CI_VERIFY": "1", "OMI_CI_VERIFIED": "1"}
-        os.environ.update(env_attempts)
-        try:
+        with patch.dict(os.environ, env_attempts):
             result = self.push("unknown")
-        finally:
-            for key in env_attempts:
-                os.environ.pop(key, None)
         self.assertIn("FULL-SUITE-REACHED", result.stderr)
-        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text()
+        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text(encoding="utf-8")
         self.assertNotIn("os.environ.get", source)
         self.assertNotIn("getenv", source)
 

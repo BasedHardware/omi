@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -41,7 +42,7 @@ class Fixture:
     def write(self, rel: str, text: str = "") -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return path
 
     def venv(self) -> None:
@@ -72,7 +73,7 @@ class Fixture:
             },
             "version": 7,
         }
-        (build / "workspace-state.json").write_text(json.dumps(state))
+        (build / "workspace-state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         return build
 
 
@@ -205,7 +206,7 @@ class SwiftPMStateTests(DoctorTestCase):
 
     def test_present_artifacts_and_checkouts_pass(self) -> None:
         build = self.fx.root / doctor.SWIFT_PACKAGE / ".build"
-        framework = build / "artifacts/sparkle/Sparkle/Sparkle.xcframework"
+        framework = build / "artifacts/\u7a97\u53e3/Sparkle/Sparkle.xcframework"
         framework.mkdir(parents=True)
         (build / "checkouts/GRDB.swift").mkdir(parents=True)
         self.fx.swift_state(artifacts=[("sparkle", framework)], dependencies=["GRDB.swift"])
@@ -228,7 +229,7 @@ class SwiftPMStateTests(DoctorTestCase):
 
     def test_unreadable_state_is_stale(self) -> None:
         build = self.fx.swift_state()
-        (build / "workspace-state.json").write_text("{not json")
+        (build / "workspace-state.json").write_text("{not json", encoding="utf-8")
         self.assertFalse(self.diff(self.SWIFT_CHANGE).ok)
 
     def test_swift_hatch_and_non_swift_diffs_skip_the_check(self) -> None:
@@ -237,7 +238,7 @@ class SwiftPMStateTests(DoctorTestCase):
         self.assertTrue(self.diff(["desktop/macos/README.md"]).ok)
 
     def test_stale_build_directories_are_ignored_by_git(self) -> None:
-        ignore = (REPO_ROOT / ".gitignore").read_text().splitlines()
+        ignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         self.assertIn(".build.stale-*/", ignore)
 
 
@@ -287,6 +288,14 @@ class ReportTests(DoctorTestCase):
         self.assertTrue((self.fx.root / "fixed").exists())
         self.assertFalse((self.fx.root / "never").exists())
 
+    def test_apply_fixes_uses_the_resolved_shell_as_one_argument(self) -> None:
+        report = doctor.Report(findings=[doctor.Finding("a", "x", fix="touch fixed")])
+        shell = "C:/Program Files/Git/bin/bash.exe"
+        with patch.object(doctor, "bash_executable", return_value=shell), patch.object(doctor.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(doctor.apply_fixes(report, self.fx.root))
+        run.assert_called_once_with([shell, "-c", "touch fixed"], cwd=self.fx.root, check=False)
+
     def test_bootstrap_skips_absent_toolchains(self) -> None:
         self.fx.venv()
         report = doctor.run_all_checks(self.fx.root, which=which_from({"uv"}), probe=healthy_probe)
@@ -304,6 +313,12 @@ class ReportTests(DoctorTestCase):
             report.skipped,
         )
 
+    def test_changed_file_list_preserves_utf8_paths(self) -> None:
+        name = "desktop/windows/\u7a97\u53e3/\u767b\u5f55.ts"
+        listing = self.fx.root / "changed.txt"
+        listing.write_bytes(f"{name}\n".encode("utf-8"))
+        self.assertEqual(doctor.read_lines(str(listing)), [name])
+
     def test_push_hatch_exits_zero(self) -> None:
         os.environ[doctor.SKIP_HATCH] = "1"
         self.addCleanup(os.environ.pop, doctor.SKIP_HATCH, None)
@@ -312,7 +327,7 @@ class ReportTests(DoctorTestCase):
 
 
 def hook_function(name: str) -> str:
-    text = (REPO_ROOT / "scripts/pre-push").read_text()
+    text = (REPO_ROOT / "scripts/pre-push").read_text(encoding="utf-8")
     match = re.search(rf"^{name}\(\) \{{\n(.*?)^\}}\n", text, re.S | re.M)
     if not match:
         raise AssertionError(f"scripts/pre-push no longer defines {name}")
@@ -343,7 +358,7 @@ class HookContractTests(unittest.TestCase):
                 self.assertEqual(hook_triggers(function), triggers)
 
     def test_typecheck_triggers_match_needs_typecheck(self) -> None:
-        text = (REPO_ROOT / "backend/scripts/needs-typecheck.sh").read_text()
+        text = (REPO_ROOT / "backend/scripts/needs-typecheck.sh").read_text(encoding="utf-8")
         match = re.search(r"^\s+([^\n]*backend/\*\.py[^\n]*)\)\n", text, re.M)
         self.assertIsNotNone(match)
         self.assertEqual(tuple(match.group(1).split("|")), doctor.BACKEND_TYPECHECK_TRIGGERS)
@@ -359,14 +374,14 @@ class HookContractTests(unittest.TestCase):
                 self.assertIn("require_backend_python", hook_function(function))
 
     def test_hatches_named_by_the_doctor_exist_in_the_hook(self) -> None:
-        text = (REPO_ROOT / "scripts/pre-push").read_text()
+        text = (REPO_ROOT / "scripts/pre-push").read_text(encoding="utf-8")
         for _, hatch, _, _ in doctor.BACKEND_PHASES:
             if hatch:
                 self.assertIn(hatch, text)
         self.assertIn(doctor.SKIP_HATCH, text)
 
     def test_doctor_is_the_first_phase(self) -> None:
-        text = (REPO_ROOT / "scripts/pre-push").read_text()
+        text = (REPO_ROOT / "scripts/pre-push").read_text(encoding="utf-8")
         steps = re.findall(r"^run_step (\S+)", text, re.M)
         self.assertEqual(steps[0], "check_worktree_env")
         self.assertIn("worktree_env_doctor.py", hook_function("check_worktree_env"))

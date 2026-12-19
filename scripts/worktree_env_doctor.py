@@ -33,6 +33,9 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / ".github" / "scripts"))
+
+from git_bash import bash_executable  # noqa: E402
 
 APP_PACKAGE_CONFIG = "app/.dart_tool/package_config.json"
 APP_PUB_INPUTS = ("app/pubspec.yaml", "app/pubspec.lock")
@@ -232,7 +235,7 @@ def check_app_dependencies(root: Path, needed_by: tuple[str, ...], which: Callab
 
 def read_python_version(root: Path) -> Optional[tuple[int, int]]:
     try:
-        raw = (root / "backend/.python-version").read_text().strip()
+        raw = (root / "backend/.python-version").read_text(encoding="utf-8").strip()
         major, minor = raw.split(".")[:2]
         return int(major), int(minor)
     except (OSError, ValueError):
@@ -338,7 +341,7 @@ def swiftpm_state_problems(build_dir: Path) -> list[str]:
     if not state_path.is_file():
         return []
     try:
-        state = json.loads(state_path.read_text())
+        state = json.loads(state_path.read_bytes())
     except (OSError, ValueError) as exc:
         return [f"{state_path.name} is unreadable ({exc})"]
     obj = state.get("object") or {}
@@ -575,7 +578,7 @@ def apply_fixes(report: Report, root: Path) -> bool:
             continue
         seen.append(finding.fix)
         print(f"==> {finding.fix}", flush=True)
-        result = subprocess.run(["bash", "-c", finding.fix], cwd=root, check=False)
+        result = subprocess.run([bash_executable(), "-c", finding.fix], cwd=root, check=False)
         if result.returncode != 0:
             print(f"FAIL ({result.returncode}): {finding.fix}", file=sys.stderr)
             ok = False
@@ -586,7 +589,7 @@ def apply_fixes(report: Report, root: Path) -> bool:
 def read_lines(path: Optional[str]) -> list[str]:
     if not path:
         return []
-    return [line.strip() for line in Path(path).read_text().splitlines() if line.strip()]
+    return [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def main(argv: Optional[list[str]] = None) -> int:

@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from typing import Optional
 
-Which = Callable[[str], str | None]
+# The standalone worktree doctor also imports this module on Python 3.9.
+Which = Callable[[str], Optional[str]]
 Run = Callable[..., subprocess.CompletedProcess[str]]
 # Git hooks prepend mingw64/libexec/git-core, four parents below the install root.
 GIT_LAYOUT_PARENT_LIMIT = 4
