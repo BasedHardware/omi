@@ -719,8 +719,9 @@ private final class OmiAccessorySessionCore {
         let sessionIds = Set(session.accessories.compactMap { $0.bluetoothIdentifier?.uuidString.uppercased() })
         OmiAccessoryMigrationStore.retainClassifications(in: sessionIds)
         let savedById = Dictionary(
-            uniqueKeysWithValues: OmiAccessoryMigrationStore.savedPeripherals(includeNativeReconnectFallback: false)
-                .map { ($0.id, $0.deviceType) }
+            OmiAccessoryMigrationStore.savedPeripherals(includeNativeReconnectFallback: false)
+                .map { ($0.id, $0.deviceType) },
+            uniquingKeysWith: { first, _ in first }
         )
         for accessory in session.accessories {
             guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased() else { continue }
