@@ -19,7 +19,6 @@ from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
-from google.api_core.exceptions import TooManyRequests
 from google.cloud import firestore
 
 from config.policy.kill_switches import kill_switch
@@ -324,7 +323,7 @@ class ScanProgress(jobs.RunProgress):
         super().__init__(client, leader, member['generation'], scan['token'], scan['uid'], scan['position'], **kwargs)
         self.scan = scan
 
-    def _owned(self, transaction: Any, *, creation_times: list | None = None) -> dict[str, Any]:
+    def _owned(self, transaction: Any, *, creation_times: list | None = None) -> None:
         if not enabled():
             raise jobs.RunSuperseded()
         rows = _read_members(self.client, transaction, self.scan, creation_times=creation_times)
@@ -344,7 +343,6 @@ class ScanProgress(jobs.RunProgress):
             )
             if not ref.get(transaction=transaction).exists:
                 raise jobs.RunSuperseded()
-        return leader
 
     def check_authority(self) -> None:
         # Revalidate before the traversal's data-plane tombstone/storage probes.
@@ -442,7 +440,7 @@ class ScanProgress(jobs.RunProgress):
     def finish(self, outcome: str) -> bool:
         def body(transaction):
             creation_times = []
-            leader = self._owned(transaction, creation_times=creation_times if outcome == 'completed' else None)
+            self._owned(transaction, creation_times=creation_times if outcome == 'completed' else None)
             if outcome == 'completed':
                 if int(self.position.get('ns') or 0) < len(NAMESPACES):
                     raise RuntimeError('owner scan phases are not complete')
@@ -450,14 +448,12 @@ class ScanProgress(jobs.RunProgress):
                     transaction.delete(_ref(self.client, job))
                 return creation_times
             wait = {
-                'throttled': jobs.throttle_seconds(leader.get('attempts', 0)),
                 'held': jobs.HOLD_RECHECK_SECONDS,
                 'failed': jobs.REDRIVE_SECONDS,
                 'busy': jobs.BUSY_RETRY_SECONDS,
                 'artifact_pending': jobs.ARTIFACT_RETRY_SECONDS,
                 'checkpointed': 0,
             }[outcome]
-            due = _now() + timedelta(seconds=wait)
             # Only the leader becomes dispatchable. Followers retain ordinary,
             # finite leases, so older binaries recover if the leader disappears.
             transaction.update(
@@ -467,8 +463,8 @@ class ScanProgress(jobs.RunProgress):
                     # overwrites/clears it, invalidating this saved scan.
                     'run_token': self.token,
                     'lease_generation': None,
-                    'lease_until': due if outcome == 'throttled' else None,
-                    'due_at': due,
+                    'lease_until': None,
+                    'due_at': _now() + timedelta(seconds=wait),
                     'last_outcome': outcome,
                     **({'attempts': 0} if outcome in {'checkpointed', 'busy', 'artifact_pending'} else {}),
                 },
@@ -542,6 +538,8 @@ def run_job(
             purge_conversations(scan['uid'], members, progress, clock=clock, check_tombstones=False)
             if any(progress.pending_segments(namespace, 1) for namespace in NAMESPACES):
                 raise RuntimeError('owner scan finished with segment erasure still recorded')
+            if not progress.finish('completed'):
+                raise jobs.RunSuperseded()
         except (jobs.RunSuperseded, PurgeIntentMissing):
             handback(client, job, scan['epoch'], scan['token'])
             return 'superseded'
@@ -551,11 +549,6 @@ def run_job(
             return hand_off('artifact_pending')
         except PurgeCheckpointed:
             return hand_off('checkpointed')
-        except TooManyRequests:
-            # Do not convert an uncertain commit into a handback. A replay of
-            # the settlement itself can encounter the already-paused leader.
-            progress.finish('throttled')
-            return 'throttled'
         except BaseException as error:
             outcome = (
                 'busy' if isinstance(error, Exception) and jobs.lost_gate_to_peer(error, scan['uid']) else 'failed'
@@ -573,12 +566,6 @@ def run_job(
                 if outcome == 'busy':
                     return 'busy'
             raise
-        try:
-            if not progress.finish('completed'):
-                raise jobs.RunSuperseded()
-        except jobs.RunSuperseded:
-            handback(client, job, scan['epoch'], scan['token'])
-            return 'superseded'
         logger.info('event=conversation_batch_purge_owner_scan_completed members=%d count=1', len(scan['members']))
         _audit_group('terminal', 'completed', scan['epoch'], len(scan['members']))
         PURGE_COMPLETED.labels('conversation_owner_scan').inc()
