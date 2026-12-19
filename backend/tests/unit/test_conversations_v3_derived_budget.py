@@ -1948,7 +1948,10 @@ def test_reconcile_reuses_full_lookahead_snapshot_as_linked_source(monkeypatch, 
     def count(self, **options):
         if self.path == C + 'q':
             point_reads.append(self.path)
-        return original_get(self, **options)
+        snapshot = original_get(self, **options)
+        # BatchGet correlates unordered results by DocumentReference.id.
+        snapshot.reference.id = snapshot.id
+        return snapshot
 
     monkeypatch.setattr(MemoryQuery, 'get', count)
     scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path='/v1/conversations-v3/reconcile')})
