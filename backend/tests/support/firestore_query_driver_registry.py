@@ -196,7 +196,7 @@ BODY_DIGEST = {
     'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
     'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
-    'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
+    'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
