@@ -69,6 +69,10 @@ def _recovery_part_id(item, index):
     return 'receipt-part-' + uuid5(NAMESPACE_URL, f'{item.conversation_id}:{first}:{index}').hex
 
 
+def projection_part_id(segment_id, index):
+    return uuid5(NAMESPACE_URL, f'batch-part:{segment_id}:{index}').hex
+
+
 def split_result(item, payload):
     duration = float(payload['audio_seconds'])
     if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > 0.1 + 1 / 16000 + 1e-9:
@@ -98,7 +102,7 @@ def split_result(item, payload):
         end = max([group['end'], *(word['timestamp'][1] for word in selected)])
         part = replace(
             item,
-            segment_id=uuid5(NAMESPACE_URL, f'batch-part:{item.segment_id}:{index}').hex,
+            segment_id=projection_part_id(item.segment_id, index),
             capture_at=item.capture_at + start,
             duration_seconds=end - start,
             conversation_id=_recovery_part_id(item, index),
