@@ -37,7 +37,8 @@ def test_checked_in_documents_pass_the_source_contract():
         assert validate_desired_document(_load(name)) == [], name
 
 
-def test_no_delete_rule_can_reach_chunks():
+def test_no_delete_rule_can_reach_protected_audio_prefixes():
+    protected = ("chunks/", "raw-live/", "record-wal/", "audio-outbox/")
     for name in APPLY_FILES + ROLLBACK_FILES:
         for rule in _rules(_load(name)):
             if rule["action"]["type"] != "Delete":
@@ -45,28 +46,47 @@ def test_no_delete_rule_can_reach_chunks():
             prefixes = rule["condition"].get("matchesPrefix")
             assert prefixes, f"{name}: unscoped Delete rule"
             for prefix in prefixes:
-                assert not prefix.startswith("chunks/"), f"{name}: {prefix}"
-                assert not "chunks/".startswith(prefix), f"{name}: {prefix}"
+                for guard in protected:
+                    assert not prefix.startswith(guard), f"{name}: {prefix} touches {guard}"
+                    assert not guard.startswith(prefix), f"{name}: {prefix} touches {guard}"
 
 
-def test_apply_files_declare_exactly_one_coldline_rule_scoped_to_chunks():
+def test_apply_files_declare_reviewed_coldline_rules():
     for name in APPLY_FILES:
         set_class = [
             r
             for r in _rules(_load(name))
             if r["action"]["type"] == "SetStorageClass" and r["action"]["storageClass"] == "COLDLINE"
         ]
-        assert len(set_class) == 1, name
-        rule = set_class[0]
-        assert rule["condition"]["age"] == 30
-        assert rule["condition"]["matchesPrefix"] == ["chunks/"]
+        if name == "prod.json":
+            assert len(set_class) == 2, name
+            chunks_rule, canonical_rule = set_class
+            assert chunks_rule["condition"]["age"] == 30
+            assert chunks_rule["condition"]["matchesPrefix"] == ["chunks/"]
+            assert chunks_rule["condition"]["sizeAboveBytes"] == 131072
+            assert canonical_rule == {
+                "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+                "condition": {
+                    "age": 30,
+                    "matchesPrefix": ["raw-live/", "record-wal/", "audio-outbox/"],
+                    "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+                    "sizeAboveBytes": 131072,
+                },
+            }
+        else:
+            assert len(set_class) == 1, name
+            rule = set_class[0]
+            assert rule["condition"]["age"] == 30
+            assert rule["condition"]["matchesPrefix"] == ["chunks/"]
 
 
 def test_prod_coldline_rule_is_pinned_to_batch_suffixes():
     set_class = [
         r
         for r in _rules(_load("prod.json"))
-        if r["action"]["type"] == "SetStorageClass" and r["action"]["storageClass"] == "COLDLINE"
+        if r["action"]["type"] == "SetStorageClass"
+        and r["action"]["storageClass"] == "COLDLINE"
+        and r["condition"].get("matchesPrefix") == ["chunks/"]
     ]
     assert len(set_class) == 1
     rule = set_class[0]
@@ -109,23 +129,38 @@ def test_prod_re_declares_the_two_legacy_delete_rules_verbatim():
             assert legacy in rules, name
 
 
-def test_prod_rollback_only_removes_the_size_floor():
+def test_prod_rollback_only_removes_canonical_coldline_rule():
     desired = _load("prod.json")
     before = _load("prod.rollback.json")
     desired_rules, before_rules = _rules(desired), _rules(before)
     assert RETIRED_CHUNKS_DELETE not in desired_rules
     assert RETIRED_CHUNKS_DELETE not in before_rules
-    assert desired_rules[1]["condition"].pop("sizeAboveBytes") == 131072
-    assert desired_rules == before_rules
+    added = [rule for rule in desired_rules if rule not in before_rules]
+    removed = [rule for rule in before_rules if rule not in desired_rules]
+    assert removed == []
+    assert added == [
+        {
+            "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+            "condition": {
+                "age": 30,
+                "matchesPrefix": ["raw-live/", "record-wal/", "audio-outbox/"],
+                "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+                "sizeAboveBytes": 131072,
+            },
+        }
+    ]
+    assert [r for r in desired_rules if r["action"]["type"] == "Delete"] == [
+        r for r in before_rules if r["action"]["type"] == "Delete"
+    ]
 
 
-def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
+def test_prod_live_check_rejects_retention_drift_and_accepts_only_canonical_coldline():
     desired = _load("prod.json")
     before = _load("prod.rollback.json")
-    # Ordered rule set from the Nov 24 production describe at metageneration 34.
+    # Ordered rule set from the Dec 19 production describe at metageneration 38.
     live = {
         "name": "omi-private-cloud-sync",
-        "metageneration": "34",
+        "metageneration": "38",
         "versioning": {"enabled": True},
         "lifecycle": {
             "rule": [
@@ -137,6 +172,7 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
                         "matchesPrefix": ["chunks/"],
                         "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
                         "matchesSuffix": [".batch.enc", ".batch.bin"],
+                        "sizeAboveBytes": "131072",
                     },
                 },
                 {
@@ -153,9 +189,10 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
     }
     assert validate_against_live(before, live, expect_applied=True) == []
     assert validate_against_live(desired, live) == []
-    live["lifecycle"] = desired["lifecycle"]
+    live["lifecycle"] = json.loads(json.dumps(desired["lifecycle"]))
     assert validate_against_live(before, live) == []
     live["lifecycle"]["rule"][1]["condition"]["sizeAboveBytes"] = "131072"
+    live["lifecycle"]["rule"][2]["condition"]["sizeAboveBytes"] = "131072"
     expected_after = _load("prod.json")
     assert validate_against_live(expected_after, live, expect_applied=True) == []
     apply_rules = _rules(expected_after)
@@ -173,6 +210,26 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
     assert validate_against_live(unexpected, live)
     live["lifecycle"]["rule"].pop()
     assert validate_against_live(before, live, allow_rule_removal=True)
+
+
+@pytest.mark.parametrize("prefix", ("raw-live/", "record-wal/", "audio-outbox/", "raw", ""))
+def test_delete_rule_on_canonical_coldline_prefixes_is_rejected(prefix):
+    desired = _load("prod.json")
+    _rules(desired).append({"action": {"type": "Delete"}, "condition": {"age": 365, "matchesPrefix": [prefix]}})
+    errors = validate_desired_document(desired)
+    assert any("Delete rule" in error for error in errors), errors
+
+
+def test_prod_canonical_coldline_requires_128kib_floor_and_30d_age():
+    desired = _load("prod.json")
+    _rules(desired)[2]["condition"].pop("sizeAboveBytes")
+    assert validate_desired_document(desired)
+    desired = _load("prod.json")
+    _rules(desired)[2]["condition"]["sizeAboveBytes"] = 65536
+    assert validate_desired_document(desired)
+    desired = _load("prod.json")
+    _rules(desired)[2]["condition"]["age"] = 14
+    assert validate_desired_document(desired)
 
 
 def test_dev_rollback_only_drops_coldline():

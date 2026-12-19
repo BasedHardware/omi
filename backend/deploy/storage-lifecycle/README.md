@@ -7,15 +7,21 @@ Checked-in lifecycle configuration for `omi-private-cloud-sync` (prod) and
 `gcloud storage buckets update --lifecycle-file` **replaces the whole lifecycle
 config**, so the declarations include the full rule set. For prod, the
 workflow compares the ordered rules against live, permits only the reviewed
-Coldline size-floor change, and uses a metageneration-conditional Cloud
-Storage JSON API patch. A concurrent bucket change blocks the patch.
+Coldline change, and uses a metageneration-conditional Cloud Storage JSON API
+patch. A concurrent bucket change blocks the patch.
 
-The prod age-30 transition matches `STANDARD` and `MULTI_REGIONAL`
-`chunks/` objects ending in `.batch.enc` or `.batch.bin` above 128 KiB.
-The rollback variant restores the previous size eligibility and preserves the
-live playback/merged cache rules. It can trigger catch-up transitions for
-small objects that aged past 30 days. Release should estimate the backlog
-and cost before dispatching rollback.
+The prod age-30 transitions cover two storage-class-only rules (zero deletion):
+- `chunks/` objects ending in `.batch.enc` or `.batch.bin` above 128 KiB
+  (`STANDARD` / `MULTI_REGIONAL` → `COLDLINE`, live at metageneration 38).
+- `raw-live/`, `record-wal/`, and `audio-outbox/` objects above 128 KiB
+  (`STANDARD` / `MULTI_REGIONAL` → `COLDLINE`, approved by David 2026-12-19,
+  SCA-6215 / SCA-6559).
+
+The rollback variant (`prod.rollback.json`) restores the exact metageneration-38
+four-rule baseline by removing only the `raw-live/`/`record-wal/`/`audio-outbox/`
+Coldline rule while preserving the `chunks/` Coldline rule and the live
+playback/merged cache rules. Rollback does not undo transitions already
+performed; it stops future transitions on those prefixes.
 
 A Nov 24 read-only GCS describe at metageneration 34 confirmed that
 `merged/` Delete at day 3, `playback/` Delete at day 30, and their shared

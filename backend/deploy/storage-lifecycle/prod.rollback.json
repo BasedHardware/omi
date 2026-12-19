@@ -10,7 +10,8 @@
           "age": 30,
           "matchesPrefix": ["chunks/"],
           "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
-          "matchesSuffix": [".batch.enc", ".batch.bin"]
+          "matchesSuffix": [".batch.enc", ".batch.bin"],
+          "sizeAboveBytes": 131072
         }
       },
       {

@@ -15,6 +15,15 @@
         }
       },
       {
+        "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+        "condition": {
+          "age": 30,
+          "matchesPrefix": ["raw-live/", "record-wal/", "audio-outbox/"],
+          "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+          "sizeAboveBytes": 131072
+        }
+      },
+      {
         "action": {"type": "Delete"},
         "condition": {
           "daysSinceNoncurrentTime": 7,

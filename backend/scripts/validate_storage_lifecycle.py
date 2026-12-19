@@ -14,12 +14,17 @@ The load-bearing facts this guards:
   ``--allow-rule-removal-of <apply document>`` permits dropping only rules that
   the apply variant declared (the Coldline rule); any other live rule still
   blocks. ``--allow-rule-removal`` remains as an explicit operator override.
-* No ``Delete`` action may reach ``chunks/``, including unscoped Deletes
-  and the historical scoped noncurrent chunk-deletion proposal.
-* At most one ``SetStorageClass`` rule is permitted, targeting COLDLINE from
-  STANDARD/MULTI_REGIONAL and prefix-scoped to exactly ``chunks/``. David
-  dropped the prod-stock ARCHIVE transition on 11-02 because of its one-time
-  operation cost. The new-empty-bucket forward policy is a separate contract.
+* No ``Delete`` action may reach ``chunks/``, ``raw-live/``, ``record-wal/``,
+  or ``audio-outbox/``, including unscoped Deletes and the historical scoped
+  noncurrent chunk-deletion proposal.
+* Only reviewed ``SetStorageClass`` rules targeting COLDLINE from
+  STANDARD/MULTI_REGIONAL with ``age >= 30`` and ``sizeAboveBytes == 131072``
+  are permitted: ``chunks/`` (``.batch.enc`` / ``.batch.bin``) and, on prod
+  (David 2026-12-19), the multi-region Standard canonical prefixes
+  ``raw-live/``, ``record-wal/``, ``audio-outbox/`` (storage-class tiering
+  only, zero deletion). David dropped the prod-stock ARCHIVE transition on
+  11-02 because of its one-time operation cost. The new-empty-bucket forward
+  policy is a separate contract.
 * For prod, the existing seven-day noncurrent playback/merged cache Delete is
   preserved verbatim. All other noncurrent-version rules (``isLive: false`` and friends) are
   forbidden: a bucket-wide noncurrent rule would move ``playback/`` noncurrent
@@ -40,6 +45,7 @@ else:
     from retention_contract import floor_violations, load as load_retention_contract
 
 CHUNKS_PREFIX = "chunks/"
+PROTECTED_AUDIO_PREFIXES: tuple[str, ...] = ("chunks/", "raw-live/", "record-wal/", "audio-outbox/")
 ALLOWED_ACTIONS = {"Delete", "SetStorageClass"}
 ALLOWED_SOURCE_CLASSES = {"STANDARD", "MULTI_REGIONAL"}
 NONCURRENT_CONDITION_KEYS = ("daysSinceNoncurrentTime", "noncurrentTimeBefore", "numNewerVersions")
@@ -64,6 +70,20 @@ PROD_COLDLINE_SIZE_RULE = {
     **PROD_COLDLINE_RULE,
     "condition": {**PROD_COLDLINE_RULE["condition"], "sizeAboveBytes": PROD_SIZE_FLOOR},
 }
+PROD_CANONICAL_COLDLINE_PREFIXES: list[str] = ["raw-live/", "record-wal/", "audio-outbox/"]
+PROD_CANONICAL_COLDLINE_RULE: dict[str, Any] = {
+    "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+    "condition": {
+        "age": 30,
+        "matchesPrefix": list(PROD_CANONICAL_COLDLINE_PREFIXES),
+        "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+        "sizeAboveBytes": PROD_SIZE_FLOOR,
+    },
+}
+PROD_REVIEWED_COLDLINE_RULES: tuple[dict[str, Any], ...] = (
+    PROD_COLDLINE_SIZE_RULE,
+    PROD_CANONICAL_COLDLINE_RULE,
+)
 LEGACY_DELETE_RULES: tuple[dict[str, Any], ...] = (
     {"action": {"type": "Delete"}, "condition": {"age": 3, "matchesPrefix": ["merged/"]}},
     {"action": {"type": "Delete"}, "condition": {"age": 30, "matchesPrefix": ["playback/"]}},
@@ -90,9 +110,28 @@ def _rules(document: Mapping[str, Any] | None) -> list[Any]:
     return list(rules) if isinstance(rules, list) else []
 
 
-def _prefix_touches_chunks(prefix: str) -> bool:
-    """True when a lifecycle prefix can select an object under ``chunks/``."""
-    return prefix.startswith(CHUNKS_PREFIX) or CHUNKS_PREFIX.startswith(prefix)
+def _prefix_touches_protected_audio(prefix: str) -> str | None:
+    """Return the protected audio prefix a lifecycle prefix can select, or None."""
+    for protected in PROTECTED_AUDIO_PREFIXES:
+        if prefix.startswith(protected) or protected.startswith(prefix):
+            return protected
+    return None
+
+
+def _normalize_prod_size_strings(rules: Sequence[Any]) -> list[Any]:
+    """Normalize JSON API int64 string encoding of sizeAboveBytes on reviewed prod rules."""
+    string_rules = {
+        json.dumps(
+            {**rule, "condition": {**rule["condition"], "sizeAboveBytes": str(PROD_SIZE_FLOOR)}},
+            sort_keys=True,
+        ): rule
+        for rule in PROD_REVIEWED_COLDLINE_RULES
+    }
+    normalized: list[Any] = []
+    for rule in rules:
+        key = json.dumps(rule, sort_keys=True) if isinstance(rule, Mapping) else None
+        normalized.append(string_rules.get(key, rule) if key is not None else rule)
+    return normalized
 
 
 def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
@@ -113,7 +152,7 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
             errors.append("regional lifecycle must be the approved derived policy or its empty rollback")
         return errors
 
-    set_class_rules = 0
+    set_class_rules: list[dict[str, Any]] = []
     for index, rule in enumerate(lifecycle["rule"]):
         if not isinstance(rule, Mapping):
             errors.append(f"desired rule {index} is not an object")
@@ -150,25 +189,32 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
                 )
             else:
                 for prefix in prefixes:
-                    if _prefix_touches_chunks(prefix):
+                    touched = _prefix_touches_protected_audio(prefix)
+                    if touched is not None:
                         errors.append(
-                            f"desired rule {index} is a Delete rule whose prefix {prefix!r} can match {CHUNKS_PREFIX!r}"
+                            f"desired rule {index} is a Delete rule whose prefix {prefix!r} can match {touched!r}"
                         )
         else:  # SetStorageClass
-            if "sizeAboveBytes" in condition and rule != PROD_COLDLINE_SIZE_RULE:
+            if "sizeAboveBytes" in condition and rule not in PROD_REVIEWED_COLDLINE_RULES:
                 errors.append(f"desired rule {index} must use the reviewed prod Coldline size floor")
             target_class = action.get("storageClass")
-            set_class_rules += 1
+            set_class_rules.append(dict(rule))
             if target_class != "COLDLINE":
                 errors.append(f"desired rule {index} must set storageClass COLDLINE, got {target_class!r}")
             age = condition.get("age")
             if not isinstance(age, int) or isinstance(age, bool) or age < 30:
                 errors.append(f"desired rule {index} must carry an integer age >= 30, got {age!r}")
-            if list(prefixes or []) != [CHUNKS_PREFIX]:
+            allowed_prefix_sets = (
+                ([CHUNKS_PREFIX], PROD_CANONICAL_COLDLINE_PREFIXES) if bucket == PROD_BUCKET else ([CHUNKS_PREFIX],)
+            )
+            if list(prefixes or []) not in allowed_prefix_sets:
                 errors.append(
-                    f"desired rule {index} SetStorageClass must be prefix-scoped to exactly ['{CHUNKS_PREFIX}'], "
-                    f"got {prefixes!r}"
+                    f"desired rule {index} SetStorageClass must be prefix-scoped to exactly ['{CHUNKS_PREFIX}']"
+                    + (f" or {PROD_CANONICAL_COLDLINE_PREFIXES!r}" if bucket == PROD_BUCKET else "")
+                    + f", got {prefixes!r}"
                 )
+            elif bucket == PROD_BUCKET and rule not in PROD_REVIEWED_COLDLINE_RULES:
+                errors.append(f"desired rule {index} must match a reviewed prod Coldline rule with 128 KiB floor")
             source_classes = condition.get("matchesStorageClass")
             classes_ok = (
                 isinstance(source_classes, list)
@@ -182,9 +228,16 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
                     f"got {source_classes!r}"
                 )
 
-    if set_class_rules > 1:
-        errors.append(f"desired document declares {set_class_rules} SetStorageClass rules; at most one is expected")
+    max_set_class_rules = len(PROD_REVIEWED_COLDLINE_RULES) if bucket == PROD_BUCKET else 1
+    if len(set_class_rules) > max_set_class_rules:
+        errors.append(
+            f"desired document declares {len(set_class_rules)} SetStorageClass rules; "
+            f"at most {max_set_class_rules} expected"
+        )
     if bucket == PROD_BUCKET:
+        seen_set_class = [json.dumps(rule, sort_keys=True) for rule in set_class_rules]
+        if len(seen_set_class) != len(set(seen_set_class)):
+            errors.append("desired document declares duplicate SetStorageClass rules")
         for legacy in (*LEGACY_DELETE_RULES, PROD_NONCURRENT_CACHE_RULE):
             if legacy not in lifecycle["rule"]:
                 errors.append(f"desired document is missing the legacy prod rule {json.dumps(legacy, sort_keys=True)}")
@@ -235,20 +288,16 @@ def validate_against_live(
         live_rules = [REGIONAL_COLDLINE_RULE if rule == string_size_rule else rule for rule in live_rules]
     if bucket == PROD_BUCKET:
         # The JSON API can encode int64 fields as decimal strings.
-        string_size_rule = {
-            **PROD_COLDLINE_SIZE_RULE,
-            "condition": {**PROD_COLDLINE_SIZE_RULE["condition"], "sizeAboveBytes": str(PROD_SIZE_FLOOR)},
-        }
-        live_rules = [PROD_COLDLINE_SIZE_RULE if rule == string_size_rule else rule for rule in live_rules]
+        live_rules = _normalize_prod_size_strings(live_rules)
 
         # Check both directions so a stale declaration cannot introduce a
         # Delete or remove a live rule during apply or rollback.
-        def without_size_floor(rules):
-            return [PROD_COLDLINE_RULE if rule == PROD_COLDLINE_SIZE_RULE else rule for rule in rules]
+        def without_canonical_coldline(rules):
+            return [rule for rule in rules if rule != PROD_CANONICAL_COLDLINE_RULE]
 
-        if without_size_floor(live_rules) != without_size_floor(desired_rules):
+        if without_canonical_coldline(live_rules) != without_canonical_coldline(desired_rules):
             errors.append(
-                "prod lifecycle may only change the reviewed Coldline size floor against the live ordered rules"
+                "prod lifecycle may only add or remove the reviewed canonical Coldline rule against the live ordered rules"
             )
     if allow_rule_removal_of is not None or (bucket != PROD_BUCKET and not allow_rule_removal):
         # Scoped removal (rollback): only rules the apply variant declared may
