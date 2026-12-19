@@ -121,7 +121,6 @@ test_external_oauth_public_contract.py
 test_fair_use_classifier_offload.py
 test_fast_unit_duration_guard.py
 test_file_tools_sanitization.py
-test_file_upload_security.py
 test_finops_auth_http.py
 test_finops_cloudrun.py
 test_finops_config.py
@@ -183,7 +182,6 @@ test_lifecycle_pair_alert_semantics.py
 test_lifecycle_properties_wiring.py
 test_lifecycle_sim_unit.py
 test_listen_edge_chart.py
-test_listen_fallback_removal.py
 test_listen_helm_argv.py
 test_listen_helm_dispatch.py
 test_listen_helm_env_overrides.py
@@ -349,10 +347,8 @@ test_provision_retry_cap_alert.py
 test_public_libri_speaker_gate.py
 test_pusher_auto_deploy_paths.py
 test_pusher_canary_from_live.py
-test_pusher_conversation_retry.py
 test_pusher_deployment_control_workflow.py
 test_pusher_ghost_connections.py
-test_pusher_heartbeat.py
 test_pusher_image_only_probe_retry.py
 test_pusher_private_cloud_data_protection.py
 test_pusher_semantic_probe.py
@@ -470,7 +466,6 @@ test_verify_pusher_rollout_gate.py
 test_verify_pusher_source_closure.py
 test_verify_shared_config_migration.py
 test_verify_token_admin_and_local_dev_gating.py
-test_vision_stream_async.py
 test_voice_message_language.py
 test_voice_message_soniox_metadata.py
 test_voice_message_syncing_cleanup.py
