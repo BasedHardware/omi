@@ -264,7 +264,7 @@ def set_default_task_integration(request: DefaultTaskIntegrationRequest, uid: st
 def save_task_integration(app_key: str, data: TaskIntegrationData, uid: str = Depends(auth.get_current_user_uid)):
     """Save or update a task integration connection."""
     # Convert Pydantic model to dict, excluding None values
-    integration_data = data.model_dump(exclude_none=True)
+    integration_data = data.model_dump(exclude_none=True, exclude_unset=True)
     for field in CLEARABLE_SELECTION_FIELDS:
         if field in data.model_fields_set and getattr(data, field) is None:
             integration_data[field] = firestore.DELETE_FIELD
@@ -315,11 +315,6 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     # Generate cryptographically secure random state token
     state_token = secrets.token_urlsafe(32)
 
-    # Store state mapping in Redis with expiry
-    state_key = f"oauth_state:{state_token}"
-    state_data = {'uid': uid, 'app_key': app_key, 'created_at': datetime.now(timezone.utc).isoformat()}
-    redis_db.r.setex(state_key, OAUTH_STATE_EXPIRY, json.dumps(state_data))
-
     if app_key == 'todoist':
         client_id = os.getenv('TODOIST_CLIENT_ID')
         if not client_id:
@@ -369,6 +364,9 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported integration: {app_key}")
 
+    state_key = f"oauth_state:{state_token}"
+    state_data = {'uid': uid, 'app_key': app_key, 'created_at': datetime.now(timezone.utc).isoformat()}
+    redis_db.r.setex(state_key, OAUTH_STATE_EXPIRY, json.dumps(state_data))
     return OAuthUrlResponse(auth_url=auth_url)
 
 
@@ -780,14 +778,14 @@ async def handle_oauth_callback(
                 additional_data = await provider_config.fetch_additional_data(client, access_token)
                 integration_data.update(additional_data)
             except Exception as e:
-                logger.error(f'{app_key}: Error fetching additional data: {e}')
+                logger.error('%s: Error fetching additional data error_type=%s', app_key, type(e).__name__)
 
             # Store in Firebase
             try:
                 await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, integration_data)
                 logger.info(f'{app_key}: Successfully stored tokens for user {uid}')
             except Exception as e:
-                logger.error(f'{app_key}: Error storing tokens in Firebase: {e}')
+                logger.error('%s: Error storing tokens in Firebase error_type=%s', app_key, type(e).__name__)
                 deep_link = f'omi://{app_key}/callback?error=storage_failed'
                 return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
@@ -801,7 +799,7 @@ async def handle_oauth_callback(
             return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
     except Exception as e:
-        logger.error(f'{app_key}: Unexpected error during OAuth callback: {e}')
+        logger.error('%s: Unexpected error during OAuth callback error_type=%s', app_key, type(e).__name__)
         deep_link = f'omi://{app_key}/callback?error=server_error'
         return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
@@ -871,7 +869,7 @@ async def asana_oauth_callback(
                     user_gid = user_data.get('data', {}).get('gid')
                     return {'user_gid': user_gid} if user_gid else {}
             except Exception as e:
-                logger.error(f'asana: Failed to fetch user GID: {e}')
+                logger.error('asana: Failed to fetch user GID error_type=%s', type(e).__name__)
             return {}
 
     config = AsanaConfig(
@@ -928,7 +926,7 @@ async def google_tasks_oauth_callback(
                             'default_list_title': items[0].get('title'),
                         }
             except Exception as e:
-                logger.error(f'google_tasks: Failed to fetch task lists: {e}')
+                logger.error('google_tasks: Failed to fetch task lists error_type=%s', type(e).__name__)
             return {}
 
     config = GoogleTasksConfig(

@@ -23,7 +23,7 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 
@@ -103,39 +103,18 @@ def _gen_pkce() -> Tuple[str, str]:
     return verifier, challenge
 
 
-_APP_REDIRECT_SCHEMES = frozenset({'omi', 'omi-computer', 'omi-computer-dev'})
-_MAX_REDIRECT_URL_LEN = 2048
+# The desktop supplies its registered X callback. Windows omits the target.
+_ALLOWED_REDIRECT_TARGETS = frozenset(
+    {'omi://x/callback', 'omi-computer://x/callback', 'omi-computer-dev://x/callback'}
+)
 
 
 def sanitize_redirect_url(url: Optional[str]) -> Optional[str]:
-    """Return *url* if it is a safe post-OAuth redirect target, else ``None``.
-
-    The URL round-trips through Redis as a ``\\n``-delimited state field, so it
-    must also be free of CR/LF/control characters — a newline there would
-    desynchronize state unpacking.
-    """
+    """Return the canonical URL for a registered application callback."""
     if not isinstance(url, str):
         return None
     url = url.strip()
-    if not url or len(url.encode('utf-8')) > _MAX_REDIRECT_URL_LEN:
-        return None
-    if any(ord(c) < 32 or ord(c) == 127 for c in url) or '\\' in url:
-        return None
-    try:
-        parsed = urlsplit(url)
-        host = parsed.hostname or ''
-        _ = parsed.port  # Reject malformed ports.
-    except ValueError:
-        return None
-    if parsed.username is not None:
-        return None
-    if parsed.scheme in _APP_REDIRECT_SCHEMES:
-        return url
-    if parsed.scheme == 'https' and (host == 'omi.me' or host.endswith('.omi.me')):
-        return url
-    if parsed.scheme == 'http' and host in {'localhost', '127.0.0.1'}:
-        return url
-    return None
+    return url if url in _ALLOWED_REDIRECT_TARGETS else None
 
 
 def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) -> str:
@@ -146,14 +125,11 @@ def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) ->
 
     redirect = sanitize_redirect_url(success_redirect_url)
     if success_redirect_url is not None and redirect is None:
-        # Fail closed: refuse to stash (and later emit) a redirect we cannot vouch for.
         raise ValueError('success_redirect_url is not an allowed redirect target')
 
     verifier, challenge = _gen_pkce()
     state = secrets.token_urlsafe(32)
 
-    # store as a simple delimited string to avoid json import churn; the sanitized
-    # URL above is guaranteed newline-free so the third field stays atomic.
     redis_db.r.setex(
         f'{_STATE_PREFIX}{state}',
         OAUTH_STATE_TTL,
@@ -173,18 +149,15 @@ def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) ->
 
 
 def consume_oauth_state(state: str) -> Optional[Dict[str, str]]:
-    raw = redis_db.r.get(f'{_STATE_PREFIX}{state}')
+    raw = redis_db.r.getdel(f'{_STATE_PREFIX}{state}')
     if not raw:
         return None
-    redis_db.r.delete(f'{_STATE_PREFIX}{state}')
     if isinstance(raw, bytes):
         raw = raw.decode('utf-8')
     parts = raw.split('\n')
     if len(parts) < 2:
         return None
-    # A stored redirect is re-validated on the way out: an older or tampered state
-    # holding a newline, an unsafe scheme, or a control char must not reach the
-    # redirect page.
+    # Revalidate states created by older versions during a rolling deployment.
     stored_redirect = sanitize_redirect_url(parts[2]) if len(parts) > 2 else None
     return {
         'uid': parts[0],

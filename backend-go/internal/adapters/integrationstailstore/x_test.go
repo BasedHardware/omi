@@ -4,14 +4,16 @@ import "testing"
 
 func TestValidDest(t *testing.T) {
 	for dest, want := range map[string]bool{
-		"omi://oauth/success":                true,
+		"omi://x/callback":                   true,
+		"omi-computer-dev://x/callback":      true,
+		"omi://oauth/success":                false,
 		"omi-computer://x/callback":          true,
-		"omi-computer-dev://done":            true,
-		"https://omi.me/x/done":              true,
-		"https://app.omi.me/x/done":          true,
-		"https://h.omi.me/x/done":            true,
-		"http://127.0.0.1:3000/cb":           true,
-		"http://localhost:3000/cb":           true,
+		"omi-computer-dev://done":            false,
+		"https://omi.me/x/done":              false,
+		"https://app.omi.me/x/done":          false,
+		"https://h.omi.me/x/done":            false,
+		"http://127.0.0.1:3000/cb":           false,
+		"http://localhost:3000/cb":           false,
 		"https://evil.example/land":          false,
 		"https://omi.me.evil.example/land":   false,
 		"https://omi.me@evil.example/land":   false,
