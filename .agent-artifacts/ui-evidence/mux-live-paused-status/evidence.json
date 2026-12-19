@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-paused.png",
+      "platform": "mobile-ios",
+      "description": "Japanese iOS simulator with synthetic capture. Left shows the original paused UI with the socket ID still present. Center shows the fixed paused UI after the rotated ID leaves the socket. Right shows the resumed recording.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-uploaded-file.png",
+      "platform": "mobile-ios",
+      "description": "Japanese iOS simulator with a synthetic file upload from this phone. Left shows the lost Resume button on ea6e5fe. Middle shows Paused and Resume after the fix. Right shows the resumed conversation.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
