@@ -99,8 +99,71 @@ token. Allow finite leases to expire and redrive any remaining obligations, then
 verify handback and journal preservation. Handback preserves an old
 takeover's nonempty cursor and each member journal without revoking a replacement
 worker's lease. If a leader is gone, followers recover through finite leases.
-A product revert restores the readiness gate. Release must write a fresh
-readiness marker after re-verifying the consumer revision set to resume coalescing.
+If a qualified target requires a readiness marker, Release must refresh it
+after re-verifying the consumer revision set before resuming coalescing.
+
+## Roll back purge retries without losing the generation fence
+
+For [#29260](https://github.com/BasedHardware/omi/pull/29260), keep
+`CONVERSATION_BATCH_PURGE_COALESCING_ENABLED=false` throughout. A whole-PR
+revert or a pre-fence dispatcher can reuse generation 1 when a completed job
+is recreated. Either consumer can then accept a stale delivery. The existing
+release floor alone does not prevent this.
+
+The rollback source is **`7d26c1444cb60be56d984b1ef7571f85f96a8be2`**,
+tree `493f9710415c1dfa82c469bd51e4939c5297d996`. It keeps the Firestore
+update-time floor in both `claim_dispatch` and follower sealing, guards late
+queue responses and honors previously committed cooldowns on handback.
+It restores the 60 s enqueue failure delay, ordinary lost-task redrive for
+reserved names and retryable worker failure on a new 429. A rollback worker
+can retry that failure immediately on queue redelivery. Existing forward
+cooldowns still bar early delivery.
+
+### Verify before admitting either image
+
+From a clean forward checkout with full history and a synced backend venv,
+verify the rollback tree and run the release replay against a disposable
+loopback Firestore emulator. Use its actual local port. The test loads all four
+differing runtime modules from the pinned Git object, with synthetic task
+transport. Require 13 passes and zero skips.
+
+```bash
+set -eu
+rollback=7d26c1444cb60be56d984b1ef7571f85f96a8be2
+git merge-base --is-ancestor "$rollback" HEAD
+test "$(git rev-parse "$rollback^{tree}")" = 493f9710415c1dfa82c469bd51e4939c5297d996
+git diff --name-only "$rollback" HEAD -- backend/database backend/utils
+cd backend
+"$HOME/.local/bin/omi-heavy" run --wait 180 -- timeout 180s env -u GOOGLE_APPLICATION_CREDENTIALS \
+  -u CLOUDSDK_CONFIG -u CLOUDSDK_CORE_PROJECT FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 \
+  GOOGLE_CLOUD_PROJECT=demo-omi .venv/bin/python -m pytest -q -rs \
+  tests/integration/test_conversation_purge_rollback_emulator.py
+```
+
+The runtime diff must cover only the job store, scan coordinator, Cloud
+Tasks helper and purge reconciler. If the release base, build inputs or
+floor changes, stop and qualify a new pair on that base. A passing source
+replay alone does not qualify an image.
+
+1. Release must build and retain the rollback image from the exact commit
+   above, verify its digest and provenance, and record both image digests,
+   revisions and floor checks before traffic. Replay both directions against
+   those images in isolation. Require deletion and recreation under rollback,
+   stale g1 and prior high generation rejected by each consumer, follower sealing,
+   checkpoint and populated journal recovery, early duplicates fenced during
+   cooldown, and eventual completion with unrelated rows preserved.
+2. Obtain David’s explicit daytime ET GO separately for merge and each
+   rollout step. Inventory every dispatcher, including startup/periodic
+   reconciliation and any instance eligible to lead, plus traffic, tags and
+   task targets on both queues. Keep unfenced instances out of dispatch and
+   follower sealing before exposing the retry policy. Stop if a target cannot
+   be verified. Never reset generations or clear obligations, journals or queues.
+3. On a custody violation, lost redrive, rising retry failures or worsening
+   pending age, halt expansion. Under Release control move all affected
+   dispatchers and consumers to the qualified rollback digest. Keep redrive
+   active, let finite leases settle, verify effective digests and flag state
+   across every target, and confirm pending age recovers and completions
+   continue. Escalate any gap to the deletion owner before proceeding.
 
 ## Canary and owner
 

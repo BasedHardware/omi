@@ -305,7 +305,7 @@ def _conversation_batch_purge_task_name(job_id: str, generation: int, erasure: b
 
 def enqueue_conversation_batch_purge(
     job_id: str, generation: int, *, erasure: bool = False, queue: Optional[str] = None
-) -> None:
+) -> bool:
     """Dispatch one generation of a durable purge (or accepted-delete erasure) obligation to backend-sync.
 
     The payload stays opaque. An erasure carries ``kind``; a consumer that predates
@@ -315,7 +315,7 @@ def enqueue_conversation_batch_purge(
     payload: dict = {'job_id': job_id, 'generation': int(generation)}
     if erasure:
         payload['kind'] = 'erasure'
-    enqueue_named_task(
+    return enqueue_named_task(
         queue or next(iter(conversation_erasure_queues()), ''),
         _conversation_batch_purge_handler_url(),
         _conversation_batch_purge_task_name(job_id, generation, erasure),
