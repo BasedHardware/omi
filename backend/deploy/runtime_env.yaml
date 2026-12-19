@@ -6885,6 +6885,9 @@ environments:
             BATCH_PIPELINE_SERVING_PROJECTION_SWEEP:
               value: 'true'
               category: ops_kill
+            BATCH_PIPELINE_SWEEP_LEADER_ONLY:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:
               value: 'true'
               category: ops_kill

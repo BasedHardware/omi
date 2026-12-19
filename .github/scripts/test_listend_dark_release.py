@@ -53,7 +53,7 @@ class ListendAdmissionTest(unittest.TestCase):
         self.assertNotEqual(self.admit(rollback | {"listend_image": RELAY}).returncode, 0)
 
     def test_live_edge_requires_lock_revision_and_pinned_relay_only(self):
-        for mode in ("listend-edge-one", "listend-edge-zero"):
+        for mode in ("listend-edge-one", "listend-edge-zero", "listend-image"):
             request = dict(mode=mode, helm_revision="16", listend_receiver_image="", break_glass_lock="false")
             self.assertEqual(self.admit(request).returncode, 0)
             for bad in (dict(break_glass_lock="true"), dict(environment="development"), dict(helm_revision=""),
@@ -89,7 +89,7 @@ class ListendAdmissionTest(unittest.TestCase):
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
         jobs = workflow["jobs"]
         live, dark = jobs["apply-listend-dark"]["steps"][-2:]
-        self.assertEqual(live["if"], "startsWith(inputs.mode, 'listend-edge-')")
+        self.assertEqual(live["if"], "startsWith(inputs.mode, 'listend-edge-') || inputs.mode == 'listend-image'")
         self.assertIn("verify-listend-image.sh", live["run"])
         self.assertIn("listend_edge.py", live["run"])
         self.assertEqual(dark["if"], "startsWith(inputs.mode, 'listend-dark-')")
