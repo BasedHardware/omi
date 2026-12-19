@@ -371,6 +371,15 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
+def record_summary_delivery(uid, session_id, conversation_id, committed_at):
+    """One bounded telemetry call on the existing authenticated session transport."""
+    body = {'session_id': session_id, 'conversation_id': conversation_id, 'committed_at': committed_at.isoformat()}
+    reply = _call(
+        'POST', '/internal/batch/session-summary-delivery', uid, _json_bytes(body), timeout=1.5, token_timeout=1
+    )
+    return bool(reply and reply.get('recorded') is True)
+
+
 def release_paid_held(uid, key, *, timeout, dry_run=False):
     """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
 

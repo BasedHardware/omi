@@ -83,6 +83,7 @@ backend (main.py)
   ├── ──────► nllb-translation (nllb_translation/)
   ├── ──────► workerd GET /internal/batch/session-backfill/{content} (owner HMAC, committed journal or hold receipt)
   ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
+  ├── ──────► workerd POST /internal/batch/session-summary-delivery (owner HMAC, opt-in after first usable Firestore commit)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher

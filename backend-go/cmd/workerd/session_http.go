@@ -112,6 +112,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.

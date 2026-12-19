@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"sync"
 	"time"
@@ -91,6 +92,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
+	store.SummaryRevision = readSummaryRevision(os.DirFS("/var/run/workerd-summary"), logger)
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})
@@ -137,6 +139,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	outbox.Observe = registerBatchCandidates(registry)
 	writer.WakeV3 = v3Waker(outbox, steps)
+	outbox.MeasureSummary = store.SummaryRevision != ""
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()

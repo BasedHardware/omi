@@ -424,3 +424,29 @@ Page zero can include up to 192 `capture_intervals` from the last day, newest fi
 - `pending_ranges` and `pending_wals` are end-of-interval snapshots of unacknowledged journal leaves and eligible post-enrollment disk WALs awaiting upload. Never sum these snapshots. Journal and WAL coverage can differ. Native-only capture and the independent ring reader do not establish a live Dart subscription.
 
 Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](changes/2026-12-02-private-chunk-timeline.md).
+
+## Go Batch first-summary cohorts
+
+The workerd Helm switch `intake.summaryCohort` defaults to false. When enabled, the
+chart projects the pod's `omi_image_revision` label (40 image-digest characters)
+read-only via the Downward API. Workerd reads it once at startup. A missing or
+invalid revision disables measurement. Workerd freezes the first eligible close and that
+revision before enqueue or a racing reopen. The close clock uses the earlier of
+published Finish and last chunk plus ten minutes. Eligibility also requires a live
+conversation, a positive fully flushed revision and no pending or reserved chunks.
+This measures a different interval from capture end to summary.
+
+Workerd sets `go_summary_cohort=true` on the existing outbox write. Both Python
+consumers use its private `go_session_summary` binding for this claim. Only the
+first usable conversation write reports Firestore's successful commit time to
+`POST /internal/batch/session-summary-delivery` with the existing session owner
+proof. The body contains `session_id`, `conversation_id` and RFC3339 `committed_at`.
+The response contains only `recorded`. Workerd updates a matching live obligation
+once under the owner and deletion fences. No polling, additional Firestore reads,
+or provider retries are required. A crash or failed callback can leave an accepted
+dispatch unobserved. `omi_go_summary_callback_total` splits recorded, unmatched and
+error counts by serving revision. Keep identifiers out of logs and metrics.
+
+Use the [readback procedure](../../../backend-go/internal/adapters/sessionstore/README.md#summary-readback)
+for the five outcomes. Disabling the switch stops new markers and receipt writes.
+Already marked work can still send a single observation while draining.

@@ -22,11 +22,12 @@ type SessionOutbox struct {
 	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
 	Admit func(string) bool
 	// Observe runs once after a successful transaction, never on a retried read.
-	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
-	Docs    *docstore.Store
-	Policy  EnrichmentPolicy
-	Tasks   *NamedTasks
-	Count   func(path, operation string, n int)
+	Observe        func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs           *docstore.Store
+	Policy         EnrichmentPolicy
+	Tasks          *NamedTasks
+	Count          func(path, operation string, n int)
+	MeasureSummary bool
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -253,6 +254,10 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	} else {
 		delete(patch, "go_session_revision")
 		delete(patch, "go_retention_generation")
+	}
+	delete(patch, "go_summary_cohort")
+	if s.MeasureSummary {
+		patch["go_summary_cohort"] = true
 	}
 	kind, _ := row.Kind.Normalize()
 	if kind == session.ExternalUpload && !row.LastChunkAt.IsZero() {

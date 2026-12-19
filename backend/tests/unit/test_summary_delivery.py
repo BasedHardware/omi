@@ -856,3 +856,39 @@ def test_minimum_empty_and_new_rows_keep_their_title_marker_untouched(enabled):
     assert delivery.retires_title_marker(existing, created)
     assert not delivery.retires_title_marker({}, created)
     assert not delivery.retires_title_marker({'structured': {'title': 'Old', 'overview': 'Old'}}, created)
+
+
+def test_go_cohort_observes_only_first_durable_summary(monkeypatch):
+    call = Mock(return_value={'recorded': True})
+    outcome = Mock()
+    monkeypatch.setattr(delivery.go_session, '_call', call)
+    monkeypatch.setattr(delivery.batch_rollout, 'observe_summary_callback', outcome)
+    row = debt()
+    write = {'status': 'completed', 'summary_output_present': True}
+    receipt = delivery.merge_result(row, write, 'u', now=2000)
+    tx = SimpleNamespace(commit_time=datetime.fromtimestamp(2010, timezone.utc))
+    delivery.report_go_commit('u', 'cid', receipt, tx)  # Switch off.
+    call.assert_not_called()
+    token = delivery.batch_rollout.SUMMARY_COHORT.set('sid')
+    try:
+        delivery.report_go_commit('u', 'cid', receipt, SimpleNamespace())
+        outcome.assert_called_once_with('unmatched')
+        delivery.report_go_commit('u', 'cid', {'present': False}, tx)
+        call.assert_not_called()
+        delivery.report_go_commit('u', 'cid', receipt, tx)
+        duplicate = delivery.merge_result({**row, **write}, dict(write), 'u', now=2020)
+        delivery.report_go_commit('u', 'cid', duplicate, tx)
+        call.assert_called_once_with(
+            'POST',
+            '/internal/batch/session-summary-delivery',
+            'u',
+            b'{"session_id":"sid","conversation_id":"cid","committed_at":"1970-01-01T00:33:30+00:00"}',
+            timeout=1.5,
+            token_timeout=1,
+        )
+        outcome.assert_called_with('recorded')
+        call.side_effect = TimeoutError
+        delivery.report_go_commit('u', 'cid', receipt, tx)
+        outcome.assert_called_with('error')
+    finally:
+        delivery.batch_rollout.SUMMARY_COHORT.reset(token)

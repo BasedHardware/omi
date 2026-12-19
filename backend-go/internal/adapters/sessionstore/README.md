@@ -26,3 +26,36 @@
 | A Soniox staging path waits out the vendor lease, then goes to one sweeper per 15 minutes until its DELETE is confirmed. Rows hold no owner, so erasure keeps the duty. | `TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten`, `TestSonioxStagingOutlivesTheVendorPass` in workerd |
 | `PromoteFinished` promotes only a finished recording whose latest revision is published with every chunk settled, and only under its current Finish. | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce`, `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` in workerd |
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
+
+## Summary readback
+
+1. Release applies `015_summary_cohort.sql` only through `migrate-only:<rendered_sha256>`.
+   Check the ledger and six nullable columns before install. Stop on a 5s lock timeout
+   or increased sessions write latency. The [measurement switch](../../../../backend/docs/listen_pusher_pipeline/observability.md#go-batch-first-summary-cohorts)
+   needs the Python receiver of the outbox marker and both workerd replicas serving.
+2. Choose a UTC start S after enablement. Independently pin the actual ramp revision,
+   workerd image, sync and integration revisions through cutoff. In an existing read-only
+   prod-jobs connection, run [summary_cohort.sql](summary_cohort.sql) once with S bound
+   as a timestamptz after S + 18 minutes. For psql, prefix the file with
+   `PREPARE cohort(timestamptz) AS` and follow it with `EXECUTE cohort('<S in UTC>');`.
+   Use a fresh read-only transaction with a bounded statement timeout. No new grants.
+   The observation cutoff is the query's statement time. Save the aggregates then,
+   since a later snapshot cannot reconstruct prior pending status or counters.
+3. For external_upload, check the original revision against the monitored image.
+   Each row for [S, S + 15 minutes) must satisfy
+   `on_time + late + pending + terminal + unobserved = eligible`. Exactly 180s is
+   on time. A live SQL obligation awaiting dispatch or a committed retry is pending.
+   Parked or deleted without delivery is terminal. Accepted without a delivery
+   receipt stays unobserved. A null revision reports unstamped candidates separately.
+   Hold on any missing coverage, empty result, unmatched observation, mixed revision,
+   erasure gap, cohort leakage or failed reconciliation. Retain all groups.
+4. Compare committed attempts, committed retry markers and delivery p50/p90 separately.
+   Also report GMP increases over matched windows for `omi_go_batch_session_steps_total`
+   (summarize), `omi_batch_rollout_session_settlements_total` (Go) and
+   `omi_go_summary_callback_total`. A rolled-back dispatch may still appear in GMP.
+   None of these event-time totals supplies the cohort denominator.
+
+Keep Python's outbox consumer until replacement execution is durable and idempotent,
+custody and cost checks pass, pending retries drain and matched settlements and
+latency qualify. See `TestSummaryCohortReadback`, `TestSummaryCohortFinishReplacement`
+and `TestSummaryCohortSurvivesReopenAndRestart`.

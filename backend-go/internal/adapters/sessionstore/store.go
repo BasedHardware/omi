@@ -31,6 +31,8 @@ type Store struct {
 	pool       *pgxpool.Pool
 	queue      *queue.Store
 	Plans      *PlanReader
+	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
+	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
