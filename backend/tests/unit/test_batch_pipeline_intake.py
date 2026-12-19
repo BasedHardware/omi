@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.policy import ProjectionPolicy
-from database.batch_engine_pin import EnginePin
+from database.batch_engine_pin import EnginePin, GoCohortRefused
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_store import FirestoreStore, Store
@@ -1251,3 +1251,20 @@ def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
     source = go_backfill.Backfill('a' * 64, generation=0)
     assert not source.enabled('synthetic-owner')
     assert go_session_intake._submit_admitted('synthetic-owner', None, 1, 'backfill', {'backfill': source}) is None
+
+
+@pytest.mark.parametrize('cause', list(batch_rollout.RefusalCause))
+async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake, monkeypatch, cause):
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    refusal = Mock(side_effect=GoCohortRefused('synthetic-private-detail', cause=cause))
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', refusal)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: one_unit(60))
+    counter = batch_rollout.python_intake('ok', 'other', cause)
+    before = counter._value.get()
+    response = await intake.accept_upload(**upload_arguments(), routing_pin=EnginePin())
+    assert response is not None and response.status_code == 202
+    refusal.assert_called_once()
+    assert counter._value.get() == before + 1

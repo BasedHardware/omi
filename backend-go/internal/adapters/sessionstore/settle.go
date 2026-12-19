@@ -143,11 +143,17 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		}
 	}
 	if result.Payload != nil && !result.Failed {
-		_, err = tx.Exec(ctx, `WITH advanced AS (UPDATE sessions SET revision=revision+1,
-			dirty_since=COALESCE(dirty_since,clock_timestamp()),last_result_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision)
-			UPDATE session_chunks SET backfill_revision=COALESCE((SELECT revision FROM advanced),0)
-			WHERE uid=$1 AND chunk_key=$3 AND (metadata ? 'journal_content' OR metadata ? 'hold_content')`, uid, sid, key)
+		// Flush takes the same session lock. Record which side of that flush
+		// this result belongs to, even when chunks settle concurrently.
+		_, err = tx.Exec(ctx, `WITH advanced AS (
+			UPDATE sessions SET revision=revision+1,
+				dirty_since=COALESCE(dirty_since,clock_timestamp()),last_result_at=clock_timestamp()
+			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision
+		)
+		UPDATE session_chunks SET result_revision=(SELECT revision FROM advanced),
+			backfill_revision=CASE WHEN metadata ? 'journal_content' OR metadata ? 'hold_content'
+				THEN COALESCE((SELECT revision FROM advanced),0) ELSE backfill_revision END
+		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key)
 	}
 	return true, err
 }

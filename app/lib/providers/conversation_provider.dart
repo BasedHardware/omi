@@ -289,6 +289,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   @visibleForTesting
   Future<bool> Function(String conversationId)? conversationDeleteFetcherOverride;
 
+  @visibleForTesting
+  Future<MergeAdmission> Function(List<String> conversationIds)? mergeAdmissionOverride;
+
   ConversationProvider({
     ConversationListFetcher? conversationListFetcher,
     ConversationLifecycleFetcher? conversationLifecycleFetcher,
@@ -417,6 +420,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     _mergeWatchers.clear();
     _pendingMerges.clear();
+    // The journal would otherwise restore these watches on the next sign-in to this account.
+    final journalOwner = _mergeJournalOwner ?? SharedPreferencesUtil().uid;
+    if (journalOwner.isNotEmpty) unawaited(ConversationMergeJournal.clear(journalOwner));
     _mergedAwayConversationIds.clear();
     _mergeJournalOwner = null;
     _mergeJournalOrigin = null;
@@ -893,154 +899,160 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     };
     final pagingKey = _homePagingKey();
     setLoadingConversations(true);
-    final result = await _getConversationsFromServer(since: since);
-    if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
-      if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-      return;
-    }
-    if (result.typed != null) _projectTypedList(result.typed!);
-    if (!_isSignedIn()) {
-      setLoadingConversations(false);
-      return;
-    }
-
-    // A background/debounced refresh failed (transient network error, token
-    // expiry, etc.). Don't treat the empty result as "no new conversations" —
-    // keep the existing list untouched; the next refresh trigger will retry.
-    if (!result.ok) {
-      setLoadingConversations(false);
-      if (result.typed != null) notifyListeners();
-      return;
-    }
-    _cancelInitialFetchRetry();
-    conversationsLoadFailed = false;
-
-    final rawNewConversations = result.items;
-    final newConversations = _filterPendingDeletes(rawNewConversations);
-    final pageConversationIds = newConversations.map((conversation) => conversation.id).toSet();
-    final lifecycleResults =
-        await _loadProcessingLifecycleResults(newConversations, {...processingIdsAtStart, ...heldIdsAtStart});
-    if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision || !_isSignedIn()) {
-      if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-      return;
-    }
-    _reconcileProcessingConversations(
-      lifecycleResults,
-      processingIdsAtStart,
-      pageConversationIds,
-      processingRevisionsAtStart,
-      processingRowsAtStart,
-      {for (final conversation in newConversations) conversation.id: conversation},
-      heldIdsAtStart: heldIdsAtStart,
-    );
-    // The storage count, not the body length, is the offset advance: a page
-    // that crossed hidden rows is shorter than the rows it consumed.
-    final receivedStorageCount = _recordServerPageIds(rawNewConversations, result.storageCount);
-    // A bounded read is a different query: its count and cursor say nothing about Home's pages.
-    if (_conversationServerOffset == 0 && since == null) {
-      _conversationServerOffset = receivedStorageCount;
-      _conversationServerHasMore = result.page
-          .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
-      _conversationServerCursor = result.page.nextCursor;
-      _conversationServerMode = result.page.homeMode;
-      _conversationPagingKey = pagingKey;
-      _conversationPagedDeeper = false;
-    }
-    final currentlyProcessingIds = processingConversations
-        .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
-        .map((conversation) => conversation.id)
-        .toSet();
-
-    // A lifecycle probe can be newer than the stale refresh page (for example,
-    // the page still says processing while the detail endpoint says completed).
-    // Publish those authoritative completed details through the same upsert
-    // path as page completions.
-    final completedById = <String, ServerConversation>{
-      for (final conversation in newConversations)
-        if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
-          conversation.id: _withHomeProcessingProjection(conversation),
-    };
-    for (final lifecycleResult in lifecycleResults.values) {
-      final conversation = lifecycleResult.item;
-      if (!lifecycleResult.ok ||
-          conversation == null ||
-          !_isHomeListRow(conversation) ||
-          currentlyProcessingIds.contains(conversation.id) ||
-          _isHiddenByDelete(conversation.id) ||
-          !_matchesActiveConversationFilters(conversation)) {
-        continue;
+    try {
+      final result = await _getConversationsFromServer(since: since);
+      if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
+        if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+        return;
       }
-      completedById[conversation.id] = _withHomeProcessingProjection(conversation);
-    }
-    // Refresh pages exclude discarded/bridged donors. Absence is authoritative
-    // inside this page's time window, not for older paginated rows. Failed or
-    // truncated reads never remove rows, nor do they override a live update.
-    // A page with more after it (the server's answer, else a full page of storage
-    // rows) covers only down to its oldest row; one with no visible row covers nothing.
-    // GET /v1/conversations orders pages by created_at, so the boundary is too.
-    final fullPage = result.page.hasMore ?? result.storageCount >= _conversationPageSize;
-    if (!result.truncated && !(fullPage && rawNewConversations.isEmpty)) {
-      // A bounded read reaching its end covers exactly its window, never the rows before it.
-      final coveredAfter =
-          fullPage ? rawNewConversations.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b) : since;
+      if (result.typed != null) _projectTypedList(result.typed!);
+      if (!_isSignedIn()) {
+        setLoadingConversations(false);
+        return;
+      }
+
+      // A background/debounced refresh failed (transient network error, token
+      // expiry, etc.). Don't treat the empty result as "no new conversations" —
+      // keep the existing list untouched; the next refresh trigger will retry.
+      if (!result.ok) {
+        setLoadingConversations(false);
+        if (result.typed != null) notifyListeners();
+        return;
+      }
+      _cancelInitialFetchRetry();
+      conversationsLoadFailed = false;
+
+      final rawNewConversations = result.items;
+      final newConversations = _filterPendingDeletes(rawNewConversations);
+      final pageConversationIds = newConversations.map((conversation) => conversation.id).toSet();
+      final lifecycleResults =
+          await _loadProcessingLifecycleResults(newConversations, {...processingIdsAtStart, ...heldIdsAtStart});
+      if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision || !_isSignedIn()) {
+        if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+        return;
+      }
+      _reconcileProcessingConversations(
+        lifecycleResults,
+        processingIdsAtStart,
+        pageConversationIds,
+        processingRevisionsAtStart,
+        processingRowsAtStart,
+        {for (final conversation in newConversations) conversation.id: conversation},
+        heldIdsAtStart: heldIdsAtStart,
+      );
+      // The storage count, not the body length, is the offset advance: a page
+      // that crossed hidden rows is shorter than the rows it consumed.
+      final receivedStorageCount = _recordServerPageIds(rawNewConversations, result.storageCount);
+      // A bounded read is a different query: its count and cursor say nothing about Home's pages.
+      if (_conversationServerOffset == 0 && since == null) {
+        _conversationServerOffset = receivedStorageCount;
+        _conversationServerHasMore = result.page
+            .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
+        _conversationServerCursor = result.page.nextCursor;
+        _conversationServerMode = result.page.homeMode;
+        _conversationPagingKey = pagingKey;
+        _conversationPagedDeeper = false;
+      }
+      final currentlyProcessingIds = processingConversations
+          .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
+          .map((conversation) => conversation.id)
+          .toSet();
+
+      // A lifecycle probe can be newer than the stale refresh page (for example,
+      // the page still says processing while the detail endpoint says completed).
+      // Publish those authoritative completed details through the same upsert
+      // path as page completions.
+      final completedById = <String, ServerConversation>{
+        for (final conversation in newConversations)
+          if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
+            conversation.id: _withHomeProcessingProjection(conversation),
+      };
+      for (final lifecycleResult in lifecycleResults.values) {
+        final conversation = lifecycleResult.item;
+        if (!lifecycleResult.ok ||
+            conversation == null ||
+            !_isHomeListRow(conversation) ||
+            currentlyProcessingIds.contains(conversation.id) ||
+            _isHiddenByDelete(conversation.id) ||
+            !_matchesActiveConversationFilters(conversation)) {
+          continue;
+        }
+        completedById[conversation.id] = _withHomeProcessingProjection(conversation);
+      }
+      // Refresh pages exclude discarded/bridged donors. Absence is authoritative
+      // inside this page's time window, not for older paginated rows. Failed or
+      // truncated reads never remove rows, nor do they override a live update.
+      // A page with more after it (the server's answer, else a full page of storage
+      // rows) covers only down to its oldest row; one with no visible row covers nothing.
+      // GET /v1/conversations orders pages by created_at, so the boundary is too.
+      final fullPage = result.page.hasMore ?? result.storageCount >= _conversationPageSize;
+      if (!result.truncated && !(fullPage && rawNewConversations.isEmpty)) {
+        // A bounded read reaching its end covers exactly its window, never the rows before it.
+        final coveredAfter =
+            fullPage ? rawNewConversations.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b) : since;
+        conversations.removeWhere((row) =>
+            !row.id.startsWith('ondevice-') &&
+            identical(conversationsAtStart[row.id], row) &&
+            !heldRowsAtStart.contains(row) &&
+            !pageConversationIds.contains(row.id) &&
+            (coveredAfter == null || row.createdAt.isAfter(coveredAfter)));
+      }
+      final admittedIds =
+          processingConversations.where((row) => row.isAdmittedForTranscription).map((row) => row.id).toSet();
+      // The same page can admit a recording still present in the completed list as held.
       conversations.removeWhere((row) =>
-          !row.id.startsWith('ondevice-') &&
-          identical(conversationsAtStart[row.id], row) &&
-          !heldRowsAtStart.contains(row) &&
-          !pageConversationIds.contains(row.id) &&
-          (coveredAfter == null || row.createdAt.isAfter(coveredAfter)));
-    }
-    final admittedIds =
-        processingConversations.where((row) => row.isAdmittedForTranscription).map((row) => row.id).toSet();
-    // The same page can admit a recording still present in the completed list as held.
-    conversations.removeWhere((row) =>
-        _isHiddenByDelete(row.id) ||
-        ((row.isTranscriptionAllowanceHeld || row.isAdmittedForTranscription) && admittedIds.contains(row.id)));
-    for (final conversation in completedById.values) {
-      if (_isHiddenByDelete(conversation.id)) continue;
-      final index = conversations.indexWhere((existing) => existing.id == conversation.id);
-      if (index == -1) {
-        conversations.insert(0, conversation);
-      } else if (identical(conversationsAtStart[conversation.id], conversations[index])) {
-        conversations[index] = conversation.keepingTranscriptOf(conversations[index]);
-      }
-    }
-    if (heldIdsAtStart.isNotEmpty) {
-      // Keep Activity's already displayed copies current even when a Home filter excludes them.
-      ServerConversation? reconcileHeldRow(ServerConversation row) {
-        if (!heldRowsAtStart.contains(row) ||
-            _processingStateRevisionById[row.id] != processingRevisionsAtStart[row.id]) {
-          return row;
+          _isHiddenByDelete(row.id) ||
+          ((row.isTranscriptionAllowanceHeld || row.isAdmittedForTranscription) && admittedIds.contains(row.id)));
+      for (final conversation in completedById.values) {
+        if (_isHiddenByDelete(conversation.id)) continue;
+        final index = conversations.indexWhere((existing) => existing.id == conversation.id);
+        if (index == -1) {
+          conversations.insert(0, conversation);
+        } else if (identical(conversationsAtStart[conversation.id], conversations[index])) {
+          conversations[index] = conversation.keepingTranscriptOf(conversations[index]);
         }
-        final result = lifecycleResults[row.id];
-        if (result == null || !result.ok) return row;
-        final updated = result.item;
-        if (updated == null ||
-            updated.id != row.id ||
-            updated.deleted ||
-            updated.isMergedDonor ||
-            _isHiddenByDelete(row.id)) {
-          return null;
-        }
-        TranscriptionPendingConversations.observe(updated);
-        return _withHomeProcessingProjection(updated).keepingTranscriptOf(row);
       }
+      if (heldIdsAtStart.isNotEmpty) {
+        // Keep Activity's already displayed copies current even when a Home filter excludes them.
+        ServerConversation? reconcileHeldRow(ServerConversation row) {
+          if (!heldRowsAtStart.contains(row) ||
+              _processingStateRevisionById[row.id] != processingRevisionsAtStart[row.id]) {
+            return row;
+          }
+          final result = lifecycleResults[row.id];
+          if (result == null || !result.ok) return row;
+          final updated = result.item;
+          if (updated == null ||
+              updated.id != row.id ||
+              updated.deleted ||
+              updated.isMergedDonor ||
+              _isHiddenByDelete(row.id)) {
+            return null;
+          }
+          TranscriptionPendingConversations.observe(updated);
+          return _withHomeProcessingProjection(updated).keepingTranscriptOf(row);
+        }
 
-      conversations = conversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
-      searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
-    }
-    conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+        conversations = conversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
+        searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
+      }
+      conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
 
-    if (reconcileHeldRecordings && hasActiveSearch) {
-      _groupSearchConvosByDateWithoutNotify();
-    } else {
-      _groupConversationsByDateWithoutNotify();
+      if (reconcileHeldRecordings && hasActiveSearch) {
+        _groupSearchConvosByDateWithoutNotify();
+      } else {
+        _groupConversationsByDateWithoutNotify();
+      }
+      // Keep pagination blocked until lifecycle reconciliation and the final
+      // list assignment are complete. [getMoreConversationsFromServer] uses
+      // this loading state as its serialization guard.
+      setLoadingConversations(false);
+      notifyListeners();
+    } finally {
+      // A throw anywhere above must not leave Home on the shimmer or block
+      // [getMoreConversationsFromServer]; release only the latch this fetch owns.
+      if (_conversationLoadingRevision == fetchRevision && _isLoadingConversationList) setLoadingConversations(false);
     }
-    // Keep pagination blocked until lifecycle reconciliation and the final
-    // list assignment are complete. [getMoreConversationsFromServer] uses
-    // this loading state as its serialization guard.
-    setLoadingConversations(false);
-    notifyListeners();
   }
 
   Future<bool> fetchConversations({bool restoreMergeWatches = true}) async {
@@ -1086,32 +1098,160 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     searchedConversations = [];
 
     setLoadingConversations(true);
-    final result = await _getConversationsFromServer();
-    if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
-      if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-      _cancelInitialFetchRetry();
-      return false;
-    }
-    if (result.typed != null) _projectTypedList(result.typed!);
-    if (!_isSignedIn()) {
-      setLoadingConversations(false);
-      _cancelInitialFetchRetry();
-      return false;
-    }
+    try {
+      final result = await _getConversationsFromServer();
+      if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
+        if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+        _cancelInitialFetchRetry();
+        return false;
+      }
+      if (result.typed != null) _projectTypedList(result.typed!);
+      if (!_isSignedIn()) {
+        setLoadingConversations(false);
+        _cancelInitialFetchRetry();
+        return false;
+      }
 
-    if (!result.ok) {
-      // The request failed (no response / non-200) — most commonly the auth
-      // token not being ready for the very first request after a cold start.
-      // Do NOT overwrite what we have with an empty list or latch the
-      // "No conversations yet" state: keep the cache (if any) and auto-retry
-      // so the list self-heals without the user having to pull-to-refresh.
-      conversationsLoadFailed = true;
+      if (!result.ok) {
+        // The request failed (no response / non-200) — most commonly the auth
+        // token not being ready for the very first request after a cold start.
+        // Do NOT overwrite what we have with an empty list or latch the
+        // "No conversations yet" state: keep the cache (if any) and auto-retry
+        // so the list self-heals without the user having to pull-to-refresh.
+        conversationsLoadFailed = true;
+        if (conversations.isEmpty && selectedFolderId == null) {
+          if (!await _restoreCacheForFetch(generation, fetchRevision)) {
+            if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+            return false;
+          }
+        }
+        if (!hasActiveSearch && searchedConversations.isEmpty) {
+          searchedConversations = conversations;
+        }
+        if (hasActiveSearch) {
+          _groupSearchConvosByDateWithoutNotify();
+        } else {
+          _groupConversationsByDateWithoutNotify();
+        }
+        setLoadingConversations(false);
+        notifyListeners();
+        _scheduleInitialFetchRetry();
+        return false;
+      }
+
+      conversationsLoadFailed = false;
+      _initialFetchRetryTimer?.cancel();
+      _initialFetchRetryCount = 0;
+      final fetchedConversations = _filterPendingDeletes(result.items);
+      final pageConversationIds = fetchedConversations.map((conversation) => conversation.id).toSet();
+      final lifecycleResults = await _loadProcessingLifecycleResults(fetchedConversations, processingIdsAtStart);
+      if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision || !_isSignedIn()) {
+        if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
+        return false;
+      }
+      _reconcileProcessingConversations(
+        lifecycleResults,
+        processingIdsAtStart,
+        pageConversationIds,
+        processingRevisionsAtStart,
+        processingRowsAtStart,
+        {for (final conversation in fetchedConversations) conversation.id: conversation},
+      );
+      final pageHasMore = result.page
+          .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
+      if (_conversationPagedDeeper &&
+          _conversationPagingKey == pagingKey &&
+          _conversationServerMode == result.page.homeMode) {
+        // Same filters, older pages already loaded and still on screen: keep the deeper position.
+        // Restarting at page two would re-read every page the reader already has before any new row.
+        _recordServerPageIds(result.items, result.storageCount);
+      } else {
+        _conversationServerLoadedIds.clear();
+        _conversationServerOffset = _recordServerPageIds(result.items, result.storageCount);
+        _conversationServerHasMore = pageHasMore;
+        _conversationServerCursor = result.page.nextCursor;
+        _conversationServerMode = result.page.homeMode;
+        _conversationPagingKey = pagingKey;
+        _conversationPagedDeeper = false;
+      }
+
+      // The page replaces overlaps and covered rows; older cached pages remain
+      // reachable. A live completion while the list/lifecycle awaits can outdate
+      // this page, so changed completed rows win. Delete and processing fences
+      // apply to cached rows too.
+      final currentlyProcessingIds = processingConversations
+          .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
+          .map((conversation) => conversation.id)
+          .toSet();
+      final completedById = <String, ServerConversation>{
+        for (final conversation in _cachedRowsBeforePage(fetchedConversations, conversations))
+          if (!currentlyProcessingIds.contains(conversation.id)) conversation.id: conversation,
+        for (final conversation in fetchedConversations)
+          if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
+            conversation.id:
+                _withHomeProcessingProjection(conversation).keepingTranscriptOf(conversationsAtStart[conversation.id]),
+      };
+      for (final lifecycleResult in lifecycleResults.values) {
+        final conversation = lifecycleResult.item;
+        if (!lifecycleResult.ok ||
+            conversation == null ||
+            !_isHomeListRow(conversation) ||
+            currentlyProcessingIds.contains(conversation.id) ||
+            _isHiddenByDelete(conversation.id) ||
+            !_matchesActiveConversationFilters(conversation)) {
+          continue;
+        }
+        // A successful lifecycle probe is authoritative when the page still
+        // reports this row as processing, so publish its completed detail.
+        completedById[conversation.id] =
+            _withHomeProcessingProjection(conversation).keepingTranscriptOf(conversationsAtStart[conversation.id]);
+      }
+      for (final conversation in conversations) {
+        if (!_isHomeListRow(conversation)) continue;
+        if (_isHiddenByDelete(conversation.id) || !_matchesActiveConversationFilters(conversation)) {
+          continue;
+        }
+        // A changed live object wins over a stale page object even when the
+        // page contains the same ID with older status/content. Unchanged
+        // pre-fetch rows within its covered range remain governed by the page.
+        if (!identical(conversationsAtStart[conversation.id], conversation)) {
+          completedById[conversation.id] = conversation;
+        }
+      }
+      completedById.removeWhere((id, _) => _isHiddenByDelete(id));
+      conversations = completedById.values.toList()
+        ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      for (final row in conversations) {
+        TranscriptionPendingConversations.observe(row);
+      }
+      // Only use cache when no folder filter is applied
       if (conversations.isEmpty && selectedFolderId == null) {
         if (!await _restoreCacheForFetch(generation, fetchRevision)) {
           if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
           return false;
         }
+      } else if (selectedFolderId == null) {
+        // Only cache when viewing all folders
+        final cacheRows = List<ServerConversation>.of(conversations);
+        final owner = SharedPreferencesUtil().uid;
+        unawaited(_queueConversationPersistence(() async {
+          if (generation != _sessionGeneration ||
+              fetchRevision != _conversationFetchRevision ||
+              !_isSignedIn() ||
+              SharedPreferencesUtil().uid != owner) {
+            return;
+          }
+          await SharedPreferencesUtil()
+              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+        }).catchError((Object e) {
+          Logger.debug('ConversationProvider: caching conversations failed: $e');
+        }));
       }
+      conversations = conversations.map(OnDeviceTranscriptionController.instance.displayConversation).toList();
+      for (final row in _phoneOnlyConversations.values) {
+        if (!conversations.any((c) => c.id == row.id) && _matchesActiveConversationFilters(row)) conversations.add(row);
+      }
+      if (conversations.isNotEmpty) clearEmptyRecordingExplanation();
       if (!hasActiveSearch && searchedConversations.isEmpty) {
         searchedConversations = conversations;
       }
@@ -1120,156 +1260,34 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _groupConversationsByDateWithoutNotify();
       }
+      // Only the unfiltered successful server page can prove absence. The UI may
+      // show cached rows after an empty server response; never use those as the
+      // authoritative keep-set for Spotlight.
+      final siriFetchIsUnfiltered = selectedFolderId == null &&
+          selectedStartDate == null &&
+          selectedEndDate == null &&
+          selectedSpeakerId == null &&
+          !showStarredOnly &&
+          !showDiscardedConversations;
+      if (siriFetchIsUnfiltered && !result.truncated) {
+        final coveredAfter = pageHasMore && result.items.isNotEmpty
+            ? result.items.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
+            : null;
+        SiriIntegration.current.queueReconcileConversations(completedById.values.toList(), coveredAfter: coveredAfter);
+      } else {
+        SiriIntegration.current.queueUpsertConversations(conversations);
+      }
+      // Keep pagination blocked until lifecycle reconciliation and the final
+      // list assignment are complete. [getMoreConversationsFromServer] uses
+      // this loading state as its serialization guard.
       setLoadingConversations(false);
       notifyListeners();
-      _scheduleInitialFetchRetry();
-      return false;
+      return true;
+    } finally {
+      // A throw anywhere above must not leave Home on the shimmer or block
+      // [getMoreConversationsFromServer]; release only the latch this fetch owns.
+      if (_conversationLoadingRevision == fetchRevision && _isLoadingConversationList) setLoadingConversations(false);
     }
-
-    conversationsLoadFailed = false;
-    _initialFetchRetryTimer?.cancel();
-    _initialFetchRetryCount = 0;
-    final fetchedConversations = _filterPendingDeletes(result.items);
-    final pageConversationIds = fetchedConversations.map((conversation) => conversation.id).toSet();
-    final lifecycleResults = await _loadProcessingLifecycleResults(fetchedConversations, processingIdsAtStart);
-    if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision || !_isSignedIn()) {
-      if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-      return false;
-    }
-    _reconcileProcessingConversations(
-      lifecycleResults,
-      processingIdsAtStart,
-      pageConversationIds,
-      processingRevisionsAtStart,
-      processingRowsAtStart,
-      {for (final conversation in fetchedConversations) conversation.id: conversation},
-    );
-    final pageHasMore = result.page
-        .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
-    if (_conversationPagedDeeper &&
-        _conversationPagingKey == pagingKey &&
-        _conversationServerMode == result.page.homeMode) {
-      // Same filters, older pages already loaded and still on screen: keep the deeper position.
-      // Restarting at page two would re-read every page the reader already has before any new row.
-      _recordServerPageIds(result.items, result.storageCount);
-    } else {
-      _conversationServerLoadedIds.clear();
-      _conversationServerOffset = _recordServerPageIds(result.items, result.storageCount);
-      _conversationServerHasMore = pageHasMore;
-      _conversationServerCursor = result.page.nextCursor;
-      _conversationServerMode = result.page.homeMode;
-      _conversationPagingKey = pagingKey;
-      _conversationPagedDeeper = false;
-    }
-
-    // The page replaces overlaps and covered rows; older cached pages remain
-    // reachable. A live completion while the list/lifecycle awaits can outdate
-    // this page, so changed completed rows win. Delete and processing fences
-    // apply to cached rows too.
-    final currentlyProcessingIds = processingConversations
-        .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
-        .map((conversation) => conversation.id)
-        .toSet();
-    final completedById = <String, ServerConversation>{
-      for (final conversation in _cachedRowsBeforePage(fetchedConversations, conversations))
-        if (!currentlyProcessingIds.contains(conversation.id)) conversation.id: conversation,
-      for (final conversation in fetchedConversations)
-        if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
-          conversation.id:
-              _withHomeProcessingProjection(conversation).keepingTranscriptOf(conversationsAtStart[conversation.id]),
-    };
-    for (final lifecycleResult in lifecycleResults.values) {
-      final conversation = lifecycleResult.item;
-      if (!lifecycleResult.ok ||
-          conversation == null ||
-          !_isHomeListRow(conversation) ||
-          currentlyProcessingIds.contains(conversation.id) ||
-          _isHiddenByDelete(conversation.id) ||
-          !_matchesActiveConversationFilters(conversation)) {
-        continue;
-      }
-      // A successful lifecycle probe is authoritative when the page still
-      // reports this row as processing, so publish its completed detail.
-      completedById[conversation.id] =
-          _withHomeProcessingProjection(conversation).keepingTranscriptOf(conversationsAtStart[conversation.id]);
-    }
-    for (final conversation in conversations) {
-      if (!_isHomeListRow(conversation)) continue;
-      if (_isHiddenByDelete(conversation.id) || !_matchesActiveConversationFilters(conversation)) {
-        continue;
-      }
-      // A changed live object wins over a stale page object even when the
-      // page contains the same ID with older status/content. Unchanged
-      // pre-fetch rows within its covered range remain governed by the page.
-      if (!identical(conversationsAtStart[conversation.id], conversation)) {
-        completedById[conversation.id] = conversation;
-      }
-    }
-    completedById.removeWhere((id, _) => _isHiddenByDelete(id));
-    conversations = completedById.values.toList()
-      ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
-    for (final row in conversations) {
-      TranscriptionPendingConversations.observe(row);
-    }
-    // Only use cache when no folder filter is applied
-    if (conversations.isEmpty && selectedFolderId == null) {
-      if (!await _restoreCacheForFetch(generation, fetchRevision)) {
-        if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-        return false;
-      }
-    } else if (selectedFolderId == null) {
-      // Only cache when viewing all folders
-      final cacheRows = List<ServerConversation>.of(conversations);
-      final owner = SharedPreferencesUtil().uid;
-      unawaited(_queueConversationPersistence(() async {
-        if (generation != _sessionGeneration ||
-            fetchRevision != _conversationFetchRevision ||
-            !_isSignedIn() ||
-            SharedPreferencesUtil().uid != owner) {
-          return;
-        }
-        await SharedPreferencesUtil()
-            .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
-      }).catchError((Object e) {
-        Logger.debug('ConversationProvider: caching conversations failed: $e');
-      }));
-    }
-    conversations = conversations.map(OnDeviceTranscriptionController.instance.displayConversation).toList();
-    for (final row in _phoneOnlyConversations.values) {
-      if (!conversations.any((c) => c.id == row.id) && _matchesActiveConversationFilters(row)) conversations.add(row);
-    }
-    if (conversations.isNotEmpty) clearEmptyRecordingExplanation();
-    if (!hasActiveSearch && searchedConversations.isEmpty) {
-      searchedConversations = conversations;
-    }
-    if (hasActiveSearch) {
-      _groupSearchConvosByDateWithoutNotify();
-    } else {
-      _groupConversationsByDateWithoutNotify();
-    }
-    // Only the unfiltered successful server page can prove absence. The UI may
-    // show cached rows after an empty server response; never use those as the
-    // authoritative keep-set for Spotlight.
-    final siriFetchIsUnfiltered = selectedFolderId == null &&
-        selectedStartDate == null &&
-        selectedEndDate == null &&
-        selectedSpeakerId == null &&
-        !showStarredOnly &&
-        !showDiscardedConversations;
-    if (siriFetchIsUnfiltered && !result.truncated) {
-      final coveredAfter = pageHasMore && result.items.isNotEmpty
-          ? result.items.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
-          : null;
-      SiriIntegration.current.queueReconcileConversations(completedById.values.toList(), coveredAfter: coveredAfter);
-    } else {
-      SiriIntegration.current.queueUpsertConversations(conversations);
-    }
-    // Keep pagination blocked until lifecycle reconciliation and the final
-    // list assignment are complete. [getMoreConversationsFromServer] uses
-    // this loading state as its serialization guard.
-    setLoadingConversations(false);
-    notifyListeners();
-    return true;
   }
 
   void _scheduleInitialFetchRetry() {
@@ -1569,117 +1587,125 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final operationRevision = ++_conversationFetchRevision;
     _conversationLoadingRevision = operationRevision;
     setLoadingConversations(true);
+    try {
+      // Date filter if selected
+      final (startDate, endDate) = _getDateFilterRange();
 
-    // Date filter if selected
-    final (startDate, endDate) = _getDateFilterRange();
-
-    final pageOffset = _conversationServerOffset;
-    final pageCursor = _conversationServerCursor;
-    final homeMode = _conversationServerMode;
-    final typedApi = _conversationApi;
-    late final _HomePage pageResult;
-    if (conversationPageFetcherOverride != null) {
-      final fetched = await conversationPageFetcherOverride!.call();
-      pageResult = (
-        items: fetched.items,
-        ok: fetched.ok,
-        truncated: fetched.truncated,
-        storageCount: fetched.items.length,
-        page: const ConversationPageHeaders(),
-        typed: null
-      );
-    } else if (typedApi != null) {
-      pageResult = await _getTypedHomePage(typedApi, pageOffset, pageCursor, homeMode, startDate, endDate);
-    } else {
-      var storageCount = 0;
-      var page = const ConversationPageHeaders();
-      final fetched = await getConversationsResult(
-        acceptHomeListTranscriptEvidence: true,
-        heldHomeEpisodes: _homeEpisodeAcknowledgements,
-        onStorageCount: (count) => storageCount = count,
-        onPageHeaders: (headers) => page = headers,
-        offset: pageOffset,
-        cursor: pageCursor,
-        homeMode: homeMode,
-        includeDiscarded: showDiscardedConversations,
-        startDate: startDate,
-        endDate: endDate,
-        folderId: selectedFolderId,
-        starred: showStarredOnly ? true : null,
-      );
-      pageResult = (
-        items: fetched.items,
-        ok: fetched.ok,
-        truncated: fetched.truncated,
-        storageCount: storageCount,
-        page: page,
-        typed: null
-      );
-    }
-    if (operationRevision != _conversationFetchRevision) {
-      if (_conversationLoadingRevision == operationRevision) setLoadingConversations(false);
-      return false;
-    }
-    if (pageOffset != _conversationServerOffset) {
-      // A confirmed delete in the already-loaded range shifted this request's offset.
-      setLoadingConversations(false);
-      return _loadMorePage();
-    }
-    if (!pageResult.ok) {
-      loadMoreFailed = true;
+      final pageOffset = _conversationServerOffset;
+      final pageCursor = _conversationServerCursor;
+      final homeMode = _conversationServerMode;
+      final typedApi = _conversationApi;
+      late final _HomePage pageResult;
+      if (conversationPageFetcherOverride != null) {
+        final fetched = await conversationPageFetcherOverride!.call();
+        pageResult = (
+          items: fetched.items,
+          ok: fetched.ok,
+          truncated: fetched.truncated,
+          storageCount: fetched.items.length,
+          page: const ConversationPageHeaders(),
+          typed: null
+        );
+      } else if (typedApi != null) {
+        pageResult = await _getTypedHomePage(typedApi, pageOffset, pageCursor, homeMode, startDate, endDate);
+      } else {
+        var storageCount = 0;
+        var page = const ConversationPageHeaders();
+        final fetched = await getConversationsResult(
+          acceptHomeListTranscriptEvidence: true,
+          heldHomeEpisodes: _homeEpisodeAcknowledgements,
+          onStorageCount: (count) => storageCount = count,
+          onPageHeaders: (headers) => page = headers,
+          offset: pageOffset,
+          cursor: pageCursor,
+          homeMode: homeMode,
+          includeDiscarded: showDiscardedConversations,
+          startDate: startDate,
+          endDate: endDate,
+          folderId: selectedFolderId,
+          starred: showStarredOnly ? true : null,
+        );
+        pageResult = (
+          items: fetched.items,
+          ok: fetched.ok,
+          truncated: fetched.truncated,
+          storageCount: storageCount,
+          page: page,
+          typed: null
+        );
+      }
+      if (operationRevision != _conversationFetchRevision) {
+        if (_conversationLoadingRevision == operationRevision) setLoadingConversations(false);
+        return false;
+      }
+      if (pageOffset != _conversationServerOffset) {
+        // A confirmed delete in the already-loaded range shifted this request's offset.
+        setLoadingConversations(false);
+        return _loadMorePage();
+      }
+      if (!pageResult.ok) {
+        loadMoreFailed = true;
+        setLoadingConversations(false);
+        notifyListeners();
+        return false;
+      }
+      if (homeMode == 'indexed' && pageResult.page.homeMode != homeMode) {
+        // A gate rollback or an older backend invalidated the indexed continuation.
+        return _fetchConversations(restoreMergeWatches: false);
+      }
+      final newConversations = pageResult.items;
+      if (pageResult.truncated && pageResult.storageCount == 0 && newConversations.isEmpty) {
+        // The server could not prepare the first row, so retry at the same offset.
+        // Treat this as a failed page: the UI offers an explicit retry instead of
+        // auto-loading the unchanged offset over and over.
+        loadMoreFailed = true;
+        setLoadingConversations(false);
+        notifyListeners();
+        return false;
+      }
+      loadMoreFailed = false;
+      _conversationServerOffset += _recordServerPageIds(newConversations, pageResult.storageCount);
+      _conversationServerHasMore = pageResult.page.more(
+          storageCount: pageResult.storageCount, pageSize: _conversationPageSize, truncated: pageResult.truncated);
+      _conversationServerCursor = pageResult.page.nextCursor;
+      _conversationPagingKey ??= _homePagingKey();
+      _conversationPagedDeeper = true;
+      final existingIds = conversations.map((conversation) => conversation.id).toSet();
+      final visiblePage = _filterPendingDeletes(newConversations);
+      _recordHomeProcessingPage(visiblePage, processingRevisionsAtStart);
+      conversations = conversations.map(_withHomeProcessingProjection).toList();
+      processingConversations.removeWhere(_hasFailedHomeProcessing);
+      _syncProcessingReconcileTimer();
+      conversations.addAll(visiblePage
+          .where((conversation) => !existingIds.contains(conversation.id))
+          .map(_withHomeProcessingProjection));
+      conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      _groupConversationsByDateWithoutNotify();
+      final siriFetchIsUnfiltered = selectedFolderId == null &&
+          selectedStartDate == null &&
+          selectedEndDate == null &&
+          selectedSpeakerId == null &&
+          !showStarredOnly &&
+          !showDiscardedConversations;
+      if (siriFetchIsUnfiltered && !pageResult.truncated) {
+        final coveredAfter = _conversationServerHasMore && newConversations.isNotEmpty
+            ? newConversations.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
+            : null;
+        final serverRows = conversations.where((row) => _conversationServerLoadedIds.contains(row.id)).toList();
+        SiriIntegration.current.queueReconcileConversations(serverRows, coveredAfter: coveredAfter);
+      } else {
+        SiriIntegration.current.queueUpsertConversations(visiblePage);
+      }
       setLoadingConversations(false);
       notifyListeners();
-      return false;
+      return true;
+    } finally {
+      // A throw anywhere above must not leave Home on the shimmer or block
+      // [getMoreConversationsFromServer]; release only the latch this fetch owns.
+      if (_conversationLoadingRevision == operationRevision && _isLoadingConversationList) {
+        setLoadingConversations(false);
+      }
     }
-    if (homeMode == 'indexed' && pageResult.page.homeMode != homeMode) {
-      // A gate rollback or an older backend invalidated the indexed continuation.
-      return _fetchConversations(restoreMergeWatches: false);
-    }
-    final newConversations = pageResult.items;
-    if (pageResult.truncated && pageResult.storageCount == 0 && newConversations.isEmpty) {
-      // The server could not prepare the first row, so retry at the same offset.
-      // Treat this as a failed page: the UI offers an explicit retry instead of
-      // auto-loading the unchanged offset over and over.
-      loadMoreFailed = true;
-      setLoadingConversations(false);
-      notifyListeners();
-      return false;
-    }
-    loadMoreFailed = false;
-    _conversationServerOffset += _recordServerPageIds(newConversations, pageResult.storageCount);
-    _conversationServerHasMore = pageResult.page
-        .more(storageCount: pageResult.storageCount, pageSize: _conversationPageSize, truncated: pageResult.truncated);
-    _conversationServerCursor = pageResult.page.nextCursor;
-    _conversationPagingKey ??= _homePagingKey();
-    _conversationPagedDeeper = true;
-    final existingIds = conversations.map((conversation) => conversation.id).toSet();
-    final visiblePage = _filterPendingDeletes(newConversations);
-    _recordHomeProcessingPage(visiblePage, processingRevisionsAtStart);
-    conversations = conversations.map(_withHomeProcessingProjection).toList();
-    processingConversations.removeWhere(_hasFailedHomeProcessing);
-    _syncProcessingReconcileTimer();
-    conversations.addAll(
-        visiblePage.where((conversation) => !existingIds.contains(conversation.id)).map(_withHomeProcessingProjection));
-    conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
-    _groupConversationsByDateWithoutNotify();
-    final siriFetchIsUnfiltered = selectedFolderId == null &&
-        selectedStartDate == null &&
-        selectedEndDate == null &&
-        selectedSpeakerId == null &&
-        !showStarredOnly &&
-        !showDiscardedConversations;
-    if (siriFetchIsUnfiltered && !pageResult.truncated) {
-      final coveredAfter = _conversationServerHasMore && newConversations.isNotEmpty
-          ? newConversations.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
-          : null;
-      final serverRows = conversations.where((row) => _conversationServerLoadedIds.contains(row.id)).toList();
-      SiriIntegration.current.queueReconcileConversations(serverRows, coveredAfter: coveredAfter);
-    } else {
-      SiriIntegration.current.queueUpsertConversations(visiblePage);
-    }
-    setLoadingConversations(false);
-    notifyListeners();
-    return true;
   }
 
   Future<void> addConversation(ServerConversation conversation, {bool preserveHomeStep = true}) async {
@@ -1782,7 +1808,12 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _updateConversationProjections(conversation);
   }
 
+  /// Returns index -1 (with the row's day) when [conversation] is deleted or pending deletion: a chat
+  /// citation must not put it back on Home or in Siri.
   (int, DateTime) addConversationWithDateGrouped(ServerConversation conversation) {
+    if (_isHiddenByDelete(conversation.id)) {
+      return (-1, conversationLocalDayKey(conversation.startedAt ?? conversation.createdAt));
+    }
     conversation = _retainingHomeStep(conversation);
     conversations.insert(0, conversation);
     SiriIntegration.current.queueUpsertConversations([conversation]);
@@ -2456,7 +2487,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final origin = Env.apiBaseUrl;
     // Call merge API. Its admission may succeed even if the response is lost;
     // an observational watch never resubmits a destructive merge.
-    final response = await mergeConversations(idsToMerge);
+    final (:response, :rejected) = await (mergeAdmissionOverride ?? mergeConversations)(idsToMerge);
     if (generation != _sessionGeneration ||
         !_isSignedIn() ||
         SharedPreferencesUtil().uid != owner ||
@@ -2467,7 +2498,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     if (response == null) {
       PlatformManager.instance.analytics.conversationMergeFailed(idsToMerge);
-      watchMerge(idsToMerge);
+      // A 4xx admitted nothing: watching would show these rows as merging until the watch expires,
+      // and its journal would bring that back on every refresh.
+      if (!rejected) watchMerge(idsToMerge);
       if (conversationIds != null) {
         for (final id in conversationIds) {
           mergingConversationIds.remove(id);
@@ -2548,7 +2581,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _pendingMerges[key] = (ids: List.of(ids), target: targetId);
     mergingConversationIds.addAll(ids);
     unawaited(_persistMergeWatches());
-    _mergeWatchers[key] = ConversationMergeWatch(
+    late final ConversationMergeWatch watch;
+    _mergeWatchers[key] = watch = ConversationMergeWatch(
       sourceIds: List.of(ids),
       targetId: targetId,
       fetch: _mergeConversationFetcher,
@@ -2596,6 +2630,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
             });
           }
         } else {
+          // No target and the sources are still here, not merging: the merge never took. Drop the
+          // journal row so later refreshes do not show these rows as merging again.
+          if (targetId == null && watch.sourcesPresentNotMerging) {
+            await _queueConversationPersistence(() async {
+              if (!current() || _mergeWatchers.containsKey(key)) return;
+              _pendingMerges.remove(key);
+              await _persistMergeWatches();
+            });
+          }
           await _fetchNewConversations(restoreMergeWatches: false);
         }
       },

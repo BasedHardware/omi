@@ -234,7 +234,10 @@ func (c *client) send(caller LiveCaller, req *http.Request, key string, lookup, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(req.Context().Err(), context.Canceled) {
+		if ctxErr := req.Context().Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", err
 		}
 		return "", classifyTransport(err)

@@ -61,6 +61,13 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
@@ -141,6 +148,8 @@ overlay:
         BATCH_FINAL_PASS_ENABLED:
           config_map: {name: prod-omi-backend-config, key: BATCH_FINAL_PASS_ENABLED}
           category: ops_kill
+        # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+        BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
         # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
         # artifacts on open/play/download only. Kill switch: set false.
         STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
@@ -198,6 +207,9 @@ overlay:
           value: 'true'
         SONIOX_WIRE_LEDGER:
           value: 'true'
+        SONIOX_IDLE_CLOSE_SECONDS:
+          value: '20'
+          category: rollout
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
         LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
@@ -359,6 +371,13 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
@@ -403,6 +422,8 @@ overlay:
         BATCH_FINAL_PASS_ENABLED:
           config_map: {name: prod-omi-backend-config, key: BATCH_FINAL_PASS_ENABLED}
           category: ops_kill
+        # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+        BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
         PUSHER_MAX_CLOSED_RECORD_DRAINS: {value: '64', category: rollout}
         PUSHER_ABANDON_EVICTED_TOKENS: {value: 'on', category: ops_kill}
         PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
@@ -764,6 +785,13 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
           # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
@@ -907,6 +935,8 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -1342,6 +1372,13 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -1349,6 +1386,8 @@ overlay:
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          # SCA-4373. Enable only after workerd serves the receipt endpoint, before any apid upload ramp.
+          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
           GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
@@ -1442,17 +1481,19 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ja, ko, yue, vi, th) starts on Soniox; other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: &cjk_soniox_1214 {value: '{"schema_version":1,"table_version":"cjk-soniox-1214","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ja","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE: &ja_modulate_1218 {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: &batch_vendor_language_split {value: 'true', category: ops_kill}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -1916,6 +1957,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -2021,17 +2069,19 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ja, ko, yue, vi, th) starts on Soniox; other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: *cjk_soniox_1214
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -2408,12 +2458,18 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
-          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -2554,10 +2610,12 @@ overlay:
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-4917: the shipped table (vendor_route_table.prod.json, cjk-soniox-1214), the one it replaced and
+          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
+          # SCA-4917: the shipped table (vendor_route_table.prod.json, ja-modulate-1218), the one it replaced and
           # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
           # no cap (page omi-batch-soniox-daily-hours).
-          BATCH_VENDOR_ROUTE_TABLE: *cjk_soniox_1214
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,

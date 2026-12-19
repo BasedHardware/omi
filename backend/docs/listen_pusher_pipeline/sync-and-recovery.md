@@ -1491,8 +1491,18 @@ group skips admission entirely. Rollout order: [released batch speech stays tran
 
 ### Server-held backfill custody
 
-Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the dark external cohort. Step 0 has no journal. Existing Go pins still route holds. Install migrations 014 and 015 and upgrade workerd first. Verify `journal_bucket`, `journal_claim` and per-chunk `journal_generation`. Recheck generation at dispatch and publication.
+Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the dark external cohort. Step 0 has no journal. Existing Go pins still route holds. Install migrations 015 and 016 and upgrade workerd first. Verify `journal_bucket`, `journal_claim` and per-chunk `journal_generation`. Recheck generation at dispatch and publication.
 
 Owner-authenticated `GET /internal/batch/session-backfill/{content}` looks up a work ID or hold hash. Only inserting `journal_content` owns `journal_seconds`. After all chunks project or fail, commit hourly and monthly usage once, retry fair-use by work ID, then clear dispatch. Purge saves projected seconds before chunk removal. Cancelled receipts report `purge_terminal` when remaining chunks finish. Settle only projected speech against matching `hold_content`, `hold_period` and optional `hold_release` (trial or conversion). Release capacity atomically with debit. Erase fully projected audio and retain incomplete audio without resubmission.
 
 Off stops enrollment and journal submissions. Keep [receipt settlement](changes/2026-12-18-go-backfill-receipts.md) active. Account deletion removes receipts and fences usage.
+
+### One-shot phone WAL sample
+
+`BATCH_WAL_PAIR_SAMPLE_ENABLED` is a live policy switch, off by default. Only literal `true` permits
+[one sample](changes/2026-12-18-wal-pair-sample.md) on one Python production owner drain and database.
+The drain checks it at each step and before comparison, including for previously admitted jobs. Creating
+`batch_pipeline_prod_maintenance/wal_pairs_sca9818` permanently spends the activation. Never delete or reset it.
+To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document.
+A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`.
+Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.

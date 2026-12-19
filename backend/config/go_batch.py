@@ -25,6 +25,11 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def session_receipt_lookup_enabled() -> bool:
+    """Enable only after workerd serves the authenticated receipt endpoint."""
+    return os.getenv('GO_BATCH_SESSION_RECEIPT_LOOKUP') == 'on'
+
+
 def production_session_cohort() -> bool:
     return os.getenv('OMI_ENV_STAGE') == 'prod'
 

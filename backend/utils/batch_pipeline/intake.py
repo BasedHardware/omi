@@ -833,7 +833,7 @@ async def _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, 
 
     if await run_blocking(db_executor, partial(backfill_hours_cap.refuses, uid, plane='batch')):
         return pin, sync_unavailable_response('backfill_capacity')
-    pin = await go_session_intake.enroll_external_owner(
+    pin, _ = await go_session_intake.enroll_external_owner(
         uid, store, content_id, pin, previous, mode, policy, exclusions=()
     )
     return pin, None
@@ -1058,9 +1058,11 @@ async def accept_upload(
 
         async def enroll_owner(pin):
             if routed and go_backfill.supports_target(conversation_id, target):
-                return await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
+                pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
+                return pin, response, None
+            refusal_cause = None
             if admission_store is None:
-                pin = await go_session_intake.enroll_external_owner(
+                pin, refusal_cause = await go_session_intake.enroll_external_owner(
                     uid,
                     store,
                     content_id,
@@ -1077,9 +1079,9 @@ async def accept_upload(
                         record_owner,
                     ),
                 )
-            return pin, None
+            return pin, None, refusal_cause
 
-        pin, response = await enroll_owner(pin)
+        pin, response, refusal_cause = await enroll_owner(pin)
         if response is not None:
             return response
         if pin.admits_go and not previous:
@@ -1602,7 +1604,7 @@ async def accept_upload(
             return await run_blocking(
                 db_executor,
                 fresh_class.admit_served,
-                partial(go_engine.attempt_python_admission, admit, reason=python_reason),
+                partial(go_engine.attempt_python_admission, admit, reason=python_reason, refusal_cause=refusal_cause),
                 store,
                 items,
                 binding,

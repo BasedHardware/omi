@@ -93,6 +93,25 @@ func requiresPlan(chunks []session.Chunk) bool {
 	return false
 }
 
+// admissionPlan is the owner's plan for a billed admission, or nil when none
+// applies. The edge may pass the plan from its last fenced read before
+// admission instead of a second read.
+func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []session.Chunk, details session.UploadDetails) (plan *AudioPlan, err error) {
+	switch p := details.Plan; {
+	case s.Plans == nil:
+	case p != nil:
+		plan = &AudioPlan{Plan: p.Plan, PaidUntil: p.PaidUntil, NewFree: p.NewFree, Now: p.Now}
+	case details.ContentID != "" || requiresPlan(chunks):
+		var observation AudioPlan
+		observation, err = s.Plans.read(ctx, a)
+		plan = &observation
+	}
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
 // AdmitUpload records the upload and its chunks in one owner-scoped transaction.
 func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
@@ -110,13 +129,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		}
 	}
 	var out admittedUpload
-	var plan *AudioPlan
-	if s.Plans != nil && (details.ContentID != "" || requiresPlan(chunks)) {
-		observation, err := s.Plans.read(ctx, a)
-		if err != nil {
-			return nil, false, err
-		}
-		plan = &observation
+	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
+	if planErr != nil {
+		return nil, false, planErr
 	}
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {

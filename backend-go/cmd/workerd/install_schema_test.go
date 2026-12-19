@@ -90,6 +90,10 @@ func TestInstallSchema(t *testing.T) {
 	runCommand("migrate-additive", "pending")
 	runCommand("migration-plan", "current")
 	runCommand("migrate-additive", "current")
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='014_soniox_staging.sql'")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='014_soniox_staging.sql' WHERE name='held'")
 	// A later checksum failure must roll back the earlier pending index.
 	exec("DELETE FROM schema_sessionstore WHERE name='007_authorized_expiry.sql'; DROP INDEX session_compute_authorized_expiry")
 	exec("UPDATE schema_sessionstore SET checksum='changed' WHERE name='012_claim_runnable_index.sql'")
