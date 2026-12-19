@@ -288,7 +288,7 @@ def test_record_lease_invariant_pages_on_first_event_without_pending():
     # A positive five-minute counter increase has the same >0 trigger as its
     # rate, and represents an invariant event rather than a noisy rate level.
     assert actual['data'][0]['model']['expr'] == (
-        'sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)'
+        'sum(increase(omi_record_token_late_append_total{project_id="based-hardware",location="us-central1",cluster=~"__run__|prod-omi-gke",job=~"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher|prod-omi-batch-pipeline-worker|record-seal-repair|record-seal-worker",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend"}[5m])) > 0 or vector(0)'
     )
     quiet = b.evaluate(actual, {'A': {(): [0]}})
     event = b.evaluate(actual, {'A': {(): [1]}})

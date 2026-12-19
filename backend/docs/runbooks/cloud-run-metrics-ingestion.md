@@ -1,22 +1,227 @@
 # Cloud Run application metrics ingestion
 
-## Decision
+## Production cutover and rollback (SCA-9660)
 
-Send one scrape from every Cloud Run instance to Google Managed Service for Prometheus (GMP), then bridge the resulting Cloud Monitoring time series into the self-managed Prometheus that Grafana already uses:
+**Hold both reader rollout and removal until the decision and delivery gates pass.**
+The direct path is the Cloud Run loopback GMP sidecar, Cloud Monitoring,
+`prod-omi-gmp-query-frontend.prod-omi-monitoring.svc:9090`, then Grafana
+`gmp-cloud-run`. The frontend shares the LB/Firestore exporter's identity.
+Keep that release, service account, dev values and every sidecar intact.
+The old sync-only dispatch is retired. Do not rerun historical dispatches.
 
-```text
-backend / desktop-backend process registry
-  -> 127.0.0.1:9090/metrics
-  -> Cloud Run GMP sidecar (one per instance, 30s default / 60s sync + startup/shutdown scrape)
-  -> Cloud Monitoring: prometheus.googleapis.com/omi_*
-  -> isolated prometheus-stackdriver-exporter on GKE (Cloud Monitoring read every 30s)
-  -> kube-prometheus-stack Prometheus (job=cloud-run-application-metrics)
-  -> Grafana unified alerting -> Telegram
+### 1. Establish the baseline without writes
+
+Release owns the following operations. Pin reviewed main, serialize monitoring
+changes and cancel pending copy-back jobs. Verify context
+`gke_based-hardware_us-central1_prod-omi-gke`, namespace `prod-omi-monitoring`.
+Save the three current Helm revisions, user values, manifests and pinned chart
+archives privately. Verify ownership, versions and image digests. Save the
+actual Core Features PrometheusRule and Grafana alert, policy, contact and
+dashboard definitions. Compare the full stack render including GMP overlay,
+stats-proxy hash and PVC retention to live. Stop for unrelated drift.
+
+* Inventory **all** Grafana rules, folders, dashboards, library panels and
+  variables through the authorized reader. Include inherited datasources,
+  mixed targets, hidden queries, paused rules, name regexes and unqualified
+  metric selectors. Resolve recording rules transitively from both replicas'
+  `/api/v1/rules`. Check local API consumers too. Compare effective job filters
+  with the live exporter prefixes, metric rewrites and service namespaces.
+  An empty search for the job string alone cannot establish zero readers.
+* On Dec 18 both Prometheus and the Google API were readable. The Dec 16
+  provisioning backups (run 49880125180) showed 27 extra census-age definitions
+  and 38 dashboard candidate queries. Reconcile current unknown UIDs and drift
+  first. A backup cannot establish today's live Grafana state.
+* Check for the dormant `OmiBatchQuarantineGrowthHigh` definition. It was absent
+  from live Prometheus. Its separate `batch-projection/quarantine-gmp.yaml`
+  retains the 24h threshold for a managed evaluator. Leave it uninstalled if
+  absent. If active, stop until its existing delivery route and decision
+  equivalence have been proved through the managed evaluator. The other
+  projection rules stay local. Queue-flow GlobalRules already evaluate in GMP.
+
+### 2. Require decision and route parity before provisioning
+
+Through Grafana's `/api/datasources/proxy/uid/{prometheus,gmp-cloud-run}/api/v1/query_range`
+compare each old and candidate query at identical timestamps for at least
+24h after full lookback warm-up. Use the actual evaluation interval and
+include quiet, incident, handoff and reset periods. Compare dimensions, values,
+counter resets, histogram buckets and branches. Evaluate Grafana math, missing
+series, no-data/error handling, pending and recovery per instance. Check
+`alerts/datasource-health.json` and both frontend replicas across token renewal.
+Shared gaps, warnings, timeouts, query truncation and changed firing times
+block removal. Probe missing namespaces and a stale publisher separately.
+
+#### Replay with the authorized Grafana reader
+
+From the reviewed checkout, supply the current provisioning rules array
+or grouped Grafana export as `live.json`. Save the pre-migration source to identify the changed UIDs.
+Use the scheduler's actual tick phase and interval in whole seconds for each
+UID in `schedule.json` (for example `{"example-uid":{"interval":60,"anchor":1797555600}}`).
+An anchor is a scheduled evaluation time in Unix seconds, independent of
+when an HTTP query finished. If cadence changed, split the window. Never
+substitute the dashboard step or notification repeat interval. Provide the
+read-only credential through the approved environment injection for
+`MONITOR_GRAFANA_TOKEN`. Keep exports private.
+
+```bash
+git show 56d9db9bab98:backend/charts/monitoring/alert-rules.json > before.json
+python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
+  --live live.json --schedule schedule.json --start 1797382800 --end 1797469200
+python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
+  --live live.json --schedule schedule.json --start 1797469200 --end 1797555600
 ```
 
-This is the only option considered here that preserves per-instance counters across Cloud Run autoscaling and ends in the existing Prometheus datasource. It cannot be verified end to end until the Cloud Run revisions and the new Helm release are deployed after merge.
+The read-only comparison warms pending state before each window, includes
+both endpoints and emits one JSON row per changed reader. Expect **90 unique
+readers per window**, including the 27 active census ages absent from the old
+source export. Missing, paused or unreviewed age rules block removal. Re-run
+both commands with `--controls` for the exact sync numerator and denominator,
+eight device signals and baselines, positive reporting owners, idle leg and
+worker clock, and each fresh age before its historical zero fallback. Require
+real producer events and uninterrupted age coverage. Inspect stderr for
+502s. The reader splits a failing range once at a tick boundary. A repeated
+failure, null result, warning or annotation remains unproven. Record the
+reported datasource, ref and UTC epoch range for targeted investigation.
+Check `route_diff` independently of the decision counts. The two directional
+firing counts can overlap when different instances fire. Differences, shared
+empty ticks, missing schedules, unsupported queries and proxy errors give
+a nonzero exit. Require the full UID set. Paused rows are hypothetical.
+Compare instance eviction, NoData alerts, live state history and delivery
+separately. This replay estimates condition and hold transitions and cannot
+certify those Grafana behaviors.
 
-## Evidence
+#### Dec 19 release hold
+
+Keep both exporters at 120s. The Dec 18 grouped export had 277 rules, including
+27 active census age rules, 12 page and 15 agent. The draft moves those 27
+in place with unchanged UIDs, 10m holds, thresholds and routes. Compare each
+live definition with the reviewed preimage from `e94f1d96ee20` before applying.
+The 31 source definitions absent from that live export need separate approval
+before any full import. Refresh the live inventory and include independent
+changes on main, especially the two SCA-3922 device routes.
+
+Owners replayed the original 63 readers on `45a985b6fd18` with 26 and 11
+firing differences by reader in the two windows. These are simulations, not
+delivery receipts. The additional age readers and the changed stocks join
+require a fresh comparison. Reconcile every directional difference before
+release, including differences on the following readers.
+
+| Reader | Dec 16–17 | Dec 17–18 | What to check |
+| --- | ---: | ---: | --- |
+| Stocks | 126 | 1,441 | The old subtraction returned −58. Keep the same-replica completeness correction and 15m hold. Require 61/61 and a separate stocks page receipt. |
+| Held row | 127 | 75 | Coverage differed on 54 then 28 ticks. Gaps reset the 10m per-leg hold. Keep the six-hour threshold. |
+| Projection drain (paused) | 153 | 90 | Only input C moved. The same 54 then 28 condition differences restart a 15m hold. Leave paused. |
+| Unpublished unit | 14 | 6 | A and B moved. C and F stay local. One clear tick resets five minutes of pending in the second window. |
+| Enrichment fresh dwell / record pending dwell | 19 / 16 | 0 / 0 | Verify handoff and input gaps in the earlier window. |
+| Chat critical | 26 | 16 | Later window had one live-only and 15 candidate-only firing ticks. Compare counter resets and increases in both burn windows. |
+| Chat warning | 170 | HTTP 502 | Repeat through both proxies. Keep the long lookbacks and 15m hold. |
+| Pair stock / stale | 149 / 153 | 412 / 28 | Check the newest clock per leg and same-instance bulk payload. In window two, 25 condition differences become 412 stock firing differences after the 30m hold. |
+| Firestore read step | 1 | 58 | Identify which families crossed both filters and check replica selection against the earlier 13-tick result. |
+| Scrape / egress | 545 / 260 | 0 / 0 | Old exporter availability and direct backend-sync / backend coverage measure different failures. Require explicit acceptance and loss probes for each namespace. |
+| Journey signal dead | 27 | 0 | Check both gateway volume gates and accepted traffic per journey. |
+
+For held, drain and unpublished, inspect the newest worker clock and matching
+payload on each side of every handoff. Both backend-integration and GKE
+published in both windows. Never fill a missing leg from an older replica.
+Preserve the 1,200s freshness limit. For chat, the Dec 17 04:39 UTC one-hour
+failure and acceptance increases were 4.083/45.349 locally and 4/47.436 on
+GMP. These fall on opposite sides of 8.64%. Changing the threshold would
+hide a measurement difference.
+
+The live snapshot condition is **age > 0 for 15m**. A new timestamp that
+still has positive age does not reset pending. Keep that behavior during
+migration. Retain the critical human page to `Omi - Services Alerting (Telegram)`,
+owner `batch-pipeline`, 30s wait, 5m grouping and 4h repeat. SCA-2119 owns
+the separate info contact and age > 900s with zero pending. Preserve the
+contact checks and incident recorder. If Pipeline changes the live route or
+timing first, stop, get explicit joint acceptance, update the candidate and
+replay the new live policy. Never restore a stale policy over a later approval.
+
+Both worker deployments had `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`.
+The promotion scan publishes the idle age with a 1,200s expiry. The other
+held legs cannot stand in for idle backlog. Require positive producer proof.
+Verify dispatch increments for `enqueue_uncertain` and total attempts. The
+counter has a declaration but no increment site in the reviewed backend.
+For legacy sync transcription require real job outcomes and the 200-job
+volume gate. For each device signal verify a covered hour with positive
+reporting owners, current counts and baseline counts on the same replica.
+The collector omits those per-signal gauges when no owners report. Do not
+accept matching empty results as evidence of functioning detection. Firestore had source samples on both sides, but different
+families crossed the doubling and 100/s filters. Compare 2h rates and their
+24h offsets. Keep all thresholds intact.
+
+Require a completed scheduled pass with count, oldest age (including the
+documented −1 sentinel) and an observation timestamp equal to the winning
+snapshot on that replica. A failed sample can retain a recent reading from
+an earlier pass. Confirm the stricter same-pass check with Owners. SCA-9670
+owns the failed aggregations for `batch:committed`,
+`batch:ready_runnable` and `batch_projection:completed`. A fresh snapshot
+alone is insufficient. Keep the companion alarm for a fresh lifecycle leg
+with no matching bulk value. Owners accepted these two detection corrections.
+Reconcile the other differences and replacement probe semantics separately.
+
+### 3. Move readers with both copies still serving
+
+1. Verify the existing SCA-2119 silent contact and Multica incident path,
+   including no Bark wake for snapshot loss. Verify the separate stocks
+   page and normal human delivery paths. Require a completed scheduled
+   census with 61/61 fresh keys, units, oldest ages and observation clocks,
+   snapshot age below 900 seconds and per-stock observations below 1800.
+   Test loss and recovery on isolated fixtures. Verify all 27 age rules remain
+   active on the same UIDs. Never pause or retire them during this cutover.
+   Require independent receipts for the live human page and staged silent
+   contact. Verifying that contact does not authorize switching the rule.
+2. Use the protected `grafana_dashboard_provisioning.yml` production writer
+   on reviewed main with `alert_scope=all`, `scope=full` only after approving
+   the full diff. Preserve its backups. Read back split/combined UIDs, both
+   datasource fields, labels, pending, pause state, notification settings,
+   mutes and actual delivery receipts. Check Core Features 8 and 84, Resilience
+   3, 7 and 14, Fleet, Translation and the census board at short and long ranges.
+   Keep local GKE targets and local branches of mixed alerts intact.
+3. Apply the reviewed `core-features/recording-rules.yaml` only after checking
+   downstream readers. Both live replicas previously still had journey,
+   client-journey, summary-vector and subscription recordings. Verify their
+   removal on both replicas and preservation of Listen and gateway recordings.
+   Repeat the inventory and shadow. Require zero active dependencies and
+   fresh direct data for the entire observation window before continuing.
+
+### 4. Retire only the two copies
+
+Release must confirm the external deployer entry is gone and recheck the
+saved revisions. Review the exact Helm resources before each uninstall.
+Keep history for recovery. Stop at the first error or reader regression.
+
+```bash
+set -euo pipefail
+ctx=gke_based-hardware_us-central1_prod-omi-gke
+ns=prod-omi-monitoring
+for release in prod-omi-cloud-run-sync-metrics-exporter prod-omi-cloud-run-metrics-exporter; do
+  helm --kube-context "$ctx" -n "$ns" uninstall "$release" --keep-history --wait --timeout 10m
+done
+```
+
+Verify both Deployments and Services absent. Then dispatch protected
+`gcp_cloud_run_metrics_egress.yml` on reviewed main with `environment=prod`,
+`import_grafana=false`, pager and adapter flags off and no rollback revision.
+The stack step refuses to drop the scrape while either Deployment exists.
+Read back the live config and targets on **each** Prometheus replica after
+reload. Require zero `cloud-run-application-metrics` jobs/targets, no new
+bridge samples after staleness, both frontend replicas healthy, and unchanged
+LB/Firestore, adapter, HPA, canary and delivery health. Historical series
+can persist through retention. Record revisions, timestamps and readbacks.
+
+### Rollback at any failed gate
+
+Before removal restore changed reader definitions and recording rules from
+the private backups, respecting provenance. After removal first restore both
+exporters from the saved deployed revisions using the authorized Helm rollback
+path or the exact archived charts and values. Restore the previous scrape
+configuration with a reviewed stack render retaining PVCs, replica count,
+frontend and stats-proxy hash. Never blindly roll back the entire stack.
+Check both releases and targets, fresh normalized samples, complete long
+windows, census keys and routes before restoring any dependent reader.
+Repeat definition and delivery checks. Do not re-enable the retired deployer.
+
+## Original rollout evidence
 
 Repository evidence:
 
@@ -223,106 +428,21 @@ original config and allocation. For the next deployment, restore the sync
 Do not mutate or delete historical secret versions or change CPU billing as a
 rollback shortcut.
 
-## Options considered
-
-### Scrape the public Cloud Run URL from GKE — rejected
-
-Cloud Run load balances each request to one arbitrary instance. A scrape sees one process registry, misses the others, and can jump between instances on successive scrapes. Counter rates and histogram populations become wrong as soon as the service has more than one instance. Authentication does not fix target discovery.
-
-### Use the GKE managed collectors directly — rejected
-
-GMP is enabled in both clusters, but its managed collectors discover GKE workloads through `PodMonitoring`. They cannot discover Cloud Run instance-local targets. GMP is still useful as the remote storage/export API when each Cloud Run instance runs its own sidecar.
-
-### Cloud Run GMP sidecar, query Cloud Monitoring from Grafana — viable fallback
-
-Grafana can provision its built-in Google Cloud Monitoring datasource, and the prod Grafana GSA already has read access. This removes the second exporter and preserves PromQL support in Cloud Monitoring. It does not put the series in the kube-prometheus-stack Prometheus, so existing Prometheus-only alert and recording-rule contracts would split across datasources. Use this fallback if Stackdriver exporter API cost or metric conversion proves unacceptable.
-
-### Pushgateway — rejected
-
-Pushgateway is intended for short-lived batch jobs, not autoscaled services. Instance grouping keys require deletion on shutdown, stale series survive crashes, and pushed cumulative counters do not have the same lifecycle semantics as per-instance Prometheus targets.
-
-### Extend the existing 1-second Stackdriver exporter — rejected on cost, not capability
-
-The exporter accepts `prometheus.googleapis.com/` prefixes and converts Cloud Monitoring cumulative metrics to Prometheus counters and distributions to histograms, reconstructing `_sum` as distribution mean multiplied by count. But it calls Cloud Monitoring on each Prometheus scrape. Adding many per-instance application series to the existing 1-second release would cause roughly 30 times the API reads of a 30-second bridge. The chosen implementation reuses the same chart, GSA, and monitored project in an isolated release.
-
-### Dedicated isolated Stackdriver exporter — selected
-
-The new release imports only `prometheus.googleapis.com/omi_*` and filters monitored resources to `cluster=__run__` with namespace `backend` or `desktop-backend`. The namespace disjunction must be written as `resource.labels.namespace=one_of("backend","desktop-backend")`: Cloud Monitoring rejects a filter that mixes `AND` with `OR` across `resource.labels` restrictions (`AND and OR cannot be mixed for 'resource.labels' restrictions`, HTTP 400), and the exporter absorbs that rejection per descriptor without ever going unready. It reuses the existing exporter Kubernetes service account, so no new Workload Identity binding is required. Prometheus scrapes it every 30 seconds. The original load-balancer exporter and its HPA-sensitive cadence are unchanged.
-
-## Metric names are rewritten back at scrape time
-
-The Stackdriver exporter renames everything it imports to
-`stackdriver_<monitored resource>_<metric type>_<value type>`. Left alone,
-`omi_journey_accepted_total` would arrive from Cloud Run as
-`stackdriver_prometheus_target_prometheus_googleapis_com_omi_journey_accepted_total_counter`,
-and every existing alert, recording rule, and dashboard would go on matching nothing while the
-metrics were demonstrably flowing.
-
-**Ingested-but-unmatched is the same outage as never-ingested.** It is what kept
-`omi-journey-chat-fail` armed and unfirable through a 19-hour incident, and importing metrics under
-names nothing queries would reproduce it in a new form.
-
-The `cloud-run-application-metrics` job therefore rewrites `__name__` back to the plain form:
-
-```yaml
-metric_relabel_configs:
-  - source_labels: [__name__]
-    regex: "stackdriver_prometheus_target_prometheus_googleapis_com_(omi_.+?)_(counter|gauge|histogram|summary|untyped|unknown)(_bucket|_sum|_count)?"
-    target_label: __name__
-    replacement: "${1}${3}"
-```
-
-Group 3 preserves the `_bucket` / `_sum` / `_count` suffixes so histograms stay queryable, and the
-non-greedy group 1 with full anchoring survives metric names that themselves contain a value-type
-word. `test_monitoring_telemetry_contract.py` pins the regex and its recovered names in both
-environments.
-
-After the rewrite, a GKE-sourced and a Cloud Run-sourced `omi_journey_accepted_total` are the same
-metric, told apart by their `service_name` label. That is deliberate: it means the existing alert
-corpus works against Cloud Run traffic with no query changes.
-
-### If the regex is wrong, you will be told
-
-The exact exporter naming cannot be confirmed until the pipeline is live, so the rewrite is a
-prediction. `omi-cloud-run-metric-names-unnormalized` fires when any un-normalized `stackdriver_*`
-`omi_` series survives on this job:
-
-```promql
-count({job="cloud-run-application-metrics", __name__=~"stackdriver_.*_omi_.*"}) or vector(0)
-```
-
-Correct the regex and re-upgrade the release. **Do not** write alerts against the mangled names —
-that hard-codes the defect into the alert corpus.
-
 ## Counter, histogram, and label semantics
 
 Every Cloud Run instance produces a distinct mandatory `instance` series. Counter queries must aggregate rates, never sum raw counters across time:
 
 ```promql
 sum by (service_name, journey, outcome) (
-  rate(omi_client_journey_terminal_total[5m])
+  rate(omi_client_journey_terminal_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend"}[5m])
 )
 ```
-
-(The name above is the rewritten one. Query the plain `omi_*` names, not the exporter's.)
-
-Confirm the exact normalized name in Prometheus before installing an alert; Stackdriver exporter builds names from `stackdriver`, monitored resource type, Cloud Monitoring metric type, and value type. It retains metric and monitored-resource labels. Cloud Monitoring distributions become Prometheus histograms; the exporter reconstructs `_sum` as distribution mean multiplied by count. Both bucket-based `histogram_quantile` and `_sum / _count` queries are available, but verify the normalized series names after deployment.
 
 Do not add uid, conversation, request, or configuration labels. The runtime rollout
 adoption families are the explicit revision-label exception; see
 [runtime rollout export](runtime-rollout-export.md). `service_name`, bounded journey/outcome labels, and the required instance identity are sufficient. Revision/configuration target labels are explicitly disabled in the checked-in `RunMonitoring` config to avoid rollout-driven series churn.
 
-## Cost and cardinality
-
-There are three costs:
-
-1. GMP ingestion: at a 30-second interval, `S` exported series across `I` average active instances produce approximately `86,400 * S * I` samples per 30-day month. At the documented first-tier $0.06/million samples, 100 series across 10 instances is about $5.18/month.
-2. Cloud Monitoring reads: the isolated 30-second exporter reduces API series reads by about 30x compared with the existing 1-second exporter. Keep the `omi_` metric relabel and service filter narrow.
-3. Cloud Run resources: backend and desktop-backend default to a 0.25-vCPU / 512Mi collector with independent 1-CPU rollback options; the three sync/integration services use their smaller profile above. Always-allocated CPU is retained because Google warns request-based CPU can miss low-QPS scrapes. Instance CPU is the sum of container limits; the general fractional-instance restrictions do not alone establish that a fractional collector is invalid on a multi-container instance above 1 vCPU. The recorded sync control-plane validation is configuration evidence for that shape, not desktop qualification or runtime load acceptance. With prod min scale 1, desktop's application and sidecar are billed while idle; measure total service cost after the rollout.
-
-The 10,000-sample and 30-label scrape limits cap accidental explosions. A limit breach fails the scrape and should be treated as an observability incident, not raised without a label review.
-
-## Deploy and verify
+## Local checks
 
 Run the focused repository contracts first:
 
@@ -339,57 +459,6 @@ pytest -q tests/unit/test_attach_cloud_run_gmp_sidecar.py \
 python3 deploy/compose_runtime_env.py --check
 ```
 
-After merge, platform deployment is still required; repository changes alone do not mutate Cloud Run or GKE. The repository now owns both halves instead of leaving Helm commands as an undocumented manual release:
-
-- `.github/workflows/gcp_cloud_run_metrics_egress.yml` runs automatically for relevant changes on `main` and atomically installs the dev exporter plus the dev Prometheus scrape configuration. It uses the live release name `dev-kube-prometheus-stack`, not the failed historical `dev-omi-kube-prometheus-stack` release.
-- Production is an explicit protected-environment dispatch from `main`. It atomically upgrades `prod-omi-cloud-run-sync-metrics-exporter`, `prod-omi-cloud-run-metrics-exporter` and the live `prod-omi-kube-prometheus-stack` release with pinned chart versions. The stack upgrade passes Grafana's `omi-stats-proxy-sha256` annotation computed from the checked-out `stats_proxy.py`; the `grafana-stats-proxy` ConfigMap stays parent-applied and must match it.
-- Both paths render first, install the isolated exporter before its scrape target, wait for Helm readiness, and verify the exporter Deployment and Service.
-
-1. Confirm the automatic `Deploy Cloud Run Metrics Egress` development run succeeded after merge. If it must be retried, dispatch it from `main`:
-
-```bash
-gh workflow run gcp_cloud_run_metrics_egress.yml --ref main -f environment=development
-```
-
-2. Run the normal backend and desktop-backend deployment workflows in dev. They deliver the checked-in non-sensitive collector config via revision-local `OMI_GMP_RUN_MONITORING_CONFIG` (`--config-env`) into a two-container no-traffic candidate without adding Secret Manager versions, and run the existing acceptance gates before promotion.
-3. Confirm each Cloud Run revision has two containers without displaying environment values:
-
-```bash
-gcloud run services describe desktop-backend --project=based-hardware-dev --region=us-central1 --format='value(spec.template.spec.containers.name)'
-gcloud run services describe backend --project=based-hardware-dev --region=us-central1 --format='value(spec.template.spec.containers.name)'
-```
-
-4. Confirm the collector has successful scrapes and no export errors:
-
-```bash
-gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="desktop-backend" AND labels."run.googleapis.com/container_name"="collector"' \
-  --project=based-hardware-dev --freshness=30m --limit=50
-```
-
-5. In Cloud Monitoring Metrics Explorer, use PromQL and query an idle, zero-initialized metric such as `omi_journey_accepted_total`. Confirm both `service_name="backend"` and `service_name="desktop-backend"` exist and instances are distinct.
-6. Confirm data actually crossed the bridge. `up` is not that proof: it reports only that Prometheus reached the exporter's own `/metrics`, and it stayed 1 for 21 hours while every Cloud Monitoring query returned HTTP 400 and not one series was imported. Require all three, in this order:
-
-```promql
-up{job="cloud-run-application-metrics"}                                  # exporter reachable  — necessary, not sufficient
-stackdriver_monitoring_last_scrape_error{job="cloud-run-application-metrics"}   # MUST be 0: the upstream query was accepted
-count({job="cloud-run-application-metrics", __name__=~"omi_.*"})         # MUST be > 0: series arrived, under their plain names
-```
-
-Query the plain `omi_*` names, not the `stackdriver_prometheus_target_...` form. The scrape job rewrites `__name__` back to the plain name, so on a healthy deployment the mangled form returns zero — reading it as a health check inverts the signal. The mangled form is what `omi-cloud-run-metric-names-unnormalized` watches for, and it should be empty.
-
-The target stays `coverage_status: declared` until both prod services serve the sidecar and a per-service freshness alert can be written against a real series.
-
-7. Generate one known dev client journey, then confirm the corresponding counter increases in Cloud Monitoring and in kube-prometheus-stack after the one-minute exporter offset. Compare `sum(rate(...[5m]))` by service between both stores.
-8. Dispatch the production metrics egress workflow from `main`, then deploy the prod Cloud Run revisions and repeat the checks before enabling any new Grafana alert:
-
-```bash
-gh workflow run gcp_cloud_run_metrics_egress.yml --ref main -f environment=prod
-```
-
-9. Confirm the public route remains protected without printing the token: unauthenticated and invalid-bearer requests to `/metrics` must return 401; only the loopback listener is unauthenticated.
-
-Rollback Cloud Run traffic with the existing recovery workflows. Rolling back to a pre-sidecar revision removes new ingestion for that service but does not affect request serving. Roll back the monitoring changes with Helm rollback of both environment-specific releases; do not change the original load-balancer exporter.
-
 ## Notifications job metrics
 
 `gcp_notifications_job.yml` uses the same pinned collector/config-secret helper
@@ -401,12 +470,7 @@ reads `K_SERVICE` for its namespace (see [upstream metadata mapping](https://git
 Cloud Run Jobs supply `CLOUD_RUN_JOB` instead, so the helper explicitly gives
 only the collector process `K_SERVICE=$CLOUD_RUN_JOB` inside its wrapper
 (without deploying a reserved service env name). The resulting GMP target
-has `namespace=notifications-job` and `cluster=__run__`. Both environments'
-`<env>_omi_cloud_run_metrics_exporter.yaml` add this exact namespace to `one_of`;
-the sync services are imported by the separate `<env>_sync_omi_cloud_run_metrics_exporter.yaml`
-release, limited to consumed families.
-The kube-prometheus-stack values own the scrape and name normalization, not
-the monitored-resource namespace filter.
+has `namespace=notifications-job` and `cluster=__run__`.
 
 The pinned collector image contains `/bin/sh` and `/run-gmp-entrypoint`.
 A shared in-memory completion marker bounds its lifetime: the application
@@ -429,8 +493,7 @@ Grant the role, then confirm that collector logs show no `PermissionDenied`.
 Recap outcome health does not wait for this: it reads Cloud Logging metrics
 (see the daily-summary runbook).
 
-Dispatch the notifications job and production metrics-egress workflows after
-merge. The Core Features daily-recap row stays No-data until both ship.
+Check the daily-recap row through the direct datasource after job rollout.
 The two log-based Cloud Monitoring alerts require only the notifications
 workflow: sustained incomplete cohort rate for three hours, or a summary
 heartbeat absent for 60 minutes under the always-on 15-minute schedule.

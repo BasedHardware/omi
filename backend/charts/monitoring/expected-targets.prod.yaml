@@ -129,15 +129,6 @@ scrape_jobs:
     coverage_status: enforced
     coverage_modes: [down, absent, empty]
 
-  - name: cloud-run-application-metrics
-    job_matcher: 'job=~"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics"'
-    mechanism: additionalScrapeConfigs
-    source: prometheus.googleapis.com/omi_
-    auth: null
-    coverage_alert: omi-scrape-cloud-run-application-metrics
-    coverage_status: enforced
-    coverage_modes: [down, absent, empty]
-
   - name: gpu-metrics
     mechanism: additionalScrapeConfigs
     auth: null

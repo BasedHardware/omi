@@ -45,14 +45,3 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "More than 30% of batch recovery dispatches were held in the last hour"
-        - alert: OmiBatchQuarantineGrowthHigh
-          expr: >-
-            max(omi_batch_pipeline_census_state_units{machine="batch",state="quarantined"}
-              and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine="batch",state="quarantined"} < 3600))
-            -
-            max(omi_batch_pipeline_census_state_units{machine="batch",state="quarantined"} offset 24h
-              and (time() - 86400 - omi_batch_pipeline_census_state_observed_at_seconds{machine="batch",state="quarantined"} offset 24h < 3600))
-            > 20000
-          labels: {severity: critical}
-          annotations:
-            summary: "Batch quarantine grew by more than 20,000 units in 24 hours"

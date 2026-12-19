@@ -25,9 +25,7 @@ wait 5m, group interval 1h, repeat 24h. This is a per-rule digest, not a global
 hourly report: changing groups can notify hourly, a new alertname gets its own
 initial notification, and resolved-before-wait groups may never notify. Critical
 severity retains immediate paging. The shared contact remains audible: batching
-reduces interruptions but does not promise silent warnings. The only severity and
-receiver exception is the approved census exporter-loss route described below;
-it leaves the shared contact untouched.
+reduces interruptions but does not promise silent warnings. The staged census info contact below leaves the shared receiver untouched.
 
 `telegram.tmpl` is a Grafana Go notification template group. Apply
 `telegram-settings.json` to the existing Telegram receiver settings, preserving
@@ -68,9 +66,14 @@ Recovered: 3 instance(s).
 Rule: https://monitor.omi.me/alerting/grafana/test/view
 ```
 
-## Census exporter-loss info
+## Census exporter-loss info (separate Pipeline cutover)
 
-`omi-census-snapshot-blind` uses the dedicated receiver `Omi - Census Snapshot Info (Telegram)`.
+During SCA-9660, `omi-census-snapshot-blind` retains its live critical human
+page on `Omi - Services Alerting (Telegram)`, 30s wait, 5m group, 4h repeat,
+`$A > 0` for 15m. Stop on live drift. The SCA-2119 contact and incident
+procedure below stay staged until explicit Pipeline and Margin acceptance.
+
+The separate receiver is `Omi - Census Snapshot Info (Telegram)`.
 Create it by duplicating the existing Telegram integration through Grafana's protected
 contact-point workflow. Preserve its authorized bot-token reference, chat destination and
 thread settings; apply `telegram-census-info-settings.json` to the clone. That profile sets
@@ -83,7 +86,7 @@ This separate contact point is not created by the Helm chart or alert-rule expor
 must create and verify the clone through the protected Grafana path before the next full
 alert-rules apply or census-scope apply. The provisioner reads the live contact and fails
 closed unless its token reference and silent setting are present; do not bypass that gate.
-The alert rule's evaluation is `for: 0s` at `$A > 900`.
+Pipeline's separate target is `for: 0s` at `$A > 900`. Rebaseline before switching.
 
 Pipeline owns the Multica record when this receiver sends a firing. This is an explicit
 owner step, not an automated Grafana-to-Multica bridge. From the repository root in an

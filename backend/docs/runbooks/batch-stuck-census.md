@@ -266,11 +266,12 @@ alert or dashboard to production.
    `grafana_dashboard_provisioning.yml` with `environment=prod` and
    `scope=census`. That scope resolves from
    `backend/charts/monitoring/provisioning-scopes.json` to this dashboard and
-   to the rules in `alerts/batch-census.json`. After all replacement definitions
-   pass readback, the dispatch pauses the 27 historical age alarms listed in
-   `retired-census-age-rules.json` that are still active and match their reviewed
-   definitions. An edited historical alarm requires owner review. Its pre-write
-   backup includes the complete original definition of each alarm it can pause.
+   to the rules in `alerts/batch-census.json`. All 27 census age alarms remain
+   active under their existing UIDs. The provisioner checks existing definitions
+   against `census-age-preimages.json` or the current direct reader, backs up
+   the original definitions and refuses intervening edits. Keep the snapshot
+   human page during the GMP migration. The separate Pipeline info route and
+   timing change require explicit reconciliation before either can supersede it.
    The dispatch prints `SCOPE census: …` with the selected dashboard UIDs and
    rule UIDs, then verifies each installed UID by read-back. Roll back a scoped
    apply by restoring exactly those definitions from the run's

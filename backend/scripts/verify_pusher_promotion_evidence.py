@@ -62,7 +62,7 @@ CONTROL_PATHS = (
     "backend/scripts/pusher_*.py",
     "backend/scripts/verify_pusher_*.py",
     "backend/scripts/admit_role_image.py",
-    "backend/scripts/census_age_retirement.py",
+    "backend/scripts/census_age_readers.py",
     "backend/scripts/cloud_run_scope.py",
     "backend/scripts/deploy-backend-config.sh",
     "backend/scripts/deploy_status_report.py",

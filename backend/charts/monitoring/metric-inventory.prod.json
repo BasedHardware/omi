@@ -2447,22 +2447,14 @@
     "omi_listen_receive_failures_total",
     "omi_held_content_paid_oldest_age_seconds",
     "omi_held_content_paid_observed_at_seconds",
-    "omi_cap_hold_redrive_owners_total"
+    "omi_cap_hold_redrive_owners_total",
+    "omi_queue_oldest_ready_sample_unknown"
   ],
   "legacy_debt": {
     "bfobs1syncenq01": {
-      "sha256": "736f058e0b07d9e3bb29f77ffc0488a775a2cecbd88c4d306b6f9cd55eff214c",
-      "errors": [
-        "missing metrics: omi_sync_dispatch_attempts_total"
-      ],
-      "reason": "Existing rule outside this admission slice; unchanged fingerprint only, not deployment approval."
-    },
-    "omi-cloud-run-metric-names-unnormalized": {
-      "sha256": "3bcde82824b3134e89cb8ddd7f01cb913963c98231d1275634667125adc72e65",
-      "errors": [
-        "regex/negative metric-name selector needs explicit inventory review"
-      ],
-      "reason": "Existing rule outside this admission slice; unchanged fingerprint only, not deployment approval."
+      "sha256": "75edb9fb6925eaacb6b503af562104aeeacfc7af7c8123d71115aa215d524824",
+      "errors": [],
+      "reason": "Preserve the existing Error policy during the GMP migration. Direct-path delivery requires Release verification."
     },
     "omi-stt-account-state": {
       "sha256": "8650917e09587a997804eac703fd5373255bd81bbb445436e1c9a92480c63e6a",
@@ -2471,12 +2463,10 @@
       ],
       "reason": "Existing rule outside this admission slice; unchanged fingerprint only, not deployment approval."
     },
-    "omi-queue-oldest-ready": {
-      "sha256": "d473be07d4c6670398390eaf713b843b10bf067f07fc24399f8f2022bf1af51f",
-      "errors": [
-        "missing metrics: omi_queue_oldest_ready_sample_unknown"
-      ],
-      "reason": "Paused by admission hold; unpausing requires reviewed proof and removal of the hold."
+    "omi-cloud-run-metric-names-unnormalized": {
+      "sha256": "56ce4acd0cec8bb04ffa98c2e11b7396e1d8016d430750bf267411ae8cf98f85",
+      "errors": [],
+      "reason": "Preserve the existing Error policy during the GMP migration. Direct-path delivery requires Release verification."
     }
   },
   "admission_holds": {
@@ -2498,25 +2488,73 @@
       "evidence": "GMP/Cloud Monitoring read-only series list 2026-11-12: the caller-overflow alert reads both families on this datasource; omi_firestore_caller_label_overflow_total carries service_name and omi_firestore_billed_reads_by_caller_total carries caller/collection/kind/service_name. The in-cluster Cloud Run bridge keeps only documents_per_operation and read_operations_total, so neither family is imported there. GMP instant and query_range reads on 2026-11-12T06:51Z: firestore_googleapis_com:document_read_count has 3 series (type=LOOKUP|QUERY|NOT_FOUND, monitored_resource=firestore_instance, project_id=based-hardware) and sums to ~1.18M per 60s (~1.70B/day), matching the native document/read_count. The in-cluster snapshot does not contain this family; omi_sync_queue_wait_seconds_bucket was the earlier scoped entry.",
       "declared_metrics": [
         "cloudtasks_googleapis_com:queue_task_attempt_count",
+        "llm_gateway_requests_total",
         "logging_googleapis_com:user_omi_cloud_run_instance_start_failures",
         "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_count",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_advanced_sum",
         "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy",
         "logging_googleapis_com:user_omi_pipeline_upload_admission_503",
+        "omi_backlog_state_transitions_total",
+        "omi_batch_held_expired_observed_at_seconds",
+        "omi_batch_held_expired_total",
+        "omi_batch_held_expired_units",
+        "omi_batch_held_oldest_age_seconds",
+        "omi_batch_leader_lease_total",
+        "omi_batch_pipeline_census_registered_stocks",
+        "omi_batch_pipeline_census_snapshot_timestamp_seconds",
         "omi_batch_pipeline_census_state_observed_at_seconds",
         "omi_batch_pipeline_census_state_oldest_age_seconds",
+        "omi_batch_pipeline_census_state_units",
+        "omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds",
+        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_units",
         "omi_batch_pipeline_privacy_post_window_dead_letters_total",
-        "omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds",
-        "omi_batch_pipeline_privacy_post_window_census_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_execution_due",
         "omi_batch_pipeline_privacy_post_window_outcomes_total",
         "omi_batch_pipeline_privacy_post_window_pending",
         "omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_proof_due",
+        "omi_batch_pipeline_vendor_in_flight",
+        "omi_batch_pipeline_vendor_in_flight_limit",
+        "omi_batch_pipeline_vendor_overflow_diverted_total",
+        "omi_batch_projection_drain_oldest_age_seconds",
+        "omi_batch_record_dead_letter_observed_at_seconds",
+        "omi_batch_record_dead_letter_total",
+        "omi_batch_record_dead_letter_units",
+        "omi_batch_record_pending_count",
+        "omi_batch_record_pending_new_oldest_age_seconds",
+        "omi_batch_record_pending_observed_at_seconds",
+        "omi_batch_record_pending_scan_truncated",
+        "omi_batch_timeliness_backlog_units",
+        "omi_batch_timeliness_new_oldest_age_seconds",
+        "omi_batch_timeliness_observed_at_seconds",
+        "omi_batch_timeliness_scan_truncated",
+        "omi_capture_finalization_failures_total",
+        "omi_capture_retry_cap_total",
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners",
+        "omi_enrichment_obligation_count",
+        "omi_enrichment_obligation_new_oldest_age_seconds",
+        "omi_enrichment_obligation_observed_at_seconds",
+        "omi_enrichment_obligation_scan_truncated",
+        "omi_enrichment_summary_repair_count",
+        "omi_enrichment_summary_repair_observed_at_seconds",
+        "omi_finalization_byok_new_oldest_age_seconds",
+        "omi_finalization_byok_observed_at_seconds",
+        "omi_finalization_byok_scan_truncated",
+        "omi_finalization_pair_mismatch",
+        "omi_finalization_pair_new_mismatch",
+        "omi_finalization_pair_observed_at_seconds",
+        "omi_finalization_pair_scan_truncated",
+        "omi_firestore_documents_per_operation_sum",
         "omi_held_content_fleet_snapshot_timestamp_seconds",
+        "omi_journey_accepted_total",
+        "omi_journey_terminal_total",
+        "omi_log_exception_events_total",
         "omi_pusher_http_requests_total",
         "omi_pusher_http_response_seconds_bucket",
         "omi_pusher_http_response_seconds_count",
@@ -2525,21 +2563,24 @@
         "omi_queue_input_observed",
         "omi_queue_runnable_depth",
         "omi_queue_window_rows",
-        "omi_batch_pipeline_vendor_overflow_diverted_total",
-        "omi_batch_pipeline_vendor_in_flight",
-        "omi_batch_pipeline_vendor_in_flight_limit",
-        "omi_log_exception_events_total",
-        "omi_batch_leader_lease_total",
+        "omi_record_seal_nojob_count",
+        "omi_record_seal_nojob_observed_at_seconds",
+        "omi_record_seal_nojob_scan_truncated",
+        "omi_record_seal_oldest_age_seconds",
+        "omi_record_token_late_append_total",
+        "omi_record_token_lease_expired_sealed_total",
         "omi_recovery_attempted_total",
         "omi_recovery_failed_total",
-        "omi_recovery_succeeded_total",
         "omi_recovery_last_success_timestamp_seconds",
-        "omi_summary_auto_retry_total",
-        "omi_scan_loop_rows_total",
+        "omi_recovery_succeeded_total",
         "omi_scan_loop_last_pass_timestamp_seconds",
-        "omi_scan_loop_last_progress_timestamp_seconds"
+        "omi_scan_loop_last_progress_timestamp_seconds",
+        "omi_scan_loop_rows_total",
+        "omi_summary_auto_retry_total",
+        "omi_sync_dispatch_attempts_total",
+        "omi_sync_transcription_job_total"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml. SCA-8006 Pusher HTTP response metrics are declared in backend/utils/observability/pusher_http.py and admitted by the primary Pusher PodMonitoring."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml. SCA-8006 Pusher HTTP response metrics are declared in backend/utils/observability/pusher_http.py and admitted by the primary Pusher PodMonitoring. Production application selectors use the Cloud Run sidecars and GKE PodMonitoring jobs. See backend/docs/runbooks/cloud-run-metrics-ingestion.md for the SCA-9660 source and replay checks. Declarations do not prove sample presence."
     }
   }
 }

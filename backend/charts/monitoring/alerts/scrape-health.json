@@ -908,7 +908,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Scrape health",
-    "title": "cloud-run-application-metrics scrape health (down/absent/empty)",
+    "title": "Cloud Run metrics - Sync sidecar down",
     "condition": "B",
     "data": [
       {
@@ -918,13 +918,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "(max(max_over_time(up{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) or vector(0)) < bool 1",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -984,12 +984,12 @@
     "annotations": {
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
-      "summary": "cloud-run-application-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} over 15m < 1, sustained 30m",
-      "user_impact": "Cloud Run omi_* journey, batch and owner-recognition alerts may go blind; this is not confirmed user impact.",
-      "scope": "prod-omi-cloud-run-metrics-exporter and prod-omi-cloud-run-sync-metrics-exporter in prod-omi-monitoring; only total release loss is detected.",
-      "verification": "Inspect both exporter releases and logs in prod-omi-monitoring. Empty scrapes with up=1 can indicate Cloud Monitoring filter rejection; check collection errors and scrape sample counts.",
-      "safe_next_action": "Confirm filter rejection or resource starvation in exporter logs before restoring known-good filters or requests through the documented monitoring Helm path."
+      "summary": "Sync sidecar down on the production GMP path",
+      "threshold": "No successful backend-sync scrape in 10m for 30m",
+      "user_impact": "Missing samples can hide service failures and leave dashboards empty.",
+      "scope": "Production Cloud Run in us-central1 via gmp-cloud-run.",
+      "verification": "Query up and the affected family in Grafana Explore using gmp-cloud-run. Compare with the GMP datasource canary.",
+      "safe_next_action": "Check the service revision, sidecar scrape logs and query frontend authorization. Restore the last healthy path and verify fresh samples."
     },
     "labels": {
       "severity": "warning",

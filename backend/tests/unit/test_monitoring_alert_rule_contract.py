@@ -11,7 +11,7 @@ from prometheus_client.parser import text_string_to_metric_families
 from paging.redis_probe.probe import Probe
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
 from tests.support.gmp_queue_rules import queue_recording_names
-from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST, NEWEST
+from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST, NEWEST, SCOPE
 from utils.lifecycle_metrics import PhaseMetrics
 
 REPO = Path(__file__).resolve().parents[3]
@@ -88,7 +88,7 @@ def test_batch_queue_safety_has_a_two_hour_page_and_a_separate_incomplete_scan_p
         selector = '{namespace="prod-omi-backend"}'
         assert nodes['A']['model']['expr'] == (
             'max((omi_batch_timeliness_new_oldest_age_seconds'
-            '{leg=~"uncommitted|quarantined|assignment_held|projection"} >= 0) '
+            f'{{{SCOPE},leg=~"uncommitted|quarantined|assignment_held|projection"}} >= 0) '
             f'and ignoring(leg) {FRESH_NEWEST}) or vector(0)'
         )
         assert nodes['B']['model']['expr'] == f'(time() - max({NEWEST})) or vector(1e9)'
@@ -349,9 +349,9 @@ def test_durable_queue_oldest_ready_alert_pages_on_age_absence_or_sustained_unkn
         assert len(rule['uid']) < 40
         expr = rule['data'][0]['model']['expr']
         assert 'omi_queue_oldest_ready_age_seconds' in expr
-        assert 'absent(omi_queue_oldest_ready_age_seconds)' in expr
+        assert 'absent(omi_queue_oldest_ready_age_seconds{job="backend-listen-metrics"})' in expr
         assert '21600' in expr
-        assert 'max(omi_queue_oldest_ready_sample_unknown) > 0' in expr
+        assert 'max(omi_queue_oldest_ready_sample_unknown{job="backend-listen-metrics"}) > 0' in expr
         assert rule['for'] == '5m'
         assert rule['noDataState'] == 'Alerting'
         assert rule['labels']['alert_identity'] == 'omi-queue-oldest-ready'
@@ -673,7 +673,8 @@ def test_memory_admission_failure_pages_on_the_first_bounded_runtime_error():
     for export_name, rules in _all_rule_exports().items():
         rule = rules[uid]
         query = rule["data"][0]["model"]["expr"]
-        assert 'omi_capture_finalization_failures_total{reason=~"memory_fence|memory_config"}' in query, export_name
+        assert ',reason=~"memory_fence|memory_config"}' in query, export_name
+        assert "omi_capture_finalization_failures_total{" in query, export_name
         assert "[5m]" in query and "or vector(0)" in query, export_name
         assert rule["for"] == "0s", export_name
         assert rule["labels"]["severity"] == "critical", export_name
@@ -709,10 +710,11 @@ def test_page_class_success_rules_pair_numerator_and_denominator_from_one_emitte
             ("omi-journey-chat-success-critical", "chat_response"),
         ):
             exprs = [d["model"]["expr"] for d in rules[uid]["data"] if d["model"].get("expr")]
-            assert all(
-                f'omi_journey_terminal_total{{journey="{journey}"' in e for e in exprs[1:]
-            ), f"{export_name}:{uid}"
-            assert f'omi_journey_accepted_total{{journey="{journey}"}}' in exprs[0], f"{export_name}:{uid}"
+            assert 'omi_journey_accepted_total{' in exprs[0]
+            assert all('omi_journey_terminal_total{' in e for e in exprs[1:])
+            selectors = re.findall(r'omi_journey_\w+\{([^}]+)\}', ' '.join(exprs))
+            assert all(f'journey="{journey}"' in selector for selector in selectors)
+            assert len({s.split(',outcome=')[0] for s in selectors}) == 1, (export_name, uid)
 
 
 def test_finalization_queue_rules_read_the_replicated_series_correctly():
@@ -2010,7 +2012,7 @@ def test_local_delivery_and_sync_budget_siblings_cover_reasons_the_capacity_rule
 def test_chat_journey_rules_require_a_failure_floor_before_firing():
     # 2026-10-19: ~22 chat terminals in a quiet half hour with 4 provider
     # rejects drove success to 0.81; the floor keeps that from paging.
-    failures = 'sum(increase(omi_journey_terminal_total{journey="chat_response",outcome="failure"}[30m]))'
+    failures = 'sum(increase(omi_journey_terminal_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response",outcome="failure"}[30m]))'
     for export_name, rules in _all_rule_exports().items():
         for uid, gate in (
             ("omi-journey-chat-success-critical", "$A >= 20 && $B < 0.90 && $E >= 5"),
@@ -2170,6 +2172,19 @@ def test_missing_audio_waits_warn_and_have_their_own_panel():
     assert {'id': 'custom.axisPlacement', 'value': 'right'} in age_axis['properties']
 
 
+def _business_expr(expr):
+    """Compare the complete join and threshold after checking the production source labels."""
+
+    def remove_scope(match):
+        labels = match[1].split(',')
+        assert labels[:2] == ['project_id="based-hardware"', 'location="us-central1"']
+        for label, expected in zip(labels[2:5], ('cluster', 'job', 'namespace'), strict=True):
+            assert label.startswith(expected + '=')
+        return '{' + ','.join(labels[5:]) + '}' if labels[5:] else ''
+
+    return re.sub(r'\{(project_id=[^}]+)\}', remove_scope, expr)
+
+
 def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions():
     specs = {
         'omi-record-pending-dwell': ('omi_batch_record_pending', '', 7200, '10m'),
@@ -2181,8 +2196,9 @@ def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions
         for uid, (prefix, selector, threshold, pending) in specs.items():
             freshness = 900 if prefix == 'omi_batch_record_pending' else 1200
             page = rules[uid]
-            assert page['data'][0]['model']['expr'] == (
-                f'max({prefix}_new_oldest_age_seconds{selector} and ignoring(state, lane) '
+            ignored = 'state, lane, job' if prefix == 'omi_finalization_byok' else 'state, lane'
+            assert _business_expr(page['data'][0]['model']['expr']) == (
+                f'max({prefix}_new_oldest_age_seconds{selector} and ignoring({ignored}) '
                 f'(time() - {prefix}_observed_at_seconds < {freshness}))'
             )
             assert page['data'][2]['model']['conditions'][0]['evaluator']['params'] == [threshold]
@@ -2221,10 +2237,10 @@ def test_pair_page_uses_recent_jobs_and_stock_stays_agent_tier():
     assert ids <= gate
     for rules in _all_rule_exports().values():
         page = rules['omi-finalization-pair-drift']
-        assert page['data'][0]['model']['expr'] == (
+        assert _business_expr(page['data'][0]['model']['expr']) == (
             'max((sum without(kind) (omi_finalization_pair_new_mismatch)) and '
-            'topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and '
-            '(time() - omi_finalization_pair_observed_at_seconds < 2100))'
+            'ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and '
+            'ignoring(job) (time() - omi_finalization_pair_observed_at_seconds < 2100))'
         )
         assert page['data'][2]['model']['conditions'][0]['evaluator']['params'] == [25]
         assert page['for'] == '30m' and page['noDataState'] == 'OK'
@@ -2232,7 +2248,7 @@ def test_pair_page_uses_recent_jobs_and_stock_stays_agent_tier():
         assert not page['notification_settings']['mute_time_intervals']
         assert '2026-11-04T09:27Z' in page['annotations']['scope']
         assert 'job.created_at' in page['annotations']['scope']
-        assert rules['omi-finalization-pair-drift-stale']['data'][0]['model']['expr'] == (
+        assert _business_expr(rules['omi-finalization-pair-drift-stale']['data'][0]['model']['expr']) == (
             '(time() - min(max by(leg) (omi_finalization_pair_observed_at_seconds))) or vector(1e9)'
         )
         for uid in ids:
@@ -2245,17 +2261,21 @@ def test_pair_page_uses_recent_jobs_and_stock_stays_agent_tier():
             if uid.endswith(('-stale', '-blind')):
                 assert rule['noDataState'] == 'Alerting'
         stock = rules['omi-finalization-pair-stock']
-        assert stock['data'][0]['model']['expr'] == (
+        assert _business_expr(stock['data'][0]['model']['expr']) == (
             'max((sum without(kind) (omi_finalization_pair_mismatch)) and '
-            'topk by(leg) (1, omi_finalization_pair_observed_at_seconds))'
+            'ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds))'
         )
-        assert rules['omi-finalization-pair-drift-blind']['data'][0]['model']['expr'] == (
+        assert _business_expr(rules['omi-finalization-pair-drift-blind']['data'][0]['model']['expr']) == (
+            '(count((topk by(leg) (1, omi_finalization_pair_observed_at_seconds) > time() - 2100) '
+            'unless ignoring(job) (omi_finalization_pair_scan_truncated and '
+            'sum without(kind) (omi_finalization_pair_mismatch) and '
+            'sum without(kind) (omi_finalization_pair_new_mismatch))) > bool 0) or '
             'max(omi_finalization_pair_scan_truncated and '
-            'topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and '
-            '(time() - omi_finalization_pair_observed_at_seconds < 2100)) or vector(1)'
+            'ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and '
+            'ignoring(job) (time() - omi_finalization_pair_observed_at_seconds < 2100)) or vector(1)'
         )
         repair = rules['omi-enrichment-summary-repair-stock']
-        assert repair['data'][0]['model']['expr'] == 'max(omi_enrichment_summary_repair_count)'
+        assert _business_expr(repair['data'][0]['model']['expr']) == 'max(omi_enrichment_summary_repair_count)'
         assert repair['data'][2]['model']['conditions'][0]['evaluator']['params'] == [100]
         assert 'not retry attempts or a retry cap' in repair['annotations']['scope']
 
@@ -2264,12 +2284,15 @@ def test_held_dead_letter_volume_is_agent_only_and_uses_reasoned_stock_plus_uniq
     for export_name, rules in _all_rule_exports().items():
         rule = rules['omi-batch-held-expired-volume']
         nodes = {node['refId']: node['model'] for node in rule['data']}
-        assert nodes['A']['expr'] == (
+        assert _business_expr(nodes['A']['expr']) == (
             'max(omi_batch_held_expired_units and '
             '(time() - omi_batch_held_expired_observed_at_seconds < 900)) or vector(0)'
         ), export_name
-        assert nodes['B']['expr'] == 'sum(increase(omi_batch_held_expired_total[30m])) or vector(0)'
-        assert nodes['C']['expr'] == '(time() - max(omi_batch_held_expired_observed_at_seconds)) or vector(1e9)'
+        assert _business_expr(nodes['B']['expr']) == 'sum(increase(omi_batch_held_expired_total[30m])) or vector(0)'
+        assert (
+            _business_expr(nodes['C']['expr'])
+            == '(time() - max(omi_batch_held_expired_observed_at_seconds)) or vector(1e9)'
+        )
         assert nodes['D']['expression'] == '($A > 100 && $C < 900) || $B > 10'
         assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
         assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']

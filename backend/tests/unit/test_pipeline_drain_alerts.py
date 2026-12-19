@@ -52,7 +52,7 @@ def test_sources_match_inventory_and_are_routed_resolving_warnings():
         else:
             assert rule['annotations']['review_by'] == '2026-11-07'
         for q in rule['data']:
-            if q['datasourceUid'] == 'gmp-cloud-run':
+            if q['datasourceUid'] == 'gmp-cloud-run' and 'logging_googleapis_com:' in q['model']['expr']:
                 assert 'offset 10m' in q['model']['expr']
 
 
@@ -116,7 +116,7 @@ def test_drain_uses_sum_for_rows_and_count_for_weighted_turn_share():
     assert 'or vector(0)' in nodes['B']['expr']
     assert f'and ignoring(leg) {FRESH_NEWEST}' in nodes['C']['expr']
     assert rule['data'][0]['datasourceUid'] == 'gmp-cloud-run'
-    assert rule['data'][2]['datasourceUid'] == 'prometheus'
+    assert rule['data'][2]['datasourceUid'] == 'gmp-cloud-run'
 
 
 def test_log_metric_source_scopes_and_real_turn_extraction():

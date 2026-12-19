@@ -27,7 +27,16 @@ def _observations(new_count, new_leg='jobs'):
             ('omi_finalization_pair_observed_at_seconds', observed, False),
             ('omi_finalization_pair_scan_truncated', blind, False),
         ):
-            series_labels = labels + (',kind="conv_processing_job_terminal"' if kind else '')
+            job = (
+                'prod-omi-backend-listen' if metric.endswith('observed_at_seconds') else 'prod-omi-backend-listen-bulk'
+            )
+            source = (
+                'cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend"'
+                if service == 'backend'
+                else f'cluster="prod-omi-gke",job="{job}",namespace="prod-omi-backend"'
+            )
+            source += ',project_id="based-hardware",location="us-central1"'
+            series_labels = source + ',' + labels + (',kind="conv_processing_job_terminal"' if kind else '')
             values = ['_'] * (observed // 60) + [str(value)] * (41 - observed // 60)
             result.append({'series': f'{metric}{{{series_labels}}}', 'values': ' '.join(values)})
     return result
@@ -75,7 +84,15 @@ def test_committed_pair_queries_follow_the_newest_leader_snapshot(tmp_path):
             ],
         }
 
+    # A fresh primary scrape can arrive before its bulk scrape. One clear
+    # leg must not make the missing leg look complete.
+    partial = _observations(0) + [
+        row
+        for row in _observations(0, 'queued')
+        if 'leg="queued"' in row['series'] and not row['series'].startswith('omi_finalization_pair_mismatch{')
+    ]
     tests = [
+        case('queued clock without matching stock stays blind', partial, (0, 0, 1)),
         case('new leader clear supersedes old bad replica', _observations(0), (0, 0, 0)),
         case('ongoing drift survives a leader change', _observations(30), (30, 30, 0), firing=True),
         case('another scan leg cannot clear jobs drift', _observations(0, 'queued'), (26, 26, 1), firing=True),

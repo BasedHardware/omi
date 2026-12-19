@@ -1042,81 +1042,61 @@ def test_census_apply_migrates_live_queue_phone_rules_without_phone_contact(prov
     assert all(api.live[uid]['notification_settings']['receiver'] == QUEUE_OWNER_RECEIVER for uid in QUEUE_SILENT_UIDS)
 
 
-@pytest.fixture
-def census_cutover(provisioner, monkeypatch):
+@pytest.mark.parametrize('scope', [None, 'census'])
+@pytest.mark.parametrize('change', ['route', 'threshold', 'pending'])
+def test_reader_apply_refuses_to_revert_a_pipeline_change(provisioner, tmp_path, scope, change):
+    uid = provisioner.CENSUS_INFO_UID
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({uid: desired[uid]})
+    if change == 'route':
+        api.live[uid]['notification_settings']['receiver'] = CENSUS_INFO_RECEIVER
+    elif change == 'threshold':
+        api.live[uid]['data'][1]['model']['expression'] = '$A > 900'
+    else:
+        api.live[uid]['for'] = '0s'
+    with pytest.raises(ValueError, match='reconcile with Pipeline'):
+        provisioner.reconcile(api, desired, scope=scope, backup=tmp_path / 'backup')
+    assert not api.writes
+
+
+@pytest.mark.parametrize('scope', [None, 'census'])
+def test_census_apply_updates_an_active_age_reader_without_pausing_it(provisioner, tmp_path, monkeypatch, scope):
     import hashlib
 
-    retirement = provisioner.census_age_retirement
     uid = 'omi-census-age-b-result_ready'
-    assert len(retirement.reviewed()) == 27 and uid in retirement.reviewed()
-    old = {**rule(uid), 'provenance': ''}
-    replacement = rule('replacement')
+    old = rule(uid)
     frozen = json.dumps(provisioner.comparable(old), sort_keys=True, separators=(',', ':')).encode()
-    monkeypatch.setattr(retirement, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
-    monkeypatch.setattr(provisioner.monitoring_scope, 'select_uids', lambda scope: ['replacement'])
-    return old, {replacement['uid']: replacement}
-
-
-def test_census_cutover_verifies_replacement_then_pauses_only_reviewed_rules(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
-    unknown = rule('omi-census-age-b-unowned')
-    api = FakeGrafana({uid: old, unknown['uid']: unknown})
-    backup = tmp_path / 'backup'
-    assert provisioner.reconcile(api, desired, scope='census') == [
-        'replacement: absent',
-        f'{uid}: retired census age rule still active',
-    ]
-    assert api.writes == []
-
-    def verify_backup():
-        assert json.loads(backup.read_text())['rules'] == [old]
-
-    api.before_write = verify_backup
-    assert provisioner.reconcile(api, desired, scope='census', backup=backup) == []
-    assert [(method, body['uid'], editable) for method, _, body, editable in api.writes] == [
-        ('POST', 'replacement', True),
-        ('PUT', uid, True),
-    ]
-    assert api.live[uid] == {**old, 'isPaused': True}
-    assert api.live[unknown['uid']] == unknown
-    assert json.loads(backup.read_text())['rules'] == [old]
-    api.writes.clear()
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'rerun') == []
-    assert provisioner.reconcile(api, desired) == [f'{unknown["uid"]}: live but uncommitted (retained)']
-    assert api.writes == []
-
-
-def test_census_cutover_blocks_on_replacement_readback_or_absent_scope_member(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: old})
-    api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup') == ['replacement: absent']
-    assert api.live[old['uid']]['isPaused'] is False
-    assert [entry[2]['uid'] for entry in api.writes] == ['replacement']
-    with pytest.raises(ValueError, match='requires every committed replacement'):
-        provisioner.reconcile(api, {}, scope='census', backup=tmp_path / 'incomplete')
-
-
-@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}])
-def test_census_cutover_refuses_repurposed_or_foreign_rule(provisioner, tmp_path, census_cutover, changes):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: {**old, **changes}})
-    with pytest.raises(ValueError, match='historical census rule changed or belongs to another provisioner'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup')
-    assert api.writes == []
-
-
-def test_census_cutover_fences_edits_after_backup_and_checks_pause_readback(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
+    monkeypatch.setattr(provisioner.census_age_readers, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
+    desired = {uid: {**old, 'data': [{'datasourceUid': 'gmp-cloud-run'}]}}
     api = FakeGrafana({uid: old})
-    api.before_write = lambda: api.live[uid].update(title='another owner edited this')
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, desired, scope=scope, backup=backup) == []
+    assert json.loads(backup.read_text())['rules'] == [old]
+    assert [(method, body['isPaused']) for method, _, body, _ in api.writes] == [('PUT', False)]
+    assert provisioner.reconcile(api, desired, scope=scope, backup=tmp_path / 'rerun') == []
+    assert len(api.writes) == 1
+
+
+@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}, {'isPaused': True}])
+def test_census_cutover_refuses_edited_or_inactive_age_rule(provisioner, tmp_path, changes):
+    uid = 'omi-census-age-b-result_ready'
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({uid: {**rule(uid), **changes}})
+    with pytest.raises(ValueError, match='active reviewed census age reader'):
+        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup')
+    assert not api.writes
+
+
+def test_reader_apply_rechecks_snapshot_after_backup(provisioner, tmp_path):
+    uid = provisioner.CENSUS_INFO_UID
+    desired = provisioner.load_rules(provisioner.RULES)
+    original = copy.deepcopy(desired[uid])
+    original['data'][0]['datasourceUid'] = 'prometheus'
+    api = FakeGrafana({uid: original})
+    api.before_write = lambda: api.live[uid].update({'for': '0s'})
+    # A preceding write in the same batch allows a live edit after backup.
+    target = {uid: {**desired[uid], 'execErrState': 'Alerting'}, 'first': rule('first')}
+    api.live[uid]['execErrState'] = 'Alerting'
     with pytest.raises(ValueError, match='changed after backup'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'race')
-    assert api.live[uid]['isPaused'] is False
-    api = FakeGrafana({uid: old, **desired})
-    api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'blocked') == [
-        f'{uid}: retired census age rule still active'
-    ]
+        provisioner.reconcile(api, target, backup=tmp_path / 'backup')
+    assert [entry[2]['uid'] for entry in api.writes] == ['first']

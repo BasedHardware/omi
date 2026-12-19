@@ -216,7 +216,8 @@ def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing
     )
     generic_terminal_panel = next(panel for panel in dashboard['panels'] if panel['id'] == 7)
     assert generic_terminal_panel['title'] == 'Journey terminal success rate (success / success + failure)'
-    assert 'omi_journey_terminal_total{outcome=~"success|failure"}' in generic_terminal_panel['targets'][0]['expr']
+    assert generic_terminal_panel['targets'][0]['datasource']['uid'] == 'gmp-cloud-run'
+    assert ',outcome=~"success|failure"}' in generic_terminal_panel['targets'][0]['expr']
     assert 'and on (journey)' in generic_terminal_panel['targets'][0]['expr']
     assert live_stt_panel['id'] == 10
     assert live_stt_panel['gridPos'] == {'h': 8, 'w': 24, 'x': 0, 'y': 40}

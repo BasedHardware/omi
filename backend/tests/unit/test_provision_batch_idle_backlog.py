@@ -452,3 +452,19 @@ def test_dry_run_uses_no_credentials_and_reports_exactly_two_targets(provisioner
     monkeypatch.delenv('MONITOR_GRAFANA_TOKEN', raising=False)
     assert provisioner.main() == 0
     assert capsys.readouterr().out.splitlines() == [f'Selected alert UID: {uid}' for uid in (PROMOTED, HUMAN)]
+
+
+def test_copyback_age_definition_is_accepted_only_for_restore(scenario, monkeypatch):
+    s = scenario
+    snapshot = capture(s)
+    old = snapshot['desired'][HUMAN]
+    old['data'][0]['datasourceUid'] = 'prometheus'
+    monkeypatch.setattr(s.p, 'COPYBACK_50D', s.p.digest(old))
+    s.path.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match='reviewed idle-backlog'):
+        s.p.load_snapshot(s.path, s.identity)
+    assert s.p.load_snapshot(s.path, s.identity, restore=True) == snapshot
+    old['for'] = '12h'
+    s.path.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match='reviewed idle-backlog'):
+        s.p.load_snapshot(s.path, s.identity, restore=True)
