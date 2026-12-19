@@ -241,37 +241,51 @@ def test_collection_group_scope_is_used_for_group_stocks():
 
 
 def test_partition_ranges_are_disjoint_and_cover_document_id_order():
-    ranges = batch_census_export.COUNT_PARTITION_RANGES
-    assert ranges == ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
+    ranges_by_key = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY
+    assert ranges_by_key == {
+        'batch:committed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+        'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', None)),
+        'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+    }
     ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'f' * 64, 'z', '世界')
-    for document_id in ids:
-        matches = [
-            lower is None or document_id >= lower
-            for lower, upper in ranges
-            if (lower is None or document_id >= lower) and (upper is None or document_id < upper)
-        ]
-        assert len(matches) == 1, document_id
+    for key, ranges in ranges_by_key.items():
+        assert len(ranges) == batch_census_export.COUNT_PARTITION_CAP, key
+        for document_id in ids:
+            matches = [
+                (lower is None or document_id >= lower) and (upper is None or document_id < upper)
+                for lower, upper in ranges
+            ]
+            assert sum(matches) == 1, (key, document_id)
 
 
 @pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
-def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog):
+def test_approved_stock_uses_six_nonretrying_ranges_at_one_snapshot(key, caplog):
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
-    client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
+    client = FakeClient(partition_counts={name: [2, 3, 5, 7, 11, 13]})
 
     with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
         sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
 
-    assert sample.units == 17
+    assert sample.units == 41
     counts = [call for call in client.calls if call[0] == 'count']
-    assert len(counts) == batch_census_export.COUNT_PARTITION_CAP
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    assert len(counts) == len(ranges) == batch_census_export.COUNT_PARTITION_CAP
     assert all(
         call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
     )
     assert {call[5] for call in counts} == {counts[0][5]}
     assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
     name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
-    assert name_filters == [(('<', '4'),), (('>=', '4'), ('<', '8')), (('>=', '8'), ('<', 'c')), (('>=', 'c'),)]
+    expected_name_filters = []
+    for lower, upper in ranges:
+        filters = []
+        if lower is not None:
+            filters.append(('>=', lower))
+        if upper is not None:
+            filters.append(('<', upper))
+        expected_name_filters.append(tuple(filters))
+    assert name_filters == expected_name_filters
     assert client.transaction_events == ['begin', 'commit']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit']
     assert all(call[3] is None for call in client.transaction_rpc_calls)
@@ -281,13 +295,8 @@ def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog
     range_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
     ]
-    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
-    assert [f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1)] == [
-        True,
-        True,
-        True,
-        True,
-    ]
+    assert len(range_messages) == len(ranges)
+    assert all(f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1))
     assert all(
         'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
     )
@@ -325,20 +334,21 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
         and 'attempted=true' in range_messages[2]
         and 'status=DEADLINE_EXCEEDED' in range_messages[2]
     )
-    assert (
-        'range_ordinal=4' in range_messages[3]
-        and 'outcome=skipped' in range_messages[3]
-        and 'attempted=false' in range_messages[3]
-        and 'status=NOT_ATTEMPTED' in range_messages[3]
+    assert all(
+        f'range_ordinal={ordinal}' in range_messages[ordinal - 1]
+        and 'outcome=skipped' in range_messages[ordinal - 1]
+        and 'attempted=false' in range_messages[ordinal - 1]
+        and 'status=NOT_ATTEMPTED' in range_messages[ordinal - 1]
+        for ordinal in range(4, batch_census_export.COUNT_PARTITION_CAP + 1)
     )
     assert all('private detail' not in message for message in range_messages)
 
 
-def test_commit_failure_rolls_back_after_all_four_ranges():
+def test_commit_failure_rolls_back_after_all_six_ranges():
     from database.batch_census_export import CensusOperationError
 
     client = FakeClient(
-        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7]},
+        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13]},
         commit_error=RuntimeError('private commit detail'),
     )
 
@@ -880,7 +890,7 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
         - len(batch_census_export.PARTITIONED_COUNT_STOCKS)
         + (len(batch_census_export.PARTITIONED_COUNT_STOCKS) * batch_census_export.COUNT_PARTITION_CAP)
     )
-    assert count_requests == 70
+    assert count_requests == 76
     worker_seconds = sum(
         (
             batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
@@ -904,12 +914,12 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_645
-    assert schedule_bound == pytest.approx(1_236.6666666667)
+    assert worker_seconds == 6_765
+    assert schedule_bound == pytest.approx(1_290.0)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(263.3333333333)
+    assert endpoint_timeout - schedule_bound == pytest.approx(210.0)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 
