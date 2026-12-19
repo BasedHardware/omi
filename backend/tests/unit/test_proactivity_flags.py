@@ -15,6 +15,7 @@ from utils import proactivity_flags as flags
 
 @pytest.fixture
 def cache(monkeypatch):
+    monkeypatch.setenv('OMI_FLAGS_SOURCE', 'posthog')
     now = [100.0]
     client = Mock()
     monkeypatch.setattr(flags, '_flag_cache', OrderedDict())
@@ -240,6 +241,7 @@ def test_flag_client_reads_only_dedicated_token_and_strips_whitespace(monkeypatc
 
 @pytest.mark.parametrize('raw', [None, '', ' \n', 'disabled', 'phx_personal-key', 'private-token'])
 def test_unavailable_dedicated_token_never_falls_back_and_logs_once(monkeypatch, caplog, raw):
+    monkeypatch.setenv('OMI_FLAGS_SOURCE', 'posthog')
     if raw is None:
         monkeypatch.delenv('PROACTIVITY_V2_POSTHOG_TOKEN', raising=False)
     else:

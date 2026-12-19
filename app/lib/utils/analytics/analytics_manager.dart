@@ -188,7 +188,6 @@ class AnalyticsManager {
     if (hadSession && _trackingEnabled) {
       final sessionId = const Uuid().v4();
       setSessionContext(sessionId, foreground: _eventContext['app_state'] != 'background');
-      track('App Session Started', properties: {'start_kind': 'identity_change'});
     }
   }
 
