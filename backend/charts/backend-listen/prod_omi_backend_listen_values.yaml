@@ -329,7 +329,7 @@ env:
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: 'false'
+    value: "true"
   - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
@@ -809,6 +809,8 @@ env:
     value: "true"
   - name: STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT
     value: "0"
+  - name: SONIOX_IDLE_CLOSE_SECONDS
+    value: "20"
   - name: PARAKEET_WINDOW_ALLOCATION_PERCENT
     value: "100"
   - name: PARAKEET_WINDOW_MAX_SESSIONS

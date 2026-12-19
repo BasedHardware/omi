@@ -77,6 +77,8 @@ PEOPLE_STATS_FIELD_PATHS = (
     'data_protection_level',
     'manual_speaker_assignments',
     'manual_speaker_assignments_compressed',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
 )
 
 

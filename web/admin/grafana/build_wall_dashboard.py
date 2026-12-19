@@ -68,6 +68,7 @@ MEASURED = {"STT measured": "#aab6c6", "STT cash (Mercury)": "#bfc9d6", "SaaS me
 # Cost vs revenue reads the one margin ledger (omi_finops.spend_daily via the
 # margin_daily view, SCA-5490); this is the basis its descriptions describe.
 LEDGER_BASIS = "2026-11-28.1"
+PROFIT_BASIS = "2026-12-18.1"  # the Software profit headline basis from 2026-12-19 (David Zhang)
 # Stack order: variable groups first (blue-greys, darkest at the base), then
 # fixed groups (warm neutrals). (API field, legend label, color.)
 COST_VARIABLE = [("gcpUsage", "GCP usage", "#5c6b80"), ("llm", "LLM", "#8494ab"),
@@ -532,17 +533,18 @@ def tooltip_only(name):
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
 
-VARIABLE_MARGIN = (f"Software profit (David Zhang, 2026-12-16; basis {LEDGER_BASIS}): trial-adjusted monthly "
-                   "software profit and gross margin, 7-day settled, from omi_finops.margin_daily, which reads the one "
-                   "ledger omi_finops.spend_daily. Trial-adjusted revenue = cash revenue (revenue_day_usd, the Stripe "
-                   "plan book MRR ÷ 30.44) plus that day's trial credit (trial_credit_usd_day). Real Prod COGS = 100% "
+VARIABLE_MARGIN = (f"Software profit (Margin 50, David Zhang 2026-12-19: profit basis {PROFIT_BASIS}, goal 50% "
+                   f"gross margin; the line below names old basis {LEDGER_BASIS}): trial-adjusted monthly software "
+                   "profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger "
+                   "omi_finops.spend_daily. Trial-adjusted revenue = cash MRR ÷ 30.44 plus organic trial credit plus "
+                   "recognized prepaid terms. Real Prod COGS = 100% "
                    "net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, "
                    "STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: "
                    "Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog "
                    "(saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and "
                    "one-time SaaS. Profit / mo = (trial-adjusted revenue − Real Prod COGS) × 30.44 over the trailing 7 "
                    "settled days. Gross margin = 100 × (1 − Real Prod COGS / trial-adjusted revenue) over the same 7 "
-                   "days. The 7-day median of each, and the paid-user cash-MRR variable margin, ride in the API "
+                   "days. The 7-day median of each (old basis only; null on a 2026-12-18.1 headline), and the paid-user cash-MRR variable margin, ride in the API "
                    "(variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). "
                    "Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. "
                    "A day is usable when it is on the current basis, complete, its cost stack reconciles with "
@@ -799,9 +801,9 @@ LEDGER_COST = ("Bars: Real Prod COGS of each settled ledger day, stacked as GCP 
                "Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by "
                "its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never "
                "as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not "
-               "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = "
-               "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit. The gap between that line and the stack is "
-               "the daily software profit behind Sw profit/mo. Cash revenue, vendor detail, the memo lines (PT, dev "
+               "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue on the old "
+               "basis 2026-11-28.1 = margin_daily cash revenue (MRR ÷ 30.44) plus trial credit; the headline basis "
+               f"{PROFIT_BASIS} also adds organic trial credit and recognized prepaid terms (Sw profit/mo). Cash revenue, vendor detail, the memo lines (PT, dev "
                "GCP, coding plans, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. "
                "An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its "
                "window is missing). This is the same usable-day rule as the Software profit tile, so the chart and "
@@ -848,8 +850,9 @@ def cost_vs_revenue():
 # ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
 # The legacy API payload is unchanged (it never carries `costSource`).
 HEALTH_ALL_IN_DAY = ("Sw profit/mo: the newest usable ledger day's 7-day settled trial-adjusted monthly "
-                     "software profit (trial-adjusted revenue minus Real Prod COGS, including Product SaaS and PostHog, "
-                     "excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive or improving, red "
+                     f"software profit on the headline profit basis ({PROFIT_BASIS} from 2026-12-19: cash MRR plus "
+                     "organic trial credit plus recognized prepaid terms, minus Real Prod COGS, including Product SaaS "
+                     "and PostHog, excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive or improving, red "
                      "when negative or worsening; change vs the prior usable day, relative %. No absolute cap is "
                      "printed on the wall. ")
 LEGACY_HEALTH_ALL_IN_DAY = ("All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the "

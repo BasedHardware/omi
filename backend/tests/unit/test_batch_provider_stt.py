@@ -1135,11 +1135,15 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
 @pytest.mark.parametrize(
-    'mode_name,vendor_table,service',
-    [('DRAINING', True, 'soniox'), ('DRAINING', False, 'modulate'), ('ON', True, 'modulate')],
+    'mode_name,vendor_table,ja_service,und_service',
+    [
+        ('DRAINING', True, 'modulate', 'soniox'),
+        ('DRAINING', False, 'modulate', 'modulate'),
+        ('ON', True, 'modulate', 'modulate'),
+    ],
 )
 async def test_guarded_sync_units_use_provider_before_gpu_admission(
-    dark_intake, monkeypatch, enabled, mode_name, vendor_table, service
+    dark_intake, monkeypatch, enabled, mode_name, vendor_table, ja_service, und_service
 ):
     from types import SimpleNamespace
 
@@ -1210,7 +1214,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
     if not enabled:
         assert outbox.enqueued == [] and dark_intake.woken == []
         return
-    assert [row['policy']['provider_service'] for row in rows] == ['none', service, service]
+    assert [row['policy']['provider_service'] for row in rows] == ['none', ja_service, und_service]
     assert [row['stt_route']['language'] for row in rows[1:]] == ['ja', 'und']
     assert [entry[0] for entry in outbox.enqueued] == ids[1:]
     assert [entry[0] for entry in dark_intake.woken] == ids[1:]
@@ -1227,7 +1231,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
         assert provider.run(segment_id).reason == 'processed'
         assert job(store, segment_id)['state'] == 'result_ready'
     assert vendor.calls == 2
-    assert {result['words_provider'] for result in artifacts.results.values()} == {service}
+    assert [result['words_provider'] for result in artifacts.results.values()] == [ja_service, und_service]
     merge = OrderedMerge(store)
     assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
 
