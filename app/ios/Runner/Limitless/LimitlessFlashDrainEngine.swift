@@ -368,14 +368,21 @@ final class LimitlessFlashDrainEngine {
 }
 
 /// Reassembles a Limitless BLE message from its fragments (Dart: `LimitlessFragmentAssembler` in
-/// `limitless_fragment_assembler.dart`). A message is emitted only when every fragment `0 ..< numFrags` is
+/// `limitless_fragment_assembler.dart`, Android: `LimitlessFragmentAssembler` in
+/// `LimitlessFlashDrainEngine.kt`). A message is emitted only when every fragment `0 ..< numFrags` is
 /// present, so a lost fragment never splices a hole into a flash page. A fragment outside its message
-/// is dropped, and messages more than `window` indices from the newest packet are evicted, so packets
+/// is dropped, a fragment declaring a different count restarts its message so a stale fragment never
+/// fills a gap, and messages more than `window` indices from the newest packet are evicted, so packets
 /// lost for the rest of a connection never grow the buffer.
 struct LimitlessFragmentAssembler {
     static let window = 64
 
-    private var buffer: [Int: [Int: Data]] = [:]
+    private struct PendingMessage {
+        let numFrags: Int
+        var fragments: [Int: Data] = [:]
+    }
+
+    private var buffer: [Int: PendingMessage] = [:]
 
     /// Messages waiting for a fragment.
     var pending: Int { buffer.count }
@@ -389,11 +396,21 @@ struct LimitlessFragmentAssembler {
         if buffer.count > Self.window {
             buffer = buffer.filter { ($0.key &- index).magnitude <= UInt(Self.window) }
         }
-        buffer[index, default: [:]][seq] = payload
-        guard let fragments = buffer[index] else { return nil }
+        // A fragment declaring a different count belongs to another message under the same index:
+        // restart the message so a stale fragment can never fill a gap in the new one.
+        var entry: PendingMessage
+        if let existing = buffer[index], existing.numFrags == numFrags {
+            entry = existing
+        } else {
+            entry = PendingMessage(numFrags: numFrags)
+        }
+        entry.fragments[seq] = payload
         var message = Data()
-        for seq in 0 ..< numFrags {
-            guard let part = fragments[seq] else { return nil }
+        for partSeq in 0 ..< numFrags {
+            guard let part = entry.fragments[partSeq] else {
+                buffer[index] = entry
+                return nil
+            }
             message.append(part)
         }
         buffer.removeValue(forKey: index)
