@@ -1382,6 +1382,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
