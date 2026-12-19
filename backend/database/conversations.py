@@ -2743,6 +2743,8 @@ def get_public_shared_conversation_bounded(
                 'visibility',
                 'deleted',
                 'is_locked',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2768,7 +2770,7 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw):
+    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
         return None
 
     visibility = raw.get('visibility')

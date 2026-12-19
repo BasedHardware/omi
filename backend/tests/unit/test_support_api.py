@@ -453,8 +453,46 @@ def test_dsar_export_requires_the_approval_note_and_passes_it_to_the_handler(api
     )
     assert response.status_code == 200
     [(args, _)] = calls
-    assert args == {'uid': UID, 'approval': 'note-9', 'audio': True, 'url_days': 7}
+    assert args == {
+        'uid': UID,
+        'approval': 'note-9',
+        'audio': True,
+        'include_staging_audio': False,
+        'include_speech_profile': False,
+        'readme_note': None,
+        'url_days': 7,
+    }
     assert api.audit.records()[0]['attributes']['approval_note_id'] == 'note-9'
+
+
+def test_dsar_export_forwards_optional_flags_and_rejects_audio_mismatch(api, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dsar_export, 'export', _capture(calls))
+    for bad_body in (
+        {'approval_note_id': 'note-9', 'audio': False, 'include_staging_audio': True},
+        {'approval_note_id': 'note-9', 'audio': False, 'include_speech_profile': True},
+        {'approval_note_id': 'note-9', 'workdir': '/tmp'},
+        {'approval_note_id': 'note-9', 'readme_note': 'x' * (dsar_export.MAX_README_NOTE_CHARS + 1)},
+    ):
+        assert _post(api, f'/v1/support/dsar/{UID}/export', bad_body).status_code == 422
+    assert calls == []
+
+    response = _post(
+        api,
+        f'/v1/support/dsar/{UID}/export',
+        {
+            'approval_note_id': 'note-9',
+            'include_staging_audio': True,
+            'include_speech_profile': True,
+            'readme_note': 'Scoped note',
+        },
+    )
+    assert response.status_code == 200
+    [(args, _)] = calls
+    assert args['include_staging_audio'] is True
+    assert args['include_speech_profile'] is True
+    assert args['readme_note'] == 'Scoped note'
+    assert 'Scoped note' not in json.dumps(api.audit.records()[0], default=str)
 
 
 def test_dsar_export_rejects_an_out_of_range_url_lifetime(api, monkeypatch):
