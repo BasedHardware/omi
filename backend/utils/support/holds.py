@@ -30,7 +30,6 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any, Callable, Iterator
 
 from google.cloud import storage
-from requests.adapters import HTTPAdapter
 
 from database import legal_holds
 from database.account_deletion_marker import account_deletion_firestore_client
@@ -81,10 +80,11 @@ def _firestore_client() -> Any:
 def _storage_client() -> Any:
     client = storage.Client()
     http = getattr(client, "_http", None)
+    get_adapter = getattr(http, "get_adapter", None)
     mount = getattr(http, "mount", None)
-    if callable(mount):
-        adapter = HTTPAdapter(pool_connections=STAGING_PATCH_WORKERS, pool_maxsize=STAGING_PATCH_WORKERS)
-        mount("https://", adapter)
+    if callable(get_adapter) and callable(mount):
+        adapter_cls: Any = type(get_adapter("https://"))
+        mount("https://", adapter_cls(pool_connections=STAGING_PATCH_WORKERS, pool_maxsize=STAGING_PATCH_WORKERS))
     return client
 
 
