@@ -85,7 +85,9 @@ func TestEnhancedPartsParity(t *testing.T) {
 					return scanErr
 				}
 				candidate := rows[0]
-				opts := pageOptions{archive: true}
+				_, cancel, budget := f.store.viewContext(t.Context())
+				defer cancel()
+				opts := pageOptions{archive: true, budget: budget}
 				page, listErr := f.store.listCandidate(tx, ownerID, candidate, opts)
 				if listErr != nil {
 					return listErr
