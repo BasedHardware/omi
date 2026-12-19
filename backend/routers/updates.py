@@ -635,7 +635,9 @@ async def _get_live_desktop_releases(platform: str) -> List[Dict]:
     for channel in ("stable", "beta"):
         release, source, reason = await run_blocking(db_executor, resolve_pointer_release, platform, channel)
         if release is None:
-            if reason != "publication_pending":
+            # A Redis outage can hide a pending rollback. Only an authoritative
+            # miss permits legacy macOS Beta when no validated cache remains.
+            if (platform, channel) != ("macos", "beta") or reason == "pointer_missing":
                 missing[channel] = reason or "pointer_missing"
             continue
         pointer_entries.append(_pointer_release_to_entry(release, channel, source))
