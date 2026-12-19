@@ -220,7 +220,6 @@ from utils.managed_compute import (
 )
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
-from utils.notifications import send_important_conversation_message
 from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
@@ -3684,43 +3683,6 @@ def continued_conversation_steps(uid, language_code, conversation, **kwargs) -> 
     if v3_policy.flag(conversation, 'recording') or v3_policy.flag(conversation, 'v3_derived'):
         return process_conversation(uid, language_code, conversation, **kwargs)
     return (yield from _continued_conversation_steps(uid, language_code, conversation, **kwargs))
-
-
-def _send_important_conversation_notification_if_needed(uid: str, conversation: Conversation) -> None:  # type: ignore[reportUnusedFunction]  # reserved for re-enablement
-    """
-    Send notification for long conversations (>30 minutes) that just completed.
-    Only sends once per conversation using Redis deduplication.
-    """
-
-    # Skip if conversation is discarded
-    if conversation.discarded:
-        return
-
-    # Check if we have valid timestamps to compute duration
-    if not conversation.started_at or not conversation.finished_at:
-        logger.error(f"Cannot compute duration for conversation {conversation.id}: missing timestamps")
-        return
-
-    # Calculate duration in seconds
-    duration_seconds = (conversation.finished_at - conversation.started_at).total_seconds()
-
-    # Only notify for conversations longer than 30 minutes (1800 seconds)
-    if duration_seconds < 1800:
-        return
-
-    # Check if notification was already sent for this conversation
-    if redis_db.has_important_conversation_notification_been_sent(uid, conversation.id):
-        logger.info(f"Important conversation notification already sent for {conversation.id}")
-        return
-
-    # Mark as sent before sending to prevent duplicates
-    redis_db.set_important_conversation_notification_sent(uid, conversation.id)
-
-    # Send the notification
-    logger.info(
-        f"Sending important conversation notification for {conversation.id} (duration: {duration_seconds/60:.1f} mins)"
-    )
-    send_important_conversation_message(uid, conversation.id)
 
 
 def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:

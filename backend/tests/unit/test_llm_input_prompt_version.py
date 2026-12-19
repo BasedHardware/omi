@@ -114,7 +114,9 @@ PINNED: dict[str, dict[str, str]] = {
         # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
-        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
+        # Re-pinned after deleting unused app-selection and learnings code from shared source files.
+        # Notes prompt inputs and output are unchanged, so existing checkpoints stay reusable.
+        'notes-17': '09d5228f70e7beb72e70b8efa704eafdfeaf47abeafeb54975e46a6d772288b6',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -122,7 +124,8 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
+    # Removed the unused learnings extractor and its prompt. Reuse-keyed L1 prompts and output are unchanged.
+    'l1': {'l1-1': 'a3770e02cde59efd3cf9800ba404ed9fb99cb5aef3cd4eb349b065508cde2143'},
 }
 
 

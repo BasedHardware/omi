@@ -275,22 +275,6 @@ def test_onboarding_denial_does_not_take_lenient_answer_fallback(gate, monkeypat
     assert asyncio.run(function(SimpleNamespace(uid='user'), 'question', 'two words')) is False
 
 
-def test_legacy_proactive_evaluator_returns_no_advice_at_cap(gate, monkeypatch):
-    module, _, _ = gate
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
-    with module.generated_compute_scope('user'):
-        function = _entrypoint(
-            'utils/llm/proactive_notification.py',
-            'evaluate_proactive_notification',
-            dict(
-                current_generated_compute_allowed=module.current_generated_compute_allowed,
-                ProactiveNotificationResult=lambda **kwargs: kwargs,
-            ),
-        )
-        result = function('User', 'facts', [], '', [], [], 3)
-    assert result == {'has_advice': False, 'context_summary': ''}
-
-
 @pytest.mark.parametrize('feature', ['daily_summary', 'app_generator', 'chat_agent', 'future_feature'])
 def test_managed_authorizer_cap_precedes_allowlist_and_plan_fail_open(gate, monkeypatch, feature):
     module, _, _ = gate
