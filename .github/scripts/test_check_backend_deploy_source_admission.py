@@ -693,33 +693,90 @@ class WorkflowContractTests(unittest.TestCase):
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
                 (root / "target").write_text(json.dumps(changed))
                 if port == "INTAKE_PORT":
+                    # An intake candidate with an empty receipt set is refused, approved or not.
                     self.assertNotEqual(run(preflight).returncode, 0)
-                    self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+                    self.assertNotEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
                 else:
                     self.assertEqual(run(preflight).returncode, 0)
             # A running intake can gain the exact receipt bindings, without changing queue inputs.
             current = json.loads(json.dumps(changed).replace(target, digest))
             (root / "live").write_text(json.dumps(current))
-            bindings = [
-                {"name": "REDIS_DB_HOST", "valueFrom": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}},
-                {"name": "REDIS_DB_PORT", "value": "13151"},
-                {"name": "REDIS_DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}},
+            # An older live worker may predate receipt bindings; its candidate still may not.
+            self.assertNotEqual(run(preflight).returncode, 0)
+            host = {"name": "REDIS_DB_HOST", "valueFrom": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}}
+            flags = [
                 {"name": "OMI_FLAGS_FIRESTORE_PROJECT", "value": "based-hardware"},
                 {"name": "OMI_FLAGS_FIRESTORE_DATABASE", "value": "omi-flags"},
+            ]
+            # Memorystore (TLS): AUTH string and server CA from the shared secret.
+            bindings = [
+                host,
+                {"name": "REDIS_DB_PORT", "value": "6378"},
+                {"name": "REDIS_DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_MEMORYSTORE_AUTH"}}},
+                {"name": "REDIS_DB_TLS", "value": "true"},
+                {"name": "REDIS_DB_TLS_CA_CERT", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_MEMORYSTORE_CA_CERT"}}},
+                *flags,
+            ]
+            # The Redis Cloud set it replaces stays admissible for the switch and its rollback.
+            legacy = [
+                host,
+                {"name": "REDIS_DB_PORT", "value": "13151"},
+                {"name": "REDIS_DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}},
+                *flags,
             ]
             values = yaml.safe_load((ROOT / "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml").read_text())
             keys = {entry["secretKey"]: "" for entry in values["externalSecret"]["secretKeys"]}
             (root / "keys").write_text(json.dumps({"data": keys}))
             inputs = changed["spec"]["template"]["spec"]["containers"][0]["env"]
+            base_inputs = list(inputs)
             inputs.extend(bindings)
             candidate = json.dumps(changed)
             (root / "target").write_text(candidate)
             result = run(preflight)
             self.assertEqual(result.returncode, 0, result.stderr)
-            for invalid in (candidate.replace("prod-omi-backend-secrets", "other"), candidate.replace("13151", "6379"),
+            for invalid in (candidate.replace("prod-omi-backend-secrets", "other"), candidate.replace("6378", "6379"),
+                            candidate.replace("REDIS_MEMORYSTORE_AUTH", "REDIS_DB_PASSWORD"),
+                            candidate.replace("REDIS_MEMORYSTORE_CA_CERT", "OTHER_CA"),
+                            candidate.replace('"REDIS_DB_TLS", "value": "true"', '"REDIS_DB_TLS", "value": "false"'),
                             candidate.replace("omi-flags", "other"), candidate.replace("prod-omi-backend-config", "other")):
                 (root / "target").write_text(invalid)
                 self.assertNotEqual(run(preflight).returncode, 0)
+            # A worker on the Redis Cloud set may move to the Memorystore set (and back) unchanged otherwise.
+            legacy_worker = json.loads(json.dumps(changed))
+            legacy_worker["spec"]["template"]["spec"]["containers"][0]["env"] = base_inputs + legacy
+            legacy_candidate = json.dumps(legacy_worker)
+            (root / "target").write_text(legacy_candidate)
+            self.assertEqual(run(preflight).returncode, 0)
+            (root / "target").write_text(legacy_candidate.replace("13151", "6379"))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            (root / "live").write_text(legacy_candidate.replace(target, digest))
+            (root / "target").write_text(candidate)
+            self.assertEqual(run(preflight).returncode, 0)
+            # Mixed sets (Memorystore port with the Redis Cloud password, or Redis Cloud plus TLS) and
+            # partial sets are neither receipt, from a live worker on either set or with none yet.
+            invalid_sets = {
+                "mixed-port": [bindings[0], bindings[1], legacy[2], *flags],
+                "mixed-tls": [*legacy, bindings[3], bindings[4]],
+                "memorystore-no-ca": [binding for binding in bindings if binding["name"] != "REDIS_DB_TLS_CA_CERT"],
+                "memorystore-no-tls": [binding for binding in bindings if binding["name"] != "REDIS_DB_TLS"],
+                "no-flags": bindings[:5],
+                "host-only": [host],
+                "flags-only": flags,
+            }
+            for live_env in (legacy_candidate.replace(target, digest), candidate.replace(target, digest), json.dumps(current)):
+                (root / "live").write_text(live_env)
+                for name, receipt_env in invalid_sets.items():
+                    invalid = json.loads(legacy_candidate)
+                    invalid["spec"]["template"]["spec"]["containers"][0]["env"] = base_inputs + receipt_env
+                    (root / "target").write_text(json.dumps(invalid))
+                    self.assertNotEqual(run(preflight).returncode, 0, name)
+                    self.assertNotEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0, name)
+            # A live worker without receipt bindings can move to either complete set.
+            (root / "live").write_text(json.dumps(current))
+            for complete in (candidate, legacy_candidate):
+                (root / "target").write_text(complete)
+                self.assertEqual(run(preflight).returncode, 0)
+            (root / "live").write_text(json.dumps(current))
             inputs.append(bindings[0])
             (root / "target").write_text(json.dumps(changed))
             self.assertNotEqual(run(preflight).returncode, 0)
@@ -733,9 +790,10 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
             (root / "live").write_text(candidate.replace(target, digest))
             self.assertEqual(run(preflight).returncode, 0)
-            del keys["REDIS_DB_PASSWORD"]
-            (root / "keys").write_text(json.dumps({"data": keys}))
-            self.assertNotEqual(run(preflight).returncode, 0)
+            for key in ("REDIS_MEMORYSTORE_AUTH", "REDIS_MEMORYSTORE_CA_CERT", "REDIS_DB_PASSWORD"):
+                missing = {name: value for name, value in keys.items() if name != key}
+                (root / "keys").write_text(json.dumps({"data": missing}))
+                self.assertNotEqual(run(preflight).returncode, 0, key)
             # The stored rollback manifest is re-hashed right before install (WORKERD_PREWRITE manifest_sha256).
             (root / "live").write_text(json.dumps(live))
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)

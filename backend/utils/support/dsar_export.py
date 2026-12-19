@@ -45,13 +45,15 @@ from google.cloud import storage
 from config.record_wal_storage import private_archive_bucket
 from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path
+from database.redis_connection import RedisTLSConfigError, redis_tls_kwargs
 from database.support_actions import ActionContext, ActionRecord
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 
 EXPORT_BUCKET = "based-hardware-privacy-exports"
-# Keep in sync with the production backend and plugins target in prod.overlay.yaml.
-PROD_REDIS_DB_HOST = "redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com"
-PROD_REDIS_DB_PORT = "13151"
+# Keep in sync with the production backend and plugins target in prod.overlay.yaml:
+# Memorystore Standard HA, private IP, verified TLS with its server CA.
+PROD_REDIS_DB_HOST = "172.25.30.4"
+PROD_REDIS_DB_PORT = "6378"
 MAX_URL_DAYS = 7
 DEFAULT_URL_DAYS = 7
 AUDIO_PREFIXES = ("chunks", "playback")
@@ -144,6 +146,15 @@ def assert_customer_data_plane() -> dict[str, str]:
         raise DsarExportError(
             "REDIS_DB_HOST/REDIS_DB_PORT must target production plugins Redis and REDIS_DB_PASSWORD must be set; "
             "load REDIS_DB_* from the production operator environment"
+        )
+    try:
+        redis_tls = redis_tls_kwargs()
+    except RedisTLSConfigError:
+        redis_tls = {}
+    if not (redis_tls.get("ssl_ca_certs") or redis_tls.get("ssl_ca_data")):
+        raise DsarExportError(
+            "production plugins Redis (Memorystore) requires REDIS_DB_TLS on and REDIS_DB_TLS_CA_CERT set to its "
+            "server CA; load REDIS_DB_* from the production operator environment"
         )
     return targets
 

@@ -1,14 +1,40 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "redisAddresses", "dnsResolverAddresses"],
+  "required": ["image", "redisAddresses", "dnsResolverAddresses", "redisAuth"],
   "properties": {
     "image": {
       "type": "string",
       "pattern": "^[^@]+@sha256:[a-f0-9]{64}$"
     },
     "redisAddresses": {"$ref": "#/definitions/addresses"},
-    "dnsResolverAddresses": {"$ref": "#/definitions/addresses"}
+    "dnsResolverAddresses": {"$ref": "#/definitions/addresses"},
+    "redisAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["username", "secretName", "secretKey"],
+      "properties": {
+        "username": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*)?$"},
+        "secretName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        },
+        "secretKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[-._A-Za-z0-9]+$",
+          "not": {
+            "anyOf": [
+              {"const": "."},
+              {"pattern": "^\\.\\."}
+            ]
+          }
+        }
+      }
+    }
   },
   "definitions": {
     "addresses": {

@@ -98,13 +98,22 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: REDIS_DB_HOST
+  # Memorystore Standard HA (TLS with its server CA). An explicit PROACTIVITY_REDIS_HOST reads only
+  # the PROACTIVITY_REDIS_TLS* keys. Keep in sync with backend/deploy/runtime_env/prod.overlay.yaml.
   - name: PROACTIVITY_REDIS_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_DB_PASSWORD
+        key: REDIS_MEMORYSTORE_AUTH
   - name: PROACTIVITY_REDIS_PORT
-    value: "13151"
+    value: "6378"
+  - name: PROACTIVITY_REDIS_TLS
+    value: "true"
+  - name: PROACTIVITY_REDIS_TLS_CA_CERT
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: REDIS_MEMORYSTORE_CA_CERT
   # Share reservation state with the other production GKE services.
   - name: REDIS_DB_HOST
     valueFrom:
@@ -115,9 +124,16 @@ env:
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_DB_PASSWORD
+        key: REDIS_MEMORYSTORE_AUTH
   - name: REDIS_DB_PORT
-    value: "13151"
+    value: "6378"
+  - name: REDIS_DB_TLS
+    value: "true"
+  - name: REDIS_DB_TLS_CA_CERT
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: REDIS_MEMORYSTORE_CA_CERT
   # Retired order: skip desktop 2.5 inference/probes; 3.8 discovery stays automatic for Dream.
   - name: OMI_VERTEX_RESERVATION_STATES
     value: '{"gemini-2.5-flash":"inactive"}'

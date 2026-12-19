@@ -43,7 +43,7 @@
         "secretRefs": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
-      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 6378, TLS) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
     },
     "conversation-list-indexed-reads": {
       "why": "With OMI_INDEXED_LIST_READS_ENABLED on, Python writes X-Omi-Home-List-Transcript: 1 list pages without unloaded transcripts (routers/conversations.py preserve_unknown); apid writes the capture poll's the same way under its own value and refuses every other compact list (compact_rows). The detail route does not read it. P1 stays at 0 while either transcript-v1 owner variable is set on a serving backend: Python then re-reads each returned row and charges the list budget for it, which Go does not (SCA-9191 lead decision, 2026-12-18).",

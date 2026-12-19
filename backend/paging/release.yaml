@@ -117,12 +117,16 @@ redisProbe:
   dockerfile: backend/paging/redis_probe/Dockerfile
   endpoint:
     hostRef: configmap/prod-omi-backend-config:REDIS_DB_HOST
-    port: 13151
-    transport: Redis RESP over TCP
+    port: 6378
+    transport: Redis RESP over TLS (Memorystore server CA from prod-omi-backend-secrets:REDIS_MEMORYSTORE_CA_CERT)
   credential:
-    redisUsername: omi-redis-serving-probe
-    permission: PING only
-    passwordRef: secret/omi-redis-serving-probe-auth:password
+    # Memorystore Standard HA has a single instance AUTH string and blocks
+    # ACL SETUSER: there are no named Redis users, so the probe sends
+    # AUTH <password> with no username. Chart value redisAuth.username stays
+    # empty; set it only for a Redis endpoint that has ACL users.
+    redisUsername: ''
+    auth: Memorystore instance AUTH (no named ACL user)
+    passwordRef: secret/prod-omi-backend-secrets:REDIS_MEMORYSTORE_AUTH
   networkPolicy:
     name: omi-redis-serving-probe
     redisAddresses: requires-verified-addresses-of-serving-host
