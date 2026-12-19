@@ -1,6 +1,6 @@
 # Prerecorded admission
 
-Release must keep BATCH_VENDOR_ADMISSION_EPOCH unset until all paid senders
+Release must keep the admission_epoch field of BATCH_VENDOR_HEALTH_THRESHOLDS unset until all paid senders
 run this protocol, the controller has a reliable source, and rates and caps
 have been reconciled. The legacy sender cannot be fenced by a new binary.
 Quiesce old revisions and account for outstanding charges before enabling.

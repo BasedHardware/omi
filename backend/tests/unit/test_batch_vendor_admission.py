@@ -8,7 +8,7 @@ from utils.batch_pipeline import route_selection, vendor_admission as gate, vend
 
 @pytest.fixture
 def fleet(monkeypatch):
-    monkeypatch.setenv('BATCH_VENDOR_ADMISSION_EPOCH', 'v1')
+    monkeypatch.setenv('BATCH_VENDOR_HEALTH_THRESHOLDS', '{"admission_epoch":"v1"}')
     client = fakeredis.FakeRedis()
     now = client.time()[0]
     for service in gate.MAXIMUM:
@@ -50,10 +50,10 @@ def test_audio_caps_epoch_and_stale(fleet, monkeypatch):
     store = fleet.shared
     assert store.reserve('soniox', 2, 0, 1, None, token='day') == vh.DAY_CAP
     assert store.reserve('soniox', 2, 0, None, 1, token='month') == vh.MONTH_CAP
-    monkeypatch.setenv('BATCH_VENDOR_ADMISSION_EPOCH', 'other')
+    monkeypatch.setenv('BATCH_VENDOR_HEALTH_THRESHOLDS', '{"admission_epoch":"other"}')
     assert store.reserve('soniox', 1, 0, None, None, token='other') == vh.DAY_CAP
     assert fleet.acquire_slot('soniox', 'late') is None
-    monkeypatch.setenv('BATCH_VENDOR_ADMISSION_EPOCH', 'v1')
+    monkeypatch.setenv('BATCH_VENDOR_HEALTH_THRESHOLDS', '{"admission_epoch":"v1"}')
     store.client.hset(gate.policy_key('soniox'), 'until', 0)
     assert store.reserve('soniox', 1, 0, None, None, token='old') == vh.DAY_CAP
     assert not store.client.exists(gate.PREFIX + 'ledger')

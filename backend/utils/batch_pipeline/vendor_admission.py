@@ -5,13 +5,14 @@ single-use tickets. Never refund an uncertain send. The ledger outlives policy c
 """
 
 import math
-import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import uuid4
 
 from prometheus_client import Gauge
+
+from config.batch_pipeline_vendor_health import settings
 
 MAXIMUM = {'modulate': 64, 'soniox': 20}
 DAY_MICROS = 100_000_000
@@ -22,7 +23,7 @@ CEILING = Gauge('omi_batch_pipeline_vendor_ceiling_slots', 'Upper slot limit', [
 
 
 def epoch():
-    return os.environ.get('BATCH_VENDOR_ADMISSION_EPOCH', '')
+    return settings().admission_epoch
 
 
 def rank(job):
