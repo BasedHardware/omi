@@ -378,13 +378,34 @@ def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) 
     return subscription
 
 
+def discounted_schedule(schedule, now: int) -> Optional[str]:
+    """Return the attached schedule ID if releasing it would discard an upcoming coupon or promotion."""
+    schedule_id = schedule if isinstance(schedule, str) else schedule['id']
+    attached = stripe.SubscriptionSchedule.retrieve(schedule_id, expand=['phases.discounts.coupon'])
+    for phase in attached['phases']:
+        if phase['start_date'] <= now:
+            continue
+        if phase.get('coupon') or any(
+            discount.get('coupon') or discount.get('promotion_code') for discount in phase.get('discounts') or []
+        ):
+            return schedule_id
+    return None
+
+
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
-    """Move a period-end cancel made outside the app (customer portal, Support, Dashboard) of a prepaid year to the
-    year's end. Reads Stripe first, so a late event never reschedules a subscription that changed since. None when
-    there is nothing to move; a cancel that ends the subscription now, or a schedule's plan, is never touched."""
+    """Recheck external period-end cancellations before preserving a discounted schedule or prepaid year."""
     live = stripe.Subscription.retrieve(subscription_id)
     now = int(time.time()) if now is None else now
-    if not prepaid_year.cut_short(live, now) or live.get('schedule'):
+    if live.get('schedule'):
+        if not prepaid_year.scheduled_cancel(live):
+            return None
+        schedule_id = discounted_schedule(live['schedule'], now)
+        if not schedule_id:
+            return None
+        # Stripe manages cancel_at for scheduled subscriptions. Leave the phases and their discounts intact.
+        stripe.SubscriptionSchedule.modify(schedule_id, end_behavior='cancel')
+        return stripe.Subscription.retrieve(subscription_id)
+    if not prepaid_year.cut_short(live, now):
         return None
     kept = cancel_subscription(subscription_id, keep_until=prepaid_year.cancel_end(live, now))
     logger.info(f"Prepaid year cancel moved to the year's end: {subscription_id}")

@@ -1591,6 +1591,11 @@ def cancel_subscription_endpoint(
 
             schedule = stripe_sub.get('schedule')
             if schedule:
+                if stripe_utils.discounted_schedule(schedule, int(time.time())):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cancelling would remove your upcoming discount. Contact Support to cancel.",
+                    )
                 # Stripe identifies the schedule attached to this exact subscription.
                 stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
 
@@ -2322,9 +2327,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
-            # A period-end cancel from the portal, Support or the Dashboard would end a prepaid year at trial end.
-            if event['type'] == 'customer.subscription.updated' and prepaid_year.cut_short(
-                subscription_obj, int(time.time())
+            # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
+            if event['type'] == 'customer.subscription.updated' and (
+                prepaid_year.scheduled_cancel(subscription_obj)
+                or prepaid_year.cut_short(subscription_obj, int(time.time()))
             ):
                 kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
                 subscription_obj = kept or subscription_obj
