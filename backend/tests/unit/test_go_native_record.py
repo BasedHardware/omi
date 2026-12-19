@@ -1692,34 +1692,11 @@ def test_zero_completions_watchdog_emits_alarm_after_30m(caplog):
     assert any('event=go_native_record_zero_completions_alarm' in m for m in caplog.messages)
 
 
-def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firestore_store(monkeypatch):
-    from database.batch_pipeline_store import FirestoreStore
-    from database.sync_content_documents import collection_name
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+def _track_usage(monkeypatch, client):
     import database.batch_pipeline_backfill_usage as backfill_usage
     import database.llm_usage as llm_usage
     import database.monthly_usage_totals as monthly_usage
     import utils.batch_pipeline.speech_steps as speech_steps_mod
-
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    handle = 'bp_go_' + 'e' * 64
-    token = 'tok-declared-1'
-    ledger_key = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
-    client = StrictFirestore(
-        {
-            ('users', OWNER): {'uid': OWNER},
-            ledger_key: {
-                'engine': 'go',
-                'kind': go_native_record.KIND,
-                'job_id': handle,
-                'claim_token': token,
-                'server_batch_only': True,
-            },
-        }
-    )
-    store = FirestoreStore('batch_pipeline_dev')
-    store._client = client
-    assert not hasattr(store, 'ref')
 
     monthly_calls = []
     fair_use_calls = []
@@ -1750,6 +1727,36 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
         'record_speech_steps',
         lambda binding, source, steps, times, now: fair_use_calls.append((source, list(steps))),
     )
+
+    return hourly_writes, monthly_calls, fair_use_calls
+
+
+def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firestore_store(monkeypatch):
+    from database.batch_pipeline_store import FirestoreStore
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    handle = 'bp_go_' + 'e' * 64
+    token = 'tok-declared-1'
+    ledger_key = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    client = StrictFirestore(
+        {
+            ('users', OWNER): {'uid': OWNER},
+            ledger_key: {
+                'engine': 'go',
+                'kind': go_native_record.KIND,
+                'job_id': handle,
+                'claim_token': token,
+                'server_batch_only': True,
+            },
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev')
+    store._client = client
+    assert not hasattr(store, 'ref')
+
+    hourly_writes, monthly_calls, fair_use_calls = _track_usage(monkeypatch, client)
 
     assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
     # Hourly usage, monthly increment, ledger usage_committed_at, and fair-use all committed.
@@ -1952,3 +1959,169 @@ def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatc
     assert result and result['outcome'] == 'go'
     assert H1 in store.rows[JOB]['native_record_handbacks']
     assert store.rows[FENCE]['usage_committed_seconds'] == 7.5
+
+
+@pytest.fixture
+def declared_drains(external_record, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.batch_pipeline import live
+    import database.batch_pipeline_backfill_usage as usage
+
+    store = external_record
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB]['available_at'] = SEALED.timestamp()
+    client = StrictFirestore({('users', OWNER): {'uid': OWNER}})
+    store.client = client
+    hourly, monthly, fair_use = _track_usage(monkeypatch, client)
+    ledger = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    publish = usage.publish
+
+    def publish_ledger(c, uid, write):
+        # The memory store and the Firestore debit address the same document.
+        client.rows[ledger] = store.rows[FENCE]
+        result = publish(c, uid, write)
+        store.rows[FENCE] = client.rows[ledger]
+        return result
+
+    monkeypatch.setattr(usage, 'publish', publish_ledger)
+    monkeypatch.setattr(live, 'create_storage_client', MagicMock)
+    monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
+    )
+    monkeypatch.setattr(live, 'native_finish_route', lambda *a: None)
+    monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **k: reader()(ref))
+    monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
+
+    def retained(*args, **kwargs):
+        yield from units()
+        if store.rows[TARGET]['record_upload_revision'] == 4:
+            yield (102.25, 0.5, [ref(SOURCE_B, 'b', 0, 0, 8000)])
+
+    monkeypatch.setattr(live, 'retained_record_units', retained)
+    run = SimpleNamespace(
+        store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
+    )
+
+    def drain(status='completed'):
+        run.now = max(run.now + 1, store.rows[JOB]['available_at'] + 1)
+        monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: run.now, monotonic=live.time.monotonic))
+        client.rows['users', OWNER, 'conversations', CID] = store.rows[TARGET]
+
+        def call(method, path, uid, body=None, **kwargs):
+            if path == '/internal/batch/session-native-ready':
+                return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+            if method == 'GET':
+                run.polls += 1
+                if status == 'absent':
+                    return None
+                return {
+                    'job_id': path.rsplit('/', 1)[1],
+                    'status': 'completed' if status == 'refused' else status,
+                    'speech_seconds': 1.1,
+                }
+            if status == 'refused':
+                raise GoAdmissionRefused('403')
+            return workerd(run.posts)(method, path, uid, body)
+
+        monkeypatch.setattr(go_session, '_call', call)
+        asyncio.run(live.drain_recordings(store))
+
+    run.drain = drain
+    drain()
+    assert len(run.posts) == 1
+    return run
+
+
+@pytest.mark.parametrize('failure', ['failed', 'absent', 'refused'])
+def test_billed_reseal_keeps_go_recovery_through_drain_and_replay(declared_drains, failure):
+    run = declared_drains
+    store = run.store
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    receipt = store.rows[FENCE]['usage_committed_at']
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain('refused' if failure == 'refused' else 'completed')
+    handle = store.rows[FENCE]['job_id']
+    token = store.rows[FENCE]['claim_token']
+    assert store.rows[FENCE]['upload_revision'] == 4
+    if failure != 'refused':
+        run.drain(failure)
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert store.rows[JOB][go_native_record.MARKER]['claim_token'] == token
+    assert store.rows[FENCE]['engine'] == 'go'
+    if failure == 'failed':
+        assert store.rows[JOB]['native_record_handback_pending']
+        handback = store.rows[JOB]['native_record_handbacks'][handle].copy()
+        run.drain('failed')
+        assert store.rows[JOB]['native_record_handbacks'][handle] == handback
+        assert len(run.posts) == 2
+    else:
+        assert store.rows[FENCE]['submit_state'] == 'retry'
+        polls = run.polls
+        run.drain()
+        assert run.polls == polls
+        assert store.rows[FENCE]['claim_token'] != token
+        assert store.rows[FENCE]['submit_state'] == 'submitted'
+        assert len(run.posts) == (2 if failure == 'refused' else 3)
+    # The retried upload (or the operator-recovered failed session) now completes.
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    asyncio.run(go_native_record.resume(store, store.rows[JOB], store.rows[TARGET], now=run.now + 1))
+    assert store.rows[FENCE]['usage_committed_at'] == receipt
+    assert store.rows[FENCE]['allowance_billed_seconds'] == 1
+    assert len(run.hourly) == len(run.monthly) == 1
+    assert run.fair_use and all(steps == [0.0, 1.1] for _, steps in run.fair_use)
+
+
+@pytest.mark.parametrize('reseal_first', [True, False])
+def test_completed_declared_seal_debits_once_during_rollback(declared_drains, monkeypatch, reseal_first):
+    run = declared_drains
+    store = run.store
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    if not reseal_first:
+        run.drain()
+        assert store.rows[JOB]['state'] == 'committed'
+        store.rows[JOB]['state'] = 'record_pending'
+    store.rows[TARGET]['record_upload_revision'] = 4
+    for _ in range(2):
+        run.drain()
+        assert store.rows[JOB]['state'] == 'record_pending'
+        assert store.rows[FENCE]['upload_revision'] == 3
+        assert store.rows[FENCE]['usage_committed_seconds'] == 1.1
+        assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
+
+
+@pytest.mark.parametrize('change', ['switch', 'deleted', 'pin', 'audio'])
+def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains, monkeypatch, change):
+    run = declared_drains
+    store = run.store
+    run.drain()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain('refused')
+    assert store.rows[FENCE]['submit_state'] == 'retry'
+    original = store.rows[FENCE].copy()
+    if change == 'switch':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    elif change == 'deleted':
+        store.rows[TARGET]['deleted'] = True
+    elif change == 'pin':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    else:
+        from utils.batch_pipeline import live
+
+        monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
+    run.drain()
+    assert store.rows[FENCE] == original
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1

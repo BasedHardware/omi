@@ -17,8 +17,14 @@ was never recorded, at any age. A session that stays unpublished, such as one pa
 size rollover, stays Go-owned and is counted as stalled; Python never races a
 publication that may still land.
 
+A billed reseal never falls through to Python. Failed chunks retain a Go
+operator handback. A refusal or confirmed absence instead permits a fresh
+claim through the ordinary admission checks, retaining the usage receipt.
+
 Each fence carries a unique ``claim_token`` and a ``submit_state``:
 
+- ``retry``: definitive refusal or confirmed absence after an earlier debit.
+  The next drain can replace only this exact handle and token.
 - ``submitting``: claimed, and the reply is not recorded. The owning drain
   sends no byte after ``submit_lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS``, a
   cutoff taken from the stored lease itself, never from a later clock. Inside
@@ -432,6 +438,18 @@ def _hold(store, segment, handle, now):
     store.run(body)
 
 
+def _admission_time(fence, revision, now):
+    # A scheduled retry can outlive the fresh window. Only the same billed
+    # seal keeps its original priority. _claim also verifies the audio handle.
+    if (
+        fence.get('submit_state') == 'retry'
+        and fence.get('usage_committed_at') is not None
+        and fence.get('upload_revision') == revision
+    ):
+        return fence['routed_at']
+    return now
+
+
 def _claim(
     store,
     uid,
@@ -468,6 +486,10 @@ def _claim(
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
             return 'live'
+        admission_time = _admission_time(fence, marker['upload_revision'], now)
+        if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
+            if marker['handle'] != fence.get('job_id'):
+                return 'stale'
         # Audio preparation can outlive a handback or a partial reseal.
         # Serialize the claim with both the pin transition and the coordinator.
         owner = tx.get('owners', privacy_owner_key(uid))
@@ -538,7 +560,7 @@ def _claim(
                 or row.get('language') != language
                 or (not byok and (latest.get('policy') or {}).get('provider_reason') == 'byok')
                 or not row.get('private_cloud_sync_enabled')
-                or record_intake_priority(barrier['finished_at'], now, gpu=True) != Priority.FRESH
+                or record_intake_priority(barrier['finished_at'], admission_time, gpu=True) != Priority.FRESH
             ):
                 return 'stale'
             if enroll:
@@ -581,7 +603,7 @@ def _claim(
                 'submit_lease_until': lease_until,
                 'status': 'go_session_receipt',
                 'upload_revision': marker['upload_revision'],
-                'routed_at': now,
+                'routed_at': admission_time,
             },
         )
         latest[MARKER] = marker
@@ -611,7 +633,8 @@ def _submitted(store, uid, content, handle, token, now, state='submitted'):
 def _handback(store, uid, content, segment, handle, token, now, *, owner=False, observed=None):
     """Return custody to Python only for the exact Go fence that holds nothing publishable.
 
-    ``handed_back``; ``held`` when the fence is still Go's to keep; ``lost`` when
+    ``retained`` keeps a previous debit with its Go recovery obligation.
+    ``handed_back`` releases to Python; ``held`` awaits proof; ``lost`` when
     another claim replaced it. ``owner`` is only for ``route()``'s submit path:
     the owning drain's own refusal or no-byte evidence for its still-
     ``submitting`` request. Any other caller hands back on workerd's own
@@ -628,21 +651,41 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
                 return 'held'
         elif in_flight(fence, now) or (observed != 'failed' and not absence_terminal(fence)):
             return 'held'
-        # Python's admit treats an empty ledger row like no row; preserve committed
-        # usage fields across reseal handback so neither engine double-bills.
-        preserved_usage = (
-            {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
-            if fence.get('usage_committed_at') is not None
-            else {}
-        )
-        tx.put('content', _fence_key(uid, content), preserved_usage)
         latest = tx.get('jobs', segment)
+        if fence.get('usage_committed_at') is not None:
+            # A usage-only ledger blocks Python admission forever. Keep Go custody
+            # and the original charge chain, including after a pre-admission refusal.
+            marker = latest.get(MARKER) or {}
+            if (
+                latest.get('state') != 'record_pending'
+                or marker.get('handle') != handle
+                or marker.get('claim_token') != token
+            ):
+                return 'lost'
+            if observed == 'failed':
+                _record_handback(latest, marker, now)
+            else:
+                fence['submit_state'] = 'retry'
+                tx.put('content', _fence_key(uid, content), fence)
+            latest['available_at'] = max(latest.get('available_at', 0), now + POLL_SECONDS)
+            tx.put('jobs', segment, latest)
+            return 'retained'
+        tx.put('content', _fence_key(uid, content), {})
         if MARKER in latest:
             latest.pop(MARKER)
             tx.put('jobs', segment, latest)
         return 'handed_back'
 
     return store.run(body)
+
+
+def _record_handback(job, marker, now):
+    # The operator resolves only failed, undeleted chunks via native_record_handback.sql.
+    # Store the pointer outside MARKER so a later claim cannot replace it.
+    job['native_record_handback_pending'] = True
+    job.setdefault('native_record_handbacks', {}).setdefault(
+        marker['handle'], {'upload_revision': marker['upload_revision'], 'created_at': now}
+    )
 
 
 def _close(store, segment, handle, token, status, now, resealing):
@@ -656,15 +699,9 @@ def _close(store, segment, handle, token, status, now, resealing):
         ):
             return False
         if status.get('status') == 'partial_failure' or status.get('failed_segments'):
-            # Operator handback, never a Python retry of the entire recording.
-            # The exact failed set lives in Postgres (native_record_handback.sql).
-            # Keep the pointer outside MARKER so a later claim cannot replace it.
-            handbacks = latest.setdefault('native_record_handbacks', {})
-            if handle not in handbacks:
-                latest['native_record_handback_pending'] = True
-                handbacks[handle] = {'upload_revision': marker['upload_revision'], 'created_at': now}
-            elif resealing:
+            if resealing and handle in latest.get('native_record_handbacks', {}):
                 return True
+            _record_handback(latest, marker, now)
         if resealing:
             # The next seal still needs this reservation.
             tx.put('jobs', segment, latest)
@@ -798,10 +835,10 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
     return store.run(body)
 
 
-async def _settle(store, uid, content, segment, fence, now, *, prior_partial=None):
+async def _settle(store, uid, content, segment, fence, now, *, prior_status=None):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
-    state, status = ('partial_failure', prior_partial) if prior_partial is not None else await _status(uid, handle)
+    state, status = (prior_status['status'], prior_status) if prior_status is not None else await _status(uid, handle)
 
     async def held(outcome, reason):
         await run_blocking(db_executor, _hold, store, segment, handle, now)
@@ -823,6 +860,9 @@ async def _settle(store, uid, content, segment, fence, now, *, prior_partial=Non
         if result == 'handed_back':
             _observe('handback_absent' if state is None else 'handback_failed', content)
             return None
+        if result == 'retained':
+            _observe('held_reseal', content, state or 'absent')
+            return {'outcome': 'go_held'}
         if result == 'held':
             # The fence changed after this drain read it (for example, the owner recorded a reply).
             return await held('held_unconfirmed', 'absent' if state is None else 'failed')
@@ -840,10 +880,13 @@ async def _settle(store, uid, content, segment, fence, now, *, prior_partial=Non
             if not settled:
                 _observe('fence_lost', content)
                 return {'outcome': 'go_fence_lost'}
+        if prior_status is not None and state == 'completed' and not status.get('failed_segments'):
+            # The new revision still needs the reservation, even during rollback.
+            return {'outcome': REROUTE}
         closed = await run_blocking(
-            db_executor, _close, store, segment, handle, token, status, now, prior_partial is not None
+            db_executor, _close, store, segment, handle, token, status, now, prior_status is not None
         )
-        if prior_partial is not None:
+        if prior_status is not None:
             return {'outcome': REROUTE if closed else 'go_fence_lost'}
         if closed:
             outcome = (
@@ -873,7 +916,9 @@ def _stalled(fence, now) -> bool:
 
 
 async def _terminal(uid, fence, now):
-    """Return terminal proof and the status needed to settle a mixed prior seal."""
+    """Return terminal proof and the status needed to settle a prior seal."""
+    if fence.get('submit_state') == 'retry':
+        return True, {}
     if in_flight(fence, now):
         return False, {}
     state, status = await _status(uid, fence.get('job_id'))
@@ -895,25 +940,26 @@ async def resume(store, pending, current, *, now=None):
     fence = await _read_fence(store, uid, content)
     if not go_owned(fence):
         return None
-    if fence.get('upload_revision') != current.get('record_upload_revision'):
-        # A reseal of a Go-owned recording stays on Go: route() sends the new
-        # revision. Without the route, or for a partial capture that Python's
-        # partial drain would split into its own units, hold it.
-        reason = 'route_off'
-        if native_record_cohort_contains(uid) and not current.get('record_audio_partial'):
-            # Only once the prior session can no longer publish may a new one replace it.
+    if fence.get('submit_state') == 'retry' or fence.get('upload_revision') != current.get('record_upload_revision'):
+        can_route = native_record_cohort_contains(uid) and not current.get('record_audio_partial')
+        declared = fence.get('server_batch_only') is True
+        if declared and not declared_server_batch_native_record_enabled():
+            can_route = False
+        # Rollback blocks new claims, but must not discard an earlier seal's successful speech.
+        if can_route or declared:
             terminal, prior = await _terminal(uid, fence, now)
             if terminal:
-                if prior.get('status') == 'partial_failure':
-                    result = await _settle(store, uid, content, segment, fence, now, prior_partial=prior)
+                if prior.get('status') == 'partial_failure' or (declared and prior.get('status') == 'completed'):
+                    result = await _settle(store, uid, content, segment, fence, now, prior_status=prior)
                     if not result or result['outcome'] != REROUTE:
                         return result
-                return {
-                    'outcome': REROUTE,
-                    'verified_terminal_handle': fence.get('job_id'),
-                    'verified_terminal_token': fence.get('claim_token'),
-                }
-            reason = 'prior_live'
+                if can_route:
+                    return {
+                        'outcome': REROUTE,
+                        'verified_terminal_handle': fence.get('job_id'),
+                        'verified_terminal_token': fence.get('claim_token'),
+                    }
+        reason = 'prior_live' if can_route else 'route_off'
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
         _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
@@ -973,10 +1019,11 @@ async def route(
 
     byok = pending.get('record_validated_byok') is True
     external_evidence = None
+    admission_time = _admission_time(fence, current.get('record_upload_revision'), now)
     if (
         external_native_record_enabled(uid)
         and not provider_finish
-        and record_intake_priority(current.get('finished_at'), now, gpu=True) == Priority.FRESH
+        and record_intake_priority(current.get('finished_at'), admission_time, gpu=True) == Priority.FRESH
     ):
         external_evidence = (pending['privacy_generation'], current.get('language'), byok)
     if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
@@ -1046,7 +1093,7 @@ async def route(
             'claim_token': token,
             'upload_revision': revision,
             'engine_epoch': epoch,
-            'routed_at': now,
+            'routed_at': admission_time,
             **({'server_batch_only': True, 'byok': byok} if declared_server_batch else {}),
         }
         claimed = await run_blocking(
@@ -1088,6 +1135,9 @@ async def route(
             result = await run_blocking(
                 db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True
             )
+            if result == 'retained':
+                _observe('held_reseal', content, 'refused')
+                return {'outcome': 'go_held'}
             if result == 'handed_back':
                 _observe('fallback_refused', content)
                 return None
