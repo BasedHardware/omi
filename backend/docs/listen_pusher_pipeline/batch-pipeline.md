@@ -143,10 +143,10 @@ Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
 Python admission and merge wait for sealed handback to complete.
 
 Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
-`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures only for external Go pins inside the sync bucket.
-Both need `GO_BATCH_SESSION_NATIVE_RECORD=on` on workerd. Claims recheck epoch, reservation and seal.
-Switch off to stop new claims. Keep status available for marked jobs.
-A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
+`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures in the external sync bucket.
+With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
+The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
+Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
 
 ### Batch projection summary custody
 

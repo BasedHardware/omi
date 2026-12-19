@@ -125,6 +125,8 @@ class Upload:
         if content_id is not None:
             wire['content_id'] = content_id
         if record is not None:
+            # Native Record funding comes from the validated claim, not sync request keys.
+            byok = record.get('byok') is True
             wire['kind'] = 'native_record'
             wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
@@ -317,6 +319,17 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     ):
         raise GoAdmissionUnavailable('paid release receipt mismatch')
     return reply
+
+
+def native_record_ready(uid: str) -> bool:
+    """Only a serving Record handler can justify a new owner handoff."""
+    try:
+        reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
+    except GoAdmissionUnavailable:
+        return False
+    return bool(
+        reply and type(reply.get('version')) is int and reply['version'] == 1 and reply.get('native_record') is True
+    )
 
 
 def require_ready_transport(uid):
