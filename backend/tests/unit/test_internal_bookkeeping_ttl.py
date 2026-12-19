@@ -217,15 +217,49 @@ def test_postgres_pruner_refuses_every_user_and_authority_table(table: str) -> N
 
 
 def test_postgres_pruner_sql_never_touches_user_tables_or_non_terminal_rows() -> None:
+    from config import batch_census
+    from database.jobstore import codec
+
+    registered_job_states = {entry.state for entry in batch_census.JOB_ENTRIES}
+    assert set(pg_prune.TERMINAL_JOB_STATES).issubset(registered_job_states)
+    assert pg_prune.TERMINAL_JOB_STATES == ('committed', 'provider_superseded')
+
+    registered_projection_states = {entry.state for entry in batch_census.PROJECTION_ENTRIES}
+    assert set(pg_prune.TERMINAL_RESULT_PROJECTION_STATES).issubset(registered_projection_states)
+    assert pg_prune.TERMINAL_RESULT_PROJECTION_STATES == ('completed',)
+
     for name, spec in pg_prune.PRUNE_SPECS.items():
         sql_blob = f'{spec.count_sql}\n{spec.delete_sql}'
         for forbidden in ('conversations', 'memories', 'transcript', 'audio_files', 'users', 'queue_erasure'):
             assert forbidden not in sql_blob.lower(), f'{name} unexpectedly mentions {forbidden}'
-    assert "tbl IN ('intakes', 'artifacts')" in pg_prune.PRUNE_SPECS['docs_internal_bookkeeping'].delete_sql
+
+    docs_sql = pg_prune.PRUNE_SPECS['docs_internal_bookkeeping'].delete_sql
+    assert "tbl IN ('intakes', 'artifacts')" in docs_sql
+    # Verify jobstore codec.dumps tagged datetime shape is matched safely inside CASE.
+    encoded = codec.dumps({'expires_at': datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)})
+    assert '"$datetime"' in encoded
+    assert "jsonb_typeof(doc->'expires_at') = 'object'" in docs_sql
+    assert "doc->'expires_at'->>'$datetime'" in docs_sql
+    assert 'CASE ' in docs_sql
+
     assert "state = 'completed' AND outcome IS NOT NULL" in pg_prune.PRUNE_SPECS['queue_jobs'].delete_sql
-    assert "state IN ('completed', 'superseded')" in pg_prune.PRUNE_SPECS['jobs'].delete_sql
-    assert "projection_state IN ('projected', 'completed')" in pg_prune.PRUNE_SPECS['results'].delete_sql
+    assert "state IN ('committed', 'provider_superseded')" in pg_prune.PRUNE_SPECS['jobs'].delete_sql
+    assert "projection_state IN ('completed')" in pg_prune.PRUNE_SPECS['results'].delete_sql
     assert 'done_at IS NOT NULL' in pg_prune.PRUNE_SPECS['outbox'].delete_sql
+
+
+def test_postgres_pruner_separates_jobstore_and_workerd_databases() -> None:
+    assert pg_prune.validate_targets(['jobs', 'results'], db='jobstore') == ('jobs', 'results')
+    assert pg_prune.validate_targets(['queue_jobs'], db='workerd') == ('queue_jobs',)
+
+    with pytest.raises(ValueError, match='separate databases'):
+        pg_prune.validate_targets(['jobs', 'queue_jobs'])
+
+    with pytest.raises(ValueError, match='lives in database'):
+        pg_prune.validate_targets(['queue_jobs'], db='jobstore')
+
+    with pytest.raises(ValueError, match='lives in database'):
+        pg_prune.validate_targets(['jobs'], db='workerd')
 
 
 class _FakeCursor:
@@ -269,29 +303,44 @@ class _FakeConn:
 
 def test_postgres_pruner_dry_run_confirmation_and_apply() -> None:
     now = datetime(2026, 12, 19, 16, 0, 0, tzinfo=timezone.utc)
-    conn = _FakeConn({'jobs': 12, 'results': 8, 'outbox': 4, 'docs': 3, 'queue_jobs': 25})
+    jobstore_conn = _FakeConn({'jobs': 12, 'results': 8, 'outbox': 4, 'docs': 3})
 
-    dry = pg_prune.prune_prod_jobs(conn, apply=False, now=now)
+    dry = pg_prune.prune_prod_jobs(jobstore_conn, db='jobstore', apply=False, now=now)
+    assert dry['db'] == 'jobstore'
     assert dry['mode'] == 'dry_run'
     assert dry['retention_days'] == 30
-    assert dry['tables']['queue_jobs'] == {'eligible': 25, 'deleted': 0}
-    assert not conn.committed
+    assert set(dry['tables']) == {'jobs', 'results', 'outbox', 'docs_internal_bookkeeping'}
+    assert not jobstore_conn.committed
 
     with pytest.raises(ValueError, match='PRUNE_PROD_JOBS_POSTGRES'):
-        pg_prune.prune_prod_jobs(conn, apply=True, confirmation='NOPE', now=now)
+        pg_prune.prune_prod_jobs(jobstore_conn, db='jobstore', apply=True, confirmation='NOPE', now=now)
 
     with pytest.raises(ValueError, match='retention_days'):
-        pg_prune.prune_prod_jobs(conn, retention_days=3, now=now)
+        pg_prune.prune_prod_jobs(jobstore_conn, db='jobstore', retention_days=3, now=now)
 
     applied = pg_prune.prune_prod_jobs(
-        conn,
+        jobstore_conn,
+        db='jobstore',
         apply=True,
         confirmation=pg_prune.CONFIRMATION,
         batch_size=10,
         now=now,
     )
     assert applied['mode'] == 'apply'
-    assert conn.committed
+    assert jobstore_conn.committed
     assert applied['tables']['jobs'] == {'eligible': 12, 'deleted': 10}
     assert applied['tables']['results'] == {'eligible': 8, 'deleted': 8}
-    assert applied['tables']['queue_jobs'] == {'eligible': 25, 'deleted': 10}
+
+    workerd_conn = _FakeConn({'queue_jobs': 25})
+    w_applied = pg_prune.prune_prod_jobs(
+        workerd_conn,
+        db='workerd',
+        apply=True,
+        confirmation=pg_prune.CONFIRMATION,
+        batch_size=10,
+        now=now,
+    )
+    assert w_applied['db'] == 'workerd'
+    assert w_applied['namespace'] is None
+    assert workerd_conn.committed
+    assert w_applied['tables'] == {'queue_jobs': {'eligible': 25, 'deleted': 10}}

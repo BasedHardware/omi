@@ -66,13 +66,22 @@ func TestPruneCompletedRejectsInvalidArguments(t *testing.T) {
 	t.Parallel()
 	ctx, s := testStore(t)
 
+	now := time.Now().UTC()
+	validCutoff := now.Add(-DefaultRetention)
+
 	if _, err := s.PruneCompleted(ctx, time.Time{}, 10); err == nil {
 		t.Fatalf("expected error for zero cutoff")
 	}
-	if _, err := s.PruneCompleted(ctx, time.Now().UTC(), 0); err == nil {
+	if _, err := s.PruneCompleted(ctx, now, 10); err == nil {
+		t.Fatalf("expected error for cutoff at now (violates MinRetention)")
+	}
+	if _, err := s.PruneCompleted(ctx, now.Add(-6*24*time.Hour), 10); err == nil {
+		t.Fatalf("expected error for cutoff newer than 7d MinRetention")
+	}
+	if _, err := s.PruneCompleted(ctx, validCutoff, 0); err == nil {
 		t.Fatalf("expected error for zero limit")
 	}
-	if _, err := s.PruneCompleted(ctx, time.Now().UTC(), -5); err == nil {
+	if _, err := s.PruneCompleted(ctx, validCutoff, -5); err == nil {
 		t.Fatalf("expected error for negative limit")
 	}
 }

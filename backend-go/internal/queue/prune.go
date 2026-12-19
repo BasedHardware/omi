@@ -17,11 +17,19 @@ const DefaultRetention = 30 * 24 * time.Hour
 const MinRetention = 7 * 24 * time.Hour
 
 // PruneCompleted deletes up to limit completed queue_jobs rows whose updated_at is strictly
-// before olderThan. It never touches non-terminal jobs, parked jobs, queue_tenants, or
-// queue_erasure tombstones.
+// before olderThan. It enforces MinRetention against s.clock.Now() and never touches
+// non-terminal jobs, parked jobs, queue_tenants, or queue_erasure tombstones.
 func (s *Store) PruneCompleted(ctx context.Context, olderThan time.Time, limit int) (int64, error) {
 	if olderThan.IsZero() {
 		return 0, fmt.Errorf("prune completed queue_jobs: cutoff time must be non-zero")
+	}
+	maxCutoff := s.clock.Now().UTC().Add(-MinRetention)
+	if olderThan.UTC().After(maxCutoff) {
+		return 0, fmt.Errorf(
+			"prune completed queue_jobs: cutoff %s is newer than minimum retention floor %s",
+			olderThan.UTC().Format(time.RFC3339),
+			maxCutoff.Format(time.RFC3339),
+		)
 	}
 	if limit <= 0 {
 		return 0, fmt.Errorf("prune completed queue_jobs: limit must be positive, got %d", limit)
