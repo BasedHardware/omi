@@ -385,6 +385,10 @@ class TestSelectiveDeleteLimitlessConversations:
 
 
 class TestLimitlessUploadAndWorkerRoute:
+    @pytest.fixture(autouse=True)
+    def _isolate_upload_rate_limit(self, monkeypatch):
+        monkeypatch.setattr(imports_mod.auth, "_enforce_rate_limit", MagicMock())
+
     def test_limitless_route_declares_single_file_multipart_limits(self):
         route = next(r for r in imports_mod.router.routes if getattr(r, "path", None) == "/v1/import/limitless")
         assert route.multipart_max_part_size == IMPORT_MAX_PART_SIZE
