@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -99,6 +101,82 @@ void main() {
     expect(source, isNot(contains('removeAll')));
     expect(source, isNot(contains('forgetPairedDevicesForDeletedAccount')));
     expect(source, isNot(contains('forgetDevice')));
+  });
+
+  group('accountBtDevice', () {
+    // As an older build saved it: the type by index, the locator as DeviceLocator writes it.
+    String record(String id, {Object? type = 0, String name = 'Omi', Object? locator}) => jsonEncode({
+          'id': id,
+          'name': name,
+          'type': type,
+          'locator': locator ?? {'kind': 0, 'bluetoothId': id, 'extras': {}},
+        });
+
+    Future<SharedPreferencesUtil> stored(Map<String, Object> values) async {
+      SharedPreferences.setMockInitialValues({'btDevice': record('aa:bb'), 'btDevices': <String>[], ...values});
+      await SharedPreferencesUtil.init();
+      return SharedPreferencesUtil();
+    }
+
+    test('is the saved device only for the account that connected it', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      expect(prefs.accountBtDevice?.device.id, 'aa:bb');
+      prefs.uid = 'user-456';
+      expect(prefs.accountBtDevice, isNull);
+      prefs.uid = '';
+      expect(prefs.accountBtDevice, isNull);
+    });
+
+    test('is null for a record Connect cannot reach, or that is not an Omi', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['aa:bb', ' '],
+      };
+      expect((await stored({...owned, 'btDevice': record('aa:bb', type: 'omi')})).accountBtDevice, isNotNull);
+      for (final unusable in [
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': null}),
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': ' '}),
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': 'cc:dd'}),
+        record('aa:bb', locator: const {'kind': 1}),
+        record('aa:bb', locator: const {'kind': 2}),
+        record('aa:bb', locator: 'aa:bb'),
+        record(' ', locator: const {'kind': 0, 'bluetoothId': ' '}),
+        record('aa:bb', name: 'OMI Glass'),
+        for (final type in DeviceType.values.where((type) => type != DeviceType.omi)) record('aa:bb', type: type.name),
+        record('aa:bb', type: 'a later device'),
+        record('aa:bb', type: null),
+      ]) {
+        expect((await stored({...owned, 'btDevice': unusable})).accountBtDevice, isNull, reason: unusable);
+      }
+    });
+
+    test('is null after Sign Out, for the next account and the same one, though the pairing stays', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      await clearPreferencesForSignOut();
+      for (final uid in ['user-456', 'user-123']) {
+        prefs.uid = uid;
+        expect(prefs.btDevice.id, 'aa:bb');
+        expect(prefs.accountBtDevice, isNull);
+      }
+    });
+
+    test('is null once forgotten, when nothing was saved, and for a different saved device', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      };
+      final prefs = await stored(owned);
+      await prefs.btDeviceForget('AA:BB');
+      expect(prefs.accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': ''})).accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': record('CC:DD')})).accountBtDevice, isNull);
+    });
   });
 
   test('the keep-list holds no credentials', () {

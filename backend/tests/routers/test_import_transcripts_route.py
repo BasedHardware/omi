@@ -292,21 +292,21 @@ def _client(monkeypatch, enforce) -> TestClient:
 
 
 @pytest.mark.parametrize('name', ['../../tmp/pwn.zip', r'..\..\tmp\pwn.zip'])
-def test_limitless_stages_only_the_basename_and_checks_upload_limit(tmp_path, monkeypatch, name):
+def test_limitless_stages_by_job_id_and_checks_upload_limit(tmp_path, monkeypatch, name):
     monkeypatch.setattr(imports_mod, 'TEMP_DIR', str(tmp_path))
     enforce = MagicMock()
     job = ImportJob(id='job-9', uid=UID, status=ImportJobStatus.pending, source_type=ImportSourceType.limitless)
-    with patch.object(imports_mod, 'create_import_job', return_value=job), patch.object(
-        imports_mod, 'process_limitless_import'
-    ):
-        response = _client(monkeypatch, enforce).post('/v1/import/limitless', files={'file': (name, b'zip')})
+    monkeypatch.setattr(imports_mod, 'create_import_job', MagicMock(return_value=job))
+    monkeypatch.setattr(imports_mod.storage, 'upload_import_archive', lambda *_: None)
+    monkeypatch.setattr(imports_mod, 'run_limitless_import_background', _Worker())
+    response = _client(monkeypatch, enforce).post('/v1/import/limitless', files={'file': (name, b'zip')})
 
     assert response.status_code == 200
     enforce.assert_called_once_with(UID, 'import:upload', fail_closed=True)
-    assert (tmp_path / 'job-9_pwn.zip').read_bytes() == b'zip'
+    assert (tmp_path / 'job-9.zip').read_bytes() == b'zip'
 
 
-@pytest.mark.parametrize('name', ['', '.', '..', 'folder/', 'folder/..'])
+@pytest.mark.parametrize('name', ['', '.', '..', 'folder/', 'folder/..', 'bad\x00name.zip'])
 def test_limitless_rejects_invalid_basename_before_creating_job(name):
     upload = _upload(name)
     with upload.file, patch.object(imports_mod, 'create_import_job') as create, pytest.raises(HTTPException) as error:

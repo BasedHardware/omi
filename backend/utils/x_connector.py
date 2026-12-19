@@ -20,7 +20,6 @@ import base64
 import hashlib
 import logging
 import os
-import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -105,8 +104,9 @@ def _gen_pkce() -> Tuple[str, str]:
 
 
 # The desktop supplies its registered X callback. Windows omits the target.
-# app-config.sh generates omi-omi-<slug> for named macOS bundles.
-_REDIRECT_TARGET = re.compile(r'(omi|omi-computer|omi-computer-dev|omi-omi-[a-z0-9]+(-[a-z0-9]+)*)://x/callback')
+_ALLOWED_REDIRECT_TARGETS = frozenset(
+    {'omi://x/callback', 'omi-computer://x/callback', 'omi-computer-dev://x/callback'}
+)
 
 
 def sanitize_redirect_url(url: Optional[str]) -> Optional[str]:
@@ -114,7 +114,7 @@ def sanitize_redirect_url(url: Optional[str]) -> Optional[str]:
     if not isinstance(url, str):
         return None
     url = url.strip()
-    return url if len(url) <= 2048 and _REDIRECT_TARGET.fullmatch(url) else None
+    return url if url in _ALLOWED_REDIRECT_TARGETS else None
 
 
 def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) -> str:

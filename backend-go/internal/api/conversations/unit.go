@@ -18,6 +18,8 @@ var (
 	ErrLocked = errors.New("conversation locked")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
+	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
+	ErrPendingAudio = errors.New("pending audio temporarily unavailable")
 	// ErrSource reports an unsupported provenance constraint.
 	ErrSource = errors.New("unsupported conversation source")
 	// ErrRefused reports a row Python serves whose bytes Go cannot prove: the request answers
@@ -119,6 +121,7 @@ type DetailRead struct {
 	Source           *string
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
+	Platform         string
 }
 
 const (
@@ -145,7 +148,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader}
+	detail.Headers = []string{explicitOpenHeader, platformHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -182,7 +185,7 @@ func detailShape(in apix.Input) (poll, ok bool) {
 }
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
-	query := DetailRead{ID: in.Path("conversation_id")}
+	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
@@ -215,6 +218,8 @@ func responseError(err error) error {
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
+	case errors.Is(err, ErrPendingAudio):
+		return &apix.Error{Status: 503, Reason: refused, Detail: "Pending audio temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrUnsupported):
 		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	case errors.Is(err, ErrRefused):
