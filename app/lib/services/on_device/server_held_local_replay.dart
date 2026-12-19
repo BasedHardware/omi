@@ -275,22 +275,26 @@ class ServerHeldLocalReplay {
         final last = units.last;
         final ids = units.map((u) => u.segmentId).toList();
         final target = group.targetConversationId;
-        // Bind identity to the complete ordered membership, even across devices.
-        final session = 'held-${sha256.convert(utf8.encode(jsonEncode([target, ids])))}';
-        final capture = (first.captureAt * 1000).round();
+        // Keep the released standalone conversation identity during mixed-version
+        // drains. Local frozen bodies always use the complete ordered membership.
+        final digest = 'held-${sha256.convert(utf8.encode(jsonEncode([target, ids])))}';
+        final legacy = 'held-sync-${first.segmentId}-n${ids.length}';
+        final session = target == null && legacy.length <= 128 ? legacy : digest;
+        final origin = group.isLiveLaneRejoin ? group.firstCaptureAt : first.captureAt;
+        final capture = (origin * 1000).round();
         final body = HeldLocalReplayApi.encodeCommit(
           segmentIds: ids,
           segments: segments,
           clientSessionId: session,
           targetConversationId: target,
-          startedAt: first.captureAt > 0 ? DateTime.fromMillisecondsSinceEpoch(capture, isUtc: true) : null,
+          startedAt: origin > 0 ? DateTime.fromMillisecondsSinceEpoch(capture, isUtc: true) : null,
           finishedAt: last.captureAt > 0
               ? DateTime.fromMillisecondsSinceEpoch(((last.captureAt + last.durationSeconds) * 1000).round(),
                   isUtc: true)
               : null,
           language: first.language.isNotEmpty ? first.language : defaultLanguage,
         );
-        final key = 'b-$session';
+        final key = 'b-$digest';
         final sealed = await queue.seal(key, {
           'body': body,
           'ids': ids,
@@ -371,9 +375,10 @@ class ServerHeldLocalReplay {
           count('prepared');
         }
         if (segments.length + decoded.length > _heldMaxSegmentsPerCommit) await flush();
-        // Staged timestamps are unit-relative. Only the final batch determines
-        // startedAt, since earlier siblings can be held back or already sent.
-        final offset = units.isEmpty ? 0.0 : unit.captureAt - units.first.captureAt;
+        // Rejoins share a timeline even when an earlier sibling fails or a
+        // segment limit flushes the batch. New conversations start at zero.
+        final origin = group.isLiveLaneRejoin ? group.firstCaptureAt : (units.isEmpty ? unit : units.first).captureAt;
+        final offset = unit.captureAt - origin;
         for (final segment in decoded) {
           segments.add(TranscriptSegment(
             id: '${segments.length}',

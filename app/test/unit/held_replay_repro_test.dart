@@ -29,6 +29,7 @@ void main() {
   late Directory dir;
   const base = 'http://127.0.0.1:1/';
   late List<String> held;
+  late bool live;
   late List<String> downloads;
   late List<Map<String, dynamic>> commits;
   late DateTime time;
@@ -61,6 +62,7 @@ void main() {
     controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
       ..debugActivate();
     held = ['speech'];
+    live = false;
     time = DateTime.utc(2026, 12, 18);
     rateLimited = recover = conflict = false;
     downloads = [];
@@ -90,7 +92,13 @@ void main() {
           jsonEncode({
             'units': [
               for (final (i, id) in held.indexed)
-                {'segment_id': id, 'capture_at': 1000 + 30 * i, 'duration_seconds': 30},
+                {
+                  'segment_id': id,
+                  'capture_at': 1000 + 30 * i,
+                  'duration_seconds': 30,
+                  if (live) 'record_origin': true,
+                  if (live) 'target_conversation_id': 'synthetic'
+                },
             ],
           }),
           200);
@@ -153,9 +161,10 @@ void main() {
           if (unit == 'model') throw const SherpaDecodeQuarantined(SherpaQuarantineScope.model);
           if (unit == 'chunk') throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
           if (unit == 'empty' && !recover) return const OnDeviceBatchResult(engine: 'fake', text: '', words: []);
-          if (unit == 'large') {
+          if (unit == 'large' || unit == 'full') {
             return OnDeviceBatchResult(engine: 'fake', text: '', words: [
-              for (var i = 0; i <= 15000; i++) OnDeviceWord(i == 15000 ? 'tail' : 'word', i / 1000, (i + 1) / 1000),
+              for (var i = 0; i < (unit == 'large' ? 15001 : 15000); i++)
+                OnDeviceWord(i == 15000 ? 'tail' : 'word', i / 1000, (i + 1) / 1000),
             ]);
           }
           if (abort) active = false;
@@ -196,6 +205,23 @@ void main() {
       expect(downloads, hasLength(12 + 3 * i));
     }
     expect(commits, isEmpty);
+  });
+
+  test('standalone batches share the released conversation identity across versions', () async {
+    held = ['speech', 'sibling'];
+    await drain();
+    expect(commits.single['client_session_id'], 'held-sync-speech-n2');
+  });
+
+  test('live rejoin offsets survive a skipped prefix and a full batch flush', () async {
+    live = true;
+    held = ['invalid', 'full', 'speech'];
+    expect((await drain()).committedUnits, 2);
+    expect(commits, hasLength(2));
+    expect(commits.first['segments'].length, 500);
+    expect(commits.first['segments'].first['start'], 30);
+    expect(commits.last['segments'].first['start'], 60);
+    expect(commits.last['started_at'], commits.first['started_at']);
   });
 
   test('a middle 503 preserves sibling progress and offsets', () async {

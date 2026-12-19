@@ -91,9 +91,10 @@ class _FakeConversationStore:
         row = self.rows.get((uid, cid))
         return deepcopy(row) if row is not None else None
 
-    def upsert(self, uid: str, data: dict[str, Any], **_kwargs) -> None:
+    def upsert(self, uid: str, data: dict[str, Any], **_kwargs) -> bool:
         self.upsert_calls += 1
         self.rows[(uid, data['id'])] = deepcopy(data)
+        return True
 
 
 def _sync_job(uid: str, *, capture_at: float, duration: float = 20.0, bp_id: str = 'bp_661') -> dict[str, Any]:
@@ -150,6 +151,8 @@ def _make_client(
     monkeypatch.setattr(replay_router, '_store', lambda _ns: store)
     monkeypatch.setattr(replay_router, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(conversations_db, 'get_conversation', conv_store.get)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', conv_store.get)
+    monkeypatch.setattr(replay.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', conv_store.upsert)
     monkeypatch.setattr(replay, '_invalidate_held_summary_cache', invalidated.append)
 
@@ -519,6 +522,7 @@ def test_concurrent_settlement_requires_full_durable_linkage(monkeypatch, same_c
             state='privacy_blocked', local_replay_conversation_id=data['id'] if same_conversation else 'other'
         )
         store.tables['allowance_holds'][hold_key]['held_count'] = 1
+        return True
 
     monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', competing_write)
     url = '/v2/sync-local-files/held-audio/commit'
@@ -544,11 +548,14 @@ def test_concurrent_settlement_requires_full_durable_linkage(monkeypatch, same_c
     assert len(conversations.rows[('owner', cid)]['transcript_segments']) == 1
 
 
-def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkeypatch):
+@pytest.mark.parametrize('state', ['soft_deleted', 'erased', 'refused_create'])
+def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkeypatch, state):
     store = _FakeBatchStore()
     store.seed_job('one', _sync_job('owner', capture_at=1000))
     conversations = _FakeConversationStore()
-    conversations.seed('owner', replay.deterministic_conversation_id('owner', 'stable'), {'deleted': True})
+    target = replay.deterministic_conversation_id('owner', 'stable')
+    if state == 'soft_deleted':
+        conversations.seed('owner', target, {'deleted': True})
     client = _make_client(
         monkeypatch,
         uid_box=['owner'],
@@ -557,6 +564,13 @@ def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkey
         conv_store=conversations,
         invalidated=[],
     )
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_a, **_kw: None)
+    if state == 'erased':
+        monkeypatch.setattr(
+            replay.conversation_tombstones, 'is_deleted', lambda uid, cid: (uid, cid) == ('owner', target)
+        )
+    if state == 'refused_create':
+        monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', Mock(return_value=False))
     result = client.post(
         '/v2/sync-local-files/held-audio/commit',
         json={
@@ -565,7 +579,7 @@ def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkey
             'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
         },
     )
-    assert result.status_code == 404
+    assert result.status_code == (409 if state == 'refused_create' else 404)
     assert conversations.upsert_calls == 0
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
 
@@ -594,3 +608,29 @@ def test_manifest_counts_only_bounded_anonymous_failures(monkeypatch):
         response = client.get('/v2/sync-local-files/held-audio', headers={'X-Omi-Held-Failures': value})
         assert response.status_code == 200
     assert counts() == {reason: before.get(reason, 0) + n for n, reason in enumerate(reasons, 1)}
+
+
+def test_suppressed_rejoin_write_cannot_release_a_held_job(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
+    conversations = _FakeConversationStore()
+    conversations.seed('owner', 'target', {'status': 'completed', 'transcript_segments': []})
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', Mock(return_value=True))
+    result = client.post(
+        '/v2/sync-local-files/held-audio/commit',
+        json={
+            'segment_ids': ['one'],
+            'client_session_id': 'stable',
+            'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+        },
+    )
+    assert result.status_code == 409
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'

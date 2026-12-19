@@ -5,6 +5,11 @@ before the mobile client that relies on it. The response schema is unchanged.
 A competing settlement can no longer silently acknowledge unlinked jobs.
 The existing conversation write runs before the batch transaction. A retry
 uses the same conversation identity and deduplicates its transcript.
+The client keeps the released standalone session format and uses the complete
+batch digest for local storage. Live rejoin offsets retain their group origin.
+Standalone creation reads the raw deletion flag and checks the deletion
+tombstone once per batch. A refused create leaves the jobs held. Rejoins
+verify stored unit membership with one projected read before settlement.
 See `backend/tests/unit/test_held_local_replay.py` for the settlement race.
 
 The mobile queue retains prepared work across retries. The operational flag

@@ -27,6 +27,7 @@ import time
 from typing import Any, Callable, Literal
 import uuid
 
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -304,6 +305,15 @@ def default_persist_rejoin(
         conv['finished_at'] = finished_at
 
     conversation_lifecycle.create_completed_conversation(uid, conv)
+    # Lifecycle updates may be suppressed by concurrent deletion. Check the
+    # stored receipt before releasing any held jobs, once per batch.
+    saved = conversations_db.get_conversation_raw_snapshot(
+        uid, target_conversation_id, firestore_client=firestore_client, field_paths=['deleted', 'local_replay_unit_ids']
+    )
+    if not saved or saved.get('deleted'):
+        raise HeldUnitNotFound('target_conversation_not_found')
+    if not set(segment_ids).issubset(saved.get('local_replay_unit_ids') or ()):
+        raise HeldUnitConflict('replay_not_persisted')
     return {
         'conversation_id': target_conversation_id,
         'home_visible': True,
@@ -325,10 +335,14 @@ def default_persist_create(
 ) -> dict[str, Any]:
     """Create or idempotently reuse a conversation keyed deterministically by ``client_session_id``."""
     cid = deterministic_conversation_id(uid, client_session_id)
-    existing = conversations_db.get_conversation(uid, cid, firestore_client=firestore_client)
-    if existing and existing.get('deleted', False):
+    # The read projection can hide a soft delete. After cascade erasure the
+    # only remaining evidence is the separate deleted_conversations marker.
+    existing = conversations_db.get_conversation_raw_snapshot(
+        uid, cid, firestore_client=firestore_client, field_paths=['deleted']
+    )
+    if conversations_db.is_soft_deleted(existing) or conversation_tombstones.is_deleted(uid, cid):
         raise HeldUnitNotFound('target_conversation_not_found')
-    if existing:
+    if existing is not None:
         return default_persist_rejoin(
             uid,
             cid,
@@ -368,7 +382,9 @@ def default_persist_create(
     data['client_session_id'] = client_session_id
     data['local_replay_unit_ids'] = sorted(set(segment_ids))
 
-    conversation_lifecycle.create_completed_conversation(uid, data)
+    # Never overwrite a concurrent writer or count a refused create as a commit.
+    if not conversation_lifecycle.create_completed_conversation(uid, data, idempotent=True):
+        raise HeldUnitConflict('replay_not_persisted')
     return {
         'conversation_id': cid,
         'home_visible': True,
