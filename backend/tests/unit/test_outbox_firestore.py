@@ -228,7 +228,7 @@ def test_long_stuck_custody_deferral_polls_hourly_on_the_consumer_route(rows):
     assert state_rows[KEY]['task_due_at'] == state_rows[KEY]['wake_check_after'] == state_rows[KEY]['due_at']
 
 
-def test_consumer_route_backs_off_only_when_switched_on(rows, monkeypatch):
+def test_consumer_route_uses_grace_then_hourly_poll(rows):
     # outbox_firestore.defer: wake_check_after follows due, so the sweep cannot re-wake before the new due.
     state_rows, tasks = rows
 
@@ -245,29 +245,16 @@ def test_consumer_route_backs_off_only_when_switched_on(rows, monkeypatch):
         return ages
 
     _enqueue(1.0)
-    initial = dict(state_rows[KEY])
-    monkeypatch.delenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', raising=False)  # unset is the default: off
     default = episode_ages(10 + 26 * 3600)
-    state_rows[KEY] = dict(initial)
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', 'true')
-    progressive = episode_ages(10 + 26 * 3600)
     grace = reprocess.STUCK_DEFER_GRACE_SECONDS
 
     def windows(ages):
         return sum(a < grace for a in ages), sum(grace <= a < 86400 for a in ages), sum(86400 <= a for a in ages)
 
     assert windows(default) == (180, 18, 2)
-    assert windows(progressive) == (22, 18, 2)
-    assert progressive[:6] == default[:6]
-    poll = reprocess.STUCK_DEFER_POLL_SECONDS
-    assert all(
-        b - a <= max(reprocess.LIVE_DEFER_SECONDS, min(a / 4, poll)) for a, b in zip(progressive, progressive[1:])
-    )
 
 
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_consumer_route_keeps_the_caller_floor_and_episode_rules(rows, monkeypatch, progressive):
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
+def test_consumer_route_keeps_the_caller_floor_and_episode_rules(rows):
     state_rows, _ = rows
     _enqueue(1.0)
     outbox.defer(_claim(rows, now=10), 10 + 120, 'open_live_target', now=10)

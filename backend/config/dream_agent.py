@@ -5,8 +5,6 @@ from config.refactor_switches import default_off as rollout_default_off
 import math
 import os
 
-from config.policy.batch import cohort_bucket
-
 from config.rollout_cohorts import in_rollout_cohort, rollout_cohort_members, RolloutCohortUnavailable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -56,28 +54,8 @@ def allowlist_uids():
     except RolloutCohortUnavailable:
         if eligibility() == 'allowlist':
             raise
-        # A membership outage cannot veto declared all/paid eligibility. It
-        # also cannot manufacture an allowlist exception to a paid percentage.
+        # A membership outage cannot veto declared all/paid eligibility.
         return []
-
-
-def paid_percent():
-    """Share of paid owners in the Dream ramp; unset admits every paid owner, malformed admits none."""
-    raw = os.getenv('DREAM_AGENT_PAID_PERCENT', '100').strip()
-    if not raw.isascii() or not raw.isdigit() or int(raw) > 100:
-        return 0
-    return int(raw)
-
-
-def in_paid_ramp(uid):
-    """Stable per-owner bucket, so widening the percent only ever adds owners."""
-    bucket = cohort_bucket(uid, 'dream-agent-paid', formula='modulo')
-    return bucket < paid_percent()
-
-
-def _paid_cohort(uid):
-    # Listed owners stay in at any percent; the member list is cached, not read per owner.
-    return in_paid_ramp(uid) or uid in allowlist_uids()
 
 
 def hunt_interval(size_bucket):
@@ -125,7 +103,6 @@ def may_be_eligible(uid):
         and not uid.startswith('dream-canary-')
         and eligibility() != 'invalid'
         and (eligibility() != 'allowlist' or _allowlisted(uid))
-        and (eligibility() != 'paid' or _paid_cohort(uid))
     )
 
 
@@ -140,10 +117,7 @@ def eligible(uid, user):
             policy == 'paid'
             and (
                 uid in allowlist_uids()
-                or (
-                    in_paid_ramp(uid)
-                    and (user.get('subscription') or {}).get('plan', user.get('plan', '')) in PAID_PLAN_IDS
-                )
+                or (user.get('subscription') or {}).get('plan', user.get('plan', '')) in PAID_PLAN_IDS
             )
         )
     )

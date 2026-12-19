@@ -15,7 +15,6 @@ def outage(monkeypatch):
     monkeypatch.setattr(policy, '_membership_resolver', unavailable)
     monkeypatch.setattr(policy, '_members_resolver', unavailable)
     monkeypatch.setenv('DREAM_ON_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('DREAM_AGENT_PAID_PERCENT', '100')
 
 
 @pytest.mark.parametrize('policy_name', ['all', 'paid'])
@@ -28,11 +27,9 @@ def test_declared_eligibility_survives_cohort_outage(outage, monkeypatch, policy
     assert not dream_agent.eligible('synthetic-owner', {**user, 'deleted': True})
 
 
-def test_outage_does_not_expand_paid_percent_or_free_entitlement(outage, monkeypatch):
+def test_outage_does_not_expand_free_entitlement(outage, monkeypatch):
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'paid')
     assert not dream_agent.eligible('synthetic-owner', {'plan': 'free'})
-    monkeypatch.setenv('DREAM_AGENT_PAID_PERCENT', '0')
-    assert not dream_agent.may_be_eligible('synthetic-owner')
 
 
 def test_allowlist_outage_is_loud_without_broadening_authority(outage, monkeypatch):

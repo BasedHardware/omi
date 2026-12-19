@@ -26,7 +26,6 @@ SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integra
 TRAIN_KEYS = (
     'DREAM_AGENT_ELIGIBILITY',
     'DREAM_ON_DEMAND_ENABLED',
-    'DREAM_AGENT_PAID_PERCENT',
     'DREAM_AGENT_PASSES_PER_DAY',
     'DREAM_AGENT_CONCURRENCY',
     'DREAM_AGENT_UID_ALLOWLIST',
