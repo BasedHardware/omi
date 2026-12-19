@@ -119,6 +119,10 @@ env:
     value: "1"
   - name: LISTEN_EDGE_TRUSTED_CIDRS
     value: "10.28.0.0/14"
+  # SCA-8046 listend promotion gate: compare edge VAD with local Silero on LEP1
+  # sessions only. No edge sessions (edgePercent=0) means no extra VAD work.
+  - name: LISTEN_EDGE_SHADOW_VAD
+    value: "1"
   # Keep pushd shadow traffic off until the endpoint and cohort are configured.
   - name: LISTEN_PUSHD_ROUTE_MODE
     value: "shadow"
