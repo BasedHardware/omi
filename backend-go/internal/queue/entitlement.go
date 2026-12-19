@@ -45,6 +45,26 @@ func (cfg Config) fundingWait(n NewJob, generation int64) (fundingWait, error) {
 	return fundingWait{conditionDeadline: &n.CustodyDeadline}, nil
 }
 
+// enqueueDispatchFunded validates hold metadata for new dispatch-funded jobs while keeping
+// duplicate replays idempotent, and leaves the row ready for consumer-side funding checks.
+func (sc *Scope) enqueueDispatchFunded(ctx context.Context, n NewJob) (Job, bool, error) {
+	if _, err := sc.store.cfg.fundingWait(n, 0); err != nil {
+		existing, getErr := sc.Get(ctx, n.Key)
+		if getErr == nil {
+			return existing, false, nil
+		}
+		if !errors.Is(getErr, ErrAbsent) {
+			return Job{}, false, getErr
+		}
+		return Job{}, false, err
+	}
+	job, inserted, err := sc.store.insert(ctx, sc.conn, n, fundingWait{})
+	if err == nil && inserted {
+		sc.store.signal()
+	}
+	return job, inserted, err
+}
+
 // enqueuePaid locks the same owner row as an entitlement update, including first admission.
 func (sc *Scope) enqueuePaid(ctx context.Context, n NewJob) (Job, bool, error) {
 	var job Job

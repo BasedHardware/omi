@@ -41,6 +41,15 @@ func (p *legacyPorts) account(uid string) (batchunit.AccountFunding, error) {
 	}, nil
 }
 
+func (p *legacyPorts) Prepare(_ context.Context, g queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	if err := g.Err(); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, active queue.Guarded) (batchunit.Transcript, error) {
+		return p.Transcribe(ctx, active, req)
+	}, nil
+}
+
 func (p *legacyPorts) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
 	if err := g.Err(); err != nil {
 		return batchunit.Transcript{}, err

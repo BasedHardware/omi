@@ -2,6 +2,7 @@ package batchunit_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -130,5 +131,49 @@ func TestProviderFundingParksAndReopensDispatch(t *testing.T) {
 				t.Fatal("provider park or release mutated the GPU job")
 			}
 		})
+	}
+}
+
+func TestDispatchFundedAdmitRequiresHoldMetadataAndKeepsDuplicateReplay(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	policy := queuetest.Policy()
+	policy.DispatchEntitlementHold = true
+	r := newRigWithPolicy(t, policy)
+	r.accounts.fact = queue.EntitlementSnapshot{Generation: 2, Exhausted: true}
+
+	for _, tc := range []struct {
+		name     string
+		deadline time.Time
+		duration time.Duration
+	}{
+		{"missing_deadline", time.Time{}, 2 * time.Second},
+		{"missing_duration", time.Now().Add(time.Hour), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := unit("prov-"+tc.name, "audio/"+tc.name)
+			u.Route = batchunit.Provider
+			u.CustodyDeadline = tc.deadline
+			u.AudioDuration = tc.duration
+			if _, err := r.service.Admit(ctx, "owner", u); !errors.Is(err, queue.ErrHoldMetadata) {
+				t.Fatalf("expected ErrHoldMetadata, got %v", err)
+			}
+		})
+	}
+
+	valid := unit("prov-valid", "audio/valid")
+	valid.Route = batchunit.Provider
+	valid.CustodyDeadline = time.Now().Add(time.Hour)
+	valid.AudioDuration = 2 * time.Second
+	first, err := r.service.Admit(ctx, "owner", valid)
+	if err != nil {
+		t.Fatalf("valid dispatch-funded admit: %v", err)
+	}
+	replay := valid
+	replay.CustodyDeadline = time.Time{}
+	replay.AudioDuration = 0
+	again, err := r.service.Admit(ctx, "owner", replay)
+	if err != nil || again.Key != first.Key {
+		t.Fatalf("duplicate replay without metadata: job=%+v err=%v", again, err)
 	}
 }

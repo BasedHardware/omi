@@ -575,7 +575,8 @@ class QueueMetrics:
             registry=registry,
             fresh=self._timeliness_sample_visible,
         )
-        self._allowance_due = self._allowance_expires = self._provider_allowance_expires = 0.0
+        self._allowance_due = self._allowance_expires = 0.0
+        self._provider_allowance_due = self._provider_allowance_expires = 0.0
         self.allowance_held = _FreshQueueGauge(
             'omi_batch_allowance_held_units',
             'Policy parked stock, separate from lateness; hourly leader-only aggregate, no job reads',
@@ -1266,6 +1267,8 @@ class QueueMetrics:
                 logging.getLogger(__name__).warning(
                     'event=batch_allowance_count outcome=unavailable exception_type=%s', type(error).__name__
                 )
+        if elected and now >= self._provider_allowance_due:
+            self._provider_allowance_due = now + 3600
             try:
                 self.provider_allowance_held.set(
                     allowance_held_count(store.client, store.namespace, provider_only=True)
@@ -1273,7 +1276,7 @@ class QueueMetrics:
                 self._provider_allowance_expires = time.monotonic() + 3600 + interval
             except Exception as error:
                 self._provider_allowance_expires = 0.0
-                self._allowance_due = now + 300
+                self._provider_allowance_due = now + 300
                 logging.getLogger(__name__).warning(
                     'event=batch_allowance_count route=provider outcome=unavailable exception_type=%s',
                     type(error).__name__,

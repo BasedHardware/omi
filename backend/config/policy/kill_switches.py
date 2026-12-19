@@ -186,6 +186,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         'BATCH_PROJECTION_OUTBOX',
         'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
         'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
+        'BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED',
     }:
         enabled = value not in {'false', '0', 'off', 'no'}
     elif name == 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED':

@@ -154,6 +154,7 @@ func manualOnly(name string) bool {
 		"004_entitlement.sql",
 		"005_timed_entitlement.sql",
 		"006_guard_token_fence.sql",
+		"007_dispatch_entitlement.sql",
 		"001_session.sql",
 		"002_upload_receipts.sql",
 		"003_compute_reservation.sql",

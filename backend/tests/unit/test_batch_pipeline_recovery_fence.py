@@ -61,6 +61,29 @@ def test_every_fenced_state_leaves_the_owner_merge(monkeypatch, state):
     }
 
 
+def test_fenced_allowance_held_unit_decrements_owner_hold_count(monkeypatch):
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', Mock(side_effect=BatchPrivacyBlocked('fenced')))
+    job_doc = {'state': 'allowance_held', 'owner_id': 'u', 'owner_key': 'ok-1', 'merge_pending': False}
+    owner_doc = {'owner_key': 'ok-1', 'owner_id': 'u', 'held_count': 2, 'active': True}
+    job_ref = SimpleNamespace(get=lambda transaction=None: _Snap(job_doc))
+    owner_ref = SimpleNamespace(get=lambda transaction=None: _Snap(dict(owner_doc)))
+    tx = SimpleNamespace(update=Mock(), set=Mock())
+
+    class _MultiClient:
+        def collection(self, name):
+            if name.endswith('_allowance_holds'):
+                return SimpleNamespace(document=lambda key: owner_ref)
+            return SimpleNamespace(document=lambda key: job_ref)
+
+        def transaction(self, **options):
+            return tx
+
+    assert recovery.quarantine_fenced(_MultiClient(), 'batch_pipeline_dev', 'j', 5.0) is True
+    (written_ref, written_owner), _ = tx.set.call_args
+    assert written_ref is owner_ref
+    assert written_owner['held_count'] == 1 and written_owner['active'] is True
+
+
 def test_an_unfenced_unit_is_not_written(monkeypatch):
     monkeypatch.setattr(recovery, 'assert_batch_write_allowed', Mock(return_value=1))
     client = _Client({'state': 'retry', 'owner_id': 'u', 'merge_pending': True})

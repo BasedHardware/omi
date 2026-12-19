@@ -46,12 +46,13 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
         except BatchPrivacyBlocked:
             allowance_key = None
             if job['state'] == allowance_hold.STATE:
-                allowance_key = job['owner_key']
-                owner_ref = client.collection(f'{namespace}_{allowance_hold.OWNERS}').document(allowance_key)
-                owner = owner_ref.get(transaction=transaction).to_dict()
-                if owner:
-                    allowance_hold.decrement(owner)
-                    transaction.set(owner_ref, owner)
+                allowance_key = job.get('owner_key')
+                if allowance_key:
+                    owner_ref = client.collection(f'{namespace}_{allowance_hold.OWNERS}').document(allowance_key)
+                    owner = owner_ref.get(transaction=transaction).to_dict()
+                    if owner:
+                        allowance_hold.decrement(owner)
+                        transaction.set(owner_ref, owner)
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge

@@ -1129,3 +1129,47 @@ def test_write_paths_stamp_and_clear_input_age_deleted():
     row['audio_uri'] = kept_uri
     sync_input_age_deleted(row)
     assert INPUT_AGE_DELETED_FIELD not in row
+
+
+def test_provider_allowance_count_error_preserves_total_hourly_cadence(monkeypatch):
+    from types import SimpleNamespace
+    import utils.batch_pipeline.metrics as m
+
+    metrics = QueueMetrics(registry=CollectorRegistry())
+    metrics.timeliness_leader = SimpleNamespace(ttl_seconds=0, acquire=lambda: True)
+    monkeypatch.setattr(m, 'batch_timeliness_alarm_enabled', lambda: True)
+    monkeypatch.setattr(m, 'lever_enabled', lambda name: name == 'batch_timeliness_leader')
+    monkeypatch.setattr(m, 'timeliness_interval_seconds', lambda: 60)
+    monkeypatch.setattr(m, 'timeliness_epoch', lambda: EPOCH)
+    monkeypatch.setattr(m, 'kill_switch', lambda *a, **k: False)
+    monkeypatch.setattr(m.record_wal_metrics, 'refresh', lambda *a, **k: None)
+    empty = {
+        'drain_oldest': None,
+        'held_oldest': {},
+        'new_oldest': {},
+        'new_over_sla': {},
+        'backlog': {},
+        'truncated': {},
+    }
+    monkeypatch.setattr(m, 'timeliness_sample', lambda *a, **k: empty)
+
+    calls = []
+
+    def fake_count(_client, _ns, *, provider_only=False):
+        calls.append(provider_only)
+        if provider_only:
+            raise RuntimeError('transient provider count error')
+        return 7
+
+    monkeypatch.setattr(m, 'allowance_held_count', fake_count)
+    store = SimpleNamespace(client=Mock(), namespace='ns')
+
+    metrics._refresh_timeliness(store, NOW)
+    assert calls == [False, True]
+    assert metrics._allowance_due == NOW + 3600
+    assert metrics._provider_allowance_due == NOW + 300
+
+    # After 300s, only the failed provider count retries; the total count stays hourly.
+    metrics._refresh_timeliness(store, NOW + 300)
+    assert calls == [False, True, True]
+    assert metrics._allowance_due == NOW + 3600

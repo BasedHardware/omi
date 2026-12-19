@@ -47,9 +47,15 @@ func reconcileReadError(err error) queue.Resolution {
 // stop as a yield that refunds the work attempt.
 type budgetSpeech struct{ batchunit.Speech }
 
-func (s budgetSpeech) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
-	result, err := s.Speech.Transcribe(ctx, g, req)
-	return result, classifyBudgetStop(err)
+func (s budgetSpeech) Prepare(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	dispatch, err := s.Speech.Prepare(ctx, g, req)
+	if err != nil {
+		return nil, classifyBudgetStop(err)
+	}
+	return func(ctx context.Context, active queue.Guarded) (batchunit.Transcript, error) {
+		result, callErr := dispatch(ctx, active)
+		return result, classifyBudgetStop(callErr)
+	}, nil
 }
 
 func (s budgetSpeech) Recover(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {

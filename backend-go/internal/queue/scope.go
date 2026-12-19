@@ -133,7 +133,10 @@ func (sc *Scope) Enqueue(ctx context.Context, n NewJob) (Job, bool, error) {
 	if err := sc.admissible(n); err != nil {
 		return Job{}, false, err
 	}
-	if sc.store.kinds.kinds[n.Kind].paidProcessing && !n.FundingExempt && !n.FundingAtDispatch {
+	if sc.store.kinds.kinds[n.Kind].paidProcessing && !n.FundingExempt {
+		if n.FundingAtDispatch {
+			return sc.enqueueDispatchFunded(ctx, n)
+		}
 		return sc.enqueuePaid(ctx, n)
 	}
 	job, inserted, err := sc.store.insert(ctx, sc.conn, n, fundingWait{})

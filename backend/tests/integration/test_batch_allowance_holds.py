@@ -866,11 +866,20 @@ def test_provider_allowance_release_can_recover_before_commit_and_after_wake_los
 
 
 def test_provider_writer_defaults_on_and_kill_switch_disables(h, monkeypatch):
+    from database.batch_pipeline_allowance_hold import provider_enabled
+
     monkeypatch.delenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', raising=False)
     claim = admit_provider(h)
     stage_runner = stage(h.store, Artifacts(), Vendor(), allowed=lambda *_: (False, 'allowance_exhausted'), now=125)
     assert stage_runner.run(claim.row_id, claim=claim).reason == 'allowance_held'
     assert get(h, claim.row_id)['state'] == 'allowance_held'
+
+    for enabled_value in ('on', '1', 'true'):
+        monkeypatch.setenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', enabled_value)
+        assert provider_enabled() is True
+    for disabled_value in ('off', 'false', '0', 'no'):
+        monkeypatch.setenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', disabled_value)
+        assert provider_enabled() is False
 
     monkeypatch.setenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', 'false')
     claim_off = admit_provider(h, segment='provider-unit-off')
