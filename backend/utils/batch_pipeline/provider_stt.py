@@ -137,9 +137,6 @@ FUNDING_RETRY_SECONDS = 60.0
 # A unit whose vendors are all at their in-flight bound looks again after 5-10 s (jittered): about
 # one vendor call's wall time, so it takes the next free slot without polling hot.
 SLOT_RETRY_SECONDS = 5.0
-# Strict-VAD measurement clock: 16 kHz PCM, 250 ms padding on each side of a speech span.
-_VAD_RATE = 16000
-_VAD_PAD = _VAD_RATE // 4
 
 
 # Services this stage can actually call: Velma batch and Soniox async (the route table decides which
@@ -644,29 +641,20 @@ def _skips_vendor(inspected: tuple | None) -> bool:
 
 
 def _vad_measurement(inspected: tuple) -> dict | None:
-    """Paired strict-VAD audio, speech and padded-union seconds for the paid-attempt VAD series.
-
-    Measurement only: the vendor always receives the full unit (K-043 removed vendor slicing).
-    """
+    """Paired strict-VAD seconds for the paid-attempt VAD series; the vendor always gets the full unit."""
     try:
         _, duration, spans = inspected
-        samples = round(duration * _VAD_RATE)
+        rate, pad = 16000, 4000  # 250 ms padding at 16 kHz
+        samples = round(duration * rate)
         retained = speech = previous = 0
-        window_end = None
         for span in spans:
-            start = round(span['start'] * _VAD_RATE)
-            end = min(samples, round(span['end'] * _VAD_RATE))
+            start, end = round(span['start'] * rate), min(samples, round(span['end'] * rate))
             if not previous <= start < end:
                 raise ValueError('invalid sample interval')
-            previous = end
-            speech += end - start
-            left, right = max(0, start - _VAD_PAD), min(samples, end + _VAD_PAD)
-            if window_end is not None and left <= window_end:
-                retained += right - window_end
-            else:
-                retained += right - left
-            window_end = right
-        return {'audio': samples / _VAD_RATE, 'speech': speech / _VAD_RATE, 'retained': retained / _VAD_RATE}
+            # Padded windows only grow rightward; count each sample of their union once.
+            retained += min(samples, end + pad) - max(0, start - pad, min(samples, previous + pad) if previous else 0)
+            previous, speech = end, speech + end - start
+        return {'audio': samples / rate, 'speech': speech / rate, 'retained': retained / rate}
     except (KeyError, IndexError, TypeError, ValueError, OverflowError):
         return None
 
