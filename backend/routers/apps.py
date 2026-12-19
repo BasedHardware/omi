@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 
 import httpx
 import jwt
-from typing import List, Mapping, Optional
+from typing import Annotated, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
@@ -72,6 +72,7 @@ from utils.mcp_client import (
 )
 
 from database.apps import (
+    apply_versioned_app_review,
     change_app_approval_status,
     commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
@@ -2807,10 +2808,23 @@ def check_is_tester(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.get('/v1/apps/public/unapproved', tags=['v1'], response_model=List[UnapprovedPublicAppResponse])
-def get_unapproved_public_apps(secret_key: str = Header(...)):
+def get_unapproved_public_apps(
+    response: Response,
+    secret_key: str = Header(...),
+    review_versions: Annotated[bool, Query(include_in_schema=False)] = False,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    return [redact_app_credentials(app) for app in get_unapproved_public_apps_db()]
+    rows = get_unapproved_public_apps_db(review_versions=review_versions)
+    if not review_versions:
+        return [redact_app_credentials(app) for app in rows]
+    response.headers['X-Omi-App-Review-Versioning'] = '1'
+    results = []
+    for app in rows:
+        redacted = redact_app_credentials(app)
+        redacted['review_has_credentials'] = redacted != app
+        results.append(redacted)
+    return results
 
 
 @router.patch('/v1/apps/{app_id}/popular', tags=['v1'], response_model=AppMutationResponse)
@@ -2823,42 +2837,79 @@ def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Hea
     return {'status': 'ok'}
 
 
-def _set_app_moderation(app_id: str, *, approved: bool) -> None:
-    app = change_app_approval_status(app_id, approved)
-    if app is None:
-        raise HTTPException(status_code=404, detail='App not found')
+_REVIEW_REJECTION_REASONS = {
+    'prompt': 'Please replace the placeholder with a complete prompt.',
+    'duplicate': 'This submission duplicates another app in the review queue.',
+    'endpoint': 'Please fix the unavailable endpoint or invalid tools manifest.',
+}
+
+
+def _moderate_app(app_id: str, uid: str, approved: bool, review_version: Optional[str]) -> Optional[tuple[str, str]]:
+    """Apply one moderation decision; return the stored owner and app name to notify, if any."""
+    if review_version is None:
+        app = change_app_approval_status(app_id, approved)
+        if app is None:
+            raise HTTPException(status_code=404, detail='App not found')
+        owner, name = app.get('uid'), app.get('name') or 'your app'
+    else:
+        # The versioned write only matches a submission whose stored owner is ``uid``.
+        owner = uid
+        name = apply_versioned_app_review(app_id, uid, approved, review_version)
+        if name is None:
+            raise HTTPException(status_code=409, detail='App submission changed')
     invalidate_approved_apps_cache()
     invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
-    owner = app.get('uid')
     if not isinstance(owner, str) or not owner:
-        return
-    name = app.get('name') or 'your app'
-    if approved:
-        send_notification(
-            owner, 'App Approved 🎉', f'Your app {name} has been approved and is now available for everyone to use 🥳'
-        )
-    else:
-        send_notification(
-            owner,
-            'App Rejected 😔',
-            f'Your app {name} has been rejected. Please make changes and resubmit for approval.',
-        )
+        return None
+    return owner, name
 
 
+@router.put('/v1/apps/{app_id}/approve', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
-def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
+def approve_app(
+    app_id: str,
+    uid: str,
+    request: Request,
+    secret_key: str = Header(...),
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    _set_app_moderation(app_id, approved=True)
+    if request.method == 'PUT' and review_version is None:
+        raise HTTPException(status_code=422, detail='review_version is required')
+    target = _moderate_app(app_id, uid, True, review_version)
+    if target is not None:
+        owner, name = target
+        send_notification(
+            owner,
+            'App Approved 🎉',
+            f'Your app {name} has been approved and is now available for everyone to use 🥳',
+        )
     return {'status': 'ok'}
 
 
+@router.put('/v1/apps/{app_id}/reject', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/reject', tags=['v1'], response_model=AppMutationResponse)
-def reject_app(app_id: str, uid: str, secret_key: str = Header(...)):
+def reject_app(
+    app_id: str,
+    uid: str,
+    request: Request,
+    secret_key: str = Header(...),
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
+    reason: Annotated[Optional[Literal['prompt', 'duplicate', 'endpoint']], Query(include_in_schema=False)] = None,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    _set_app_moderation(app_id, approved=False)
+    if request.method == 'PUT' and review_version is None:
+        raise HTTPException(status_code=422, detail='review_version is required')
+    target = _moderate_app(app_id, uid, False, review_version)
+    if target is not None:
+        owner, name = target
+        message = 'Please make the necessary changes and resubmit for approval.'
+        if reason:
+            message = f'{_REVIEW_REJECTION_REASONS[reason]} You’re welcome to resubmit for approval.'
+        send_notification(owner, 'App Rejected 😔', f'Your app {name} has been rejected. {message}')
     return {'status': 'ok'}
 
 
