@@ -377,14 +377,20 @@ Future<void> releaseAccessory(BtDevice device) async {
 /// Remove From Omi on a listed device: gives up the app's access to it (Settings → the app →
 /// Accessories) and, as Forget Device does, drops its saved entry and stops reconnecting to it, so an
 /// old pendant stays removed after a relaunch. False when iOS kept the accessory.
-Future<bool> removeAccessoryDevice(BtDevice device, {DeviceProvider? provider}) async {
+Future<bool> removeAccessoryDevice(
+  BtDevice device, {
+  DeviceProvider? provider,
+  Future<void> Function(String id)? forgetDevice, // tests inject a hung unmanage call
+}) async {
   final removed = await AccessorySetup.instance.remove(device.id);
   if (!removed) return false;
   final active = provider?.connectedDevice?.id.toUpperCase() == device.id.toUpperCase();
   if (active) provider!.markDisconnectIntentional(device.id);
   await SharedPreferencesUtil().btDeviceForget(device.id);
   try {
-    await ServiceManager.instance().device.forgetDevice(device.id);
+    // A hung native unmanage call must not hang Remove From Omi.
+    await (forgetDevice ?? ServiceManager.instance().device.forgetDevice)(device.id)
+        .timeout(const Duration(seconds: 10));
   } catch (_) {} // omi-ux-allow: silent-catch -- the accessory is already removed; this only stops reconnecting
   if (active) {
     provider!.setIsConnected(false);
