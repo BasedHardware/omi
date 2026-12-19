@@ -5438,6 +5438,7 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
             GO_QUEUE_ERASE_URL:
               value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
               category: service_discovery

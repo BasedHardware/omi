@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncintake"
+	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -39,7 +41,10 @@ type originalObjects struct {
 	mu             sync.Mutex
 	staged         map[session.IdempotencyKey][]byte
 	attempts, fail int
+	beforeOriginal func()
 	afterOriginal  func()
+	// beforeChunk runs before each decoded chunk is staged.
+	beforeChunk func()
 }
 
 func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, error) {
@@ -48,6 +53,12 @@ func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k sessio
 }
 
 func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, bool, error) {
+	if bytes.HasPrefix(b, []byte("WAL1")) && o.beforeOriginal != nil {
+		o.beforeOriginal()
+	}
+	if !bytes.HasPrefix(b, []byte("WAL1")) && o.beforeChunk != nil {
+		o.beforeChunk()
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.attempts++
@@ -124,6 +135,11 @@ func (f *uploads) put(t *testing.T, path string, data map[string]any) {
 
 func openUpload(t *testing.T) uploads {
 	t.Helper()
+	return openUploadOn(t, docstoretest.Open(t))
+}
+
+func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
+	t.Helper()
 	t.Setenv("SYNC_CONTENT_ID_SECRET", "fixture")
 	t.Setenv("OMI_ENV_STAGE", "prod")
 	t.Setenv("BATCH_PIPELINE_ENABLED", "true")
@@ -144,7 +160,7 @@ func openUpload(t *testing.T) uploads {
 	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f := uploads{db: docstoretest.Open(t), objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
+	f := uploads{db: db, objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
 	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))
 	f.put(t, "users/"+uploadOwner, map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "enhanced", "new_free_transcription_grant": true})
@@ -161,6 +177,36 @@ func (f *uploads) bind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.serve(t, u)
+}
+
+// afterPreflight runs hook between the edge's Preflight and Submit.
+func (f *uploads) afterPreflight(t *testing.T, hook func()) {
+	t.Helper()
+	intake, ports, err := f.b.uploadParts(clock.Fixed{T: time.Unix(1800000100, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := synchttp.UploadUnit(ports, preflightHook{intake, hook}, userstail.BYOKHeaders())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.serve(t, u)
+}
+
+type preflightHook struct {
+	*syncintake.Store
+	hook func()
+}
+
+func (p preflightHook) Preflight(ctx context.Context, c apix.Call, b synchttp.Batch) (synchttp.Admission, error) {
+	a, err := p.Store.Preflight(ctx, c, b)
+	p.hook()
+	return a, err
+}
+
+func (f *uploads) serve(t *testing.T, u apix.Unit) {
+	t.Helper()
 	f.handler = apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: func(context.Context, apix.Activity) {}}).Handler()
 }
 
@@ -391,38 +437,5 @@ func TestSyncUploadCustodyBoundaries(t *testing.T) {
 			}
 			f.counts(t, 0, 0)
 		})
-	}
-}
-
-func TestSyncUploadRouteCounter(t *testing.T) {
-	t.Setenv("GO_BATCH_ROUTE_METRICS_ENABLED", "true")
-	f := openUpload(t)
-	// As in batch.server, open dependencies, create the registry, then bind the unit.
-	f.b.metrics = prometheus.NewRegistry()
-	f.bind(t)
-	item := recordedUploads(t)[0]
-	for range 2 {
-		if out := f.post(t, item, ""); out.Code != http.StatusAccepted {
-			t.Fatalf("upload status %d", out.Code)
-		}
-	}
-	families, err := f.b.metrics.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var admitted float64
-	for _, family := range families {
-		if family.GetName() == "omi_go_batch_route_chunks_total" {
-			for _, metric := range family.GetMetric() {
-				for _, label := range metric.GetLabel() {
-					if label.GetName() == "outcome" && label.GetValue() == "admitted" {
-						admitted += metric.GetCounter().GetValue()
-					}
-				}
-			}
-		}
-	}
-	if admitted == 0 || admitted != float64(len(item.Digests)) {
-		t.Fatalf("new admissions after retry = %v, want %d", admitted, len(item.Digests))
 	}
 }

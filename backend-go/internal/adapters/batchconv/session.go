@@ -185,17 +185,19 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		}
 		return "", nil, nil
 	}
+	// Without a target, time overlap alone cannot identify the recording device.
+	if row.Metadata.ClientDeviceID == "" {
+		return "", nil, nil
+	}
 	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
+			{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID},
 			{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
 			"data_protection_level", sessionBinding}}
-	if row.Metadata.ClientDeviceID != "" {
-		overlap.Filters = append(overlap.Filters, docstore.Filter{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID})
-	}
 	matches, err := s.scan(tx, path, user, overlap)
 	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
 		return "", nil, err
