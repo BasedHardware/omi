@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from scripts.redis_pager_route import (
-    CENSUS_INFO_RECEIVER,
     CENSUS_INFO_UID,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
@@ -67,8 +66,8 @@ def test_severity_timing_and_actionable_annotations():
                 assert labels['tier'] == labels['audience'] == 'agent'
                 assert severity == 'warning'
                 assert labels.get('paging_target') is None
-                assert settings.pop('mute_time_intervals', []) == [], uid
-                receiver = CENSUS_INFO_RECEIVER
+                assert settings.pop('mute_time_intervals', []) == ['omi-tier-silent'], uid
+                receiver = TELEGRAM_RECEIVER
             elif uid in QUEUE_SILENT_UIDS:
                 assert labels['owner'] == 'goal-pipeline'
                 assert labels['tier'] == labels['audience'] == 'agent'
@@ -85,7 +84,7 @@ def test_severity_timing_and_actionable_annotations():
                 assert severity == ('critical' if page else 'warning')
                 if page:
                     assert labels.get('paging_target') == QUEUE_TARGET
-                assert settings.pop('mute_time_intervals', []) == []
+                assert settings.pop('mute_time_intervals', []) == ([] if page else ['omi-tier-silent'])
                 receiver = QUEUE_PAGE_RECEIVER if page else QUEUE_OWNER_RECEIVER
             elif labels.get('tier') == 'agent':
                 assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
@@ -113,16 +112,8 @@ def test_severity_timing_and_actionable_annotations():
                 assert annotations['dashboard_url'].removeprefix('https://monitor.omi.me/d/') in dashboards, rule['uid']
 
 
-def test_census_info_telegram_profile_is_silent_without_changing_shared_receiver():
-    census = json.loads((NOTIFICATIONS / 'telegram-census-info-settings.json').read_text())
+def test_shared_telegram_profile_remains_unchanged_for_muted_agent_rules():
     shared = json.loads((NOTIFICATIONS / 'telegram-settings.json').read_text())
-
-    assert census == {
-        'message': '{{ template "omi.telegram.message" . }}',
-        'parse_mode': 'None',
-        'disable_web_page_preview': True,
-        'disable_notification': True,
-    }
     assert 'disable_notification' not in shared
 
 

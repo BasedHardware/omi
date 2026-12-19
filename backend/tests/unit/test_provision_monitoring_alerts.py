@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.redis_pager_route import CENSUS_INFO_RECEIVER, QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
+from scripts.redis_pager_route import CENSUS_INFO_UID, QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/provision_monitoring_alerts.py'
 
@@ -40,13 +40,6 @@ class FakeGrafana:
         self.ignore_writes = False
         self.contacts = [
             {'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'},
-            {
-                'name': CENSUS_INFO_RECEIVER,
-                'type': 'telegram',
-                'disableResolveMessage': False,
-                'settings': {'disable_notification': True},
-                'secureFields': {'bottoken': True},
-            },
         ]
         self.policies = None
         self.before_write = None
@@ -83,31 +76,13 @@ class FakeGrafana:
         return body
 
 
-def test_census_info_contact_requires_silent_telegram_and_existing_bot_token(provisioner):
-    contact = copy.deepcopy(FakeGrafana({}).contacts[1])
-    assert provisioner.census_info_contact_error([contact]) is None
+def test_snapshot_blind_route_uses_shared_muted_receiver(provisioner):
+    from scripts.redis_pager_route import rule_route_error
 
-    visible = copy.deepcopy(contact)
-    visible['settings']['disable_notification'] = False
-    assert 'disable_notification=true' in provisioner.census_info_contact_error([visible])
-
-    tokenless = copy.deepcopy(contact)
-    tokenless['secureFields']['bottoken'] = False
-    assert 'authorized bot-token reference' in provisioner.census_info_contact_error([tokenless])
-
-    duplicated = [copy.deepcopy(contact), copy.deepcopy(contact)]
-    assert 'exactly one dedicated Telegram contact point' in provisioner.census_info_contact_error(duplicated)
-
-
-@pytest.mark.parametrize('scope', [None, 'census'])
-def test_census_apply_fails_closed_until_silent_info_contact_exists(provisioner, tmp_path, scope):
-    desired = provisioner.load_rules(provisioner.RULES)
-    api = FakeGrafana({})
-    api.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
-
-    with pytest.raises(ValueError, match='dedicated Telegram contact point'):
-        provisioner.reconcile(api, desired, backup=tmp_path / f'backup-{scope}', scope=scope)
-    assert api.writes == []
+    snapshot_blind = provisioner.load_rules(provisioner.RULES)[CENSUS_INFO_UID]
+    assert snapshot_blind['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert snapshot_blind['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    assert rule_route_error(CENSUS_INFO_UID, snapshot_blind) is None
 
 
 def test_read_only_check_detects_paused_and_timing_drift_without_writes(provisioner):
@@ -932,7 +907,6 @@ def test_full_apply_does_not_defer_silent_queue_rules_without_phone_contact(
     api = FakeGrafana({existing_uid: previous})
     backup = tmp_path / 'backup.json'
     monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
-    api.contacts.append(queue_contacts[1])
     api.policies = {'receiver': provisioner.RECEIVER}
 
     monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture-token')
@@ -961,25 +935,28 @@ def test_full_apply_does_not_defer_silent_queue_rules_without_phone_contact(
     )
 
 
-def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner, queue_contacts):
+def test_queue_phone_contact_is_dedicated_and_shared_telegram_needs_no_queue_clone(provisioner, queue_contacts):
     from scripts import redis_pager_route as routes
 
     contacts = queue_contacts
     phone = contacts[0]
     owner = contacts[1]
+    assert owner['name'] == routes.TELEGRAM_RECEIVER
     url = phone['settings']['url']
     page = 'omi-flow-no-drain-6-page'
     desired = provisioner.load_rules(provisioner.RULES)
     desired_rules = {page: desired[page]}
     root = {'receiver': routes.TELEGRAM_RECEIVER}
     assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url, desired_rules) is None
+    silent_rules = {uid: desired[uid] for uid in QUEUE_SILENT_UIDS}
+    assert routes.queue_contact_error([owner], {}, root, None, silent_rules) is None
 
     live_phone_rule = {
         **desired[page],
         'notification_settings': {**desired[page]['notification_settings'], 'receiver': routes.QUEUE_PAGE_RECEIVER},
     }
     assert routes.queue_contact_error([owner], {page: live_phone_rule}, root, None, desired_rules) is None
-    assert routes.queue_contact_error([phone], {}, root, url, desired_rules)
+    assert routes.queue_contact_error([phone], {}, root, url, desired_rules) is None
     assert (
         routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url, desired_rules)
         is None
@@ -1024,7 +1001,6 @@ def test_census_apply_migrates_live_queue_phone_rules_without_phone_contact(prov
         }
 
     api = FakeGrafana(live)
-    api.contacts.append({'name': QUEUE_OWNER_RECEIVER, 'type': 'telegram', 'disableResolveMessage': False})
     api.policies = {'receiver': provisioner.RECEIVER}
     monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
     monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
