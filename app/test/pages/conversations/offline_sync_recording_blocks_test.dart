@@ -147,7 +147,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   Future<void> retryNeedsAttentionWals() async => retried++;
 
   @override
-  SyncState get syncState => const SyncState();
+  SyncState syncState = const SyncState();
   @override
   List<Wal> get allWals => wals;
   @override
@@ -250,16 +250,21 @@ Future<_Sync> _pump(
   List<Wal> relistOnDiscover = const [],
   bool render = false,
   double textScale = 1,
+  Size size = const Size(393, 852),
+  Locale? locale,
+  Brightness brightness = Brightness.dark,
+  SyncState syncState = const SyncState(),
 }) async {
-  final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover);
-  tester.view.physicalSize = render ? const Size(393, 852) : const Size(1170, 4000);
+  final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover)..syncState = syncState;
+  tester.view.physicalSize = render ? size : const Size(1170, 4000);
   tester.view.devicePixelRatio = render ? 1 : 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: buildOmiTheme(brightness: Brightness.dark).copyWith(
+        locale: locale,
+        theme: buildOmiTheme(brightness: brightness).copyWith(
           appBarTheme: const AppBarTheme(
               titleTextStyle: TextStyle(
                   fontFamily: 'SF Pro Display', fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
@@ -284,6 +289,30 @@ Future<_Sync> _pump(
       )));
   await tester.pump();
   return sync;
+}
+
+Wal _spentRecording() => Wal(
+      timerStart: DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'pendant',
+    )..retryCount = walMaxAutoRetries;
+
+/// Words the paragraph breaks across two lines.
+List<String> _brokenWords(WidgetTester tester, Finder text) {
+  final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+  return [
+    for (final word in RegExp(r'\S+').allMatches(paragraph.text.toPlainText()))
+      if (paragraph
+              .getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end))
+              .map((box) => box.top.round())
+              .toSet()
+              .length >
+          1)
+        word[0]!,
+  ];
 }
 
 void main() {
@@ -598,6 +627,78 @@ void main() {
     await tester.pump();
 
     expect(sync.retried, 1);
+  });
+
+  group('status card heading', () {
+    const largest = 3.12;
+    final retry = find.byKey(const Key('offline_sync_card_retry_attention'));
+
+    for (final (width, scale, locale) in [
+      (393.0, largest, 'en'),
+      (320.0, largest, 'en'),
+      (320.0, 1.0, 'de'),
+    ]) {
+      for (final brightness in Brightness.values) {
+        testWidgets('keeps words whole and retries ($locale, $width wide, text $scale, ${brightness.name})',
+            (tester) async {
+          final sync = await _pump(tester, [_spentRecording()],
+              render: true, textScale: scale, size: Size(width, 852), locale: Locale(locale), brightness: brightness);
+          final l = lookupAppLocalizations(Locale(locale));
+          final title = find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(1)}');
+
+          expect(tester.takeException(), isNull);
+          expect(_brokenWords(tester, title), isEmpty);
+          expect(tester.getRect(retry).bottom, lessThan(852));
+          expect(tester.getRect(title).overlaps(tester.getRect(retry)), isFalse);
+          await tester.tap(retry);
+          await tester.pump();
+          expect(sync.retried, 1);
+        });
+      }
+    }
+
+    for (final locale in ['ta', 'de', 'fr', 'ar', 'ja']) {
+      testWidgets('the longest labels stay inside the card at the largest text ($locale)', (tester) async {
+        final sync = await _pump(tester, [_spentRecording()],
+            render: true, textScale: largest, size: const Size(320, 852), locale: Locale(locale));
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(retry);
+        await tester.pump();
+        expect(tester.getRect(retry).left, greaterThanOrEqualTo(36));
+        expect(tester.getRect(retry).right, lessThanOrEqualTo(320 - 36));
+        await tester.tap(retry);
+        await tester.pump();
+        expect(sync.retried, 1);
+      });
+    }
+
+    testWidgets('keeps the action beside the title at the default text size', (tester) async {
+      await _pump(tester, [_spentRecording()], render: true);
+      final title = tester.getRect(find.text('Needs attention · 1 recording'));
+      expect(tester.getRect(retry).left, greaterThan(title.right));
+      expect(tester.getRect(retry).right, 393 - 36);
+      expect(tester.getRect(retry).center.dy, title.center.dy);
+    });
+
+    testWidgets('keeps Cancel reachable while syncing at the largest text', (tester) async {
+      await _pump(tester, [_spentRecording()],
+          render: true,
+          textScale: largest,
+          size: const Size(320, 852),
+          syncState: const SyncState(status: SyncStatus.syncing));
+      expect(tester.takeException(), isNull);
+      expect(_brokenWords(tester, find.text('Syncing your recordings')), isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Cancel Sync'), findsWidgets);
+    });
+
+    testWidgets('a card with no action fits at the largest text', (tester) async {
+      await _pump(tester, [], render: true, textScale: largest, size: const Size(320, 852));
+      expect(tester.takeException(), isNull);
+      expect(retry, findsNothing);
+      expect(find.text('Sync details').hitTestable(), findsOneWidget);
+    });
   });
 
   testWidgets('a persisted HTTP refusal hides Retry and keeps Share Recording reachable', (tester) async {

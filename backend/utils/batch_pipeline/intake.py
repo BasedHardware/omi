@@ -1004,9 +1004,9 @@ async def accept_upload(
             lane,
             mode,
         )
+        refusal_cause = None  # A journal claim never starts a Go handoff.
         if admission_store is None:
-            # A journal claim never starts a Go handoff; its pin stays as read above.
-            pin = await go_session_intake.enroll_external_owner(
+            pin, refusal_cause = await go_session_intake.enroll_external_owner(
                 uid,
                 store,
                 content_id,
@@ -1550,7 +1550,7 @@ async def accept_upload(
             return await run_blocking(
                 db_executor,
                 fresh_class.admit_served,
-                partial(go_engine.attempt_python_admission, admit, reason=python_reason),
+                partial(go_engine.attempt_python_admission, admit, reason=python_reason, refusal_cause=refusal_cause),
                 store,
                 items,
                 binding,

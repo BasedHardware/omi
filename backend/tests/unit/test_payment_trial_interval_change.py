@@ -106,6 +106,7 @@ def case(subscription_locks, monkeypatch):
     ]:
         monkeypatch.setattr(owner, name, Mock())
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
+    monkeypatch.setattr(payment.redemptions_db, 'get', lambda promo_id: None)
     monkeypatch.setattr(payment.omi_flags, 'snapshot', lambda: payment.omi_flags.Snapshot(version=1, rules={}))
     arms = {}
     monkeypatch.setattr(payment.omi_flags, 'resolve', lambda key, uid: None)

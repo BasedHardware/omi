@@ -857,6 +857,43 @@ actor TranscriptionStorage {
     }
   }
 
+  /// `recording` rows this process abandoned: not the live session, created on
+  /// or after `createdOnOrAfter` (earlier rows are launch recovery's), and with
+  /// no row or segment activity since `inactiveSince`. A stop whose
+  /// `finishSession` failed leaves exactly this shape behind.
+  func getAbandonedRecordingSessions(
+    excluding activeSessionId: Int64?,
+    createdOnOrAfter: Date,
+    inactiveSince: Date
+  ) async throws -> [TranscriptionSessionRecord] {
+    let db = try await ensureInitialized()
+
+    return try await db.read { database in
+      var request =
+        TranscriptionSessionRecord
+        .filter(Column("status") == TranscriptionSessionStatus.recording.rawValue)
+        .filter(Column("backendSynced") == false)
+        .filter(Column("createdAt") >= createdOnOrAfter)
+        .filter(Column("createdAt") < inactiveSince)
+        .filter(Column("updatedAt") < inactiveSince)
+        .filter(
+          sql: """
+            NOT EXISTS (
+                SELECT 1
+                FROM transcription_segments
+                WHERE transcription_segments.sessionId = transcription_sessions.id
+                  AND transcription_segments.createdAt >= ?
+            )
+            """,
+          arguments: [inactiveSince]
+        )
+      if let activeSessionId {
+        request = request.filter(Column("id") != activeSessionId)
+      }
+      return try request.order(Column("createdAt").asc).fetchAll(database)
+    }
+  }
+
   /// Get sessions stuck in 'uploading' status for longer than the given threshold (in seconds)
   /// These are sessions where the app quit/crashed during upload or markSessionCompleted failed silently
   func getStuckUploadingSessions(olderThan seconds: TimeInterval) async throws -> [TranscriptionSessionRecord] {
