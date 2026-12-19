@@ -123,6 +123,7 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | undecided | Goal: Margin | [backend/docs/runbooks/conversation-flex-replay.md](../../backend/docs/runbooks/conversation-flex-replay.md) | 2026-12-26 |
 | `cancel-flow-offer` | undecided | Subscription | [product/experiments/cancel-flow-offer.md](../../product/experiments/cancel-flow-offer.md) | 2027-01-09 |
 | `first-week-daily-silence-push` | undecided | MUX / Nik | [product/experiments/first-week-daily-silence-push.md](../../product/experiments/first-week-daily-silence-push.md) | 2027-02-12 |
 | `mobile-home-ai-card` | undecided | MUX / Nik | [product/experiments/home-discovery-prompts.md](../../product/experiments/home-discovery-prompts.md) | 2027-01-30 |
@@ -160,6 +161,7 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | Default off. On shares only a pinned public outline instruction block when outline explicit caching is enabled. | llm-gateway | env | closed | — | — | — | — | pending | undecided | 2026-12-26 | Goal: Margin |
 | `cancel-flow-offer` | Server-assigned control/offer test on the last cancel step for Stripe trial cancellers and paid yearly cancellers, by reason: too_expensive gets the yearly plan at US$199 for the first or next year (coupon omi-yearly-switch-first-year-199; a monthly trial switches to yearly), any other reason in a trial gets 14 more free trial days; paid yearly with another reason and paid monthly are not in the test. Absent, inactive, 0% or a payload without exclusive_with enrolls nobody and keeps today's screen | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-09 | Subscription |
 | `first-week-daily-silence-push` | Server-assigned control/test split of a new Omi owner's first week: test gets one push at 10:00 local on every day of days 1 to 7 on which no conversation ended in the previous 24 hours (at most 6), control gets no new push and keeps the 24 to 72 h silent-device push. Absent, inactive or 0% enrolls nobody | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-02-12 | MUX / Nik |
 | `mobile-home-ai-card` | Mobile Home Connect an Agent prompt in its scheduled slot | mobile | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-30 | MUX / Nik |
@@ -1813,6 +1815,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `LLM_GATEWAY_IDEMPOTENCY_ENABLED` — Default on; off refuses keyed chat submissions and lookups without provider dispatch (fail: open)
 - `LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED` — Default off; allows the private command to remove expired sealed notes payloads while retaining their attempt fences (fail: closed)
 - `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE` — Default on. The gateway gives omi:auto:conversation-v3-outline an explicit prompt cache. Off returns the lane to implicit caching without a redeploy. (fail: open)
+- `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` — Default off. On shares only a pinned public outline instruction block when outline explicit caching is enabled. (fail: closed)
 - `LOCAL_PREVIEW_BATCH_ENABLED` — Default on; a mobile listen session that declares local_preview=enabled, whose uid is on the batch record lane (batch allowlist or batch percent) with private cloud sync and no custom STT, journals all pendant audio through the mobile Standard batch route and defers the cloud live STT stream until audio reaches the socket (fail: open)
 - `LOCAL_PREVIEW_ENGINE_RESCIND_ENABLED` — Default on; a granted phone with no speech engine rescinds local preview and uses the existing on-screen Modulate restore cohort after 15 seconds visible (fail: open)
 - `MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS` — Hosted MCP detail default is 500 segments; set 120 to roll back; clamp 1..500, invalid uses 500 (fail: open)

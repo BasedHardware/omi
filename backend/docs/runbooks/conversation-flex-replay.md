@@ -61,12 +61,36 @@ First-open generation gating is independent. Set the gateway summary switch off 
 roll back summary Flex alone. Keep the backend and both gateway Flex switches off
 to roll back scoped V3 summary and outline dispatch.
 
-The gateway now applies an explicit cache policy to
-`omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
-whatever `OMI_OUTLINE_CACHE_PREFIX` says. That key still controls only the
-backend's stable outline prompt and its caller-supplied cache fields. To roll
-back all outline explicit caching, set `OMI_OUTLINE_CACHE_PREFIX=off` in the
-backend and `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the gateway.
+## Outline cache controls
+
+Release can set `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` on the gateway alone.
+Verify the serving revision and effective environment. Both Python and Go
+remove the OpenAI outline key, options and all part breakpoints, including
+caller markings. Leave the backend prompt switch `OMI_OUTLINE_CACHE_PREFIX`
+unchanged. Compare matched 24h increases in `llm_gateway_accounted_tokens_total`
+for lane_id="omi:auto:conversation-v3-outline", payer="omi", provider="openai",
+split by token_type and traffic_type. Check cache_write, cached_input, prompt
+and priced cost. Implicit provider caching can still report writes.
+
+For a separate Release-approved Python canary, enable explicit caching (default
+on) and set `LLM_GATEWAY_OUTLINE_SHARED_PREFIX=on` only on the canary. With
+explicit off, sharing is inert. Only the exact first compact or original
+instruction block on authenticated, Omi-paid GPT-6 Luna requests qualifies.
+Keep Go owner-scoped. Compare against implicit control including write costs,
+timeouts and publication latency. Read the token-weighted ratio over a full
+serving window, including misses. Check for nonzero prompt volume first.
+
+```promql
+sum(increase(llm_gateway_cache_read_tokens_total{lane="omi:auto:conversation-v3-outline",mode="shared_outline"}[24h]))
+/
+sum(increase(llm_gateway_cache_prompt_tokens_total{lane="omi:auto:conversation-v3-outline",mode="shared_outline"}[24h]))
+```
+
+Stop immediately for any private data before a shared breakpoint. Stop if the
+ratio stays below 40%. Set shared prefix off (default) to restore owner keys
+and transcript markings, or set explicit off to restore implicit caching.
+Do not credit savings until the matched cost readback.
+
 Both V3 summary lanes use explicit caching for the system instructions and
 schema. The user transcript follows the cache breakpoint. Restore their previous implicit mode by reverting the two lane
 entries in `cache_policies.yaml` and rolling the gateway.

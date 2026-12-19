@@ -209,7 +209,8 @@ func markPrefixEnd(prefix []any) {
 // of the prefix and derives the routing key from the prefix and the tools.
 func PlanCache(c Config, sw Switches, lane Lane, ref ProviderRef, request map[string]any, digest Digest) CachePlan {
 	mode := LaneCachePolicy(c.Cache, lane.ID, ref.Provider)
-	if lane.Traits.OutlineCacheSwitch && mode == CacheExplicit && !sw.OutlineExplicitCache {
+	outlineDisabled := lane.Traits.OutlineCacheSwitch && mode == CacheExplicit && !sw.OutlineExplicitCache
+	if outlineDisabled {
 		mode = CacheImplicit
 	}
 	messages, _ := asList(request["messages"])
@@ -221,6 +222,11 @@ func PlanCache(c Config, sw Switches, lane Lane, ref ProviderRef, request map[st
 	plan := CachePlan{
 		Decision: CacheDecision{Lane: lane.ID, Mode: mode, PrefixTokens: estimate, Seed: lane.Traits.CacheSeed},
 		Request:  request,
+	}
+	if outlineDisabled && ref.Provider == "openai" {
+		plan.Request = stripCache(request)
+		delete(plan.Request, "prompt_cache_options")
+		return plan
 	}
 	if !KeepsExplicitCacheFields(c.PT, ref.Provider, ref.Model) {
 		return plan
