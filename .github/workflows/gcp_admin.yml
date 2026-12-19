@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       product_source:
-        description: 'Optional full product SHA. Production requires an omi-deployer signature over it and main ancestry.'
+        description: 'Optional full product SHA. Production requires the signed workflow revision.'
         required: false
         default: ''
         type: string
