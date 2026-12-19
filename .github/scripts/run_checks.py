@@ -324,7 +324,7 @@ def run_git(root: Path, *args: str) -> str:
         text=True,
         encoding="utf-8",
     )
-    return result.stdout.strip()
+    return result.stdout if "-z" in args else result.stdout.strip()
 
 
 def merge_base(root: Path, base: str, head: str) -> str:
@@ -347,25 +347,24 @@ def commit_message(root: Path, ref: str) -> str:
     return run_git(root, "log", "-1", "--format=%B", ref)
 
 
-def changed_files(root: Path, base: str, head: str, include_worktree: bool = False) -> list[str]:
+def changed_files(
+    root: Path, base: str, head: str, include_worktree: bool = False, *, include_deleted: bool = True
+) -> list[str]:
     """PR file list: three-dot *base*...*head*. Never first-parent or HEAD~."""
-    files = set(
-        run_git(
-            root,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACMRTD",
-            f"{base}...{head}",
-        ).splitlines()
-    )
+    # Git quotes non-ASCII paths for display unless we ask for NUL-delimited names.
+    diff_filter = "--diff-filter=ACMRTD" if include_deleted else "--diff-filter=ACMRT"
+    diff = ("diff", "--name-only", "-z", "--no-renames", diff_filter)
+    files = set(run_git(root, *diff, f"{base}...{head}").split("\0"))
     if include_worktree and head == "HEAD":
-        files.update(run_git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRTD", "HEAD").splitlines())
-        files.update(
-            run_git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRTD", "--cached").splitlines()
-        )
-        files.update(run_git(root, "ls-files", "--others", "--exclude-standard").splitlines())
-    return sorted(path for path in files if path)
+        files.update(run_git(root, *diff, "HEAD").split("\0"))
+        files.update(run_git(root, *diff, "--cached").split("\0"))
+        files.update(run_git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0"))
+    files.discard("")
+    # Downstream checks consume one path per line. Never split a name into two inputs.
+    for path in files:
+        if path.splitlines() != [path]:
+            raise ValueError(f"changed path contains a line break: {ascii(path)}")
+    return sorted(files)
 
 
 def trigger_matches(pattern: str, path: str) -> bool:
@@ -906,7 +905,12 @@ def execute_per_commit_pr_body_checks(
         body = resolve_main_push_body(message, repository=repository, token=token)
         body_path = temp / f"pr-body-{sha}.txt"
         body_path.write_text(body, encoding="utf-8")
-        commit_files = changed_files(root, f"{sha}^", sha)
+        try:
+            commit_files = changed_files(root, f"{sha}^", sha)
+        except ValueError as exc:
+            print(f"FAIL: could not resolve paths for {sha[:12]}: {exc}", file=sys.stderr)
+            failures.append(sha[:12])
+            continue
         commit_files_path = temp / f"changed-files-{sha}.txt"
         commit_files_path.write_text("".join(f"{path}\n" for path in commit_files), encoding="utf-8")
         if explicit:
