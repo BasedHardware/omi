@@ -170,12 +170,13 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	RecordLog func(string)
-	Store     Metadata
-	Cache     Cache
-	Blobs     BlobStager
-	Processor SyncProcessor
-	Receipts  ReceiptWaiter
+	OrdinaryOnly bool
+	RecordLog    func(string)
+	Store        Metadata
+	Cache        Cache
+	Blobs        BlobStager
+	Processor    SyncProcessor
+	Receipts     ReceiptWaiter
 	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
 	// answers; an account it is off for gets the unknown-route 404, as in Python.
 	Gate Experiments

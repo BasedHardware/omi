@@ -1110,7 +1110,7 @@ def pull_trial_conversion(
     if rows:
         last = rows[-1]
         sys.stderr.write(
-            "Stripe trial conversion %s..%s (%d days, %d paid invoices): latest std=%d long=%d conv=%.1f%% credit=$%.2f/d\n"
+            "Stripe trial conversion %s..%s (%d days, %d paid invoices): latest std=%d long=%d blended_conv=%.1f%% credit=$%.2f/d\n"
             % (
                 rows[0]["date"],
                 last["date"],
