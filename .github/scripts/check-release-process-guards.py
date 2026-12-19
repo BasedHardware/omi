@@ -61,7 +61,8 @@ def _read_security_bound_file(path: Path, description: str) -> bytes:
     fail-closed.
     """
     nofollow = getattr(os, "O_NOFOLLOW", 0)
-    flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0)
+    # The raw digest must cover the on-disk bytes, not Windows CRT text translation.
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         before = _lstat_security_bound_file(path, description)
         fd = os.open(path, flags)
