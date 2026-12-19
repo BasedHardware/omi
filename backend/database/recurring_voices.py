@@ -107,7 +107,7 @@ def write_profiles(transaction, user, owner, profiles, *, scrub_queued=False):
         index[vid] = pools.pool_token(blob)
     # Avoid materializing an empty index for accounts that never had profiles.
     if index or previous_index:
-        patch = {INDEX: index}
+        patch: dict[str, dict | bool] = {INDEX: index}
         # A later opt-out must still erase transcript links after the last profile disappears.
         if not index and not scrub_queued:
             patch[REVOKED_LINKS] = True
