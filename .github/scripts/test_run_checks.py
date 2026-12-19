@@ -16,7 +16,7 @@ import unittest
 import importlib.util
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +32,7 @@ from run_checks import (
     command_for_check,
     command_for_host,
     commit_message,
+    configure_output_streams,
     detect_platform,
     execute_checks,
     execute_parallel_checks,
@@ -609,10 +610,29 @@ class RunnerBehaviorTests(unittest.TestCase):
                 *extra,
             ],
             env=env,
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             check=False,
         )
+
+    def test_serial_python_checks_keep_utf8_output_on_legacy_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"PYTHONIOENCODING": "cp936", "PYTHONUTF8": "0"}
+        ):
+            root = Path(tmp)
+            manifest, changed = self._prepare_cli_fixture(root, [{"id": "unicode"}, {"id": "other"}])
+            # The snowman cannot be encoded by CP936; the Chinese text can, but with different bytes.
+            marker = "\u4e2d\u6587 \u2603"
+            (root / "checks/unicode.py").write_text(
+                f"import sys\nprint({ascii(marker)})\nprint({ascii(marker)}, file=sys.stderr)\n",
+                encoding="utf-8",
+            )
+            for jobs, flags in (("4", ("--check-id", "unicode")), ("1", ())):
+                with self.subTest(jobs=jobs):
+                    result = self._run_cli(root, manifest, changed, *flags, jobs=jobs)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(marker, result.stdout)
+                    self.assertIn(marker, result.stderr)
 
     def test_metadata_only_selects_body_checks_for_matching_path_and_platform(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -789,7 +809,7 @@ class RunnerBehaviorTests(unittest.TestCase):
 
             self.assertEqual(result, 0)
             normalize.assert_called_once_with(["bash", "check.sh"], python_executable=sys.executable)
-            run.assert_called_once_with(["git-bash.exe", "check.sh"], cwd=root, check=False)
+            run.assert_called_once_with(["git-bash.exe", "check.sh"], cwd=root, env=None, check=False)
 
     def test_execute_checks_stops_at_first_failure_unless_keep_going(self) -> None:
         """Nightly 39610825548: fail-fast hid a second red behind the first in one job.
@@ -810,7 +830,8 @@ class RunnerBehaviorTests(unittest.TestCase):
             ]
             returncodes = {"first.sh": 1, "second.sh": 0, "third.sh": 1}
 
-            def fake_run(command, cwd, check):
+            def fake_run(command, cwd, env, check):
+                self.assertIsNone(env)
                 return subprocess.CompletedProcess(command, returncodes[command[-1]])
 
             for keep_going, expected_runs, expected_stderr in (
@@ -1980,6 +2001,42 @@ class ParallelRunnerTests(unittest.TestCase):
             for name in ("left", "right"):
                 self.assertRegex(stdout, rf"==> {name}\n{name} done\n<== PASS {name} \(")
             self.assertIn("Manifest checks passed: 2 check(s).", stdout)
+
+    def test_parallel_python_output_uses_utf8_under_a_legacy_host_encoding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            check = self.script(
+                root,
+                "unicode-output",
+                "import os\nprint(os.environ['PYTHONIOENCODING'])\nprint('\\u4e2d\\u6587')\n",
+            )
+            raw = BytesIO()
+            stdout = TextIOWrapper(raw, encoding="cp936", errors="strict")
+            with patch.dict(
+                os.environ,
+                {"PYTHONIOENCODING": "cp936", "PYTHONUTF8": "0"},
+            ), redirect_stdout(stdout):
+                failures = execute_parallel_checks(
+                    root,
+                    [check],
+                    {check.id: [sys.executable, "unicode-output.py"]},
+                    jobs=1,
+                    keep_going=False,
+                    durations={},
+                )
+            stdout.flush()
+            output = raw.getvalue().decode("cp936").replace("\r", "")
+            self.assertEqual(failures, [])
+            self.assertIn("utf-8:backslashreplace\n\u4e2d\u6587\n", output)
+
+    def test_output_streams_are_utf8_and_nonfatal_on_windows(self) -> None:
+        with patch("run_checks.os.name", "nt"), patch("run_checks.sys.stdout") as stdout, patch(
+            "run_checks.sys.stderr"
+        ) as stderr:
+            configure_output_streams()
+
+        stdout.reconfigure.assert_called_once_with(errors="backslashreplace", encoding="utf-8")
+        stderr.reconfigure.assert_called_once_with(errors="backslashreplace", encoding="utf-8")
 
     def test_first_failure_cancels_running_checks_and_is_printed_last(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

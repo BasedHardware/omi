@@ -49,6 +49,18 @@ def detect_platform() -> str:
     return system.lower()
 
 
+def configure_output_streams() -> None:
+    """Keep direct Windows check output UTF-8 and non-fatal."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        options = {"errors": "backslashreplace"}
+        if os.name == "nt":
+            options["encoding"] = "utf-8"
+        reconfigure(**options)
+
+
 @dataclass(frozen=True)
 class Check:
     id: str
@@ -704,6 +716,11 @@ def _stop(process: subprocess.Popen[bytes]) -> bool:
     return process.returncode in (-signal.SIGTERM, -signal.SIGKILL)
 
 
+def python_check_env() -> dict[str, str]:
+    # A single selected check bypasses the pool but writes to the same UTF-8 log.
+    return {**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"}
+
+
 def execute_parallel_checks(
     root: Path,
     checks: list[Check],
@@ -723,6 +740,7 @@ def execute_parallel_checks(
     running: dict[str, tuple[subprocess.Popen[bytes], Any, float]] = {}
     failures: list[str] = []
     failed_block: str | None = None
+    child_env = python_check_env()
 
     def collect(check_id: str) -> tuple[int, str]:
         process, log, started = running.pop(check_id)
@@ -745,6 +763,7 @@ def execute_parallel_checks(
                 process = subprocess.Popen(
                     commands[check.id],
                     cwd=root,
+                    env=child_env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     start_new_session=os.name != "nt",
@@ -856,7 +875,8 @@ def execute_checks(
             skip_changelog=skip_changelog,
         )
         command = command_for_host(command, python_executable=sys.executable)
-        returncode = subprocess.run(command, cwd=root, check=False).returncode
+        env = python_check_env() if check.command[0] == "python3" else None
+        returncode = subprocess.run(command, cwd=root, env=env, check=False).returncode
         status = "PASS" if returncode == 0 else "FAIL"
         print(f"<== {status} {check.id} ({time.monotonic() - started:.2f}s)", flush=True)
         if returncode:
@@ -1029,6 +1049,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    configure_output_streams()
     args = parse_args()
     if args.metadata_only and (args.skip_pr_body_checks or args.check_id):
         print("FAIL: --metadata-only cannot combine with --skip-pr-body-checks or --check-id", file=sys.stderr)
