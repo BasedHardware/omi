@@ -544,7 +544,7 @@ VARIABLE_MARGIN = (f"Software profit (Margin 50, David Zhang 2026-12-19: profit 
                    "(saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and "
                    "one-time SaaS. Profit / mo = (trial-adjusted revenue − Real Prod COGS) × 30.44 over the trailing 7 "
                    "settled days. Gross margin = 100 × (1 − Real Prod COGS / trial-adjusted revenue) over the same 7 "
-                   "days. The 7-day median of each, and the paid-user cash-MRR variable margin, ride in the API "
+                   "days. The 7-day median of each (old basis only; null on a 2026-12-18.1 headline), and the paid-user cash-MRR variable margin, ride in the API "
                    "(variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). "
                    "Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. "
                    "A day is usable when it is on the current basis, complete, its cost stack reconciles with "

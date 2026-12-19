@@ -272,7 +272,8 @@ MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
 # Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, the
 # headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH), with 2026-11-28.1 beside
-# it as the labelled old basis. David Zhang 2026-12-19 moved the switch from 2026-12-25; rollback: set it back.
+# it as the labelled old basis. David Zhang 2026-12-19 moved the switch from 2026-12-25; rollback: set it to a
+# date after today (the view compares CURRENT_DATE() to it) and rerun the job.
 PROFIT_BASIS_VERSION = "2026-12-18.1"
 PROFIT_BASIS_SWITCH = "2026-12-19"
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis

@@ -549,6 +549,15 @@ describe("ledger variable margin", () => {
     expect(m.status).toContain(
       "Margin 50: trial-adjusted gross margin, 7-day, headline profit basis 2026-12-18.1, target ≥ 50%"
     );
+    // Panel F5: the status clause leads with the headline basis's figures.
+    expect(m.status).toContain(
+      "software profit $5965/mo, gross margin 4.7% (headline profit basis 2026-12-18.1); old basis 2026-11-28.1 $-10459/mo, gross margin -9.5%"
+    );
+    // Panel F1: old-basis medians never sit beside new-basis headlines.
+    expect(m.rows.at(-1)).toMatchObject({
+      profitMedianPerMonth: null,
+      grossMarginMedianPct: null,
+    });
   });
 
   it("keeps the previous basis on the tile when the switched view has no 7-day new-basis figures", () => {
