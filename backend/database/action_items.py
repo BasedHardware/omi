@@ -42,6 +42,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
 from database.conversations_v3_undo_removals import removal_ref
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
     prepare_action_item_for_read,
     prepare_action_item_for_write as _prepare_action_item_for_write,
@@ -200,6 +201,15 @@ def get_action_item_ids(
     return [doc.id for doc in _iter_query_pages(query, budget=budget)]
 
 
+def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
+    return (
+        bool(data.get('deleted'))
+        or is_pre_pairing_quarantined(data)
+        or data.get('hidden') is True
+        or data.get('suppressed') is True
+    )
+
+
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:
     """Stream every non-deleted action item, including fields the list reader omits.
 
@@ -210,7 +220,7 @@ def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable
     query = client.collection('users').document(uid).collection(action_items_collection).order_by('__name__')
     for doc in _iter_query_pages(query):
         data = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
         data['id'] = doc.id
         yield prepare_action_item_for_read(data)
@@ -363,6 +373,8 @@ def get_action_item(
         return None
 
     data: Dict[str, Any] = typed_doc(doc)
+    if _is_hidden_action_item(data):
+        return None
     data['id'] = doc.id
     return prepare_action_item_for_read(data)
 
@@ -403,6 +415,10 @@ ACTION_ITEMS_LIST_SELECT_FIELDS = (
     'export_platform',
     'apple_reminder_id',
     'sync_requested',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'hidden',
+    'suppressed',
 )
 
 
@@ -472,8 +488,12 @@ def _stream_action_items_bounded(
         for doc in budgeted_stream_iter(query, budget):
             document_count += 1
             data: Dict[str, Any] = typed_doc(doc)
-            if data.get('deleted'):
-                if budget is not None and getattr(budget, 'route', '') == 'developer-action-items':
+            if _is_hidden_action_item(data):
+                if (
+                    data.get('deleted')
+                    and budget is not None
+                    and getattr(budget, 'route', '') == 'developer-action-items'
+                ):
                     observe_action_items_rows('deleted')
                 if document_count >= max_docs:
                     break
@@ -928,6 +948,8 @@ def get_action_items_by_ids(uid: str, action_item_ids: List[str]) -> List[Dict[s
     for doc in docs:
         if doc.exists:
             data: Dict[str, Any] = typed_doc(doc)
+            if _is_hidden_action_item(data):
+                continue
             data['id'] = doc.id
             action_item = prepare_action_item_for_read(data)
             action_items_map[doc.id] = action_item
