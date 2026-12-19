@@ -9,6 +9,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 import llm_gateway.gateway.executor as executor
+from llm_gateway.gateway import flex_admission
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import GatewayConfig, load_gateway_config
 from llm_gateway.gateway.credentials import build_byok_credential_context, build_omi_managed_credential_context
@@ -16,7 +17,6 @@ from llm_gateway.gateway.errors import (
     GatewayCapabilityMismatchError,
     GatewayCredentialFailureError,
     GatewayError,
-    GatewayInvalidRequestError,
     GatewayInvalidRouteConfigError,
     GatewayProviderFailureError,
     GatewayProviderRequestRejectedError,
@@ -56,6 +56,57 @@ LANE_ID = 'omi:auto:chat-structured'
 CHAT_AGENT_LANE_ID = 'omi:auto:chat-agent'
 ACTIVE_ROUTE = 'route.chat_structured.2026_06_27.001'
 LKG_ROUTE = 'route.chat_structured.2026_06_20.001'
+
+
+@pytest.fixture(autouse=True)
+def healthy_flex_gate(monkeypatch):
+    # Exercise provider retry and reserve contracts with expansion admitted.
+    now = flex_admission.time.monotonic()
+    gate = flex_admission.Gate(updated=now, healthy_since=now - 61)
+    monkeypatch.setattr(flex_admission, 'gate', gate)
+    return gate
+
+
+@pytest.mark.asyncio
+async def test_gate_closes_during_429_backoff(monkeypatch, healthy_flex_gate):
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': 'omi:auto:conv-structure', 'messages': [{'role': 'user', 'content': 'Synthetic'}]}
+    )
+    provider = FakeChatCompletionProvider(
+        [
+            ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, retry_after_seconds=2, upstream_http_status=429),
+            fake_success_response(resolved.active_route.primary),
+        ]
+    )
+
+    async def trip(seconds):
+        healthy_flex_gate.healthy_since = None
+
+    monkeypatch.setattr(executor, 'sleep_for_provider_retry', trip)
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    assert (healthy_flex_gate.attempts, healthy_flex_gate.fallbacks) == (1, 1)
+    assert provider.calls[-1].timeout_ms >= 40_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lane,tier', [('conv-structure', None), ('memory-l1', 'flex'), ('conversation-v3-summary', 'flex')]
+)
+async def test_cold_gate_preserves_only_baseline(monkeypatch, lane, tier):
+    monkeypatch.setattr(flex_admission, 'gate', flex_admission.Gate())
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, 'on')
+    lane = f'omi:auto:{lane}'
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=57_000
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == [tier]
 
 
 @pytest.mark.asyncio
@@ -1348,6 +1399,7 @@ async def test_background_flex_retries_within_shared_budget(monkeypatch, lane, b
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
     )
 
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (2, 0)
     assert slept == [2]
     assert [call.request['service_tier'] for call in provider.calls] == ['flex', 'flex']
     assert [call.timeout_ms for call in provider.calls] == pytest.approx([flex_ms, flex_ms - 2_000], abs=1)
@@ -1374,6 +1426,7 @@ async def test_background_flex_preserves_standard_reserve_after_rejections(
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
     )
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (expected_flex_calls, 1)
     assert slept == ([2] if expected_flex_calls == 2 else [])
     assert [call.request.get('service_tier') for call in provider.calls] == ['flex'] * expected_flex_calls + [None]
     assert provider.calls[-1].timeout_ms >= 45_000

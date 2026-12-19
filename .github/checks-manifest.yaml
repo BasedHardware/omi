@@ -9,6 +9,16 @@
 # from Hygiene job logs (97 PR runs up to 2026-12-09). run_checks.py rejects a
 # fast check without that value or over 3 s. Whole-repo scans stay `local: ci`.
 checks:
+  - id: backend-test-imports-prod
+    command: ["python3", "scripts/check_backend_test_imports_prod.py"]
+    triggers: ["backend/tests/unit/test_*.py", "scripts/backend_test_imports_prod_baseline.txt", "scripts/check_backend_test_imports_prod.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Reject new backend unit files without production imports and stale baseline entries"
+  - id: backend-test-imports-prod-tests
+    command: ["python3", "scripts/test_check_backend_test_imports_prod.py"]
+    triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify the import check against a copied endpoint and real backend tests"
   - id: openai-gateway-boundary
     command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
     triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
@@ -329,6 +339,11 @@ checks:
     triggers: ["plugins/test_oauth_error_params_escaped.py", "plugins/omi-dropbox-app/**", "plugins/omi-notion-app/**"]
     lanes: ["local", "ci"]
     reason: "OAuth callback error params were rendered raw into HTML on dropbox/ms365/notion"
+  - id: plugin-boundaries
+    command: ["python3", "plugins/test_plugin_boundaries.py"]
+    triggers: ["plugins/omi-plugin-sdk/**", "plugins/main.py", "plugins/scripts/check_plugin_boundaries.py", "plugins/test_plugin_boundaries.py"]
+    lanes: ["local", "ci"]
+    reason: "omi-plugin-sdk stays models-only (its FastAPI helpers were removed July 2026) and the legacy plugins/main.py route surface stays frozen"
   - id: whoop-measurements-tests
     command: ["python3", "plugins/omi-whoop-app/test_main.py"]
     triggers: ["plugins/omi-whoop-app/**"]
@@ -1053,6 +1068,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "SCA-8950: voice-note cleanup (and its delayed retries) must not deactivate the shared AVAudioSession while a call, such as a minimized direct call, holds it, and must still release it once the call ends"
+  - id: ios-phone-call-audio-device-teardown
+    command: ["ruby", "app/ios/test/omi_recording_audio_device_test.rb"]
+    triggers: ["app/ios/Runner/PhoneCalls/OmiRecordingAudioDevice.swift", "app/ios/Runner/PhoneCalls/OmiPhoneCallsPlugin.swift", "app/ios/Runner/PhoneCalls/OmiAudioLock.swift", "app/ios/test/omi_recording_audio_device_test.*", "app/ios/test/fixtures/twilio_voice_audio_device.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "The phone-call VoiceProcessingIO unit was never stopped or disposed after a call, and a failed setup leaked it; the callbacks' retain kept the device alive, so mic I/O stayed armed for the process lifetime"
   - id: ios-rayban-audio-capture
     command: ["ruby", "app/ios/test/rayban_audio_capture_test.rb"]
     triggers: ["app/ios/Runner/RayBanMeta/RayBanMetaAudioCapture.swift", "app/ios/test/rayban_audio_capture_test.rb", "app/ios/test/rayban_audio_capture_test.swift", "app/ios/test/fixtures/rayban_audio_avfoundation.swift", ".github/checks-manifest.yaml"]
@@ -1380,6 +1401,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/check_datetime_sort_sentinel_ratchet.py"]
     lanes: ["local", "ci"]
     reason: "#9571/#9600 reject naive datetime min/max fallbacks in backend sort keys"
+  - id: backend-websocket-receive-timeout
+    command: ["python3", "backend/scripts/check_websocket_receive_timeout.py"]
+    triggers: ["backend/routers/**/*.py", "backend/scripts/check_websocket_receive_timeout.py"]
+    lanes: ["local", "ci"]
+    reason: "every WebSocket receive in backend/routers must be bounded by asyncio.wait_for or asyncio.timeout (omni relay shipped an unbounded one)"
   - id: notification-dispatch-boundary
     command: ["python3", ".github/scripts/check_notification_dispatch_boundary.py", "--base", "{base}"]
     triggers: ["backend/**/*.py", ".github/scripts/check_notification_dispatch_boundary.py", ".github/scripts/notification_dispatch_boundary_baseline.json"]
@@ -1503,12 +1529,12 @@ checks:
     reason: "composed runtime_env.yaml must match its declarative base and overlay sources"
   - id: pusher-runtime-capability-admission-dev
     command: ["python3", "backend/scripts/validate-backend-runtime-env.py", "--env", "dev"]
-    triggers: ["backend/deploy/runtime_env/**", "backend/charts/pusher/**", "backend/config/memory_rollout.py", "backend/pusher/main.py", "backend/scripts/runtime_env_capability_contracts.py", "backend/scripts/runtime_env_validation/**", "backend/scripts/validate-backend-runtime-env.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/deploy/runtime_env/**", "backend/charts/pusher/**", "backend/charts/backend-listen/**", "backend/charts/batch-pipeline-worker/**", "backend/config/memory_rollout.py", "backend/pusher/main.py", "backend/scripts/runtime_env_capability_contracts.py", "backend/scripts/runtime_env_validation/**", "backend/scripts/validate-backend-runtime-env.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-08-30 Pusher outage: every explicit conversation-finalization host must satisfy its semantic memory-mutation capability before deployment"
   - id: pusher-runtime-capability-admission-prod
     command: ["python3", "backend/scripts/validate-backend-runtime-env.py", "--env", "prod"]
-    triggers: ["backend/deploy/runtime_env/**", "backend/charts/pusher/**", "backend/config/memory_rollout.py", "backend/pusher/main.py", "backend/scripts/runtime_env_capability_contracts.py", "backend/scripts/runtime_env_validation/**", "backend/scripts/validate-backend-runtime-env.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/deploy/runtime_env/**", "backend/charts/pusher/**", "backend/charts/backend-listen/**", "backend/charts/batch-pipeline-worker/**", "backend/config/memory_rollout.py", "backend/pusher/main.py", "backend/scripts/runtime_env_capability_contracts.py", "backend/scripts/runtime_env_validation/**", "backend/scripts/validate-backend-runtime-env.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-08-30 Pusher outage: production admission must reject an omitted host or missing, disabled, or invalid memory fence"
   - id: backend-workflow-contracts
@@ -2375,6 +2401,37 @@ checks:
     triggers: ["backend/utils/mcp_server/registry.py", "scripts/generate_mcp_tools_doc.py", "docs/doc/developer/mcp/tools.mdx", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
+  - id: no-data-dict-bodies
+    command: ["python3", "backend/scripts/check_no_data_dict_bodies.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "49011978449: typed route bodies; recurse into subpackages and retire stale exemptions"
+  - id: no-data-dict-bodies-tests
+    command: ["python3", "backend/scripts/test_check_no_data_dict_bodies.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "49011978449: typed route bodies; recurse into subpackages and retire stale exemptions"
+  - id: revocable-cache-contract
+    command: ["python3", "backend/scripts/check_revocable_cache_contract.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9157/SCA-8001: strict cached vocabulary, generation-fenced People seeds and fresh legal holds"
+  - id: revocable-cache-contract-tests
+    command: ["python3", "backend/scripts/test_check_revocable_cache_contract.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9157/SCA-8001: strict cached vocabulary, generation-fenced People seeds and fresh legal holds"
+  - id: datetime-utc-coercion
+    command: ["python3", "backend/scripts/check_datetime_utc_coercion.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: datetime-utc-coercion-tests
+    command: ["python3", "backend/scripts/test_check_datetime_utc_coercion.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+
 exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"

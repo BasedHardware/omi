@@ -264,7 +264,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
-    'database.batch_pipeline_staging.reap': '4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
+    'database.batch_pipeline_staging.reap': '9bf12bc7afe521dca1a19badb0a717d7d8e8d2c805d9ecec929a330b8fa00c82',
     'database.batch_pipeline_store.FirestoreStore.projection_pending': '4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
@@ -317,7 +317,6 @@ BODY_DIGEST = {
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
-    'database.client_telemetry_ops.purge_expired_observations': '8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
     # Open-loop store: whole-subcollection stream by document id, filtered in Python.
     'database.open_loops.get_loops': 'f4d9bd449d4e45fbe81ce42d21c7f80d026dcb56369cf95cded23374b6828e2e',
     'database.memory_ledger._append_commit_transaction': 'a30c4549844f8f10865249fc2c4444476c92a4d901191c69d2bac89a657ee7a8',
@@ -4246,12 +4245,15 @@ _add(
 )
 
 _add(
-    SkipEntry(
+    DriverEntry(
+        'database.client_telemetry_ops.channel_roster',
+        domains={'owners': [set(), {UID}]},
+    )
+)
+_add(
+    DriverEntry(
         'database.client_telemetry_ops.purge_expired_observations',
-        reason='Ops retention cleanup streams whole collections and deletes by '
-        'reference (expires_at checked in Python, not as a Firestore filter); '
-        'cron-invoked via the admin purge endpoint, not a serving query path.',
-        body_digest='8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
+        neutrals={'now': _NOW, 'batch_limit': _PAGE},
     )
 )
 

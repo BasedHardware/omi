@@ -77,7 +77,14 @@ With several serving instances, the periodic ticks (the supervisor and metrics
 scrapes) run maintenance (staging reap, artifact cleanup, enrichment sweep,
 quarantine discovery, lease recovery and the result-ready drain) on one instance
 per 60-second Firestore lease in `{namespace}_leases`. Projection sweeps and
-local samplers stay per instance. Fleet queue gauges use an independent
+local samplers stay per instance, except under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`
+(default on; kill switch `false`): a periodic pass runs the
+projection sweep only on the holder of its own 60-second `serving_sweep` lease,
+apart from maintenance so a slow maintenance pass never sets the sweep's
+cadence. Commit and owner wakes, follow-up discovery and attempts (the fleet's
+capacity for rows no wake names), the held-owner drain and Record admission stay
+on every instance. Non-holders count `outcome=leader_skip` on
+`omi_batch_projection_stock_passes_total`. Fleet queue gauges use an independent
 20-second `queue_metrics` lease in the same store (default sample cadence 40s,
 60s export freshness bound). GPU queue queries use the 60s per-pod fallback
 because autoscaling also consumes per-pod freshness. Set
