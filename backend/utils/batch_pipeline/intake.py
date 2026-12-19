@@ -1055,28 +1055,33 @@ async def accept_upload(
             lane,
             mode,
         )
-        if routed and go_backfill.supports_target(conversation_id, target):
-            pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
-            if response is not None:
-                return response
-        elif admission_store is None:
-            pin = await go_session_intake.enroll_external_owner(
-                uid,
-                store,
-                content_id,
-                pin,
-                previous,
-                mode,
-                policy,
-                exclusions=(
-                    byok_on_python,
-                    repair_job_id,
-                    decode,
-                    release,
-                    _coalescing_group,
-                    record_owner,
-                ),
-            )
+
+        async def enroll_owner(pin):
+            if routed and go_backfill.supports_target(conversation_id, target):
+                return await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
+            if admission_store is None:
+                pin = await go_session_intake.enroll_external_owner(
+                    uid,
+                    store,
+                    content_id,
+                    pin,
+                    previous,
+                    mode,
+                    policy,
+                    exclusions=(
+                        byok_on_python,
+                        repair_job_id,
+                        decode,
+                        release,
+                        _coalescing_group,
+                        record_owner,
+                    ),
+                )
+            return pin, None
+
+        pin, response = await enroll_owner(pin)
+        if response is not None:
+            return response
         if pin.admits_go and not previous:
             refusal = await _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target)
             if refusal is not None:
