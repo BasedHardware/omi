@@ -738,6 +738,8 @@ class CaptureController extends ChangeNotifier
     }
     _installIngressByteObserver();
     _installLiveRecovery();
+    unawaited(Future<void>.microtask(_reportButtonTapsBeforeEngine)
+        .catchError((Object e) => Logger.debug('[Capture] tap report before engine failed: $e')));
     final omiCall = _omiCallState;
     if (omiCall != null) {
       omiCall.addListener(_onOmiCallStateChanged);
@@ -927,6 +929,22 @@ class CaptureController extends ChangeNotifier
     return socket.liveRecording?.recordingId;
   }
 
+  // A pendant pause tears down Listen. Its last verified ID may differ from the
+  // client's after silence. Keep it for paused UI only, never as a live socket.
+  ({String uid, String clientId, String serverId})? _pausedRecording;
+
+  String? get pausedServerRecordingId {
+    final paused = _pausedRecording;
+    if (paused == null ||
+        !isPaused ||
+        paused.uid != _preferences.uid ||
+        paused.clientId != activeRecordingId ||
+        hasClosedServerRecording(paused.serverId)) {
+      return null;
+    }
+    return paused.serverId;
+  }
+
   /// Whether the capture has seen the server close this exact recording.
   bool hasClosedServerRecording(String recordingId) => _closedServerRecordings.contains(recordingId);
 
@@ -1026,6 +1044,13 @@ class CaptureController extends ChangeNotifier
   Future<int> _setCaptureMuted(bool muted) async {
     _uplinkSilence.cancel();
     if (!muted && silencePaused) await _preferences.saveBool(_silencePausedKey, false);
+    if (muted && !isPaused) {
+      final server = verifiedLiveServerRecordingId;
+      final client = activeRecordingId;
+      _pausedRecording = server != null && client != null && !hasClosedServerRecording(server)
+          ? (uid: _preferences.uid, clientId: client, serverId: server)
+          : null;
+    }
     final pending = _preferences.setCaptureMuted(muted);
     notifyListeners();
     try {
@@ -1041,6 +1066,7 @@ class CaptureController extends ChangeNotifier
         notifyListeners();
         return committed.revision;
       }
+      if (!committed.muted) _pausedRecording = null;
       await _setIngressAuthorized(!committed.muted && _capture.stagedReadModel.pendantOwns);
       notifyListeners();
       return committed.revision;
@@ -1274,6 +1300,7 @@ class CaptureController extends ChangeNotifier
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
+  bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
   Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
@@ -1574,6 +1601,7 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketAt = null;
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
+    _pausedRecording = null;
     _captureSttRevision = null;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
@@ -1662,6 +1690,7 @@ class CaptureController extends ChangeNotifier
     liveHeldAudio.reset();
     _sessionStartSeconds = rearmLive ? _nowSeconds : 0;
     _conversationWindowRevision++;
+    _pausedRecording = null;
     _endOfflineSession();
     notifyListeners();
   }
@@ -2347,6 +2376,7 @@ class CaptureController extends ChangeNotifier
       'subscribed': _bleButtonStream != null,
       'retained': listener == null && previous != null,
     }));
+    if (_bleButtonStream != null) unawaited(_sendNativeVoiceQuestions(deviceId));
   }
 
   @visibleForTesting
@@ -3247,6 +3277,7 @@ class CaptureController extends ChangeNotifier
     _conversationWindowRevision++;
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
+    _pausedRecording = null;
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
     final batch = _mobileStandardBatch;
     if (accountDeleted) {

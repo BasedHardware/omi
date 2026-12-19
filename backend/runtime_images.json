@@ -171,6 +171,7 @@
       ]
     },
     "vad": {
+      "installed": false,
       "platform": "gke",
       "role": "gpu-live",
       "image": "models",

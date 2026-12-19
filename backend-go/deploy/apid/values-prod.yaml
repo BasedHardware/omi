@@ -8,6 +8,7 @@ envStage: prod
 # ro-prod 2026-12-15T04:40Z). apid serves Python's effective limits only when this matches it.
 rateLimitBoost: 100
 trafficEnabled: false
+trafficDistribution: PreferClose
 # The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
 # Prometheus: one 15 s scrape target per pod.
 podMonitoring:
@@ -65,6 +66,7 @@ canary:
     - {name: FSR_DELETION_NEGATIVE_TTL_SECONDS, value: "30"}
     - {name: HTTP_GET_TIMEOUT, value: "30"}
     - {name: HOME_SETTLED_EMPTY_WIRE_ENABLED, value: "true"}
+    - {name: OMI_INDEXED_LIST_READS_ENABLED, value: "true"}
     - {name: HOME_TRANSCRIPTION_PRESENTATION_GATE, value: "true"}
     - {name: HOME_TRANSCRIPTION_DEADLINE_SECONDS, value: "7200"}
     - {name: HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED, value: "true"}

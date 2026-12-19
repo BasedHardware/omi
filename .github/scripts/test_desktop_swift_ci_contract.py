@@ -1001,6 +1001,20 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             gaps.append("the recovery does not re-checkout the SHA")
         if "git diff --quiet HEAD --" not in recovery:
             gaps.append("the completeness test discards git diff's status")
+        deadline = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", recovery)
+        if deadline is None:
+            gaps.append("the recovery has no wall-clock retry deadline")
+        else:
+            retry_seconds = int(deadline.group(1))
+            if retry_seconds < 240:
+                gaps.append(f"the recovery retries for only {retry_seconds}s, shorter than 240s")
+            if "while :; do" not in recovery:
+                gaps.append("the recovery defines a deadline it never enforces")
+            if "sleep_for=$(( remaining / 2 ))" not in recovery:
+                gaps.append("the recovery can sleep its remaining budget away instead of retrying")
+            ceiling = re.search(r"timeout-minutes:\s*(\d+)", recovery)
+            if ceiling is None or int(ceiling.group(1)) * 60 - retry_seconds < 60:
+                gaps.append("the recovery step ceiling does not leave 60s beyond its deadline")
         if "exit 1" not in recovery:
             gaps.append("an exhausted recovery does not fail the job")
         return gaps
@@ -1033,6 +1047,10 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 ('"$TARGET_SHA"', '"HEAD"'),
                 ("git diff --quiet HEAD --", "true"),
                 ("git checkout --progress --force", "git checkout --force"),
+                ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
+                ("timeout-minutes: 10", "timeout-minutes: 2"),
+                ("while :; do", "for attempt in 1 2 3; do"),
+                ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
             ):
                 with self.subTest(job=job_id, tamper=tamper):
                     self.assertTrue(self._checkout_recovery_gaps(job.replace(tamper, expected)), tamper)

@@ -44,11 +44,15 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
+	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
+	ExperimentEnabled func(context.Context, apix.Call, string) bool
 	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
 	// a budgeted read without include_discarded refills through pagefill.Scout.
 	LeanSkip bool
 	// IndexedListReads is OMI_INDEXED_LIST_READS_ENABLED (1/true/on/yes). With it on, Python
-	// answers compact Home rows for X-Omi-Home-List-Transcript: 1, which Go does not port.
+	// writes X-Omi-Home-List-Transcript: 1 pages as ConversationListRow dumps
+	// (convwire.EncodeCompactList); Go serves that only on the capture poll
+	// (conversations.ListRefusal).
 	IndexedListReads bool
 	// Redis is EXISTS on the Redis that holds Python's client markers, the one Redis call
 	// homemode makes (nil without Redis); Caches are homemode's
@@ -222,7 +226,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
-	body, err := s.projectList(result.Rows, admissions, mode.ShowHeld, now)
+	body, err := s.projectList(result.Rows, admissions, mode.ShowHeld, conversations.Compacted(f, levers), now)
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
@@ -263,8 +267,8 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 }
 
 // projectList is finish_page without the heal: each row through homeproject.ListRow with its
-// admission, then the wire.
-func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmodel.Admission, showHeld bool, now time.Time) (json.RawMessage, error) {
+// admission, then the wire (the compact one under get_conversations' preserve_unknown).
+func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmodel.Admission, showHeld, compact bool, now time.Time) (json.RawMessage, error) {
 	served := make([]readmodel.Served, 0, len(rows))
 	for _, row := range rows {
 		in := readmodel.ListRowInputs{ShowHeld: showHeld, Now: now, Config: s.list.cfg.Home}
@@ -278,6 +282,9 @@ func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmode
 			return nil, err
 		}
 		served = append(served, out)
+	}
+	if compact {
+		return convwire.EncodeCompactList(served)
 	}
 	return convwire.EncodeList(served)
 }

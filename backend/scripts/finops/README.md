@@ -824,7 +824,9 @@ table and load the frontier only; use the explicit backfill below for history.
 
 The private margin decisions define basis **2026-11-28.1**. The flags mean:
 
-- `in_margin_basis` = **variable cost** (the variable-margin numerator); it implies `in_all_in`.
+- `in_margin_basis` = **variable cost** (the variable-margin diagnostic's numerator); it implies `in_all_in`.
+  Margin 50 is not this: it is the trial-adjusted gross margin on Real Prod COGS (`in_all_in` +
+  `saas_product_runtime` + `saas_posthog`), profit basis `2026-12-18.1` (below).
 - `in_all_in` = all-in cost.
 - neither = **memo**: kept for transparency, never in a margin total (`basis_class = memo`).
 
@@ -954,15 +956,19 @@ Stripe subscription line present), `current_basis`, MRR from `plan_revenue_daily
 revenue = MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, 7-day means and margins
 (NULL unless all 7 days are complete and current), and Option A trial-adjusted fields
 (`trial_credit_usd_day`, `trial_adjusted_variable_margin_pct`,
-`trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward). The TV wall, the KB
-daily series and the hourly meter read this view or the rows under it.
+`trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward; variable and all-in margins are
+labelled diagnostics). The TV wall, the KB daily series and the hourly meter read this view or the rows
+under it; the TV Software profit tile headlines `prepaid_basis_monthly_software_profit_usd_7d` and
+`prepaid_basis_gross_margin_pct_7d` when `profit_headline_basis_version` is `2026-12-18.1`.
 
 **Stripe trial conversion (`pull_stripe.py --trial-start`).** Reuses the subscription
 scan plus paid invoices to write `trial_conversion_daily.json` (daily `<=31d` standard
 trials, rolling 60-day cohort conversion rates with 7-day follow-up, and expected daily
 MRR credit from `2026-11-08` onward; pre-Nov-8 stays NULL). Stored as 4 nullable
 book-wide columns on `plan_revenue_daily` (`standard_trialing_subs`,
-`long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`); skipped pulls
+`long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`; `trial_conversion_rate` is the
+blended rate with prepaid and 100%-off subscriptions counted, kept for basis 2026-11-28.1, and
+`trial_conversion_rate_organic` below is the headline basis's rate); skipped pulls
 preserve prior values. On a full daily run (which writes `mrr_usd` from the same pull),
 a subscription the book already counts as paying is excluded from active trials so a
 trial converting between usage day D and the snapshot (about D+2) is counted once in
@@ -971,6 +977,25 @@ does not rewrite `mrr_usd`), `run_unit_cost.py` passes `--no-exclude-paying-book
 `update_plan_revenue_trials` only fills rows where `trial_credit_usd_day IS NULL`, so
 already-settled days keep their original trial credit and NULL-fill days are not
 undercounted.
+
+**Profit basis 2026-12-18.1 (David Zhang 2026-12-18).** The same reconstruction also writes
+three nullable columns on `plan_revenue_daily`: `prepaid_revenue_usd_day` (Shopify prepaid
+bundles and Support prepaid-term restorations, marked `shopify_order`, `prepaid_days` or
+`prepaid_code_redemption=1`, or the Shopify year code `omi_shopify_pro_year_20261102`: list price ÷
+30.44 per day over the prepaid term, only on days the book carries the subscription at $0, one
+customer once; stops at `ended_at` or an earlier `cancel_at`, never `canceled_at`; USD only),
+`trial_credit_organic_delta_usd_day` (the credit with prepaid, Shopify-coupon and 100%-off
+subscriptions out of the cohort and the credited trials, minus this run's `trial_credit_usd_day`)
+and `trial_conversion_rate_organic`. `margin_daily` adds them plus
+`prepaid_basis_revenue_day_usd`, `prepaid_basis_monthly_software_profit_usd(_7d)`,
+`prepaid_basis_gross_margin_pct_7d` and `profit_headline_basis_version` (`2026-12-18.1` from
+2026-12-19 on a row whose 7-day new-basis figures exist, else `2026-11-28.1`; David Zhang 2026-12-19:
+Margin 50 is this basis's trial-adjusted gross margin, target ≥ 50% on the trailing 7 settled days); the
+2026-11-28.1 columns are unchanged and stay as the labelled old basis. The view picks up a new
+`PROFIT_BASIS_SWITCH` only when `load_bigquery.py` next replaces it (the daily finops job). `update_plan_revenue_trials`
+fills the three on their own NULL test, so a `--spend-only` backfill adds them to settled days without
+touching their credit or MRR. The reference and the Dec 10–16 before/after are omi-workspace
+`infra/finops/margin/prepaid_basis.py` and KB `evidence/2026-12-18-profit-basis-prepaid.md`.
 
 ### Spend-only backfill (SCA-5490)
 

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
+from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_language import (
     MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
@@ -33,7 +34,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled, decode_failure_terminal_refusal_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
-from config.go_batch import session_log_configured
+from config.go_batch import byok_held_on_python, byok_sync_route_contains, session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
 from config.policy.kill_switches import cloud_admission_enabled
@@ -104,7 +105,7 @@ from utils.batch_pipeline import (
 )
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
-from utils.sync import lanes, legacy_dark
+from utils.sync import designed_refusal, lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
@@ -931,7 +932,8 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
-        if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
+        byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
+        if pin.admits_go and (byok_on_python or not session_log_configured() or admission_store is not None):
             # A journal claim completes only on its own fenced batch receipt, which Go
             # cannot issue: keep the original in journal custody and retry later.
             return sync_unavailable_response('go_intake_ineligible')
@@ -957,7 +959,8 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 return legacy_dark.fence_response(decision, total_files=len(paths), lane=lane)
             adopt = stranded_adopter(previous, owner_job_present=owner_job_present)
-        if not policy.batch_enabled and not pin.admits_go:
+        batch_enabled = policy.batch_enabled
+        if not batch_enabled and not pin.admits_go:
             # Main's owner-load filter (ramp narrowing) applies only after durable
             # dispatch ownership checks; accepted batch receipts above always drain.
             if mode is LegacySyncMode.ON:
@@ -987,9 +990,23 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
+        record_owner, sync_wal = go_session_intake.record_route(
+            uid,
+            policy,
+            target,
+            user,
+            source,
+            client_device_id,
+            intake_context,
+            replay_eligible,
+            previous,
+            byok_enabled,
+            lane,
+            mode,
+        )
+        refusal_cause = None  # A journal claim never starts a Go handoff.
         if admission_store is None:
-            # A journal claim never starts a Go handoff; its pin stays as read above.
-            pin = await go_session_intake.enroll_external_owner(
+            pin, refusal_cause = await go_session_intake.enroll_external_owner(
                 uid,
                 store,
                 content_id,
@@ -998,16 +1015,16 @@ async def accept_upload(
                 mode,
                 policy,
                 exclusions=(
-                    byok_enabled,
+                    byok_on_python,
                     repair_job_id,
                     decode,
                     release,
                     _coalescing_group,
-                    target.get('record_lane_owner'),
+                    record_owner,
                 ),
             )
         if pin.admits_go and not previous:
-            if await run_blocking(db_executor, requires_python_byok, user):
+            if not byok_sync_route_contains(uid) and await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response('go_byok')
             if (
                 (intake_context or {}).get('origin') == 'cap_hold'
@@ -1018,7 +1035,6 @@ async def accept_upload(
                 # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
                 # Keep the hold intact instead of handing it to Go.
                 return sync_unavailable_response('go_missing_target')
-            record_owner = target.get('record_lane_owner')
             if record_owner:
                 if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
                     return await replay_record(pin, target)
@@ -1041,10 +1057,12 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                record_owned=bool(target.get('record_lane_owner')),
+                record_owned=bool(record_owner),
+                wal_target=sync_wal,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
+                byok=byok_enabled,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -1071,6 +1089,22 @@ async def accept_upload(
                 evidence=evidence,
             )
         phase = 'route_selection'
+        python_reason = go_session_intake.python_intake_reason(
+            uid,
+            pin,
+            mode,
+            batch_enabled,
+            journal=admission_store is not None,
+            byok=byok_enabled,
+            repair=repair_job_id is not None,
+            release=bool(release),
+            held_decode=decode is not None,
+            coalesced=_coalescing_group is not None,
+            record_target=bool(target.get('record_lane_owner')),
+            prior_content=bool(previous),
+        )
+        if _refuses_python_intake(previous, decode, admission_store):
+            return _python_intake_refusal()
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
             return None
@@ -1516,7 +1550,7 @@ async def accept_upload(
             return await run_blocking(
                 db_executor,
                 fresh_class.admit_served,
-                partial(go_engine.attempt_python_admission, admit),
+                partial(go_engine.attempt_python_admission, admit, reason=python_reason, refusal_cause=refusal_cause),
                 store,
                 items,
                 binding,
@@ -1589,10 +1623,10 @@ async def accept_upload(
             try:
                 await go_session_intake.resume_external_handback(uid, store, outcome)
             except go_session_intake.GoAdmissionUnavailable as error:
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 return go_session_intake.pin_unavailable_response(error, handback=True)
             except Exception:
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 raise
             # Handback can have restored this very upload since the receipt read.
             restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
@@ -1600,12 +1634,12 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 if restored.get('status') == 'owner_cancelled':
                     return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored)
+                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()
             if isinstance(outcome, EnginePin):
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 return sync_unavailable_response('go_pin_changed')
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
@@ -1615,8 +1649,10 @@ async def accept_upload(
             # Only this request's own admission is fresh work: a concurrent
             # winner commits the same content and admit returns its existing
             # job (Luna r2), which is a re-ACK, not a new admission.
-            if evidence is not None and outcome.get('job_id') == public_job_id:
-                evidence.batch_accepted = True
+            if outcome.get('job_id') == public_job_id:
+                if evidence is not None:
+                    evidence.batch_accepted = True
+                batch_rollout.observe_byok_intake('python', byok_enabled, user)
             phase = 'status_read'
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
@@ -1638,9 +1674,9 @@ async def accept_upload(
 async def _existing_upload_response(
     store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
 ) -> JSONResponse | None:
-    if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+    if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous)
+        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1979,6 +2015,9 @@ async def _repair_prior_upload(
             },
         )
     if previous.get('dispatch_protocol') == 'batch_v1' and previous.get('artifact_missing_units'):
+        if python_intake_refused():
+            # Go cannot repair a Python job; the client keeps its audio and retries.
+            return _python_intake_refusal()
         # A fresh owner would lose batch checkpoint identities. Repair
         # only missing spans under the original content/job binding.
         from utils.batch_pipeline.artifact_reupload import restore_upload
@@ -1986,6 +2025,19 @@ async def _repair_prior_upload(
         repair_artifacts = await run_blocking(storage_executor, artifacts_for, store)
         await restore_upload(store, uid, content_id, paths, artifacts=repair_artifacts, decode=decode, **binding)
     return None
+
+
+def _refuses_python_intake(previous, decode, admission_store) -> bool:
+    # Go never adopts content a prior owner holds; held and journal audio stays server-side
+    # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
+    # A helper keeps accept_upload under Pyright's code-flow complexity limit.
+    return bool(previous or decode is not None or admission_store is not None) and python_intake_refused()
+
+
+def _python_intake_refusal() -> JSONResponse:
+    # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
+    designed_refusal.mark_designed_refusal('python_intake_refused')
+    return sync_unavailable_response('python_intake_refused')
 
 
 def _repair_owner_matches(ledger: dict, job_id: object) -> bool:

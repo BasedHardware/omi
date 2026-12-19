@@ -226,3 +226,66 @@ def test_perform_merge_copies_skip_existing(monkeypatch):
     merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False)
 
     assert captured.get('skip_existing') is True, 'the merge copy must be idempotent'
+
+
+def _raise_create_audio_files(uid, new_id):
+    raise Exception("simulated AudioFile record creation failure")
+
+
+def test_strict_audio_file_record_failure_propagates(monkeypatch):
+    # Chunks copied, but building the merged AudioFile records fails: strict must raise.
+    _install(monkeypatch, chunks_by_conv=_CHUNKS, bucket=_FakeBucket())
+    monkeypatch.setattr(merge.conversations_db, "create_audio_files_from_chunks", _raise_create_audio_files)
+
+    with pytest.raises(Exception, match="AudioFile record creation"):
+        merge._copy_audio_chunks_for_merge('u1', _CONVS, 'merged_1', strict=True, skip_existing=True)
+
+
+def test_merge_aborts_before_deleting_sources_when_audio_file_records_fail(monkeypatch):
+    """T2-BE2-05: a create_audio_files_from_chunks failure must not save the merged
+    conversation with audio_files=[] and then delete every source's audio in step 9.
+    The merge aborts into _handle_merge_failure before any source is touched."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    sources = [
+        {
+            'id': cid,
+            'created_at': now,
+            'started_at': now,
+            'finished_at': now,
+            'language': 'en',
+            'source': 'omi',
+            'transcript_segments': [],
+        }
+        for cid in ('conv_a', 'conv_b')
+    ]
+    monkeypatch.setattr(
+        merge.conversations_db,
+        'get_conversation',
+        lambda _uid, conv_id: next(c for c in sources if c['id'] == conv_id),
+    )
+    _install(monkeypatch, chunks_by_conv=_CHUNKS, bucket=_FakeBucket())
+    monkeypatch.setattr(merge.conversations_db, "create_audio_files_from_chunks", _raise_create_audio_files)
+    monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [])
+    monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)
+    monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *_a, **_k: None)
+
+    created, deleted, failures = [], [], []
+    monkeypatch.setattr(
+        merge.lifecycle_service, 'create_processing_conversation', lambda uid, data: created.append(data)
+    )
+    monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *a, **_k: deleted.append(a))
+    monkeypatch.setattr(merge, '_handle_merge_failure', lambda uid, ids, **kw: failures.append((ids, kw)))
+
+    import utils.notifications as notifications
+
+    monkeypatch.setattr(notifications, 'send_merge_completed_message', lambda *_a, **_k: None)
+
+    merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False)
+
+    assert deleted == [], 'source conversations/audio must survive a failed AudioFile record build'
+    assert created == [], 'the merged conversation must not be saved with audio_files=[]'
+    assert len(failures) == 1
+    assert failures[0][0] == ['conv_a', 'conv_b']
+    assert failures[0][1].get('failure_phase') == merge.MergeFailurePhase.BEFORE_SOURCE_DELETION

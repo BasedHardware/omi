@@ -115,3 +115,19 @@ one listing can span multiple pages. The replacement-call counter records
 extra metadata and payload GETs. The `omi_gcs_wave1_events_total` counter
 records stale listing proofs, fallback and application retry events by
 `change` and `event`.
+
+## SCA-6215 derived chunk route
+
+`AUDIO_DERIVED_CHUNKS_SKIP_ENABLED` (default on) keeps encoded `chunks/` objects out of
+`BUCKET_AUDIO_DERIVED`. No deployed writer routed chunks there: pusher served
+`AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT=0`, and on 2026-12-18 `omi-audio-derived-uc1`
+held no `chunks/` object, live or noncurrent. Readers still listed it on every chunk
+inventory and probed it on every exact chunk read. That cost 3.8M empty LISTs and 2.3M
+missing-object GETs a day. Writers (`regional_chunk_bucket`, the upload collision probe, the
+post-merge delete sweep) and readers (`list_audio_chunks`, the pusher exact read, the
+`NotFound` fallback) share `config.audio_archive.derived_chunk_bucket`, so a chunk is only
+routed where readers look. Deletion, privacy purge and retention sweeps still cover the
+derived bucket. Setting the switch to `false` on every service restores the dual-bucket
+route for both sides. Readback: `omi_gcs_read_http_total{bucket_role="derived"}`
+LIST and metadata attempts drop to near zero on pusher, backend-integration, backend-listen
+and backend-sync.

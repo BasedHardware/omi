@@ -403,6 +403,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | D1 | none | 1 | plain conversation detail reads below P2, with Python guards (#28744) |
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
+| sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -536,17 +537,14 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). At replay time Go refused those at `decodeDetail`. See D1 below for the new shape. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
 
-- **P1 and P2 stay at 0% during indexed list reads (SCA-7207, #28953).** Before enabling
-  `OMI_INDEXED_LIST_READS_ENABLED`, return both polls to Python and verify both weights with
-  `wave_plan.py current`. P1 matches requests carrying `X-Omi-Home-List-Transcript: 1`,
-  which apid would refuse with HTTP 503 if it also enabled indexed reads. P2 shares the
-  conversation read precondition. While any serving backend revision sets the variable
-  (even to `false`), `holdAtZeroIfSet` refuses forward plans and flags drift above zero.
-  The inverse to zero remains available. To resume, remove the variable from every serving
-  revision or first land a reviewed parity change, then repeat normal stage checks.
+- **Indexed list reads (SCA-7207, #28953) no longer hold P1 or P2** (SCA-9191, 2026-12-18). Go
+  writes the capture poll's compact page under `OMI_INDEXED_LIST_READS_ENABLED`, so P1 follows
+  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while either
+  `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` or `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
+  on a serving `backend` revision (see the plan's refusals below).
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
-  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and P1 stays held while either transcript-v1 owner variable is set.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
@@ -667,10 +665,41 @@ the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. T
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
 
+### Sync upload
+
+The `sync-upload` wave is dark. The checked-in production install still loads through D1.
+Only POST on `/v2/sync-local-files` can move at priority 210. Guards at 205 leave
+known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
+headers and unknown or large bodies to the direct incumbent. It considers only ordinary
+targetless requests up to 64 MiB from established external owners. An unlinked scratch
+file preserves the wire for a single handoff before staging. No retry to Python follows
+a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
+
+Keep the upload weight at zero and leave `GO_BATCH_SESSION_RECEIPT_LOOKUP` unset
+or `off` on backend-sync while workerd rolls. This preserves the existing admission
+path even if Cloud Run deploys first. Require `SERVING: prod-omi-workerd` with
+#28956 and verify the authenticated `POST /internal/batch/session-receipt` route
+before merging #28480 (manual migration 014) or enabling the lookup. In a follow-up
+PR, set `GO_BATCH_SESSION_RECEIPT_LOOKUP` to `'on'` for backend-sync in
+`backend/deploy/runtime_env/prod.overlay.yaml` and regenerate the manifest.
+Verify the setting on every serving revision and confirm receipt replay at zero
+before any upload ramp.
+
+Verify direct origin reachability, SQL admission rights, the staging bucket lifecycle and
+permissions, matching protected-owner and encryption references, and backend-sync
+drift before loading the opt-in `wave_plan.py values --wave sync-upload` overlay.
+The existing reader privileges alone are insufficient. No grants are part of this wave.
+At rollout compare accepted bytes, generic errors, duplicate work, end-to-end reads per
+202 including retries, latency, restarts and memory by arm. Return to zero first.
+Keep lookup enabled for retries of admitted uploads. Before removing the worker
+endpoint, drain those retries and verify all backend-sync callers have disabled lookup.
+The operator must leave the wave at zero until those prerequisites are verified.
+
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/sync-upload.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
    Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
@@ -890,7 +919,13 @@ write_map() {
    `helm get manifest apid -n prod-omi-backend > MANIFEST.yaml`, then `plan --apid-manifest MANIFEST.yaml`.
    The plan refuses unless that install carries the wave's chart env for every compared name. The
    plan refuses on any of these, against apid's side (the wave's chart env):
-   - `OMI_INDEXED_LIST_READS_ENABLED` present on any serving revision (P1/P2 held at 0% above),
+   - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
+     route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
+     env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
+   - set on `backend` while P1 serves: `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`,
+     `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` (list route only; P2 and D1 do not read them).
+     With either set, Python re-reads each returned row and charges the list budget for it, which Go
+     does not, so P1 stays at 0 until both are unset (SCA-9191, 2026-12-18);
    - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,

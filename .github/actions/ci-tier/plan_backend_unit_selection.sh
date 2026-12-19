@@ -91,17 +91,25 @@ payload = json.load(sys.stdin)
 entries = payload["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
 if payload["data"]["repository"]["mergeQueue"]["entries"]["pageInfo"].get("hasNextPage"):
     raise SystemExit("merge-group queue entries exceed the inspected page")
-matches = [entry for entry in entries if entry["headCommit"]["oid"] == head]
+
+
+def head_oid(entry):
+    # QUEUED and UNMERGEABLE entries carry headCommit: null; they never match.
+    return ((entry or {}).get("headCommit") or {}).get("oid")
+
+
+matches = [entry for entry in entries if head_oid(entry) == head]
 if len(matches) != 1:
     raise SystemExit("merge-group head did not match one queue entry")
 by_head = {}
 for entry in entries:
-    by_head.setdefault(entry["headCommit"]["oid"], []).append(entry)
+    if head_oid(entry):
+        by_head.setdefault(head_oid(entry), []).append(entry)
 group_entries = []
 current = matches[0]
 seen = set()
 while True:
-    oid = current["headCommit"]["oid"]
+    oid = head_oid(current)
     if oid in seen:
         raise SystemExit("merge-group queue entry chain contains a cycle")
     seen.add(oid)
@@ -135,6 +143,11 @@ print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
       emit all "" "" "merge-group PR identity could not be resolved; running full suite" "$base" true
     fi
     IFS=$'\t' read -r group_ci_full group_full_ci pr_number <<< "$decision"
+    # Guardrails run on every in-scope merge group. PR CI runs them only for
+    # internal PRs, so an in-scope fork-only group used to merge without them: fork #28091 broke
+    # test_real_clock_budget_ratchet on main and 16 merge groups failed on it
+    # before #29087 repaired main (2026-12-19, SCA-9202).
+    group_full_ci=true
     if [ "$group_ci_full" = true ]; then
       emit all "" "" "ci:full label in queued PR group #$pr_number" "$base" true
     fi

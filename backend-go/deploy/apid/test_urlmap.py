@@ -5,6 +5,7 @@ dry diff, and canary.py / wave_plan.py in both matcher modes.
 """
 
 from copy import deepcopy
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -28,6 +29,14 @@ NAMES = list(wave_plan.WAVES)
 # Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
 # REVIEW_SURFACE_MODE=on. Walks and stage tests plan 2C (review-surface precondition) against it.
 CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+@lru_cache
+def upload_manifest():
+    return subprocess.check_output(
+        ["helm", "template", "dark", HERE, "-f", HERE / "values-prod.yaml", "-f", "-",
+         "--set-string", "image.digest=sha256:" + "a" * 64],
+        input=json.dumps({"canary": wave_plan.values("sync-upload")}), text=True)
 
 
 def installed_manifest(env):
@@ -335,7 +344,8 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     snap = start
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
     for before, after in zip(st, st[1:]):
-        snap = apply(snap, wave_plan.plan(snap, name, before, after))
+        snap = apply(snap, wave_plan.plan(snap, name, before, after,
+                                          apid_manifest=upload_manifest() if name == "sync-upload" else None))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
     w = wave_plan.wave(name)
@@ -485,7 +495,8 @@ def test_every_stage_and_inverse_keeps_every_test_true():
     for name in NAMES:
         st = wave_plan.stages(wave_plan.wave(name))
         for before, after in zip(st, st[1:]):
-            snap = apply(snap, wave_plan.plan(snap, name, before, after))
+            snap = apply(snap, wave_plan.plan(snap, name, before, after,
+                                              apid_manifest=upload_manifest() if name == "sync-upload" else None))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
@@ -786,25 +797,6 @@ def walked(*names):
             yield b, api(snap)
 
 
-@pytest.mark.parametrize("name", ["P1", "P2"])
-def test_indexed_reads_hold_polls_at_zero(name):
-    snap = converted(live(canary.rule(100)))
-    env = matching_backend(wave_plan.wave(name))
-    flag = "OMI_INDEXED_LIST_READS_ENABLED"
-    env["backend-canary"] = [*env["backend-prod-00001"], {"name": flag, "value": "true"}]
-    reason = f"backend-canary (conversation-reads): {flag} is set; hold {name} at 0%"
-    for before, after in [(0, 10), (10, 100)]:
-        with pytest.raises(ValueError) as refused:
-            wave_plan.plan(snap, name, before, after, backend_env=env)
-        assert reason in str(refused.value)
-        # Stage with the flag absent, then simulate a backend canary turning it on.
-        snap = apply(snap, wave_plan.plan(snap, name, before, after))
-        assert reason in wave_plan.routed_drift(snap, env)[name][0]
-    snap = apply(snap, wave_plan.plan(snap, name, 100, 0, backend_env=env))
-    assert wave_plan.current_weight(snap, name) == 0
-    assert wave_plan.routed_drift(snap, env) == {}
-
-
 def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
     for weight, m in walked("P1", "P2"):
         for url in HOME_PAGES:
@@ -1036,7 +1028,7 @@ def test_migration_keeps_sync_rule_and_only_splits_post():
 
 def test_wave_2e_preserves_2b_rollback_and_guard_with_all_earlier_waves_at_100():
     snap = converted(live())
-    earlier = [n for n in wave_plan.WAVES if n != "2E"]
+    earlier = NAMES[:NAMES.index("2E")]
     for name in earlier:
         st = wave_plan.stages(wave_plan.wave(name))
         for frm, to in zip(st, st[1:]):
@@ -1063,7 +1055,7 @@ def _concrete(r):
 
 
 def test_d1_rolls_back_independently_and_captures_no_earlier_wave_with_all_earlier_waves_at_100():
-    earlier = [n for n in wave_plan.WAVES if n != "D1"]
+    earlier = NAMES[:NAMES.index("D1")]
     assert "2E" in earlier and "2B" in earlier
     base = converted(live())
     for name in earlier:
@@ -1093,3 +1085,31 @@ def test_d1_rolls_back_independently_and_captures_no_earlier_wave_with_all_earli
             # And rolling D1 back afterwards restores that wave's rolled-back map exactly.
             assert apply(rolled, wave_plan.plan(rolled, "D1", weight, 0))["pathMatchers"] == base_rolled["pathMatchers"]
     assert apply(snap, wave_plan.plan(snap, "D1", 100, 0))["pathMatchers"] == base["pathMatchers"]
+
+
+def test_sync_upload_guards_and_rollback():
+    name, path = "sync-upload", "/v2/sync-local-files"
+    start, manifest = converted(live()), upload_manifest()
+    assert wave_plan.current_weight(start, name) == 0
+    with pytest.raises(ValueError, match="upload manifest"):
+        wave_plan.plan(start, name, 0, 10)
+    snap = apply(start, wave_plan.plan(start, name, 0, 10, apid_manifest=manifest))
+    matcher = api(snap)
+    guard, = urlmap.managed_guards(matcher, "apid wave sync-upload")
+    rule, = [r for r in matcher["routeRules"] if r.get("description") == "apid wave sync-upload"]
+    assert (guard["priority"], rule["priority"]) == (205, 210)
+    assert guard["service"] == SYNC
+    assert urlmap.resolve(matcher, "POST", path) == {"routeAction": {"weightedBackendServices": [
+        {"backendService": SYNC, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]}}
+    for method in set(urlmap.METHODS) - {"POST"}:
+        assert urlmap.resolve(matcher, method, path) == {"service": SYNC}
+    for query in ("conversation_id", "recording_session_id", "repair_job_id", "end_id"):
+        assert urlmap.resolve(matcher, "POST", f"{path}?{query}=x") == {"service": SYNC}
+    for header in ("X-Omi-Phone-First", "X-BYOK-OpenAI", "X-Omi-Capture-Evidence", "X-Omi-Upload-Journal-Recovery"):
+        assert urlmap.resolve(matcher, "POST", path, ((header, "x"),)) == {"service": SYNC}
+    allow = wave_plan.manifest_allowlist(manifest)
+    assert wave_plan.guard(snap, allow, manifest)["routed"] == ["synchttp-upload"]
+    for key in ("POST /v2/sync-local-files", "GO_BATCH_SESSION_NAMESPACE", "GO_BATCH_SESSION_UID_ALLOWLIST", "640MiB"):
+        with pytest.raises(ValueError, match="sync upload"):
+            wave_plan.guard(snap, allow, manifest.replace(key, "wrong"))
+    assert api(apply(snap, wave_plan.plan(snap, name, 10, 0))) == api(start)

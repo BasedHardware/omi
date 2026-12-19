@@ -40,7 +40,6 @@ func isTrue(v string) bool {
 func custodyDivergences() []custodyDivergence {
 	return []custodyDivergence{
 		{"AUDIO_CUSTODY_FRAMED_PERCENT", positiveNumber},
-		{"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED", isTrue},
 		{"LIVE_PRIVACY_LEASE", func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), "serve") }},
 		{"PUSHER_STORAGE_PCM_BUDGET_MB", positiveNumber},
 		{"PUSHER_RECORD_CLOSE_NOTIFY_ENABLED", isTrue},
@@ -49,7 +48,7 @@ func custodyDivergences() []custodyDivergence {
 
 // checkCustodyGates refuses live custody until repair can prove a pushd producer dead, and
 // whenever the environment asks for custody behaviour pushd does not port.
-func checkCustodyGates(lookup lookupEnv) error {
+func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
 	raw, _ := lookup(producerProofCoverageKey)
 	engines := map[string]bool{}
 	for part := range strings.SplitSeq(raw, ",") {
@@ -63,6 +62,17 @@ func checkCustodyGates(lookup lookupEnv) error {
 			producerProofCoverageKey)
 	}
 	var diverging []string
+	a.regionalBucket, a.regionalPercent = "", 0
+	const enabledKey = "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED"
+	enabled, _ := lookup(enabledKey)
+	mode, _ := lookup("PUSHD_REGIONAL_RAW_LIVE")
+	if isTrue(enabled) {
+		if mode != "on" || !strings.EqualFold(enabled, "true") {
+			diverging = append(diverging, enabledKey)
+		} else if err := a.readRegionalRoute(lookup); err != nil {
+			return err
+		}
+	}
 	for _, d := range custodyDivergences() {
 		if v, ok := lookup(d.key); ok && v != "" && d.diverges(v) {
 			diverging = append(diverging, d.key)
@@ -71,6 +81,24 @@ func checkCustodyGates(lookup lookupEnv) error {
 	if len(diverging) > 0 {
 		return errors.New("PUSHD_CUSTODY=live ports Python's production custody only; unset or zero: " +
 			strings.Join(diverging, ", "))
+	}
+	return nil
+}
+
+// Percent controls only new reservations. A zero or invalid percent must
+// still discover earlier routes. Never redirect those to the private bucket.
+func (a *adapterConfig) readRegionalRoute(lookup lookupEnv) error {
+	bucket, _ := lookup("BUCKET_AUDIO_CANONICAL_REGIONAL")
+	derived, _ := lookup("BUCKET_AUDIO_DERIVED")
+	bucket = strings.TrimSpace(bucket)
+	if bucket == "" || bucket == a.privateBucket || bucket == strings.TrimSpace(derived) {
+		return errors.New("PUSHD_REGIONAL_RAW_LIVE=on needs a distinct BUCKET_AUDIO_CANONICAL_REGIONAL")
+	}
+	a.regionalBucket = bucket
+	raw, _ := lookup("AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
+	percent, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err == nil && percent > 0 && percent <= 100 {
+		a.regionalPercent = percent
 	}
 	return nil
 }

@@ -223,6 +223,8 @@ worker:
   # Kill switch for context retry and positive-VAD custody; ship on.
   emptyAsrSafetyNetEnabled: true
   headPriorityEnabled: false
+  # Match the backend hosts' live-record-admission flag; false keeps the worker on the old default.
+  liveAdmissionEnabled: false
   workerSilenceDispositionEnabled: false
   workerValidationDispositionEnabled: true
   # Ship-on speech-only diarization; false restores full-unit diarization.
@@ -298,6 +300,17 @@ autoscaling:
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   # Opt in only after the adapter serves the two-clock claimable rule.
   useClaimableReady: false
+  # Chain signal (SCA-5987): true sizes on GPU leaf stage time (vad+asr+diarize)
+  # of non-deep flights, floored at 0.66 x worker_flight so lock saturation still
+  # scales; false keeps worker_flight lock-held wall time. Needs the adapter's
+  # omi_batch_pipeline_gpu_stage_busy_seconds rule. HPA-only, zero pod restarts.
+  useGpuStageBusy: false
+  # SCA-5987: with useClaimableReady, size the backlog signal on FRESH + RECENT
+  # claimable units only. DEEP is idle-only (the scheduler leases it when
+  # foreground work is idle; deep-only flights stay out of the chain metric), so
+  # it must not hold replicas either. Needs the adapter's
+  # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
+  claimableExcludesDeep: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model
@@ -335,7 +348,7 @@ cpuCanary:
   replicas: 1
   # Request and limit alike; fixed at "3" (the name and label say cpu3).
   cpu: "3"
-  # Required when enabled, e.g. 5 when the primary floor is 6.
+  # Required when enabled, e.g. 2 when the primary floor is 3.
   mainReplicasWhenEnabled: null
 # SCA-5987 live speaker embedding on the batch L4s. When on, every primary
 # worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)

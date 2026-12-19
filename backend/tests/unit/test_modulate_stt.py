@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from config.stt_provider_policy import DEEPGRAM_CLOUD_PROVIDER, DEEPGRAM_SELF_HOSTED_PROVIDER
+from utils.stt.live_reason import LOCAL_DELIVERY_REPLAY_SEND_STALLED, LOCAL_DELIVERY_SEND_QUEUE_FULL
 from utils.stt.send_queue import AudioSendQueue
 from utils.stt.streaming import (
     STTService,
@@ -779,6 +780,58 @@ class TestDrainAndClosePartialFlush(unittest.TestCase):
 
         self.loop.run_until_complete(run())
         self.assertEqual(len(self.segments), 0)
+
+
+class TestDrainTailCustody(unittest.TestCase):
+    """An undrained tail must latch the socket dead so the caller replays it."""
+
+    def setUp(self):
+        self.loop = asyncio.new_event_loop()
+        self.ws = AsyncMock()
+        self.ws.close = AsyncMock()
+
+    def tearDown(self):
+        self.loop.close()
+
+    def test_full_queue_at_drain_latches_dead(self):
+        async def run():
+            sock = SafeModulateSocket(self.ws, lambda s: None, self.loop, preseconds=0)
+            sock._recv_task.cancel()
+            sock._send_task.cancel()
+            await asyncio.sleep(0)
+            sock._send_queue = asyncio.Queue(maxsize=1)
+            sock._send_queue.put_nowait(b'unsent tail')
+            await asyncio.wait_for(sock.drain_and_close(), timeout=5)
+            return sock
+
+        sock = self.loop.run_until_complete(run())
+        self.assertTrue(sock.is_connection_dead)
+        self.assertEqual(sock.typed_death_reason, LOCAL_DELIVERY_SEND_QUEUE_FULL)
+        self.ws.close.assert_awaited()
+
+    def test_send_drain_timeout_latches_dead_and_stops_the_send_loop(self):
+        async def hang(_data):
+            await asyncio.Event().wait()
+
+        self.ws.send = AsyncMock(side_effect=hang)
+        real_wait_for = asyncio.wait_for
+
+        async def short_wait_for(awaitable, timeout):
+            return await real_wait_for(awaitable, 0.05 if timeout == 10 else timeout)
+
+        async def run():
+            sock = SafeModulateSocket(self.ws, lambda s: None, self.loop, preseconds=0)
+            sock._recv_task.cancel()
+            self.assertTrue(sock.send(b'\x00\x00'))
+            with patch.object(asyncio, 'wait_for', short_wait_for):
+                await real_wait_for(sock.drain_and_close(), timeout=5)
+            return sock
+
+        sock = self.loop.run_until_complete(run())
+        self.assertTrue(sock.is_connection_dead)
+        self.assertEqual(sock.typed_death_reason, LOCAL_DELIVERY_REPLAY_SEND_STALLED)
+        self.assertTrue(sock._send_task.done())
+        self.ws.close.assert_awaited()
 
 
 class TestProcessAudioModulate(unittest.TestCase):

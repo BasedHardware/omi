@@ -24,10 +24,19 @@ import (
 
 const sonioxOrigin = "https://api.soniox.com/v1"
 
+// SonioxStaging durably holds each remote Soniox path until its DELETE is
+// confirmed, so a crash or database outage cannot strand the vendor copy.
+type SonioxStaging interface {
+	RecordSonioxStaging(ctx context.Context, path string) error
+	ForgetSonioxStaging(ctx context.Context, path string) error
+	DueSonioxStaging(ctx context.Context, limit int) ([]string, error)
+}
+
 // ReservedSoniox submits and polls Soniox work backed by a compute reservation.
 type ReservedSoniox struct {
 	// observe429 counts each reserved HTTP rejection before any retry.
 	observe429 func()
+	staging    SonioxStaging
 	origin     string
 	key        string
 	http       *http.Client
@@ -36,8 +45,8 @@ type ReservedSoniox struct {
 }
 
 // NewReservedSoniox constructs a Soniox client for reserved calls.
-func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger, observe429 func()) *ReservedSoniox {
-	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, observe429: observe429, http: &http.Client{
+func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger, staging SonioxStaging, observe429 func()) *ReservedSoniox {
+	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, staging: staging, observe429: observe429, http: &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -72,29 +81,14 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err := a.Err(); err != nil {
 		return Transcript{}, unbilledSendError{err}
 	}
-	if !validKey(s.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
+	if !validKey(s.key) || s.staging == nil || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
 		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	var framing bytes.Buffer
-	form := multipart.NewWriter(&framing)
-	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
-		return Transcript{}, unbilledSendError{failure(CauseInput)}
-	}
-	prefix := framing.Len()
-	if err := form.Close(); err != nil {
-		return Transcript{}, unbilledSendError{failure(CauseInput)}
-	}
-	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
-		bytes.NewReader(framing.Bytes()[prefix:]))
-	var file, transcription sonioxState
-	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
-		return Transcript{}, unbilledSendError{err}
-	}
-	fileID, err := uuid.Parse(file.ID)
+	fileID, err := s.stageFile(ctx, call, in.Audio)
 	if err != nil {
-		return Transcript{}, unbilledSendError{failure(CauseInvalidReply)}
+		return Transcript{}, err
 	}
 	filePath := "/files/" + fileID.String()
 	var path string
@@ -118,6 +112,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	// No transport retry around this paid POST, even if its reply is lost.
+	var transcription sonioxState
 	// Only an explicit unbilled 429 rate-limit refusal may retry within the call budget.
 	sendErr := s.createTranscription(call, payload, &transcription)
 	if sendErr != nil {
@@ -128,6 +123,11 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		return Transcript{}, failure(CauseInvalidReply)
 	}
 	path = "/transcriptions/" + id.String()
+	if recordErr := s.staging.RecordSonioxStaging(call, path); recordErr != nil {
+		// The paid transcript cannot be tracked. The deferred release removes
+		// both copies and the caller settles a paid failure.
+		return Transcript{}, failure(CauseStoreUnavailable)
+	}
 	out, err := s.readTranscript(call, path, transcription, in.Language)
 	if err != nil {
 		return Transcript{}, err
@@ -135,6 +135,35 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	out.Release = release
 	handedOff = true
 	return out, nil
+}
+
+// stageFile uploads the audio and persists the remote path before anything can
+// lose it. Without the record it removes the upload; no paid call was made.
+func (s *ReservedSoniox) stageFile(ctx, call context.Context, audio []byte) (uuid.UUID, error) {
+	var framing bytes.Buffer
+	form := multipart.NewWriter(&framing)
+	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
+		return uuid.Nil, unbilledSendError{failure(CauseInput)}
+	}
+	prefix := framing.Len()
+	if err := form.Close(); err != nil {
+		return uuid.Nil, unbilledSendError{failure(CauseInput)}
+	}
+	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(audio),
+		bytes.NewReader(framing.Bytes()[prefix:]))
+	var file sonioxState
+	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
+		return uuid.Nil, unbilledSendError{err}
+	}
+	fileID, err := uuid.Parse(file.ID)
+	if err != nil {
+		return uuid.Nil, unbilledSendError{failure(CauseInvalidReply)}
+	}
+	if recordErr := s.staging.RecordSonioxStaging(call, "/files/"+fileID.String()); recordErr != nil {
+		s.remove(ctx, "/files/"+fileID.String())
+		return uuid.Nil, unbilledSendError{failure(CauseStoreUnavailable)}
+	}
+	return fileID, nil
 }
 
 type rateLimitedError struct{ error }
@@ -243,9 +272,37 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 func (s *ReservedSoniox) remove(ctx context.Context, path string) {
 	cleanup, cancel := pg.Cleanup(ctx, 5*time.Second)
 	defer cancel()
-	if err := s.call(cleanup, http.MethodDelete, path, "", nil, nil); err != nil && s.logger != nil {
+	if err := s.removeTracked(cleanup, path); err != nil && s.logger != nil {
 		s.logger.Warn("could not remove Soniox staging data")
 	}
+}
+
+// removeTracked forgets a staging record only after Soniox confirmed the
+// DELETE. A 404 counts, so a retry after a lost acknowledgement completes.
+func (s *ReservedSoniox) removeTracked(ctx context.Context, path string) error {
+	if err := s.call(ctx, http.MethodDelete, path, "", nil, nil); err != nil {
+		return err
+	}
+	return s.staging.ForgetSonioxStaging(ctx, path)
+}
+
+// SweepStaging retries DELETEs for paths whose pass ended without removing
+// them: a crash, a lost database, or a failed DELETE. Each pass is bounded.
+func (s *ReservedSoniox) SweepStaging(ctx context.Context) error {
+	if s.staging == nil {
+		return failure(CauseInput)
+	}
+	paths, err := s.staging.DueSonioxStaging(ctx, 20)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, path := range paths {
+		call, cancel := context.WithTimeout(ctx, 5*time.Second)
+		errs = append(errs, s.removeTracked(call, path))
+		cancel()
+	}
+	return errors.Join(errs...)
 }
 
 func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {

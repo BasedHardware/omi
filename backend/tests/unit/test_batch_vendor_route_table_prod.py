@@ -1,9 +1,9 @@
-"""The checked-in prod route table cjk-soniox-1214 (David 2026-12-14, SCA-4917, from soniox-unsupported-1127).
+"""The checked-in prod route table ja-modulate-1218 (SCA-3656, from cjk-soniox-1214).
 
 GPU first everywhere Parakeet serves; fresh English overflows to Modulate past the GPU SLO; other
-GPU-capable languages stay on GPU. CJK and code-switched audio (und, zh, ja, ko, yue, vi, th) starts on
-Soniox; every other language Parakeet cannot serve starts on Modulate (~$0.05/h with diarization against
-Soniox ~$0.10/h, plus free custom terms), each with the other vendor as failover.
+GPU-capable languages stay on GPU. CJK and code-switched audio (und, zh, ko, yue, vi, th) starts on
+Soniox; Japanese and every other language Parakeet cannot serve start on Modulate (~$0.05/h with
+diarization against Soniox ~$0.10/h, plus free custom terms), each with the other vendor as failover.
 BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false serves the previous table (every such language on Soniox).
 Modulate keeps its daily cap (5000 audio-h, David 2026-11-16) and $0.06 list price. Soniox has no daily
 cap: a paging alert on its daily audio hours replaces it, so growth never holds units on a cap. Runs the real parser and the real
@@ -49,10 +49,11 @@ OVERLAY_SLOT_BOUNDS = {'modulate': 64, 'soniox': 20}
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
 UNSUPPORTED = 'ar'  # deployed Parakeet cannot; starts on Modulate
-CJK = 'ja'  # deployed Parakeet cannot; starts on Soniox
-# David 2026-12-14: Soniox for CJK and code-switched audio; ``multi``/unknown reaches vendor selection as ``und``.
-SONIOX_FIRST = ('und', 'zh', 'ja', 'ko', 'yue', 'vi', 'th')
-MODULATE_FIRST = ('ar', 'hi', 'he', 'tr', 'id', 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw', 'xx')
+CJK = 'zh'  # deployed Parakeet cannot; starts on Soniox
+# Soniox for CJK and code-switched audio; Japanese starts on Modulate (SCA-3656, 2026-12-18).
+# ``multi``/unknown reaches vendor selection as ``und``.
+SONIOX_FIRST = ('und', 'zh', 'ko', 'yue', 'vi', 'th')
+MODULATE_FIRST = ('ja', 'ar', 'hi', 'he', 'tr', 'id', 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw', 'xx')
 LANGUAGES = ('en', 'de', 'ja', 'zh-TW', 'yue', 'xx', 'multi', 'und', '', None, 'pt-BR', 'EN', 'ar')
 UID = 'synthetic-owner-1'
 
@@ -92,13 +93,14 @@ def _serve(monkeypatch, *, down=()):
 
 
 def test_the_file_is_the_standing_english_overflow_table(table):
-    assert table.table_version == 'cjk-soniox-1214'
+    assert table.table_version == 'ja-modulate-1218'
     assert table.selection == 'ordered'
     assert table.gpu_floor_percent == 0.0
     assert not table.routes['soniox'].failover_only and not table.routes['modulate'].failover_only
     assert [option.route for option in table.row_for('en').options] == ['gpu', 'modulate', 'soniox']
     assert [option.route for option in table.row_for(OTHER_SUPPORTED).options] == ['gpu']
     assert [option.route for option in table.row_for(UNSUPPORTED).options] == ['modulate', 'soniox']
+    assert [option.route for option in table.row_for('ja').options] == ['modulate', 'soniox']
     for language in SONIOX_FIRST:
         assert [option.route for option in table.row_for(language).options] == ['soniox', 'modulate'], language
 
@@ -111,6 +113,10 @@ def test_the_split_changes_only_the_order_of_languages_parakeet_cannot_serve(tab
     split = {row.language_class for row in table.rows} - {row.language_class for row in previous.rows}
     assert split == set(SONIOX_FIRST)
     assert not any(c.route_capable(c.GPU, language) for language in split)
+    # Japanese now uses the same Modulate-first row as other languages Parakeet cannot serve,
+    # while the kill-switch table keeps Soniox-first.
+    assert [option.route for option in table.row_for('ja').options] == ['modulate', 'soniox']
+    assert [option.route for option in previous.row_for('ja').options] == ['soniox', 'modulate']
 
 
 def test_modulate_spend_is_bounded_per_day_and_priced_at_list(table):
@@ -172,7 +178,7 @@ def test_overflow_takes_soniox_when_modulate_is_down(table, monkeypatch):
     assert rs.overflow_vendors(SUPPORTED) == ('soniox',)
 
 
-@pytest.mark.parametrize('language', [*SONIOX_FIRST, 'zh-TW', 'ja-JP', 'ko_KR'])
+@pytest.mark.parametrize('language', [*SONIOX_FIRST, 'zh-TW', 'ko_KR'])
 def test_cjk_and_code_switched_languages_start_on_soniox(table, language):
     decision = _decide(table, language)
     assert decision.selected == 'soniox' and decision.failover == ('modulate',)
@@ -234,7 +240,7 @@ def test_the_kill_switch_serves_the_previous_table(monkeypatch, table, switch):
     if switch is not None:
         monkeypatch.setenv('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED', switch)
     served, _outcome = rs.current_table()
-    expected = 'soniox-unsupported-1127' if switch == 'false' else 'cjk-soniox-1214'
+    expected = 'soniox-unsupported-1127' if switch == 'false' else 'ja-modulate-1218'
     assert served.table_version == expected
     # Off restores today's routing: every language Parakeet cannot serve starts on Soniox again.
     decision = _decide(served, UNSUPPORTED)

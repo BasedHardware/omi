@@ -61,6 +61,18 @@ def _json_bytes(value):
     return json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
 
 
+def chunk_key(owner, audio, capture_at):
+    # Matches session.Key, including the canonical representation of -0.0.
+    return hashlib.sha256(
+        struct.pack('>Q', len(owner)) + owner + struct.pack('>d', capture_at + 0.0) + hashlib.sha256(audio).digest()
+    ).hexdigest()
+
+
+def upload_handle(keys):
+    digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
+    return 'bp_go_' + digest
+
+
 class Upload:
     """Spool decoded chunks until the complete set of keys is known."""
 
@@ -74,13 +86,7 @@ class Upload:
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
             _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
-        # Matches session.Key, including the canonical representation of -0.0.
-        key = hashlib.sha256(
-            struct.pack('>Q', len(self._owner))
-            + self._owner
-            + struct.pack('>d', capture_at + 0.0)
-            + hashlib.sha256(audio).digest()
-        ).hexdigest()
+        key = chunk_key(self._owner, audio, capture_at)
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -99,11 +105,9 @@ class Upload:
         return sorted({key for key, _ in self._chunks})
 
     def handle(self):
-        keys = self._keys()
-        digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
-        return 'bp_go_' + digest
+        return upload_handle(self._keys())
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -115,6 +119,9 @@ class Upload:
         custody lease ends. Passed before any body byte is sent, the request is
         refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
         every request of the upload, and no owner proof outlives it.
+
+        ``byok`` signs BYOK funding into every request's owner proof; workerd
+        stamps it on each chunk (#27933). No key is sent.
         """
         keys = self._keys()
         handle = self.handle()
@@ -122,6 +129,8 @@ class Upload:
         if content_id is not None:
             wire['content_id'] = content_id
         if record is not None:
+            # Native Record funding comes from the validated claim, not sync request keys.
+            byok = record.get('byok') is True
             wire['kind'] = 'native_record'
             wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
@@ -145,7 +154,12 @@ class Upload:
             if length + bool(part) > remaining:
                 accepted = (
                     _submit(
-                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                        self.uid,
+                        b''.join([head, b','.join(part), tail]),
+                        handle,
+                        allow_staged=True,
+                        send_by=send_by,
+                        byok=byok,
                     )
                     or accepted
                 )
@@ -153,12 +167,18 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
+        accepted = (
+            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+        )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
 class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
+
+
+class AdmissionEpochSealed(GoAdmissionUnavailable):
+    """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
 
 class AdmissionNotSent(GoAdmissionRefused):
@@ -274,6 +294,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason == 'epoch_sealed':
+                # Only a single-request native claim can hand back on this proof.
+                raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
@@ -302,21 +325,33 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
+def native_record_ready(uid: str) -> bool:
+    """Only a serving Record handler can justify a new owner handoff."""
+    try:
+        reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
+    except GoAdmissionUnavailable:
+        return False
+    return bool(
+        reply and type(reply.get('version')) is int and reply['version'] == 1 and reply.get('native_record') is True
+    )
+
+
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
+    from utils.observability.batch_rollout import RefusalCause
 
     try:
         reply = _call('GET', '/internal/batch/session-ready', uid)
     except GoAdmissionUnavailable:
-        raise GoCohortRefused('Go session readiness probe failed') from None
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS) from None
     if reply != {'version': 1, 'ready': True}:
-        raise GoCohortRefused('Go session readiness probe failed')
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
@@ -330,6 +365,29 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def committed_receipt(uid, epoch, content_id):
+    """Only an explicit, owner-bound miss allows a new decode."""
+    request = {'epoch': epoch, 'content_id': content_id}
+    reply = _call('POST', '/internal/batch/session-receipt', uid, _json_bytes(request))
+    if (
+        not reply
+        or reply.get('version') != 1
+        or reply.get('epoch') != epoch
+        or reply.get('content_id') != content_id
+        or 'receipt' not in reply
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup unavailable')
+    receipt = reply['receipt']
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or not isinstance(receipt.get('job_id'), str)
+        or not is_handle(receipt['job_id'])
+        or not {'status', 'total_files', 'total_segments', 'poll_after_ms', 'lane'} <= receipt.keys()
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup mismatch')
+    return receipt
 
 
 def status(uid, handle):

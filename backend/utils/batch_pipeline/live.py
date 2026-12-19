@@ -48,6 +48,7 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    PYTHON_SERVING_OFF,
     failure_backs_off,
     failure_retry_delay,
     record_drain_barrier_backoff_enabled,
@@ -80,7 +81,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
-from utils.batch_pipeline.record_barrier import validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -115,6 +116,7 @@ _RETRY_REASONS = frozenset(
         'partial page unavailable',
         'partial record barrier disabled',
         'pending recording owner cannot change',
+        PYTHON_SERVING_OFF,
         'record owner is immutable',
         'record protocol cutover barrier closed',
         'registered record target unavailable',
@@ -161,6 +163,7 @@ class _AttemptReason(StrEnum):
     TIMEOUT = 'timeout'
     PARTIAL = 'partial_wait'
     PRIVACY = 'privacy_blocked'
+    SERVING_OFF = 'python_serving_off'
     OTHER = 'other'
     UNKNOWN = 'unknown'
 
@@ -182,6 +185,7 @@ def _attempt_reason(error):
             BARRIER_NOT_CLOSED: 'barrier_open',
             'retained capture not durable yet': 'capture_not_durable',
             'retained capture tail not durable yet': 'tail_not_durable',
+            PYTHON_SERVING_OFF: 'python_serving_off',
         }.get(message, 'other')
     return 'other'
 
@@ -326,6 +330,14 @@ def register_recording(
     if (conversation.get('external_data') or {}).get('server_batch_only') is True:
         snapshot['server_batch_only'] = True
 
+    # Only the authenticated registration context can attest funding. Never
+    # copy a BYOK claim from the conversation or persist any key material.
+    from utils.byok import get_byok_uid, has_validated_byok_keys
+
+    validated_byok = (
+        has_validated_byok_keys() and get_byok_uid() == uid and go_native_record.external_native_record_enabled(uid)
+    )
+
     def commit(tx):
         previous = tx.get('jobs', segment)
         if previous:
@@ -346,6 +358,7 @@ def register_recording(
                 'enqueued_at': now,
                 'record_content_id': content,
                 'record_snapshot': snapshot,
+                **({'record_validated_byok': True} if validated_byok else {}),
                 'policy': policy.to_dict(),
                 'policy_source': 'admission',
                 'merge_pending': False,
@@ -772,7 +785,8 @@ async def _manual_finish_admitted(
             pass
 
 
-async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None):
+async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
+    """``python_admission=False`` (serving off): only Go settles or takes the recording; the row stays pending."""
     from config.batch_pipeline import require_record_protocol_ready
 
     require_record_protocol_ready()
@@ -813,6 +827,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'verified_terminal_handle': go_outcome['verified_terminal_handle'],
             'verified_terminal_token': go_outcome['verified_terminal_token'],
         }
+    # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
+    if not python_admission:
+        if current.get('record_audio_partial'):
+            raise ValueError(PYTHON_SERVING_OFF)
+        if not go_native_record.native_record_cohort_contains(uid):
+            go_native_record.observe_caller_skip()
+            raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -857,6 +878,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        _admission_stage.set('tail')
+        precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -898,13 +922,17 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             lambda ref: read_reference(
                 client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
             ),
-            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
-            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
+            untrusted_pin=untrusted_pin,
             now=now,
+            provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:
             return go_outcome
+    else:
+        go_native_record.observe_caller_skip()
+    if not python_admission:
+        raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(
@@ -1039,7 +1067,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     return admitted
 
 
-async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None) -> bool:
+async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None, python_admission=True) -> bool:
     """Drain one bounded pass; return whether a full page warrants another."""
     started = time.monotonic()
     batch_size = record_drain_batch()
@@ -1126,10 +1154,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         failed = barrier_open = not_ready = False
         barrier_error = None
         try:
+            # Serving on keeps the call unchanged; only serving off adds the Python-admission refusal.
+            refuse = {} if python_admission else {'python_admission': False}
             if provider_outbox_factory is None:
-                await admit_recording(store, pending)
+                await admit_recording(store, pending, **refuse)
             else:
-                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory)
+                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory, **refuse)
         except BatchPrivacyBlocked as error:
             # Privacy cleanup owns erasure; an admission retry cannot bypass it.
             # These rows remain due, so a full page must keep the idle wait.

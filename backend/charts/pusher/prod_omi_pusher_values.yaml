@@ -82,7 +82,7 @@ service:
   port: 8080
   # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
   # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
-  trafficDistribution: ""
+  trafficDistribution: PreferClose
   annotations:
     cloud.google.com/neg: '{"ingress": true}'
     cloud.google.com/backend-config: '{"default": "prod-pusher-backend-config"}'  # Link to BackendConfig
@@ -131,6 +131,9 @@ env:
     value: "true"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
+  # CR-2 (SCA-9678): register_recording() runs here; mirrors runtime_env prod.overlay.yaml. Rollback: "off".
+  - name: GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE
+    value: "on"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
     value: "100"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
@@ -244,7 +247,7 @@ env:
   - name: BATCH_LIVE_STT_RETIRE_PERCENT
     value: "0"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: "false"
+    value: "true"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -268,19 +271,19 @@ env:
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
-    value: "100"
+    value: "5"
   - name: BUCKET_AUDIO_CANONICAL_REGIONAL
     value: "omi-audio-canonical-uc1"
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "25"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
-    value: "10"
+    value: "0"
   - name: BUCKET_AUDIO_DERIVED
     value: "omi-audio-derived-uc1"
   # Bounded, process-local late identity repair coalescing; rollback with false.
@@ -662,6 +665,9 @@ env:
     value: "parakeet,modulate-velma-2"
   - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
+  # SCA-3656 kill: K-043 seam eval failed; send full audio to batch and pre-recorded vendors. Rollback: remove.
+  - name: BATCH_VENDOR_VAD_SLICING_ENABLED
+    value: "0"
   - name: STT_SERVICE_MODELS
     value: "modulate-velma-2,soniox"
   - name: RAPID_API_KEY
