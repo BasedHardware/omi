@@ -851,3 +851,60 @@ def verify_listen_finalization_cloud_tasks_oidc(request: Request) -> int:
         audience=_listen_finalization_audience(),
         invoker_sa=_listen_finalization_invoker_sa(),
     )
+
+
+IMPORT_JOBS_PATH = '/v2/internal/imports/limitless/run'
+
+
+def _import_jobs_handler_url() -> str:
+    return os.getenv('IMPORT_JOBS_HANDLER_URL', '').strip()
+
+
+def _import_jobs_oidc_audience() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_OIDC_AUDIENCE', '').strip() or _import_jobs_handler_url()
+
+
+def _import_jobs_invoker_sa() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_INVOKER_SA', '').strip() or _invoker_sa()
+
+
+def is_import_jobs_dispatch_configured() -> bool:
+    """True when durable Cloud Tasks dispatch is configured for Limitless import chunks."""
+    return bool(
+        os.getenv('SYNC_TASKS_PROJECT', '').strip()
+        and os.getenv('SYNC_TASKS_LOCATION', '').strip()
+        and os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip()
+        and _import_jobs_handler_url()
+        and _import_jobs_invoker_sa()
+    )
+
+
+def enqueue_limitless_import_task(job_id: str, cursor_index: int, *, attempt: int = 0) -> bool:
+    """Enqueue one named Limitless import chunk task.
+
+    The task name embeds ``cursor_index`` (and optional ``attempt``) so chunk
+    handoffs deduplicate without colliding with earlier or later chunks.
+    """
+    if not job_id:
+        raise ValueError('job_id must be non-empty')
+    cursor = int(cursor_index)
+    task_id = f'limitless-import-{job_id}-c{cursor}'
+    if attempt:
+        task_id += f'-a{int(attempt)}'
+    return enqueue_named_task(
+        os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip(),
+        _import_jobs_handler_url(),
+        task_id,
+        {'job_id': job_id, 'cursor_index': cursor},
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
+    )
+
+
+def verify_import_jobs_cloud_tasks_oidc(request: Request) -> int:
+    """FastAPI dependency for the Limitless import Cloud Tasks worker route."""
+    return verify_configured_cloud_tasks_oidc(
+        request,
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
+    )
