@@ -1,25 +1,25 @@
 {{- /*
-SCA-5987: fail closed before any caller moves to the batch L4 clients. On a live
-install (this release's Service exists), a positive liveEmbeddingL4.percent needs
-a ready endpoint behind the L4 Service; otherwise roll batch-pipeline-worker with
-preserve_live_worker=false first. helm template has no cluster: lookup is empty
-and the check is skipped.
+SCA-5987: the live /v2/embedding guard (diarizer.liveEmbeddingL4Guard) reads the
+live route, Service and EndpointSlices. helm template has no cluster: lookup is
+empty, this release's Service is absent and the check is skipped.
 */}}
 {{- $l4guard := .Values.liveEmbeddingL4 | default dict }}
-{{- if and (gt (int ($l4guard.percent | default 0)) 0) (lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .)) }}
-{{- $ready := 0 }}
-{{- range $slice := (lookup "discovery.k8s.io/v1" "EndpointSlice" .Release.Namespace "").items }}
-{{- if eq (get ($slice.metadata.labels | default dict) "kubernetes.io/service-name") $l4guard.serviceName }}
-{{- range $endpoint := ($slice.endpoints | default list) }}
-{{- if get (get $endpoint "conditions" | default dict) "ready" }}
-{{- $ready = add1 $ready }}
+{{- $liveService := lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .) }}
+{{- if $liveService }}
+{{- $livePercent := 0 }}
+{{- $liveRoute := lookup "gateway.networking.k8s.io/v1" "HTTPRoute" .Release.Namespace (printf "%s-gw" (include "diarizer.fullname" . | trunc 60 | trimSuffix "-")) }}
+{{- range $rule := (dig "spec" "rules" list $liveRoute) }}
+{{- range $ref := ($rule.backendRefs | default list) }}
+{{- if and $l4guard.serviceName (eq $ref.name $l4guard.serviceName) }}
+{{- $livePercent = int $ref.weight }}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and $l4guard.podSelector (eq (toJson (dig "spec" "selector" dict $liveService)) (toJson $l4guard.podSelector)) }}
+{{- $livePercent = 100 }}
 {{- end }}
-{{- if lt $ready 1 }}
-{{- fail (printf "liveEmbeddingL4.percent %v needs a ready endpoint behind %s: roll batch-pipeline-worker with preserve_live_worker=false first" $l4guard.percent $l4guard.serviceName) }}
-{{- end }}
+{{- $t4Zero := or .Values.maintenanceMode (and (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 0)) }}
+{{- include "diarizer.liveEmbeddingL4Guard" (dict "percent" ($l4guard.percent | default 0) "livePercent" $livePercent "t4Zero" $t4Zero "slices" (lookup "discovery.k8s.io/v1" "EndpointSlice" .Release.Namespace "").items "serviceName" $l4guard.serviceName "requiredZones" $l4guard.requiredZones) }}
 {{- end }}
 {{- if .Values.backendConfig.enabled }}
 apiVersion: cloud.google.com/v1

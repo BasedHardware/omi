@@ -2,14 +2,8 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
-# SCA-5987: zero. Live /v2/embedding serves from the batch L4 MPS clients
-# (liveEmbeddingL4.percent 100 below), and no other route had a request in 7
-# days (ro-prod GMP omi_diarizer_requests_total, read 2026-12-19 06:51Z: 3.46M
-# /v2/embedding, 0 on /v1/embedding, /v1/diarization and /v2/diarization). With
-# the pod gone, diarizer-pool (minNodeCount 0) drains its T4 node.
-# Rollback (T4 back first, then traffic): replicaCount 1 and autoscaling.enabled
-# true, wait for the pod to be ready, then liveEmbeddingL4.percent 0.
-replicaCount: 0
+# This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+replicaCount: 1
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
@@ -142,10 +136,8 @@ startupProbe:
   periodSeconds: 10
 
 # This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
-# Off while at zero: a positive-minimum HPA rescales an explicit zero (prod VAD,
-# 2026-11-28). The rest of this block is kept for the rollback above.
 autoscaling:
-  enabled: false
+  enabled: true
   minReplicas: 1
   maxReplicas: 10
   behavior:
@@ -240,14 +232,19 @@ gateway:
   name: prod-omi-internal-gateway
 
 # SCA-5987: share of /v2/embedding on the batch L4 MPS clients. 10 moves Cloud
-# Run callers (shared Gateway) only, 100 also moves in-cluster callers. This file
-# is the end state (100 with the T4 at zero). Release reaches it only while
-# prod-omi-batch-pipeline-worker-live-embedding has a ready endpoint in each zone:
-# 10 then 100 with the T4 still up (helm --reuse-values), 15 minutes each, then
-# this file. Falsifier at each step: /v2/embedding p95 above 150 ms or 5xx above
-# 0.5%. Rollback while the T4 is up: 0. After this file, see replicaCount above.
+# Run callers (shared Gateway) only, 100 also moves in-cluster callers.
+# Step 1 (this file): 100 with the live T4 still up. On a live install the chart
+# refuses to raise percent above the live route, or to take the T4 to zero while
+# percent > 0, unless the L4 Service has a ready endpoint in every requiredZones
+# entry (templates/_helpers.tpl). Holding or lowering percent and restoring T4
+# replicas are never gated. Falsifier: /v2/embedding p95 above 150 ms or 5xx
+# above 0.5% for 15 minutes. Rollback: percent 0 (the T4 is serving).
+# Step 2 (a later values change, after 100 holds clean): replicaCount 0 and
+# autoscaling.enabled false; the chart refuses it until the live route is at 100.
+# Rollback from step 2: replicaCount 1, autoscaling.enabled true, percent 0.
 liveEmbeddingL4:
   percent: 100
+  requiredZones: [us-central1-a, us-central1-b, us-central1-c]
   serviceName: prod-omi-batch-pipeline-worker-live-embedding
   servicePort: 8080
   targetPort: embedding

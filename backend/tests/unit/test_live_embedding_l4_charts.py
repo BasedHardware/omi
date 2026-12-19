@@ -106,7 +106,7 @@ def test_switch_names_the_batch_service_and_pods_exactly():
     assert switch['servicePort'] == service['spec']['ports'][0]['port']
     assert switch['podSelector'] == service['spec']['selector']
     assert switch['targetPort'] == service['spec']['ports'][0]['targetPort']
-    assert switch['percent'] == 100  # The end state; Release ramps 10 -> 100 with the T4 up first.
+    assert switch['percent'] == 100  # Step 1: the T4 stays up; the chart gates the ramp on live endpoints.
 
 
 def test_disabled_renders_no_embedding_surface():
@@ -177,7 +177,7 @@ def test_out_of_range_percent_refuses_to_render():
     assert result.returncode != 0 and '[0, 100]' in result.stderr
 
 
-def test_prod_end_state_serves_every_caller_from_l4_with_the_t4_at_zero():
+def test_prod_step_one_serves_every_caller_from_l4_with_the_t4_still_up():
     docs = documents(
         render(
             DIARIZER, 'prod-omi-diarizer', DIARIZER / 'prod_omi_diarizer_values.yaml', '--set', 'image.tag=synthetic'
@@ -188,9 +188,9 @@ def test_prod_end_state_serves_every_caller_from_l4_with_the_t4_at_zero():
         (f'{BATCH_RELEASE}-live-embedding', 100)
     ]
     assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['omi.ai/live-embedding'] == BATCH_RELEASE
-    # No HPA: a positive-minimum HPA rescales an explicit zero (prod VAD, 2026-11-28).
-    assert by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']['replicas'] == 0
-    assert 'HorizontalPodAutoscaler' not in {doc['kind'] for doc in docs}
+    # The T4 stops only in a later values change, after 100 holds clean (step 2).
+    assert 'replicas' not in by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']
+    assert by_kind(docs, 'HorizontalPodAutoscaler')['prod-omi-diarizer']['spec']['minReplicas'] >= 1
     # Every other path still routes to the T4 Gateway Service: 0 requests in 7 days (2026-12-19).
     assert default['backendRefs'][0]['name'] == 'prod-omi-diarizer-gw'
 
@@ -213,11 +213,86 @@ def test_diarizer_batch_release_never_takes_the_live_switch():
     assert len(route_rules(docs, 'prod-omi-diarizer-batch-gw')) == 1
 
 
-def test_service_fails_closed_on_a_live_install_without_ready_l4_endpoints():
-    # helm template has no cluster, so lookup is empty and the guard is skipped offline; on a
-    # live install a positive percent needs a ready endpoint behind the L4 Service (ro-prod
-    # helm template --dry-run=server, 2026-12-19: percent 10 and 100 refused, 0 rendered).
-    guard = (DIARIZER / 'templates' / 'service.yaml').read_text()
-    assert 'lookup "discovery.k8s.io/v1" "EndpointSlice"' in guard
-    assert 'lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .)' in guard
-    assert 'needs a ready endpoint behind' in guard
+ZONES = ['us-central1-a', 'us-central1-b', 'us-central1-c']
+L4 = f'{BATCH_RELEASE}-live-embedding'
+
+
+def endpoint_slice(*zones, ready=True, service=L4):
+    return {
+        'metadata': {'labels': {'kubernetes.io/service-name': service}},
+        'endpoints': [{'zone': zone, 'conditions': {'ready': ready}} for zone in zones],
+    }
+
+
+def guard(tmp_path, percent, live, t4_zero=False, slices=(), zones=ZONES):
+    """Renders diarizer.liveEmbeddingL4Guard with what service.yaml reads from the cluster on a live install."""
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    chart = tmp_path / 'guard'
+    (chart / 'templates').mkdir(parents=True, exist_ok=True)
+    (chart / 'Chart.yaml').write_text('apiVersion: v2\nname: guard\nversion: 0.0.0\n')
+    (chart / 'templates' / '_helpers.tpl').write_text((DIARIZER / 'templates' / '_helpers.tpl').read_text())
+    (chart / 'templates' / 'guard.yaml').write_text('{{- include "diarizer.liveEmbeddingL4Guard" .Values.guard }}\n')
+    values = {
+        'percent': percent,
+        'livePercent': live,
+        't4Zero': t4_zero,
+        'slices': list(slices),
+        'serviceName': L4,
+        'requiredZones': list(zones),
+    }
+    (chart / 'values.yaml').write_text(yaml.safe_dump({'guard': values}))
+    return subprocess.run([helm, 'template', 'g', str(chart)], capture_output=True, text=True)
+
+
+def refused(result, message):
+    return result.returncode != 0 and message in result.stderr
+
+
+def test_service_reads_the_live_route_service_and_endpoints_into_the_guard():
+    service = (DIARIZER / 'templates' / 'service.yaml').read_text()
+    assert 'include "diarizer.liveEmbeddingL4Guard"' in service
+    assert 'lookup "discovery.k8s.io/v1" "EndpointSlice"' in service
+    assert 'lookup "gateway.networking.k8s.io/v1" "HTTPRoute"' in service
+    assert 'lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .)' in service
+
+
+def test_ramp_is_refused_today_with_no_l4_endpoints(tmp_path):
+    # ro-prod 2026-12-19 08:11Z: no live-embedding Service, zero EndpointSlices, route at 0.
+    assert refused(guard(tmp_path, 100, 0), 'in us-central1-a')
+    assert refused(guard(tmp_path, 10, 0), 'in us-central1-a')
+
+
+def test_ramp_needs_a_ready_endpoint_in_every_zone_not_just_one(tmp_path):
+    # Panel F2: one ready endpoint must not allow the cutover.
+    assert refused(guard(tmp_path, 100, 0, slices=[endpoint_slice('us-central1-a')]), 'in us-central1-b')
+    unready_c = [endpoint_slice('us-central1-a', 'us-central1-b'), endpoint_slice('us-central1-c', ready=False)]
+    assert refused(guard(tmp_path, 100, 10, slices=unready_c), 'in us-central1-c')
+    other_service = [endpoint_slice(*ZONES, service='prod-omi-diarizer')]
+    assert refused(guard(tmp_path, 100, 10, slices=other_service), 'in us-central1-a')
+    ready = [endpoint_slice('us-central1-a', 'us-central1-b'), endpoint_slice('us-central1-c')]
+    assert guard(tmp_path, 100, 0, slices=ready).returncode == 0
+    assert refused(guard(tmp_path, 100, 0, slices=ready, zones=()), 'requiredZones is required')
+
+
+def test_rollback_and_hold_never_wait_on_the_l4(tmp_path):
+    # Every L4 endpoint gone: percent 0 with the T4 restored renders, and so does restoring the
+    # T4 while routing stays where it is live.
+    assert guard(tmp_path, 0, 100).returncode == 0
+    assert guard(tmp_path, 100, 100).returncode == 0
+    assert guard(tmp_path, 10, 100).returncode == 0
+
+
+def test_t4_stops_only_after_the_full_ramp_is_live(tmp_path):
+    ready = [endpoint_slice(*ZONES)]
+    # Never in the render that first moves callers, even with every zone ready.
+    assert refused(guard(tmp_path, 100, 0, t4_zero=True, slices=ready), 'the live T4 stays up')
+    assert refused(guard(tmp_path, 100, 10, t4_zero=True, slices=ready), 'the live T4 stays up')
+    # Step 2: live at 100 and every zone ready.
+    assert guard(tmp_path, 100, 100, t4_zero=True, slices=ready).returncode == 0
+    assert refused(
+        guard(tmp_path, 100, 100, t4_zero=True, slices=[endpoint_slice('us-central1-a')]), 'in us-central1-b'
+    )
+    # A T4 at zero with no L4 traffic (maintenance) is not this guard's business.
+    assert guard(tmp_path, 0, 0, t4_zero=True).returncode == 0

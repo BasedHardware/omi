@@ -152,10 +152,8 @@ def resources(chart, *extra):
 
 @pytest.mark.parametrize('chart', ['vad', 'diarizer'])
 def test_maintenance_zero_preserves_every_object_and_model(chart):
-    # The live diarizer's prod values sit at zero without an HPA (SCA-5987); test maintenance from its rollback.
-    rollback = ',autoscaling.enabled=true,replicaCount=1' if chart == 'diarizer' else ''
-    baseline = resources(chart, '--set', 'maintenanceMode=false' + rollback)
-    stopped = resources(chart, '--set', 'maintenanceMode=true' + rollback)
+    baseline = resources(chart, '--set', 'maintenanceMode=false')
+    stopped = resources(chart, '--set', 'maintenanceMode=true')
     kinds = lambda objects: {(o['kind'], o['metadata']['name']) for o in objects}
     # VAD omits its HPA in maintenance: a kept HPA rescaled the explicit zero to its minimum (2026-11-28).
     dropped = {('HorizontalPodAutoscaler', f'prod-omi-{chart}')} if chart == 'vad' else set()
