@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -120,15 +121,16 @@ func (f *fakeWindows) Bytes() int { return len(f.win.PCM) }
 // write whose response was lost; block (keyed by op, or op:cid) makes an op wait for its channel, ignoring ctx, the
 // way a call that never returns does.
 type fakeTokens struct {
-	j     *journal
-	mu    sync.Mutex
-	lease tokenLease
-	late  bool
-	seal  sealOutcome
-	fail  map[string]int
-	lost  map[string]int
-	block map[string]chan struct{}
-	live  map[string]string // cid -> token held on the row
+	j        *journal
+	mu       sync.Mutex
+	lease    tokenLease
+	late     bool
+	seal     sealOutcome
+	fail     map[string]int
+	retainOp string
+	lost     map[string]int
+	block    map[string]chan struct{}
+	live     map[string]string // cid -> token held on the row
 	// abandoned holds tokens stamped by Abandon.
 	abandoned map[string]bool
 }
@@ -156,6 +158,9 @@ func (f *fakeTokens) call(op, cid, token string, apply func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.j.add(op, cid, token)
+	if cid == "a" && op == f.retainOp {
+		return pushdrecord.ErrRetained
+	}
 	if f.fail[op] > 0 {
 		f.fail[op]--
 		return errFakeToken

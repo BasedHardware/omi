@@ -23,6 +23,7 @@ import time
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from config.capture_retention import RETAINED_AT
 from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
@@ -808,6 +809,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     _admission_stage.set('barrier')
     current = await run_blocking(db_executor, read_current)
+    if RETAINED_AT in current:
+        return {'outcome': 'go_held'}
     try:
         record_barrier = require_record_audio_barrier(current)
     except ValueError:

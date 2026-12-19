@@ -47,7 +47,7 @@ func (c *custodySession) drain(ctx context.Context) {
 // finish is finish_recording for a retained drain. It reports whether the conversation is
 // settled locally: released and sealed, refused terminally, or held for repair.
 func (c *custodySession) finish(ctx context.Context, cid string) bool {
-	if c.fenced || c.uploadFailed || c.failed[cid] {
+	if c.fenced || c.uploadFailed || c.failed[cid] || c.blocked[cid] {
 		c.retire(cid)
 		return true // A held tail is not a successful drain.
 	}
@@ -75,6 +75,9 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 		err := c.tokens.Clear(call, c.uid, cid, ref.token)
 		cancel()
+		if c.stopRetained(cid, err) {
+			return true
+		}
 		if err != nil {
 			c.m.custodyTokens.WithLabelValues("clear", "error").Inc()
 			return c.retry(cid)
@@ -89,6 +92,9 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 	outcome, err := c.tokens.Seal(call, c.uid, cid)
 	cancel()
+	if c.stopRetained(cid, err) {
+		return true
+	}
 	if err != nil {
 		c.m.custodyTokens.WithLabelValues("seal", "error").Inc()
 		return c.retry(cid)
@@ -155,10 +161,16 @@ func (c *custodySession) outstanding() []tokenRef {
 // with backoff until stamped or ctx ends; it reports whether every token was stamped.
 func (c *custodySession) abandon(ctx context.Context) bool {
 	for _, ref := range c.outstanding() {
+		if c.blocked[ref.cid] {
+			continue
+		}
 		for attempt := 1; ; attempt++ {
 			call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 			_, err := c.tokens.Abandon(call, c.uid, ref.cid, ref.token)
 			cancel()
+			if c.stopRetained(ref.cid, err) {
+				break
+			}
 			if err == nil {
 				c.m.custodyTokens.WithLabelValues("abandon", "ok").Inc()
 				break

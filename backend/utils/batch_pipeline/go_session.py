@@ -27,7 +27,7 @@ from utils.batch_pipeline.go_transport import (
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
-    'owner_proof byok_disabled wire envelope manifest expired deleted privacy receipt_conflict invalid_input '
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy retained receipt_conflict invalid_input '
     'epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
@@ -177,6 +177,10 @@ class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
 
 
+class AdmissionRetained(GoAdmissionUnavailable):
+    """The capture is retained without transcription. No engine may take it."""
+
+
 class AdmissionEpochSealed(GoAdmissionUnavailable):
     """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
@@ -297,6 +301,8 @@ def _call(
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
+            if status == 403 and reason == 'retained':
+                raise AdmissionRetained('session admission blocked by retention') from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.

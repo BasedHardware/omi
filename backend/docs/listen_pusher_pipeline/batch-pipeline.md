@@ -147,6 +147,7 @@ Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
 With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
+Presence of `retained_without_transcription_at` blocks native admission even for a null or false value. Workerd returns HTTP 403 with `X-Omi-Session-Rejection: retained`. Python keeps the claim and skips fallback.
 
 ### Batch projection summary custody
 

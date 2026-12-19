@@ -336,6 +336,37 @@ def test_python_admit_is_fenced_by_the_go_receipt(cohort, monkeypatch):
     assert result['outcome'] == 'busy'
 
 
+def test_retention_after_discovery_blocks_both_admission_transactions(cohort, monkeypatch):
+    from config.batch_pipeline import Priority
+    from database.batch_pipeline_intake import admit
+    from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+
+    store = store_with()
+    store.rows[TARGET]['retained_without_transcription_at'] = False
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert outcome == {'outcome': 'go_held'}
+    assert not posts and not store.rows.get(FENCE)
+
+    item = WorkItem(
+        SEGMENT, OWNER, 100.0, 'record:pending', 1.0, Priority.FRESH, conversation_id=CID, privacy_generation=4
+    )
+    binding = ProjectionBinding(
+        OWNER,
+        'bp_' + CONTENT,
+        CONTENT,
+        (SEGMENT,),
+        target_conversation_id=CID,
+        privacy_generation=4,
+        record_origin=True,
+        native_record=True,
+    )
+    with pytest.raises(ValueError, match='registered record target unavailable'):
+        admit(cast(Any, store), [item], binding, NOW, namespace='synthetic')
+    assert not store.rows.get(FENCE) and store.rows[JOB]['state'] == 'record_pending'
+
+
 def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkeypatch):
     def admit(envelope):
         raise GoAdmissionRefused('403')
@@ -1441,7 +1472,15 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
     assert store.rows.get(FENCE) == ({'job_id': 'prior'} if case == 'prior' else None)
 
 
-@pytest.mark.parametrize('reason', ['epoch_sealed', 'store'])
+@pytest.mark.parametrize('marker', [None, False, 'malformed', SEALED])
+def test_retained_completed_recording_stops_before_resume_or_listing(monkeypatch, marker):
+    row = conversation(status='completed', record_audio_closed=True, retained_without_transcription_at=marker)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    monkeypatch.setattr(go_native_record, 'resume', lambda *a, **kw: pytest.fail('resume reached'))
+    assert asyncio.run(live.admit_recording(store, pending, now=NOW)) == {'outcome': 'go_held'}
+
+
+@pytest.mark.parametrize('reason', ['epoch_sealed', 'store', 'retained'])
 def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record, monkeypatch, reason):
     import httpx
 
@@ -1451,12 +1490,18 @@ def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record
     monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
 
     def reject(request):
+        if reason == 'retained':
+            external_record.rows[TARGET]['retained_without_transcription_at'] = None
+            return httpx.Response(403, headers={'X-Omi-Session-Rejection': reason})
         return httpx.Response(503, headers={'X-Omi-Session-Rejection': reason})
 
     with httpx.Client(transport=httpx.MockTransport(reject)) as client:
         monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
         result = external_submit(external_record)
-    if reason == 'epoch_sealed':
+    if reason == 'retained':
+        assert result == {'outcome': 'go_held'}
+        assert external_record.rows[FENCE] and go_native_record.MARKER in external_record.rows[JOB]
+    elif reason == 'epoch_sealed':
         assert result is None and not external_record.rows[FENCE]
         assert go_native_record.MARKER not in external_record.rows[JOB]
     else:

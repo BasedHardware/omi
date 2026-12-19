@@ -57,6 +57,7 @@ import wave
 from prometheus_client import Counter
 
 from config.batch_pipeline import Priority
+from config.capture_retention import RETAINED_AT
 from config.go_batch import (
     external_native_record_enabled,
     native_record_cohort_contains,
@@ -114,6 +115,7 @@ OUTCOMES = (
     'stalled',
     'held_reseal',
     'held_in_flight',
+    'held_retained',
     'held_live_fence',
     'held_ambiguous',
     'held_unconfirmed',
@@ -365,6 +367,7 @@ def _claim(
     ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
     present that is not the exact one ``resume()`` proved terminal. ``stale``
     when the current pin or reservation no longer permits this submission.
+    ``retained`` prevents fallback to either engine.
     """
 
     # Resolve the runtime bucket outside the Firestore transaction.
@@ -405,6 +408,8 @@ def _claim(
         ):
             return 'stale'
         row = tx.get('conversations', f'{uid}/{cid}')
+        if RETAINED_AT in row:
+            return 'retained'
         barrier = require_record_audio_barrier(row)
         if (
             barrier['record_upload_revision'] != marker['upload_revision']
@@ -783,6 +788,9 @@ async def route(
             external_evidence=external_evidence,
             enroll=enroll,
         )
+        if claimed == 'retained':
+            _observe('held_retained', content)
+            return {'outcome': 'go_held'}
         if claimed == 'stale':
             return await decline('ineligible', 'claim_changed')
         if claimed == 'live':
@@ -801,6 +809,10 @@ async def route(
                 record=record,
                 send_by=send_deadline(lease_until),
             )
+        except go_session.AdmissionRetained:
+            # Keep the claim in place even if the marker arrived after the initial read.
+            _observe('held_retained', content)
+            return {'outcome': 'go_held'}
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
             result = await run_blocking(

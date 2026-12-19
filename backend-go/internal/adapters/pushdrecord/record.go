@@ -25,6 +25,8 @@ var (
 	ErrCapacity = errors.New("pushdrecord: record upload session budget exceeded")
 	// ErrToken means the requested token cannot be used by this producer.
 	ErrToken = errors.New("pushdrecord: producer token is invalid or currently unavailable")
+	// ErrRetained forbids audio custody as well as metadata transitions.
+	ErrRetained = errors.New("pushdrecord: capture retained without transcription")
 	// ErrRecord means the conversation cannot admit a custody transition.
 	ErrRecord = errors.New("pushdrecord: record unavailable")
 	// ErrSchema means required persisted or runtime configuration is invalid.
@@ -126,7 +128,7 @@ func (s Store) transaction(ctx context.Context, uid, cid string, body func(*docs
 			return readErr
 		}
 		if _, retained := fields["retained_without_transcription_at"]; retained {
-			return ErrRecord
+			return ErrRetained
 		}
 		if truthy(fields["deleted"]) {
 			fields = nil

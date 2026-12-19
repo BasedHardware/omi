@@ -23,14 +23,14 @@ func TestRetainedRecovery(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		for _, token := range []string{"held", "fresh"} {
-			if ok, _, err := s.Begin(ctx, "owner", "capture", token); ok || !errors.Is(err, ErrRecord) {
+			if ok, _, err := s.Begin(ctx, "owner", "capture", token); ok || !errors.Is(err, ErrRetained) {
 				t.Fatalf("begin: %t %v", ok, err)
 			}
 		}
-		if _, err := s.Renew(ctx, "owner", "capture", "held"); !errors.Is(err, ErrRecord) {
+		if _, err := s.Renew(ctx, "owner", "capture", "held"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("renew: %v", err)
 		}
-		if _, err := s.Seal(ctx, "owner", "capture"); !errors.Is(err, ErrRecord) {
+		if _, err := s.Seal(ctx, "owner", "capture"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("seal: %v", err)
 		}
 		after, err := b.Raw.Doc(conversation).Get(ctx)
