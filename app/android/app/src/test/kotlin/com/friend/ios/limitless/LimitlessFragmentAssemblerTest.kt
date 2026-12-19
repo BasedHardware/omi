@@ -63,6 +63,18 @@ class LimitlessFragmentAssemblerTest {
     }
 
     @Test
+    fun aStaleFragmentInsideTheNewRangeNeverFillsAGap() {
+        val assembler = LimitlessFragmentAssembler()
+        // seq 1 of a four-fragment message, then seq 0 of a two-fragment message under the same index:
+        // the stale seq 1 must not complete the new message.
+        assertNull(assembler.add(1, 1, 4, bytes(0xEE)))
+        assertNull(assembler.add(1, 0, 2, bytes(1)))
+        assertEquals(1, assembler.pending)
+        assertArrayEquals(bytes(1, 2), assembler.add(1, 1, 2, bytes(2)))
+        assertEquals(0, assembler.pending)
+    }
+
+    @Test
     fun aGapIsNeverSplicedEvenWhenTheFragmentCountMatches() {
         val assembler = LimitlessFragmentAssembler()
         // Two entries for a two-fragment message, but seq 1 is missing: the old size check spliced

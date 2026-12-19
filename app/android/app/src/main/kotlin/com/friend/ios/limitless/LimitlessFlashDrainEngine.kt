@@ -320,7 +320,8 @@ class LimitlessFlashDrainEngine(
  * Reassembles a Limitless BLE message from its fragments (iOS: `LimitlessFragmentAssembler` in
  * `LimitlessFlashDrainEngine.swift`; Dart: `limitless_fragment_assembler.dart`). A message is emitted
  * only when every fragment `0 until numFrags` is present, so a lost fragment never splices a hole into
- * a flash page. A fragment outside its message is dropped, and messages more than [WINDOW] indices
+ * a flash page. A fragment outside its message is dropped, a fragment declaring a different count
+ * restarts its message, and messages more than [WINDOW] indices
  * from the newest packet are evicted, so packets lost for the rest of a connection never grow the
  * buffer. Not thread-safe; the drain engine confines it to its executor.
  */
@@ -332,6 +333,7 @@ internal class LimitlessFragmentAssembler(
     }
 
     private val buffer = mutableMapOf<Int, MutableMap<Int, ByteArray>>()
+    private val counts = mutableMapOf<Int, Int>()
 
     /** Messages waiting for a fragment. */
     val pending: Int get() = buffer.size
@@ -344,8 +346,15 @@ internal class LimitlessFragmentAssembler(
         }
         if (buffer.size > WINDOW) {
             buffer.keys.removeAll { Math.abs(it.toLong() - index.toLong()) > WINDOW }
+            counts.keys.retainAll(buffer.keys)
         }
-        val fragments = buffer.getOrPut(index) { mutableMapOf() }
+        // A fragment declaring a different count belongs to another message under the same index:
+        // restart the message, so a stale fragment can never fill a gap in the new one.
+        if (counts[index] != numFrags) {
+            counts[index] = numFrags
+            buffer[index] = mutableMapOf()
+        }
+        val fragments = buffer.getValue(index)
         fragments[seq] = payload
         var totalSize = 0
         for (i in 0 until numFrags) {
@@ -359,8 +368,12 @@ internal class LimitlessFragmentAssembler(
             offset += part.size
         }
         buffer.remove(index)
+        counts.remove(index)
         return message
     }
 
-    fun clear() = buffer.clear()
+    fun clear() {
+        buffer.clear()
+        counts.clear()
+    }
 }

@@ -1,3 +1,0 @@
-{
-  "change": "Home no longer stays stuck loading when the conversation list cannot be read; the app keeps your saved list and retries. When a Bluetooth packet is lost, Android no longer splices a gap into recordings it downloads from a Limitless Pendant. Remove From Omi no longer hangs when the device does not respond."
-}
