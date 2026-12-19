@@ -646,7 +646,7 @@ def test_bulk_apply_preserves_live_redis_pilot(provisioner, tmp_path):
 # These tests pin selection, write scope, backup scope and the canary gate.
 
 
-def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
+def test_census_scope_selects_registry_rules_and_explicit_goal_pipeline_rules(provisioner):
     generator = SimpleNamespace(
         **runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/generate_batch_census_alerts.py'))
     )
@@ -654,7 +654,14 @@ def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
     scope = provisioner.monitoring_scope.resolve('census')
     assert any(uid.startswith('omi-flow-no-drain-') for uid in rendered)
     assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
-    assert provisioner.monitoring_scope.select_uids(scope) == rendered
+    expected = [
+        *rendered,
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+        'omi-batch-delivered-share-stale',
+    ]
+    assert provisioner.monitoring_scope.select_uids(scope) == expected
+    assert list(provisioner.scoped_rules(provisioner.load_rules(provisioner.RULES), scope)) == expected
 
 
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
