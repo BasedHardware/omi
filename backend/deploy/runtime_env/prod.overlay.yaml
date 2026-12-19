@@ -796,6 +796,10 @@ overlay:
           # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
           SUPERWALL_FIRST_REPORT_HANDLER_URL: &superwall_first_report_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report', category: reliability}
+          # Limitless import (#29225): POST /v1/import/limitless (backend) enqueues chunk tasks onto import-jobs;
+          # the OIDC worker runs on backend-integration (/v2/internal/imports/limitless/run).
+          IMPORT_JOBS_TASKS_QUEUE: &import_jobs_queue {value: import-jobs, category: reliability}
+          IMPORT_JOBS_HANDLER_URL: &import_jobs_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run', category: reliability}
           # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
           # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
@@ -2462,6 +2466,8 @@ overlay:
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
+          IMPORT_JOBS_TASKS_QUEUE: *import_jobs_queue
+          IMPORT_JOBS_HANDLER_URL: *import_jobs_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
