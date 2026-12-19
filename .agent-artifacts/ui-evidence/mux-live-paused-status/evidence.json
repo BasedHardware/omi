@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-paused.png",
       "platform": "mobile-ios",
-      "description": "Japanese iOS simulator fixture with the Home row, conversation header and pause control. Left to right: paused before the fix, paused after, resumed after. Synthetic capture.",
+      "description": "Japanese iOS simulator with synthetic capture. Left shows the original paused UI with the socket ID still present. Center shows the fixed paused UI after the rotated ID leaves the socket. Right shows the resumed recording.",
       "captured_by": "agent",
       "source": "screencapture"
     }
