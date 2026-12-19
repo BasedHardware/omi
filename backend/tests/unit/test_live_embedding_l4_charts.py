@@ -291,8 +291,34 @@ def test_t4_stops_only_after_the_full_ramp_is_live(tmp_path):
     assert refused(guard(tmp_path, 100, 10, t4_zero=True, slices=ready), 'the live T4 stays up')
     # Step 2: live at 100 and every zone ready.
     assert guard(tmp_path, 100, 100, t4_zero=True, slices=ready).returncode == 0
-    assert refused(
-        guard(tmp_path, 100, 100, t4_zero=True, slices=[endpoint_slice('us-central1-a')]), 'in us-central1-b'
-    )
     # A T4 at zero with no L4 traffic (maintenance) is not this guard's business.
     assert guard(tmp_path, 0, 0, t4_zero=True).returncode == 0
+
+
+def test_steady_state_needs_two_ready_zones_not_three(tmp_path):
+    # A batch scale-down to the floor of 3 can empty one zone (zone-blind victim choice):
+    # with the T4 at zero and percent held at the live 100, two zones keep deploys moving.
+    two = [endpoint_slice('us-central1-a'), endpoint_slice('us-central1-c')]
+    assert guard(tmp_path, 100, 100, t4_zero=True, slices=two).returncode == 0
+    one = [endpoint_slice('us-central1-a'), endpoint_slice('us-central1-b', 'us-central1-c', ready=False)]
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True, slices=one), 'in at least 2 of')
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True), 'Restore the T4')
+    # A zone outside requiredZones does not count toward the two.
+    stray = [endpoint_slice('us-central1-a', 'us-central1-f')]
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True, slices=stray), 'in at least 2 of')
+
+
+def test_raise_still_needs_every_zone_when_two_are_ready(tmp_path):
+    two = [endpoint_slice('us-central1-a', 'us-central1-b')]
+    assert refused(guard(tmp_path, 100, 0, slices=two), 'in us-central1-c')
+    assert refused(guard(tmp_path, 100, 10, slices=two), 'in us-central1-c')
+    assert refused(guard(tmp_path, 10, 0, t4_zero=False, slices=two), 'in us-central1-c')
+
+
+def test_rollback_always_renders_with_no_l4_endpoints(tmp_path):
+    # Every L4 endpoint gone, from either step: percent 0 with the T4 restored, and the T4
+    # restored with routing held where it is live.
+    for live in (0, 10, 100):
+        assert guard(tmp_path, 0, live).returncode == 0
+        assert guard(tmp_path, live, live).returncode == 0
+    assert guard(tmp_path, 0, 100, t4_zero=True).returncode == 0

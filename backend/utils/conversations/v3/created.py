@@ -43,6 +43,8 @@ async def deliver(uid):
                 # The claim saw the row, so an empty read is a failed decode, not an absence: retry it
                 # (the attempt cap bounds a row that never reads back).
                 raise LookupError('v3_created_payload_unreadable')
+            # Older derived rows may carry the ID only in the document path.
+            data.setdefault('id', cid)
             if not python_owns_finalization(data):
                 continue
             if not policy.created_eligible(data):
