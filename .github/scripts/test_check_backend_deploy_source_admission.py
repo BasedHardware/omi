@@ -311,6 +311,7 @@ class WorkflowContractTests(unittest.TestCase):
         kubectl() {
           case "$3 $4" in
             "create --dry-run=client") cat ;;
+            "get pods") echo "$PODS" ;;
             "get services") echo "$SERVICES" ;;
             *) exit 42 ;;
           esac
@@ -322,6 +323,10 @@ class WorkflowContractTests(unittest.TestCase):
             ("prod-omi-pushd", {}, False),
             ("pushd-mirror", {"service_name": "pushd"}, False),
             ("mirror", labels, False),
+            ("hash-only", {"pod-template-hash": "future"}, False),
+            ("hash-match", {"service_name": "pushd", "pod-template-hash": "future"}, False),
+            ("hash-other", {"service_name": "pusher", "pod-template-hash": "future"}, True),
+            ("live-label", {"track": "existing"}, False),
             ("mirror", {**labels, "track": "other"}, True),
             ("other", {"service_name": "pusher"}, True),
             ("other", {}, True),
@@ -329,6 +334,7 @@ class WorkflowContractTests(unittest.TestCase):
             services = {"items": [{"metadata": {"name": name}, "spec": {"selector": selector}}]}
             with self.subTest(name=name, selector=selector):
                 env = {**os.environ, **job["env"], "MODE": "pushd-install",
+                       "PODS": json.dumps({"items": [{"metadata": {"labels": {**labels, "track": "existing"}}}]}),
                        "DEPLOYMENT": json.dumps(deployment), "SERVICES": json.dumps(services)}
                 result = subprocess.run(["bash", "-c", stubs + script], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, allowed, result.stderr)

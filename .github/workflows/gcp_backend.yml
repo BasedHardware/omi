@@ -1900,15 +1900,21 @@ jobs:
           k=(kubectl -n "$NAMESPACE")
           # A differently named Service can target any subset of the pod labels.
           check_isolation() {
-            local labels
+            local labels pods
             labels="$(jq -ce '.spec.template.metadata.labels | select(type == "object" and length > 0)')"
+            # The ReplicaSet hash is unknown before rollout. Treat every hash as
+            # possible on the template and also inspect labels on existing Pods.
+            pods="$("${k[@]}" get pods -l "app.kubernetes.io/instance=$RELEASE" -o json |
+              jq -ce '.items | select(type == "array") | map(.metadata.labels)')"
             "${k[@]}" get services -o json |
-              jq -e --arg release "$RELEASE" --argjson labels "$labels" '
+              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" '
                 .items | select(type == "array") |
                 all(.[];
+                  (.spec.selector // {} | to_entries) as $selector |
                   if .metadata.name == $release or
-                    (.spec.selector // {} | length > 0 and
-                      all(to_entries[]; $labels[.key] == .value))
+                    (($selector | length) > 0 and
+                      (all($selector[]; .key == "pod-template-hash" or $labels[.key] == .value) or
+                       any($pods[]; . as $pod | all($selector[]; $pod[.key] == .value))))
                   then error("Service \(.metadata.name) conflicts with dark pushd")
                   else true end)
               '

@@ -85,5 +85,7 @@ source. A reused tree tag with a different revision will fail admission.
 
 Both modes reset Helm values, disable the Service and live adapters, and refuse
 the release-named Service or any namespace Service whose nonempty selector
-matches the rendered or deployed pod template. Neither changes Listen mirroring.
+matches the pod template or existing release pods. Both checks assume any
+`pod-template-hash` can match the template because the controller assigns it.
+Neither mode changes Listen mirroring.
 After rollout, record the running pod image ID and effective Helm values on the Release issue.
