@@ -65,23 +65,18 @@ class CollapsedMemoryCandidate(BaseModel):
 
 
 def _scrub_memory_candidates(data: Any) -> Any:
-    """Keep valid candidates and drop malformed entries so notes parsing never fails."""
-    if not isinstance(data, dict):
+    """Treat incomplete batches as absent so only an explicit [] can clear memories."""
+    if not isinstance(data, dict) or 'memory_candidates' not in data:
         return data
-    raw = data.get('memory_candidates')
-    if raw is None:
-        data.pop('memory_candidates', None)
+    data = data.copy()
+    raw = data.pop('memory_candidates')
+    if not isinstance(raw, list) or len(raw) > COLLAPSED_L1_MAX_CANDIDATES:
         return data
-    if not isinstance(raw, list):
-        data['memory_candidates'] = []
+    try:
+        data['memory_candidates'] = [CollapsedMemoryCandidate.model_validate(item) for item in raw]
+    except ValidationError:
+        # Keep notes usable, but don't replace prior memories with a partial extraction.
         return data
-    kept: list[CollapsedMemoryCandidate] = []
-    for entry in raw[:COLLAPSED_L1_MAX_CANDIDATES]:
-        try:
-            kept.append(CollapsedMemoryCandidate.model_validate(entry))
-        except ValidationError:
-            continue
-    data['memory_candidates'] = kept
     return data
 
 
@@ -111,20 +106,10 @@ def schema_with_memory_candidates(base_schema: type[BaseModel]) -> type[BaseMode
 
 def capture_memory_candidates(output: Any, sink: Optional[dict[str, Any]]) -> None:
     """Record parsed inline L1 candidates on the pipeline sink when the collapsed schema ran."""
-    if sink is None or not hasattr(output, 'memory_candidates'):
+    if sink is None or 'memory_candidates' not in getattr(output, 'model_fields_set', ()):
         return
-    raw = getattr(output, 'memory_candidates', None) or []
-    kept: list[CollapsedMemoryCandidate] = []
-    for item in raw[:COLLAPSED_L1_MAX_CANDIDATES]:
-        if isinstance(item, CollapsedMemoryCandidate):
-            kept.append(item)
-        else:
-            try:
-                kept.append(CollapsedMemoryCandidate.model_validate(item))
-            except ValidationError:
-                continue
     sink['captured'] = True
-    sink['candidates'] = kept
+    sink['candidates'] = output.memory_candidates
 
 
 def eligible_for_inline_collapse(

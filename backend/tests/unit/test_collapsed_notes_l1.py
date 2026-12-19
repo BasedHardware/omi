@@ -17,7 +17,7 @@ from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.conversations import process_conversation as pc
 from utils.conversations.v3 import models as v3_models
-from utils.llm import collapsed_notes_l1
+from utils.llm import collapsed_notes_l1, conversation_processing as notes
 from utils.llm.memories import CanonicalL1MemoryCandidate
 from utils.llm.collapsed_notes_l1 import (
     COLLAPSED_L1_INSTRUCTIONS,
@@ -71,9 +71,9 @@ def test_notes_agent_schema_and_submit_tool_remain_untouched(monkeypatch):
     assert 'memory_candidates' not in agent_schema.model_fields
 
 
-def test_collapsed_schema_parses_fault_tolerantly_and_hides_from_structured():
-    schema = schema_with_memory_candidates(NotesOutput)
-    payload = {
+@pytest.fixture
+def notes_payload():
+    return {
         'title': 'Morning Routine and Q1 Plan',
         'overview': 'Switched to decaf oat lattes and planned Q1 review.',
         'emoji': '☕',
@@ -88,12 +88,13 @@ def test_collapsed_schema_parses_fault_tolerantly_and_hides_from_structured():
                 'speaker_label': 'SPEAKER_00',
                 'confidence': 'high',
             },
-            # Malformed candidate (empty text) must be dropped without failing notes validation.
-            {'text': '', 'evidence_quotes': ['bad']},
-            'not-a-dict',
         ],
     }
-    parsed = schema.model_validate(payload)
+
+
+def test_collapsed_schema_hides_candidates_from_structured(notes_payload):
+    schema = schema_with_memory_candidates(NotesOutput)
+    parsed = schema.model_validate(notes_payload)
     sink: dict = {}
     capture_memory_candidates(parsed, sink)
     assert sink['captured'] is True
@@ -248,14 +249,61 @@ def test_canonical_extraction_uses_collapsed_candidates_with_zero_l1_llm_calls(m
     assert len(l2_calls) == 1 and len(l2_calls[0][1]) == 1
 
 
-def test_canonical_extraction_empty_collapsed_candidates_skips_standalone_l1(monkeypatch):
+def test_saved_notes_never_supply_l1(monkeypatch, notes_payload):
+    monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
+    monkeypatch.setattr(notes, 'recovered_notes_text', lambda *args: json.dumps(notes_payload))
+    monkeypatch.setattr(notes, '_shaped_notes_evidence', lambda *args: (None,) * 4)
+    monkeypatch.setattr(notes, 'serving_for', lambda *args: True)
+    monkeypatch.setattr(notes, 'open_loops_enabled', lambda: False)
+    monkeypatch.setattr(notes, '_finish_shaped_notes', lambda structured, *args, **kwargs: structured)
+    prefix = SimpleNamespace(shaped_context='Hello', has_usable_content=True, conversation_id='saved')
+    sink = {}
+    steps = notes._shaped_conversation_notes_steps(prefix, uid='uid-1', memory_candidates_out=sink, tz='UTC')
+    with pytest.raises(StopIteration) as done:
+        next(steps)
+    assert done.value.value.title == notes_payload['title']
+    assert sink == {}
+
+
+@pytest.mark.parametrize(
+    'batch',
+    [
+        {},
+        {'memory_candidates': None},
+        {'memory_candidates': 'bad'},
+        {'memory_candidates': [{'text': ''}]},
+        {'memory_candidates': [{'text': 'valid'}, 42]},
+        {'memory_candidates': [{'text': 'valid'}] * 17},
+    ],
+)
+def test_incomplete_batch_preserves_notes_and_runs_standalone(monkeypatch, notes_payload, batch):
+    monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
+    _patch_canonical_extraction_deps(monkeypatch)
+    standalone = MagicMock(return_value=[])
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', standalone)
+    notes_payload.pop('memory_candidates')
+    schema = schema_with_memory_candidates(NotesOutput)
+    parsed = schema.model_validate({**notes_payload, **batch})
+    assert parsed.to_structured().title == notes_payload['title']
+    sink = {}
+    capture_memory_candidates(schema.model_validate(parsed), sink)
+    conv = _conversation('conv-incomplete')
+    with captured_scope('uid-1', conv.id, sink):
+        pc._extract_memories_canonical('uid-1', conv, db_client=MagicMock())
+    standalone.assert_called_once()
+
+
+def test_canonical_extraction_empty_collapsed_candidates_skips_standalone_l1(monkeypatch, notes_payload):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
     replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
     standalone_calls = []
     monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', lambda *a, **k: standalone_calls.append(1) or [])
 
     conv = _conversation('conv-collapsed-empty')
-    with captured_scope('uid-1', conv.id, {'captured': True, 'candidates': []}):
+    sink = {}
+    notes_payload['memory_candidates'] = []
+    capture_memory_candidates(schema_with_memory_candidates(NotesOutput).model_validate(notes_payload), sink)
+    with captured_scope('uid-1', conv.id, sink):
         result = pc._extract_memories_canonical('uid-1', conv, db_client=MagicMock())
 
     assert result.count == 0

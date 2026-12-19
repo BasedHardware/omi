@@ -703,12 +703,9 @@ def _shaped_conversation_notes_steps(
         if request_deadline_exceeded():
             raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
         mark_notes_stage('one_shot_notes')
-        parsed = _parse_notes_model_output(
-            PydanticOutputParser(pydantic_object=_notes_output_schema(uid, include_memory_candidates=use_collapsed_l1)),
-            saved_notes,
-        )
+        # Go handbacks requested notes only. Leave L1 extraction to the standalone path.
+        parsed = _parse_notes_model_output(PydanticOutputParser(pydantic_object=_notes_output_schema(uid)), saved_notes)
         capture_into_sink(parsed, open_loop_out)
-        capture_memory_candidates(parsed, memory_candidates_out)
         return _finish_shaped_notes(
             parsed.to_structured(), prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs
         )
