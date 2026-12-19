@@ -4688,6 +4688,7 @@ environments:
               category: rollout}
             GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -5432,6 +5433,7 @@ environments:
               category: rollout}
             GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -6152,6 +6154,7 @@ environments:
               category: rollout}
             GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -6847,7 +6850,11 @@ environments:
             BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
             GO_BATCH_PARTIAL_RECORD_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED:
+              value: 'true'
+              category: ops_kill
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:

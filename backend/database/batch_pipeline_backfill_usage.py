@@ -19,12 +19,12 @@ def publish(client, uid, write):
         return commit(client.transaction())
 
 
-def usage_updates(hour, seconds, plan):
+def usage_updates(hour, seconds, plan, *, source='sync_v2'):
     from database.hourly_usage_updates import prepare_hourly_usage_updates
 
     return prepare_hourly_usage_updates(
         hour,
         {'transcription_seconds': seconds, 'speech_seconds': seconds},
         plan,
-        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': source},
     )

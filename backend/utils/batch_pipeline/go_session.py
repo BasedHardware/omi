@@ -350,7 +350,7 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
-def native_record_ready(uid: str, *, partial=False) -> bool:
+def native_record_ready(uid: str, *, partial=False, declared_server_batch=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
@@ -362,6 +362,7 @@ def native_record_ready(uid: str, *, partial=False) -> bool:
         and reply['version'] == 1
         and reply.get('native_record') is True
         and (not partial or reply.get('partial_record') is True)
+        and (not declared_server_batch or reply.get('declared_server_batch') is True)
     )
 
 

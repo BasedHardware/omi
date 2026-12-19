@@ -359,8 +359,8 @@ func TestPartialRecordReadiness(t *testing.T) {
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, req)
 		var ready map[string]any
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil || ready["partial_record"] != enabled {
-			t.Fatal("partial readiness did not match native admission")
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil || ready["partial_record"] != enabled || ready["declared_server_batch"] != enabled {
+			t.Fatal("partial and declared_server_batch readiness did not match native admission")
 		}
 	}
 }

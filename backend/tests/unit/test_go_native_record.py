@@ -245,7 +245,7 @@ def test_finish_evidence_binds_job_revision_and_seal():
         ({'record_wal_handoff_present': True}, {}, 'wal_present'),
         ({'record_upload_revision': 0}, {}, 'revision'),
         ({'record_lane_owner': 'batch_sync_v1'}, {}, 'not_native'),
-        ({'server_batch_only': True}, {}, 'server_batch_only_declared'),
+        ({'server_batch_only': True, 'language': 'ja'}, {}, 'server_batch_only_declared'),
         ({'server_batch_only': True, 'language': 'multi'}, {}, 'server_batch_only_auto'),
     ],
 )
@@ -634,7 +634,7 @@ def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(coh
     [
         (True, 'en', 'profile_distrust'),
         (True, 'multi', 'profile_distrust'),
-        (False, 'en-US', 'server_batch_only_declared'),
+        (False, 'ja', 'server_batch_only_declared'),
         (False, 'auto', 'server_batch_only_auto'),
         (False, None, 'server_batch_only_auto'),
     ],
@@ -1588,3 +1588,105 @@ def test_record_custody_marker_merges_without_replacing_revocation_state():
     view.put('go_custody', PIN[1], {'go_batch_custody': True})
     view.flush()
     assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}
+
+
+def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_record, monkeypatch, caplog):
+    go_native_record.reset_serving_effect()
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[TARGET]['external_data'] = {'server_batch_only': True}
+    posts = []
+
+    def fake_workerd(method, path, uid, body=None, **kwargs):
+        if method == 'GET' and path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if method == 'GET' and path.startswith('/internal/batch/session-status/'):
+            handle = path.removeprefix('/internal/batch/session-status/')
+            return {'job_id': handle, 'status': 'completed', 'speech_seconds': 42.5}
+        return workerd(posts)(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', fake_workerd)
+    conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
+    result = asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+    )
+    assert result and result['outcome'] == 'go'
+    assert len(posts) == 1 and store.rows[FENCE]['server_batch_only'] is True
+
+    before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed')._value.get()
+    with caplog.at_level('INFO'):
+        settled = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert settled == {'outcome': 'go_completed', 'job_id': result['job_id']}
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[FENCE]['usage_committed_seconds'] == 42.5
+    assert store.rows[FENCE]['usage_committed_at'] is not None
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed')._value.get() == before + 1
+    assert any(
+        'event=go_native_record_completion mode=server_batch_declared outcome=completed speech_seconds=42.500' in m
+        for m in caplog.messages
+    )
+
+
+def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, monkeypatch):
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    conv = conversation(server_batch_only=True)
+
+    # Ops kill switch disables new claims immediately.
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('kill switch off must not call workerd'))
+    assert (
+        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        is None
+    )
+    assert FENCE not in store.rows
+
+    # Re-enable switch, but old workerd lacks declared_server_batch readiness: refuses before claim.
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    monkeypatch.setattr(go_session, '_call', lambda method, path, *a, **kw: {'version': 1, 'native_record': True})
+    assert (
+        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        is None
+    )
+    assert FENCE not in store.rows
+
+
+def test_declared_server_batch_holds_if_speech_seconds_missing(external_record, monkeypatch):
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    conv = conversation(server_batch_only=True)
+
+    def fake_workerd(method, path, uid, body=None, **kwargs):
+        if method == 'GET' and path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if method == 'GET' and path.startswith('/internal/batch/session-status/'):
+            return {'job_id': path.removeprefix('/internal/batch/session-status/'), 'status': 'completed'}
+        return workerd([])(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', fake_workerd)
+    result = asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+    )
+    assert result and result['outcome'] == 'go'
+    resumed = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert resumed == {'outcome': 'go_held'}
+    assert store.rows[JOB]['state'] == 'record_pending'
+
+
+def test_zero_completions_watchdog_emits_alarm_after_30m(caplog):
+    go_native_record.reset_serving_effect()
+    before = go_native_record.ZERO_COMPLETION_ALARMS._value.get()
+    with caplog.at_level('WARNING'):
+        assert go_native_record.observe_serving_effect(1000.0) is False
+        assert go_native_record.observe_serving_effect(2799.0) is False
+        assert go_native_record.observe_serving_effect(2800.0) is True
+        # Rate-limited inside 10m window.
+        assert go_native_record.observe_serving_effect(2900.0) is False
+        # Cleared once any completion arrives.
+        assert go_native_record.observe_serving_effect(3500.0, completed=True) is False
+        assert go_native_record.observe_serving_effect(4000.0) is False
+    assert go_native_record.ZERO_COMPLETION_ALARMS._value.get() == before + 1
+    assert any('event=go_native_record_zero_completions_alarm' in m for m in caplog.messages)

@@ -50,6 +50,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import logging
+import math
 import time
 import uuid
 import wave
@@ -58,6 +59,7 @@ from prometheus_client import Counter
 
 from config.batch_pipeline import Priority
 from config.go_batch import (
+    declared_server_batch_native_record_enabled,
     external_native_record_enabled,
     native_record_cohort_contains,
     native_record_owner_listed,
@@ -158,6 +160,62 @@ _SKIPPED = Counter(
 _CALLER_SKIP = _SKIPPED.labels('caller')
 _RECHECK_SKIP = _SKIPPED.labels('recheck')
 
+COMPLETIONS = Counter(
+    'omi_batch_pipeline_go_native_record_completions_total',
+    'Completed Go native Record settlements by capture mode and outcome',
+    ['mode', 'outcome'],
+)
+for _mode in ('live', 'server_batch_declared'):
+    for _comp_outcome in ('completed', 'completed_partial'):
+        COMPLETIONS.labels(_mode, _comp_outcome)
+
+ZERO_COMPLETION_ALARMS = Counter(
+    'omi_batch_pipeline_go_native_record_zero_completion_alarms_total',
+    'Warnings emitted when Go native Record sees attempts for 30 minutes with zero completions',
+)
+ZERO_COMPLETION_WINDOW_SECONDS = 1800
+ZERO_COMPLETION_ALARM_INTERVAL_SECONDS = 600
+_SERVING_EFFECT: dict[str, float | int | None] = {
+    'first_attempt_at': None,
+    'attempts': 0,
+    'completions': 0,
+    'last_alarm_at': None,
+}
+
+
+def reset_serving_effect():
+    """Reset in-process zero-completion watchdog state (tests only)."""
+    _SERVING_EFFECT.update(first_attempt_at=None, attempts=0, completions=0, last_alarm_at=None)
+
+
+def observe_serving_effect(now: float, *, completed: bool = False) -> bool:
+    """Emit a warning log and counter if attempts run >=30m with zero Go native Record completions."""
+    if completed:
+        _SERVING_EFFECT['completions'] = int(_SERVING_EFFECT['completions'] or 0) + 1
+        return False
+    first = _SERVING_EFFECT['first_attempt_at']
+    if first is None:
+        _SERVING_EFFECT['first_attempt_at'] = now
+        first = now
+    attempts = int(_SERVING_EFFECT['attempts'] or 0) + 1
+    _SERVING_EFFECT['attempts'] = attempts
+    if int(_SERVING_EFFECT['completions'] or 0) > 0:
+        return False
+    elapsed = now - float(first)
+    last_alarm = _SERVING_EFFECT['last_alarm_at']
+    if elapsed >= ZERO_COMPLETION_WINDOW_SECONDS and (
+        last_alarm is None or now - float(last_alarm) >= ZERO_COMPLETION_ALARM_INTERVAL_SECONDS
+    ):
+        _SERVING_EFFECT['last_alarm_at'] = now
+        _count(ZERO_COMPLETION_ALARMS)
+        logger.warning(
+            'event=go_native_record_zero_completions_alarm elapsed_seconds=%d attempts=%d',
+            int(elapsed),
+            attempts,
+        )
+        return True
+    return False
+
 
 def _count(counter):
     try:
@@ -244,6 +302,36 @@ def finish_evidence(current, revision):
     }
 
 
+def _server_batch_marked(pending, current) -> bool:
+    snapshot = pending.get('record_snapshot') or {}
+    return (
+        snapshot.get('server_batch_only') is True
+        or current.get('server_batch_only') is True
+        or (current.get('external_data') or {}).get('server_batch_only') is True
+    )
+
+
+def _declared_server_batch_eligible(pending, current, *, page=None) -> bool:
+    """Declared-language server_batch_only captures route to Go workerd behind its ops_kill."""
+    from config.server_batch import SUPPORTED
+    from config.stt_provider_policy import normalized_stt_language
+    from utils.batch_pipeline import live_receipt_overlap
+
+    if page is not None or not declared_server_batch_native_record_enabled():
+        return False
+    snapshot = pending.get('record_snapshot') or {}
+    language = snapshot.get('language') if snapshot else current.get('language')
+    if normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED:
+        return False
+    if (
+        live_receipt_overlap.enabled()
+        and current.get('client_platform') == 'ios'
+        and bool(current.get('client_device_id'))
+    ):
+        return False
+    return True
+
+
 def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
@@ -274,11 +362,12 @@ def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> st
     if untrusted_pin:
         return 'profile_distrust'
     snapshot = pending.get('record_snapshot') or {}
-    if snapshot.get('server_batch_only') is True or current.get('server_batch_only') is True:
+    if _server_batch_marked(pending, current):
         language = snapshot.get('language') if snapshot else current.get('language')
         if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
             return 'server_batch_only_auto'
-        return 'server_batch_only_declared'
+        if not _declared_server_batch_eligible(pending, current, page=page):
+            return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
     if not units:
@@ -360,6 +449,7 @@ def _claim(
     external_evidence=None,
     enroll=False,
     page=None,
+    declared_server_batch=False,
 ):
     """Write the Go fence and marker before workerd sees audio.
 
@@ -442,12 +532,28 @@ def _claim(
             if (latest.get('record_validated_byok') is True) != byok or not _external_account_allowed(account, byok):
                 return 'stale'
             snapshot = latest.get('record_snapshot') or {}
+            row_server_batch = (
+                row.get('server_batch_only') is True
+                or (row.get('external_data') or {}).get('server_batch_only') is True
+            )
+            snapshot_server_batch = snapshot.get('server_batch_only') is True
+            if declared_server_batch:
+                from config.server_batch import SUPPORTED
+                from config.stt_provider_policy import normalized_stt_language
+
+                if (
+                    page is not None
+                    or not declared_server_batch_native_record_enabled()
+                    or not (snapshot_server_batch or row_server_batch)
+                    or normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED
+                ):
+                    return 'stale'
+            elif snapshot_server_batch or row_server_batch:
+                return 'stale'
             if (
                 latest.get('privacy_generation') != generation
                 or snapshot.get('language') != language
                 or row.get('language') != language
-                or snapshot.get('server_batch_only')
-                or (row.get('external_data') or {}).get('server_batch_only')
                 or (not byok and (latest.get('policy') or {}).get('provider_reason') == 'byok')
                 or not row.get('private_cloud_sync_enabled')
                 or (page is None and record_intake_priority(barrier['finished_at'], now, gpu=True) != Priority.FRESH)
@@ -480,6 +586,7 @@ def _claim(
                 'engine': 'go',
                 'kind': KIND,
                 **({'partial_content': content, 'page_keys': marker['page_keys']} if page is not None else {}),
+                **({'server_batch_only': True, 'byok': bool(marker.get('byok'))} if declared_server_batch else {}),
                 'engine_epoch': marker['engine_epoch'],
                 'job_id': marker['handle'],
                 'claim_token': marker['claim_token'],
@@ -578,6 +685,62 @@ async def _status(uid, handle):
     return (None if reply is None else reply.get('status')), (reply or {})
 
 
+def _valid_declared_speech_seconds(status) -> float | None:
+    seconds = status.get('speech_seconds')
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= MAX_ROUTE_SECONDS:
+        return None
+    return float(seconds)
+
+
+def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, now):
+    """Commit paid-once usage for a declared server_batch_only Go native Record completion."""
+    client = getattr(store, 'client', None)
+    ref_fn = getattr(store, 'ref', None)
+    if client is not None and callable(ref_fn) and hasattr(client, 'transaction'):
+        from database.batch_pipeline_backfill_usage import publish, usage_updates
+        from database.batch_pipeline_projection_usage import charge_chain, commit_usage
+        from database.llm_usage import resolve_usage_plan_id
+        from database.monthly_usage_totals import queue_increment
+        from utils.batch_pipeline.contracts import ProjectionBinding
+        from utils.batch_pipeline.projection import record_speech_steps
+
+        ledger_ref = ref_fn('content', _fence_key(uid, content))
+        binding = ProjectionBinding(uid, handle, content, (content,), record_origin=True, native_record=True)
+        stamp = datetime.fromtimestamp(now, timezone.utc)
+        plan = resolve_usage_plan_id(uid, firestore_client=client) if int(speech_seconds) else None
+        accounting = {
+            'hour': stamp.strftime('%Y-%m-%d-%H'),
+            'updates': (
+                usage_updates(stamp, int(speech_seconds), plan, source='record_batch') if int(speech_seconds) else {}
+            ),
+        }
+
+        def debit(tx):
+            ledger = ledger_ref.get(transaction=tx).to_dict() or {}
+            if not _same_fence(ledger, handle, token):
+                raise RuntimeError('declared native record fence changed')
+            if ledger.get('usage_committed_at') is not None:
+                return charge_chain(ledger)
+            commit_usage(client, tx, ledger_ref, ledger, binding, accounting, speech_seconds, now, queue_increment)
+            return [0.0, speech_seconds], [now]
+
+        steps, times = publish(client, uid, debit)
+        record_speech_steps(binding, 'record_batch', steps, times, now)
+        return True
+
+    def body(tx):
+        fence = tx.get('content', _fence_key(uid, content))
+        if not _same_fence(fence, handle, token):
+            return False
+        if fence.get('usage_committed_at') is None:
+            fence['usage_committed_at'] = datetime.fromtimestamp(now, timezone.utc)
+            fence['usage_committed_seconds'] = speech_seconds
+            tx.put('content', _fence_key(uid, content), fence)
+        return True
+
+    return store.run(body)
+
+
 async def _settle(store, uid, content, segment, fence, now):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
@@ -609,8 +772,31 @@ async def _settle(store, uid, content, segment, fence, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
     if state == 'completed':
+        declared_server_batch = fence.get('server_batch_only') is True
+        speech_seconds = _valid_declared_speech_seconds(status)
+        if declared_server_batch and not fence.get('byok'):
+            if speech_seconds is None:
+                return await held('held_unconfirmed', 'declared_speech_seconds_missing')
+            settled = await run_blocking(
+                db_executor, _settle_declared_usage, store, uid, content, handle, token, speech_seconds, now
+            )
+            if not settled:
+                _observe('fence_lost', content)
+                return {'outcome': 'go_fence_lost'}
         if await run_blocking(db_executor, _close, store, segment, handle, status, now):
-            _observe('completed_partial' if status.get('failed_segments') else 'completed', content)
+            outcome = 'completed_partial' if status.get('failed_segments') else 'completed'
+            mode = 'server_batch_declared' if declared_server_batch else 'live'
+            _observe(outcome, content)
+            _count(COMPLETIONS.labels(mode, outcome))
+            observe_serving_effect(now, completed=True)
+            logger.info(
+                'event=go_native_record_completion mode=%s outcome=%s speech_seconds=%.3f failed_segments=%d record=%s',
+                mode,
+                outcome,
+                speech_seconds or 0.0,
+                int(status.get('failed_segments') or 0),
+                str(content or '-')[:16],
+            )
         return {'outcome': 'go_completed', 'job_id': handle}
     await run_blocking(db_executor, _hold, store, segment, handle, now)
     _observe('stalled' if _stalled(fence, now) else 'pending', content, state)
@@ -711,6 +897,8 @@ async def route(
         _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
+    if page is None:
+        observe_serving_effect(now, completed=False)
     content, segment = pending['record_content_id'], pending['segment_id']
     if page is not None:
         content = page.content
@@ -763,11 +951,17 @@ async def route(
 
     pin = await run_blocking(db_executor, owner_pin, uid, store)
     enroll = external_evidence is not None and not fence and pin.engine == 'python' and pin.epoch < 2**63 - 1
+    declared_server_batch = page is None and _server_batch_marked(pending, current)
     if page is not None:
         if not (enroll or pin.admits_go) or not await run_blocking(
             sync_executor, go_session.native_record_ready, uid, partial=True
         ):
             return None
+    elif declared_server_batch:
+        if not (enroll or pin.admits_go):
+            return await decline('pin_not_go')
+        if not await run_blocking(sync_executor, go_session.native_record_ready, uid, declared_server_batch=True):
+            return await decline('transport_unconfigured', 'declared_not_ready')
     elif enroll:
         if not await run_blocking(sync_executor, go_session.native_record_ready, uid):
             return await decline('transport_unconfigured', 'native_not_ready')
@@ -821,6 +1015,7 @@ async def route(
             'upload_revision': revision,
             'engine_epoch': epoch,
             'routed_at': now,
+            **({'server_batch_only': True, 'byok': byok} if declared_server_batch else {}),
         }
         if page is not None:
             marker['page_keys'] = upload.ordered_keys()
@@ -839,6 +1034,7 @@ async def route(
             external_evidence=external_evidence,
             enroll=enroll,
             page=page,
+            declared_server_batch=declared_server_batch,
         )
         if claimed == 'stale':
             return await decline('ineligible', 'claim_changed')
