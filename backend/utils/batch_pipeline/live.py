@@ -828,10 +828,12 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'verified_terminal_token': go_outcome['verified_terminal_token'],
         }
     # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
-    if not python_admission and (
-        current.get('record_audio_partial') or not go_native_record.native_record_cohort_contains(uid)
-    ):
-        raise ValueError(PYTHON_SERVING_OFF)
+    if not python_admission:
+        if current.get('record_audio_partial'):
+            raise ValueError(PYTHON_SERVING_OFF)
+        if not go_native_record.native_record_cohort_contains(uid):
+            go_native_record.observe_caller_skip()
+            raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())

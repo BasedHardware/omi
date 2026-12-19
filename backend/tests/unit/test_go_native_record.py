@@ -578,8 +578,11 @@ def test_serving_off_refuses_before_any_audio_io_when_go_cannot_take_it(request,
     row = conversation(status='completed', record_audio_closed=True, record_audio_partial=in_cohort)
     live, store, pending = _serving_off_admission(monkeypatch, row)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
+    skipped = go_native_record._SKIPPED.labels('caller')
+    before = skipped._value.get()
     with pytest.raises(ValueError) as error:
         asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    assert skipped._value.get() == before + int(not in_cohort)  # Partial captures never check the cohort.
     assert str(error.value) == PYTHON_SERVING_OFF and failure_backs_off(error.value)
     assert store.rows[JOB]['state'] == 'record_pending'
 
