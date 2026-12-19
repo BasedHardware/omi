@@ -65,6 +65,11 @@ where writes land, and that runtime's own C4 probe stays off until the busy-disp
   follow-up is created as before. Confirming BASIC-view `dispatch_count`/`schedule_time` in a non-prod queue,
   the grant and the probe's latency on the canary runtime is a pre-canary gate.
 
+## Ramp
+
+`passes` (the reconcile runtime's first ramp stage) enables only C2 and C3: one ordinary wake per committed pass
+and named continuations. C1 owed-write names and the C4 follow-up probe stay off until a later stage. `on` enables all four.
+
 ## Rollback
 
 Unset `CONVERSATIONS_V3_WAKE_COALESCE` (or `off`) on the runtimes it was turned on. It is read per call. Owed
