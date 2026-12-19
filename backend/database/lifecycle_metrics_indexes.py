@@ -1,7 +1,9 @@
 """Pure index declarations for lifecycle alarm samplers and minimal CI."""
 
-from config.capture_retention import RETAINED_AT
 from database.firestore_query_types import FirestoreIndexField, FirestoreIndexRequirement
+
+# Firestore readiness copies the index registry without the runtime config package.
+RETAINED_AT = 'retained_without_transcription_at'
 
 
 def _index(name, collection, *fields, scope='COLLECTION'):
