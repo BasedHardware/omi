@@ -906,6 +906,9 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -1440,6 +1443,9 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
@@ -2018,6 +2024,9 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
@@ -2550,6 +2559,9 @@ overlay:
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # SCA-4917: the shipped table (vendor_route_table.prod.json, cjk-soniox-1214), the one it replaced and
           # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
           # no cap (page omi-batch-soniox-daily-hours).
