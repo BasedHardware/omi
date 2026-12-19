@@ -521,7 +521,8 @@ class TestLimitlessUploadAndWorkerRoute:
         assert ok.status_code == 200
         assert ok.json() == {"status": "completed", "job_id": "job-ok"}
         retry = client.post(cloud_tasks.IMPORT_JOBS_PATH, json={"job_id": "transient"})
-        assert retry.status_code == 503
+        assert retry.status_code == 409
+        assert retry.json() == {"status": "retry", "reason": "dependency_warming"}
 
 
 class TestLazyStaleJobReapingOnRead:

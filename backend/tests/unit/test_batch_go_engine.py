@@ -423,7 +423,7 @@ def test_failed_session_submit_counts_once_and_keeps_retry_boundary(monkeypatch,
         disposition = 'staged' if failure == 'staged' else 'accepted'
         return httpx.Response(200, json={'version': 1, 'disposition': disposition, 'upload_id': 'private-detail'})
 
-    counters = (batch_rollout.go_intake_error, batch_rollout.go_intake_ok, batch_rollout.go_intake_deadline)
+    counters = (batch_rollout.go_intake_error(reason), batch_rollout.go_intake_ok, batch_rollout.go_intake_deadline)
     before = [c._value.get() for c in counters]
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
@@ -928,10 +928,10 @@ def test_session_privacy_fence_is_not_an_intake_outage(monkeypatch):
         raise go_session.AdmissionPrivacyBlocked
 
     monkeypatch.setattr(go_session, '_submit', blocked)
-    before = batch_rollout.go_intake_error._value.get(), batch_rollout.go_intake_ok._value.get()
+    before = batch_rollout.go_intake_error('gone')._value.get(), batch_rollout.go_intake_ok._value.get()
     with pytest.raises(go_session_intake.BatchPrivacyBlocked, match='recording_privacy_changed'):
         admit_one_unit(monkeypatch, close_before_send=False)
-    assert (batch_rollout.go_intake_error._value.get(), batch_rollout.go_intake_ok._value.get()) == before
+    assert (batch_rollout.go_intake_error('gone')._value.get(), batch_rollout.go_intake_ok._value.get()) == before
 
 
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])
@@ -942,7 +942,7 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
     fenced = tag in ('deleted', 'privacy')
     headers = {'X-Omi-Session-Rejection': tag} if tag else {}
     respond = MagicMock(side_effect=lambda request: httpx.Response(410, headers=headers))
-    counters = (batch_rollout.go_intake_error, batch_rollout.go_intake_ok, batch_rollout.go_intake_deadline)
+    counters = (batch_rollout.go_intake_error('gone'), batch_rollout.go_intake_ok, batch_rollout.go_intake_deadline)
     before = [c._value.get() for c in counters]
     expected = go_session_intake.BatchPrivacyBlocked if fenced else go_session.GoAdmissionUnavailable
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
@@ -957,6 +957,48 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
         f'event=go_session_admission status=410 reason={detail}',
         *([] if fenced else ['event=go_session_submit outcome=error reason=gone']),
     ]
+
+
+@pytest.mark.parametrize(
+    'tag,detail,expected',
+    [
+        ('invalid_input', 'chunk_kind', 'invalid_chunk_kind'),
+        ('invalid_input', 'prepare_manifest_key', 'invalid_prepare_manifest_key'),
+        ('manifest', 'record_target', 'invalid_record_target'),
+        ('wav', 'wav_header', 'invalid_wav_header'),
+        ('receipt_conflict', None, 'receipt_conflict'),
+        ('receipt_conflict', 'chunk_kind', 'receipt_conflict'),
+        ('invalid_input', None, 'invalid'),
+        ('invalid_input', 'private-detail', 'invalid'),
+        ('invalid_input', 'receipt_conflict', 'invalid'),
+        ('private-tag', 'chunk_kind', 'invalid'),
+    ],
+)
+def test_session_422_detail_keeps_retry_response(monkeypatch, caplog, tag, detail, expected):
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+    headers = {'X-Omi-Session-Rejection': tag}
+    if detail:
+        headers['X-Omi-Session-Rejection-Detail'] = detail
+    respond = MagicMock(side_effect=lambda request: httpx.Response(422, headers=headers, content=b'private-body'))
+    counter = batch_rollout.INTAKE.labels('go', 'error', expected, batch_rollout._REVISION, '')
+    before = counter._value.get()
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.GoAdmissionRefused) as caught:
+            admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
+    respond.assert_called_once()
+    assert caught.value.reason == expected
+    assert counter._value.get() == before + 1
+    assert f'event=go_session_submit outcome=error reason={expected}' in caplog.messages
+    assert 'private-' not in caplog.text
+    response = asyncio.run(
+        intake._upload_failure_response(caught.value, 'go_session_admit', 0, True, None, OWNER, 'id', [])
+    )
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '30'
+    assert json.loads(bytes(response.body))['code'] == 'sync_batch_unavailable'
 
 
 def test_lost_apid_response_replays_before_python_decode(monkeypatch):

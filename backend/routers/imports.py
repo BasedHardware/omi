@@ -37,6 +37,8 @@ from database.legal_holds import (
 )
 from models.import_job import ImportJobResponse, ImportJobStatus, ImportSourceType
 from utils import cloud_tasks
+from utils.observability.reasons import RetryReason
+from utils.workers.retry import retry_response
 from utils.conversations.typesense_index import delete_conversation_index_doc
 from utils.other import endpoints as auth
 from utils.other import storage
@@ -681,5 +683,5 @@ async def run_limitless_import_task(
         return {'status': 'malformed'}
     try:
         return await run_limitless_import_chunk(job_id.strip())
-    except LimitlessTransientError as exc:
-        raise HTTPException(status_code=503, detail='Limitless import chunk retry required') from exc
+    except LimitlessTransientError:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
