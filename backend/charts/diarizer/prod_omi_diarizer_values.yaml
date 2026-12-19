@@ -2,8 +2,14 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
-# This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
-replicaCount: 1
+# SCA-5987: zero. Live /v2/embedding serves from the batch L4 MPS clients
+# (liveEmbeddingL4.percent 100 below), and no other route had a request in 7
+# days (ro-prod GMP omi_diarizer_requests_total, read 2026-12-19 06:51Z: 3.46M
+# /v2/embedding, 0 on /v1/embedding, /v1/diarization and /v2/diarization). With
+# the pod gone, diarizer-pool (minNodeCount 0) drains its T4 node.
+# Rollback (T4 back first, then traffic): replicaCount 1 and autoscaling.enabled
+# true, wait for the pod to be ready, then liveEmbeddingL4.percent 0.
+replicaCount: 0
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
@@ -136,8 +142,10 @@ startupProbe:
   periodSeconds: 10
 
 # This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
+# Off while at zero: a positive-minimum HPA rescales an explicit zero (prod VAD,
+# 2026-11-28). The rest of this block is kept for the rollback above.
 autoscaling:
-  enabled: true
+  enabled: false
   minReplicas: 1
   maxReplicas: 10
   behavior:
@@ -231,12 +239,15 @@ gateway:
   enabled: true
   name: prod-omi-internal-gateway
 
-# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. Ramp 0 -> 10 -> 100
-# only while prod-omi-batch-pipeline-worker-live-embedding has ready endpoints;
-# 10 moves Cloud Run callers (shared Gateway) only, 100 also moves in-cluster
-# callers. Auto-rollback trigger and readback: the PR for SCA-5987. Rollback: 0.
+# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. 10 moves Cloud
+# Run callers (shared Gateway) only, 100 also moves in-cluster callers. This file
+# is the end state (100 with the T4 at zero). Release reaches it only while
+# prod-omi-batch-pipeline-worker-live-embedding has a ready endpoint in each zone:
+# 10 then 100 with the T4 still up (helm --reuse-values), 15 minutes each, then
+# this file. Falsifier at each step: /v2/embedding p95 above 150 ms or 5xx above
+# 0.5%. Rollback while the T4 is up: 0. After this file, see replicaCount above.
 liveEmbeddingL4:
-  percent: 0
+  percent: 100
   serviceName: prod-omi-batch-pipeline-worker-live-embedding
   servicePort: 8080
   targetPort: embedding

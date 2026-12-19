@@ -106,7 +106,7 @@ def test_switch_names_the_batch_service_and_pods_exactly():
     assert switch['servicePort'] == service['spec']['ports'][0]['port']
     assert switch['podSelector'] == service['spec']['selector']
     assert switch['targetPort'] == service['spec']['ports'][0]['targetPort']
-    assert switch['percent'] == 0  # Ships dark; Release ramps it.
+    assert switch['percent'] == 100  # The end state; Release ramps 10 -> 100 with the T4 up first.
 
 
 def test_disabled_renders_no_embedding_surface():
@@ -131,8 +131,8 @@ def test_unsafe_embedding_settings_refuse_to_render(arguments, message):
     assert result.returncode != 0 and message in result.stderr
 
 
-def route_rules(docs):
-    return by_kind(docs, 'HTTPRoute')['prod-omi-diarizer-gw']['spec']['rules']
+def route_rules(docs, name='prod-omi-diarizer-gw'):
+    return by_kind(docs, 'HTTPRoute')[name]['spec']['rules']
 
 
 def test_percent_zero_changes_nothing_for_callers():
@@ -175,3 +175,39 @@ def test_full_percent_moves_every_caller_and_keeps_the_t4_route_for_other_paths(
 def test_out_of_range_percent_refuses_to_render():
     result = diarizer(101)
     assert result.returncode != 0 and '[0, 100]' in result.stderr
+
+
+def test_prod_end_state_serves_every_caller_from_l4_with_the_t4_at_zero():
+    docs = documents(
+        render(
+            DIARIZER, 'prod-omi-diarizer', DIARIZER / 'prod_omi_diarizer_values.yaml', '--set', 'image.tag=synthetic'
+        )
+    )
+    embedding, default = route_rules(docs)
+    assert [(ref['name'], ref['weight']) for ref in embedding['backendRefs']] == [
+        (f'{BATCH_RELEASE}-live-embedding', 100)
+    ]
+    assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['omi.ai/live-embedding'] == BATCH_RELEASE
+    # No HPA: a positive-minimum HPA rescales an explicit zero (prod VAD, 2026-11-28).
+    assert by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']['replicas'] == 0
+    assert 'HorizontalPodAutoscaler' not in {doc['kind'] for doc in docs}
+    # Every other path still routes to the T4 Gateway Service: 0 requests in 7 days (2026-12-19).
+    assert default['backendRefs'][0]['name'] == 'prod-omi-diarizer-gw'
+
+
+def test_diarizer_batch_release_never_takes_the_live_switch():
+    docs = documents(
+        render(
+            DIARIZER,
+            'prod-omi-diarizer-batch',
+            DIARIZER / 'prod_omi_diarizer_values.yaml',
+            '-f',
+            str(DIARIZER / 'prod_omi_diarizer_batch_values.yaml'),
+            '--set',
+            'image.tag=synthetic',
+        )
+    )
+    service = by_kind(docs, 'Service')['prod-omi-diarizer-batch']
+    assert service['spec']['selector']['app.kubernetes.io/name'] == 'diarizer'
+    assert service['spec']['ports'][0]['targetPort'] == 8080
+    assert len(route_rules(docs, 'prod-omi-diarizer-batch-gw')) == 1
