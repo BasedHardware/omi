@@ -288,39 +288,17 @@ effective inputs, admission drift and concurrent changes. The fixture's
 coverage and writer-exclusion flags model preconditions that the production
 adapter must independently prove.
 
-## Automatic production promotion
+## Production promotion after development qualification
 
-Ordinary Pusher code changes ship under R-20261202-01. A successful main push
-run of `gcp_backend_pusher_auto_deploy.yml` triggers the image-only job. The job
-re-resolves that run and its development deployment and semantic qualification
-artifacts, and checks first-attempt Release Eligibility for the exact source SHA.
-It promotes the qualified digest into the production registry and verifies
-digest parity. The production job patches the image on the live Deployment and
-uses the live configuration. Release routes only decisions in the five reserved
-classes to David: new or increased spend above $20/day or $100 one-time
-(R-20261209-10), irreversible deletion, access or workflow edits, customer
-communications, and user-visible UX.
+A successful main push run of `gcp_backend_pusher_auto_deploy.yml` produces
+qualification evidence. Only an explicit `workflow_dispatch` can start
+`gcp_backend_pusher.yml`. The deployer selects a qualified digest, verifies
+an inverse and supplies the digest and qualification run ID to the protected
+production workflow. Keep unresolved writes on hold until Release reconciles
+the serving receipt. See [Protected workflow operation](#protected-workflow-operation).
 
-### Enable the automatic entry point
-
-Release provisions the dedicated `pusher-prod-auto` GitHub environment after
-the workflow and access changes have been reviewed. Restrict deployments to
-`main`, and leave the reviewer gate on the manual `prod` environment. In the new
-environment, set `GKE_CLUSTER` and `RUNTIME_GCP_PROJECT_ID` to the production
-targets and provision the Release notifier secrets `TELEGRAM_BOT_TOKEN` and
-`TELEGRAM_CHAT_ID`. Verify the existing production WIF bindings admit
-`BasedHardware/omi` on `main` for this workflow and environment, including the
-Firestore index reader. Confirm the deploy identity can read the serving
-Pusher Ingress and list Cloud Monitoring time series in `based-hardware`.
-Before enabling automatic promotion for the first time, run an approved full
-production Helm deployment and verify that it uploads a
-`pusher-prod-deployment-receipt` that matches the live Deployment. An older
-image-only receipt without its serving template hash is refused with
-`serving_receipt_requires_rebaseline`.
-Set the environment variable
-`PUSHER_AUTO_PROMOTE_ENABLED=true` to enable the workflow. Clear that value to
-pause future automatic runs. GitHub can replace a pending run in a concurrency
-group, so keep both acceptance changes far enough apart for each to serve.
+The automatic entry point is retired. Its guard and receipt
+formats remain relevant when reconciling historical attempts.
 
 ### Production request guard
 
@@ -567,18 +545,8 @@ where a candidate→baseline inverse does not apply.
 
 ### Manual recovery after a HOLD
 
-The next protected automatic run can finish a failed automatic reverse
-verification (`UNCERTAIN_AFTER_WRITE`, `reverse_serving_unverified`,
-`reverse_patch=succeeded`) without patching. The HOLD must already show
-the original UID and prior image. Its linked image-only receipt must be
-the immediately preceding write and prove the restored template. The job
-checks both producers, namespace and Deployment identity, rollout, drained
-old pods, ready digests, stable custody and the strict deploy-status report.
-On success the new receipt records `hold_recovery.status=REVERSED` with
-both artifact references. The original run stays failed. Source ordering
-and request windows still use the held run. Until a new write succeeds or
-is verified reversed, each automatic run repeats the readback. If the
-evidence is missing or any check fails, follow the manual steps below.
+Do not wait for another development qualification to resolve an uncertain
+production write. Reconcile the most recent write and its receipt first.
 
 The job may already have made its one reverse attempt; the receipt's
 `reverse_patch` says whether it was not attempted, rejected on preconditions,

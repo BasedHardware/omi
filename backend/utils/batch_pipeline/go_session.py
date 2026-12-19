@@ -108,7 +108,7 @@ class Upload:
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
         return 'bp_go_' + digest
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -120,6 +120,9 @@ class Upload:
         custody lease ends. Passed before any body byte is sent, the request is
         refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
         every request of the upload, and no owner proof outlives it.
+
+        ``byok`` signs BYOK funding into every request's owner proof; workerd
+        stamps it on each chunk (#27933). No key is sent.
         """
         keys = self._keys()
         handle = self.handle()
@@ -127,6 +130,8 @@ class Upload:
         if content_id is not None:
             wire['content_id'] = content_id
         if record is not None:
+            # Native Record funding comes from the validated claim, not sync request keys.
+            byok = record.get('byok') is True
             wire['kind'] = 'native_record'
             if 'ranges' in record:
                 wire['record_ranges'] = record['ranges']
@@ -151,7 +156,12 @@ class Upload:
             if length + bool(part) > remaining:
                 accepted = (
                     _submit(
-                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                        self.uid,
+                        b''.join([head, b','.join(part), tail]),
+                        handle,
+                        allow_staged=True,
+                        send_by=send_by,
+                        byok=byok,
                     )
                     or accepted
                 )
@@ -159,10 +169,8 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        # Record is one request. Funding belongs only in its authenticated proof.
-        funded = record is not None and record.get('byok') is True
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=funded) or accepted
+            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 

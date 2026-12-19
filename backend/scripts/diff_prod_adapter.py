@@ -198,6 +198,64 @@ BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
         ')'
     ),
 }
+# SCA-5987 (David, 2026-12-17): GPU leaf stage time, deep-split per process, with a
+# worker_flight lock backstop and a fleet fail-to-max branch. A pinned addition: the
+# batch HPA reads it only when the chart sets autoscaling.useGpuStageBusy.
+GPU_STAGE_LOCK_BACKSTOP = 0.66  # HPA chain target 0.56 / 0.85 queueing lock occupancy
+GPU_STAGE_FAIL_TO_MAX_SHARE = 0.05  # fleet GPU share of flight time; 7d min 0.17
+BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_stage_seconds_sum$',
+        'as': 'omi_batch_pipeline_gpu_stage_busy_seconds',
+    },
+    'metricsQuery': """(
+  sum by (namespace) (
+    max by (namespace, pod) (
+      (
+        sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60)))
+        * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+        / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+        >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+      )
+      or
+      0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+    )
+    and on (namespace, pod)
+    (
+      (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+      and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+    )
+  )
+  and on (namespace)
+  (
+    sum by (namespace) (
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60))
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
+    >= 0.05 * sum by (namespace) (
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
+  )
+)
+or
+count by (namespace) (
+  max by (namespace, pod) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+  and on (namespace, pod)
+  (
+    (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+    and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+  )
+)""",
+}
 # Parakeet queue-age rules (50737e86a7), held back from prod for the Listen-only
 # render; dev serves them already.
 PARAKEET_QUEUE_RULES: list[dict[str, Any]] = [
@@ -254,7 +312,7 @@ LISTEN_REQUESTS_QUERIES = {
     ),
     'metricsQuery': (LISTEN_REQUESTS_UPGRADES_ONLY, LISTEN_REQUESTS_ALL_CODES, LISTEN_REQUESTS_BOTH_BACKENDS),
 }
-# Only these changes to existing rules and the pinned shadow addition above
+# Only these changes to existing rules and the pinned additions above
 # may differ from the captured live rules.
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
@@ -301,6 +359,11 @@ def expected_config(live):
         shadow[0].update(copy.deepcopy(CLAIMABLE_RULE))
     elif shadow != [CLAIMABLE_RULE]:
         raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
+    gpu_stage = [r for r in expected['externalRules'] if r['name']['as'] == BATCH_PIPELINE_GPU_STAGE_RULE['name']['as']]
+    if not gpu_stage:
+        expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_GPU_STAGE_RULE))
+    elif gpu_stage != [BATCH_PIPELINE_GPU_STAGE_RULE]:
+        raise ValueError('Unexpected live GPU stage busy rule: reconcile and review first')
     foreground = [r for r in expected['externalRules'] if r['name']['as'] == FOREGROUND_CLAIMABLE_RULE['name']['as']]
     if not foreground:
         expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
@@ -372,11 +435,13 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
 
 
 # The only rules a rollback may drop: the additions this reviewed upgrade
-# introduces (shadow and foreground claimable rules and Listen slot B rules).
+# introduces (shadow and foreground claimable rules, GPU stage busy rule and
+# Listen slot B rules).
 # A live HPA that consumes one still blocks dropping it (rollback_errors).
 ROLLBACK_REMOVABLE_RULES = frozenset(
     {
         CLAIMABLE_RULE['name']['as'],
+        BATCH_PIPELINE_GPU_STAGE_RULE['name']['as'],
         FOREGROUND_CLAIMABLE_RULE['name']['as'],
         *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
     }
