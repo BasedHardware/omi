@@ -23,6 +23,7 @@ the noise.
 """
 
 import asyncio
+from functools import partial
 import json
 import logging
 import time
@@ -34,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from database.redis_db import r as redis_client
 from utils.executors import db_executor, run_blocking
+from utils.llm.user_voice import apply_user_voice_to_proposed_message, record_contact_handles_for_user_voice
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -341,6 +343,19 @@ def _build_one(
             # Nothing is marked or announced, so the phone never sees the call.
             logger.info('Device tool refused uid=%s tool=%s handled_by=%s', uid, name, refusal['app_id'])
             return json.dumps(refusal)
+        started_at = time.monotonic()
+        if name == 'propose_message' and isinstance(kwargs.get('text'), str):
+            try:
+                kwargs['text'] = await run_blocking(
+                    db_executor,
+                    partial(apply_user_voice_to_proposed_message, uid, to=kwargs.get('to'), text=kwargs['text']),
+                )
+            except Exception as exc:
+                logger.warning(
+                    'Failed to apply user voice to propose_message uid=%s error_type=%s',
+                    uid,
+                    type(exc).__name__,
+                )
         call_id = str(uuid.uuid4())
         request = {
             'call_id': call_id,
@@ -349,7 +364,6 @@ def _build_one(
         }
 
         logger.info('Dispatching device tool uid=%s tool=%s call_id=%s', uid, name, call_id)
-        started_at = time.monotonic()
         # Marked before the frame goes out, so the result endpoint can never
         # observe a result for a call this uid was not actually asked to make.
         await run_blocking(db_executor, mark_device_tool_inflight, uid, call_id)
@@ -363,6 +377,8 @@ def _build_one(
             # marker means a late submission is rejected rather than left in
             # Redis for the remainder of its TTL.
             await run_blocking(db_executor, clear_device_tool_inflight, uid, call_id)
+        if name == 'search_contacts' and result.get('ok'):
+            record_contact_handles_for_user_voice(uid, kwargs.get('query'), result)
         logger.info(
             'Device tool settled uid=%s tool=%s call_id=%s ok=%s elapsed_ms=%d',
             uid,
