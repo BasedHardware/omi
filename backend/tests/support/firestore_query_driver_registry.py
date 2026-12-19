@@ -194,9 +194,9 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
-    'database.conversations_v3.commit_projection': 'af5e9bee95f6876b5534e8f354b30839407db9ada5ff25aab704908035c26ca3',
+    'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
-    'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
+    'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
@@ -299,7 +299,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': '56e079e58968a88affb07d1bd439f51170bce2289b581f97d0ed7a6bd43b1306',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '0ba2af31bbb8b9b7ff6985e10dfda9c807d50c87ceb04b14c1bb1015379d54de',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'b33ce45e243c19c714fe841922d68b681afe67a2d4d2d5e40bd78a1cd6ac46cf',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -4052,6 +4052,8 @@ for entry in (
         'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
         'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
+        'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
+        'Readback compares the staged patch against the same by-ID reread. No new query. '
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query.',
         expect_observed=False,
