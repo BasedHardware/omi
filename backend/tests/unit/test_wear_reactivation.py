@@ -338,22 +338,83 @@ def test_control_is_the_tenth_the_spec_names() -> None:
 
 
 def test_the_steps_and_their_days() -> None:
-    assert [push.step_for(n).slug for n in (1, 2, 3)] == ['whats_new', 'omi_for_mac', 'connect_ai']
-    later = [push.step_for(n).slug for n in range(4, 4 + 2 * len(push.ROTATION))]
+    assert [push.step_for(n).slug for n in (1, 2)] == ['whats_new', 'connect_ai']
+    later = [push.step_for(n).slug for n in range(3, 3 + 2 * len(push.ROTATION))]
     assert later[: len(push.ROTATION)] == later[len(push.ROTATION) :] == [step.slug for step in push.ROTATION]
     assert len(push.ROTATION) >= 6
     assert [push.gap_after(n) for n in (1, 2, 3, 4, 9)] == [
-        timedelta(days=4),
         timedelta(days=7),
         timedelta(days=14),
         timedelta(days=14),
         timedelta(days=14),
+        timedelta(days=14),
     ]
-    assert [push.step_label(n) for n in (1, 2, 3, 4, 20)] == ['r1', 'r2', 'r3', 'later', 'later']
+    assert [push.step_label(n) for n in (1, 2, 3, 4, 20)] == ['r1', 'r2', 'later', 'later', 'later']
     assert push.SILENT_AFTER == timedelta(hours=72) and push.SEND_LOCAL_HOUR == 10
     assert push.OLD_PUSH_GAP == old_push.MIN_GAP
     assert reactivation_db._PENDANT_SOURCES == notification_db.OMI_DEVICE_SOURCES
     assert reactivation_db._PHONE_APP_PLATFORMS == notification_db.PHONE_APP_PLATFORMS
+
+
+def test_omi_for_mac_is_never_scheduled_or_sent_and_legacy_state_advances_cleanly(world: World) -> None:
+    """Regression (R-20261214-01): omi_for_mac is absent from sequence & rotation, and legacy step>=2 state transitions cleanly."""
+    all_steps = [push.step_for(n) for n in range(1, 50)]
+    assert all(step.slug != 'omi_for_mac' for step in all_steps)
+    assert all('macos.omi.me' not in f'{step.title} {step.body}'.lower() for step in all_steps)
+    assert all('omi for mac' not in f'{step.title} {step.body}'.lower() for step in all_steps)
+
+    # Owner A already received legacy step 2 (omi_for_mac) before this change shipped:
+    # next pass advances cleanly to step 3 (meeting) without crashing or re-sending omi_for_mac/whats_new.
+    legacy_uid = _uid_in(push.TEST, skip=1)
+    world.add(legacy_uid, silent_hours=300)
+    lapse_ts = int(world.last_end[legacy_uid].timestamp())
+    world.redis.zadd('wear_reactivation:owners', {legacy_uid: lapse_ts})
+    world.redis.zadd('wear_reactivation:next', {legacy_uid: int(NOW.timestamp()) - 60})
+    world.redis.hset(
+        f'wear_reactivation:state:{legacy_uid}',
+        mapping={
+            'lapse': str(lapse_ts),
+            'step': '2',
+            'last': str(int((NOW - timedelta(days=7)).timestamp())),
+            'tz': LA,
+        },
+    )
+    world.redis.set(f'wear_reactivation:assigned:{legacy_uid}', 'test')
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
+
+    outcomes = world.run()
+    assert outcomes['sent:later'] == 1
+    assert world.step(legacy_uid) == 3
+    assert len(world.sent) == 1
+    assert world.sent[0].title == push.step_for(3).title
+    result = world.named(push.RESULT_EVENT)[0][1]
+    assert result['step'] == 3 and result['step_id'] == 'meeting'
+
+    # Owner B already had legacy step 2 (omi_for_mac) and records again: conversion emits cleanly without crashing.
+    converted_uid = _uid_in(push.TEST, skip=2)
+    world.add(converted_uid, silent_hours=300)
+    old_lapse_ts = int(world.last_end[converted_uid].timestamp())
+    world.redis.zadd('wear_reactivation:owners', {converted_uid: old_lapse_ts})
+    world.redis.zadd('wear_reactivation:next', {converted_uid: int(NOW.timestamp()) - 60})
+    world.redis.hset(
+        f'wear_reactivation:state:{converted_uid}',
+        mapping={
+            'lapse': str(old_lapse_ts),
+            'step': '2',
+            'last': str(int((NOW - timedelta(days=2)).timestamp())),
+            'tz': LA,
+        },
+    )
+    world.redis.set(f'wear_reactivation:assigned:{converted_uid}', 'test')
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
+    world.last_end[converted_uid] = NOW - timedelta(hours=1)
+
+    outcomes2 = world.run()
+    assert outcomes2['recorded_again:test'] == 1
+    recorded = [props for uid, props, _at in world.named(push.RECORDED_EVENT) if uid == converted_uid]
+    assert len(recorded) == 1
+    assert recorded[0]['steps'] == 2 and recorded[0]['last_step_id'] != 'omi_for_mac'
+    assert world.step(converted_uid) == 0
 
 
 def test_the_copy_is_plain_and_names_no_offer() -> None:
@@ -608,7 +669,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         world.now = NOW + timedelta(hours=hours)
         assert not any(name.startswith('sent') for name in world.run())
     days = 0
-    for number, gap in ((2, 4), (3, 7), (4, 14), (5, 14)):
+    for number, gap in ((2, 7), (3, 14), (4, 14)):
         days += gap
         world.now = NOW + timedelta(days=days - 1)
         world.run()
@@ -619,7 +680,6 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         assert world.sent[-1].title == push.step_for(number).title
     assert [e[1]['step_id'] for e in world.named(push.RESULT_EVENT)] == [
         'whats_new',
-        'omi_for_mac',
         'connect_ai',
         'meeting',
         'daily_recap',
@@ -633,7 +693,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
     assert world.run()['sweep_recorded_again:test'] == 1
     ((uid, properties, at),) = world.named(push.RECORDED_EVENT)
     assert uid == TEST_UID and at == recorded
-    assert properties['steps'] == 5 and properties['arm'] == 'test' and properties['last_step_id'] == 'daily_recap'
+    assert properties['steps'] == 4 and properties['arm'] == 'test' and properties['last_step_id'] == 'daily_recap'
     assert properties['silent_days'] == (recorded - lapse).days and properties['hours_since_last_step'] == 48
     assert properties['channel'] == 'push'
     assert world.step(TEST_UID) == 0
@@ -661,7 +721,7 @@ def test_control_takes_the_same_steps_and_gets_no_push(world: World) -> None:
     assert world.step(CONTROL_UID) == 1
     # No hold on the 24 to 72 h push: control keeps today's pushes.
     assert not world.redis.exists(f'users:{CONTROL_UID}:silent_device_push')
-    world.now = NOW + timedelta(days=4)
+    world.now = NOW + timedelta(days=7)
     assert world.run()['control_held:r2'] == 1
     world.last_end[CONTROL_UID] = world.now + timedelta(hours=5)
     world.now += timedelta(hours=6)
@@ -792,7 +852,7 @@ def test_an_indexed_owner_with_no_pendant_conversation_keeps_their_place(world: 
     world.now = NOW + timedelta(days=1)
     outcomes = world.run()
     assert outcomes['sweep_no_pendant_row'] == 1 and len(world.sent) == 1
-    world.now = NOW + timedelta(days=4)
+    world.now = NOW + timedelta(days=7)
     assert world.run()['sent:r2'] == 1
 
 

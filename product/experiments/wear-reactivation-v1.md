@@ -1,7 +1,7 @@
 # Wear reactivation sequence (`wear-reactivation-v1`)
 
 Nik asked for this on 2026-12-17: everyone who stops wearing the pendant gets a separate sequence
-of pushes and emails about what is new, Omi for Mac and integrations, always on, until most of
+of pushes and emails about what is new and integrations, always on, until most of
 them wear it again. This file covers the push half. Omi Support owns the emails and uses the same
 arm rule, so the holdout gets neither channel.
 
@@ -44,9 +44,10 @@ waiting at the next pass, 15 minutes later.
 | Step | When | `step_id` | Title | Body | Opens |
 |---|---|---|---|---|---|
 | 1 | 72 hours silent | `whats_new` | What's new in Omi | Omi now keeps recording through reconnects, and recordings upload on their own. Put it on today. | Home |
-| 2 | 4 days after step 1 | `omi_for_mac` | Omi for Mac | Omi also runs on your Mac and records your calls there. Get it at macos.omi.me with the same account. | Settings |
-| 3 | 7 days after step 2 | `connect_ai` | Use Omi in ChatGPT and Claude | Connect them in Settings. They can then answer from your Omi conversations and memories. | Settings |
-| 4 on | every 14 days | rotation | | | |
+| 2 | 7 days after step 1 | `connect_ai` | Use Omi in ChatGPT and Claude | Connect them in Settings. They can then answer from your Omi conversations and memories. | Settings |
+| 3 on | every 14 days | rotation | | | |
+
+(`omi_for_mac` was dropped per David's 2026-12-19 decision under `R-20261214-01`: macOS is maintenance-only.)
 
 The rotation, in order, then round again:
 
@@ -57,14 +58,13 @@ The rotation, in order, then round again:
 | `whats_new` | as step 1 | | |
 | `ask_about_today` | Ask Omi about your day | Wear Omi today, then open chat tonight and ask what you talked about. | Chat |
 | `tasks` | Let Omi keep your tasks | Wear Omi today. It picks out the tasks you mention and lists them in Tasks. | Tasks |
-| `omi_for_mac` | as step 2 | | |
 | `memories` | Omi remembers for you | Wear Omi today. It saves the facts you mention, and you can read them in Memories. | Memories |
 | `search` | Find anything you said | Wear Omi today. Later, search a name or a topic and Omi shows the conversation. | Search |
-| `connect_ai` | as step 3 | | |
+| `connect_ai` | as step 2 | | |
 
 No step carries anything the owner said, a price, a plan or an offer. The claims are the shipped
 product's: recording through reconnects and automatic upload (release notes 1.0.568 and 1.0.603),
-Omi for Mac at macos.omi.me with the same account, Connect AI in Settings, the evening recap.
+Connect AI in Settings, the evening recap.
 
 A new pendant recording ends the sequence. A later silence starts at step 1 again. There is no
 last step.
@@ -141,7 +141,7 @@ job's pass line, which is logged for every pass and names no account:
 wear_reactivation pass mode=on daily_cap=3000 owners=N waiting=N in_hour=N steps=N sent=N recorded_again=N duration_s=N outcomes={...}
 ```
 
-`outcomes` counts `sent:r1`, `sent:r2`, `sent:r3`, `sent:later`, `control_held:<step>`,
+`outcomes` counts `sent:r1`, `sent:r2`, `sent:later`, `control_held:<step>`,
 `not_delivered:<step>`, `recorded_again:test`, `recorded_again:control`, the same with a `sweep_`
 prefix when the sweep saw the recording, and each reason a step was not taken.
 

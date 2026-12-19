@@ -1,6 +1,6 @@
 """Reactivation sequence ``wear-reactivation-v1``: every owner who stops wearing the pendant gets
-a push at 72 hours of silence, another 4 days later, another 7 days after that, then one every
-14 days, until a new pendant recording ends the sequence (Nik, 2026-12-17, wear goal).
+a push at 72 hours of silence, another 7 days later, then one every 14 days, until a new pendant
+recording ends the sequence (Nik, 2026-12-17, wear goal).
 Pre-registration: product/experiments/wear-reactivation-v1.md.
 
 Runs inside the notifications job (every 15 minutes), after the skip-day pass. The Omi rule
@@ -16,9 +16,8 @@ full ``users`` scan — and reads each paired owner's newest pendant conversatio
 and conversions strictly on real pendant recordings (never on pairing-state sync timestamps).
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
-ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
-after step 2, and a further step every 14 days, each between 10:00 and 13:59 in the owner's stored
-time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
+ended. Step 1 is due once that is 72 hours ago, step 2 seven days after step 1, and a further step
+every 14 days, each between 10:00 and 13:59 in the owner's stored time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
 sequence, records ``Wear Reactivation Recorded`` when a step had been taken, and starts over from
 that row (a later silence begins at step 1). A step is not taken, and is looked at again later,
 when notifications are off, there is no push token or time zone, another wear push went in the
@@ -90,7 +89,7 @@ DEFAULT_DAILY_CAP = 3000
 MAX_DAILY_CAP = 30000
 
 SILENT_AFTER = timedelta(hours=72)
-STEP_GAPS = (timedelta(days=4), timedelta(days=7))
+STEP_GAPS = (timedelta(days=7),)
 LATER_GAP = timedelta(days=14)
 # A step goes out some minutes into its 10:00 hour, so the next is looked at from a little before
 # the full gap: the 10:00 hour that many days later.
@@ -174,20 +173,14 @@ class Step(NamedTuple):
 
 
 # No account content, no price, plan or billing word: these show on a lock screen. Every claim
-# is one the shipped product keeps (the release notes of 1.0.568 and 1.0.603, Omi for Mac at
-# macos.omi.me, Settings > Connect AI, the evening recap); the tap targets are routes the app
-# opens (app/lib/pages/home/home_deep_links.dart; a test pins them).
+# is one the shipped product keeps (the release notes of 1.0.568 and 1.0.603, Settings > Connect
+# AI, the evening recap); the tap targets are routes the app opens
+# (app/lib/pages/home/home_deep_links.dart; a test pins them).
 _WHATS_NEW = Step(
     'whats_new',
     "What's new in Omi",
     'Omi now keeps recording through reconnects, and recordings upload on their own. Put it on today.',
     '/conversations',
-)
-_OMI_FOR_MAC = Step(
-    'omi_for_mac',
-    'Omi for Mac',
-    'Omi also runs on your Mac and records your calls there. Get it at macos.omi.me with the same account.',
-    '/settings',
 )
 _CONNECT_AI = Step(
     'connect_ai',
@@ -195,9 +188,9 @@ _CONNECT_AI = Step(
     'Connect them in Settings. They can then answer from your Omi conversations and memories.',
     '/settings',
 )
-# Steps 1 to 3, in order.
-SEQUENCE = (_WHATS_NEW, _OMI_FOR_MAC, _CONNECT_AI)
-# Step 4 on, one every 14 days, round and round: use cases, with the three updates in between.
+# Steps 1 and 2, in order (omi_for_mac removed per R-20261214-01: macOS is maintenance-only).
+SEQUENCE = (_WHATS_NEW, _CONNECT_AI)
+# Step 3 on, one every 14 days, round and round: use cases, with the two updates in between.
 ROTATION = (
     Step(
         'meeting',
@@ -224,7 +217,6 @@ ROTATION = (
         'Wear Omi today. It picks out the tasks you mention and lists them in Tasks.',
         '/action-items',
     ),
-    _OMI_FOR_MAC,
     Step(
         'memories',
         'Omi remembers for you',
