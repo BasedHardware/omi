@@ -62,10 +62,11 @@ class DeleteLimitlessConversationsResponse(BaseModel):
     tags=['import'],
 )
 @max_part_size(IMPORT_MAX_PART_SIZE)
+@multipart_limits(single_file_limits(IMPORT_MAX_PART_SIZE))
 async def import_limitless_data(
     file: UploadFile = File(...),
     language: str = 'en',
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'import:upload', fail_closed=True)),
 ):
     """
     Start a Limitless data import from a ZIP file export.
@@ -80,7 +81,8 @@ async def import_limitless_data(
         ImportJobResponse with job_id and initial status
     """
     # Validate file type
-    if not file.filename or not file.filename.endswith('.zip'):
+    filename = os.path.basename((file.filename or '').replace('\\', '/'))
+    if not filename.endswith('.zip') or '\x00' in filename:
         raise HTTPException(status_code=400, detail="File must be a ZIP archive")
 
     # Create import job
@@ -88,11 +90,13 @@ async def import_limitless_data(
 
     # Save uploaded file to temp directory
     os.makedirs(TEMP_DIR, exist_ok=True)
-    zip_path = os.path.join(TEMP_DIR, f"{job.id}_{file.filename}")
+    zip_path = os.path.join(TEMP_DIR, f"{job.id}_{filename}")
 
     try:
-        # Stream the file to disk to avoid loading it all into memory
-        f = await run_blocking(storage_executor, open, zip_path, 'wb')
+        if os.path.dirname(os.path.realpath(zip_path)) != os.path.realpath(TEMP_DIR):
+            raise ValueError("Invalid upload path")
+        # Create exclusively so a pre-existing symlink is never followed.
+        f = await run_blocking(storage_executor, open, zip_path, 'xb')
         try:
             while contents := await file.read(1024 * 1024):  # Read in 1MB chunks
                 await run_blocking(storage_executor, f.write, contents)
