@@ -145,6 +145,28 @@ def test_stalled_rpc_uses_only_remaining_auth_budget(rpcs, authorization, stall)
     assert transport.log_mcp_request.call_args.kwargs['auth_queue_ms'] >= 0
 
 
+@pytest.mark.parametrize('queued_seconds', [4, 5])
+def test_queued_auth_cannot_restart_the_firestore_budget(rpcs, monkeypatch, queued_seconds):
+    rpcs.stall = 'token'
+    submit = transport.mcp_auth_executor.submit
+
+    def delayed_submit(fn, *args, **kwargs):
+        # Advance the RPC clock after context capture but before the worker runs.
+        rpcs.now += queued_seconds
+        return submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(transport.mcp_auth_executor, 'submit', delayed_submit)
+    app = FastAPI()
+    app.include_router(mcp_sse.router)
+    with TestClient(app) as client:
+        response = client.post('/v1/mcp', headers={'Authorization': OAUTH}, json={})
+    assert rpcs.now == 5
+    assert rpcs.calls == (['token'] if queued_seconds < 5 else [])
+    assert response.status_code == 503
+    assert response.json() == {'detail': DETAIL}
+    assert response.headers['retry-after'] == '30'
+
+
 @pytest.mark.parametrize('authorization', [LEGACY, OAUTH])
 def test_healthy_auth_reaches_both_fences_and_resets_budget(rpcs, authorization):
     assert auth.authenticate_mcp_request(authorization).uid == 'u'

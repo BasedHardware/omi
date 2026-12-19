@@ -29,7 +29,11 @@ _deadline: ContextVar[float | None] = ContextVar("mcp_auth_deadline", default=No
 
 @contextmanager
 def mcp_auth_budget() -> Iterator[None]:
-    """Start on the worker. Credential retries, repairs and account fences share the clock."""
+    """Reuse the transport deadline when run_blocking propagates it to the worker."""
+    if _deadline.get() is not None:
+        _remaining()  # A queued worker may start just as the caller times out.
+        yield
+        return
     token = _deadline.set(rpc_deadline.now() + MCP_AUTH_DB_TIMEOUT_SECONDS)
     try:
         yield

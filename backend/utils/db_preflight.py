@@ -67,12 +67,13 @@ def _sample_workers() -> None:
 
 
 @asynccontextmanager
-async def db_preflight_budget() -> AsyncIterator[None]:
+async def db_preflight_budget(*, timeout: float | None = None) -> AsyncIterator[None]:
     """Include queue time. Only use for reads or fenced, retry-safe preflight operations.
 
     Cancellation skips queued work. A worker that already started can still finish.
     """
-    deadline = asyncio.timeout(DB_PREFLIGHT_SECONDS)
+    limit = DB_PREFLIGHT_SECONDS if timeout is None else min(DB_PREFLIGHT_SECONDS, timeout)
+    deadline = asyncio.timeout(limit)
     try:
         async with deadline:
             yield
