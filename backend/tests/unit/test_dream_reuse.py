@@ -1,0 +1,133 @@
+"""Paired owner replay through the live Dream coordinator and encrypted run store."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from config.refactor_modes import uid_digest
+from config.shadow_expiry import SHADOW_EXPIRES
+from database import review_store
+from models.agent_tools import Search
+from tests.unit.test_dream_harness_runtime import UID, runtime, scripted, store  # pyright: ignore[reportUnusedImport]
+from utils import dream_agent, dream_reuse, dream_seed, dream_harness_transport as transport
+from utils.dream_harness_transport import MAIN_LANE, VERIFY_LANE
+from utils.dream_reuse import MODE, Shadow
+
+
+@pytest.fixture(autouse=True)
+def before_shadow_expiry(monkeypatch):
+    monkeypatch.setitem(SHADOW_EXPIRES, MODE, '2099-01-01')
+
+
+def test_explicit_shadow_cohort_only(monkeypatch):
+    monkeypatch.setenv('DREAM_EVIDENCE_REUSE_OWNER_SHA256S', uid_digest(UID))
+    for value in ('', 'off', 'serve', 'unknown'):
+        monkeypatch.setenv(MODE, value)
+        assert dream_reuse.start(UID) is None
+    monkeypatch.setenv(MODE, 'shadow')
+    assert dream_reuse.start(UID) is not None
+    assert dream_reuse.start('another-owner') is None
+
+
+def test_live_disagreement_wins_and_snapshot_is_private(runtime, monkeypatch):
+    monkeypatch.setenv(MODE, 'shadow')
+    monkeypatch.setenv('DREAM_EVIDENCE_REUSE_OWNER_SHA256S', uid_digest(UID))
+    load = dream_seed.load
+    live = scripted([False, False])
+    observed = []
+
+    def seed(uid, caps, *, shadow):
+        observed.append(shadow)
+        return load(uid, caps)
+
+    async def post(url, *, json, **kwargs):
+        result = await live(UID, json['model'], None, json['messages'])
+        message = result.messages[0] if result.messages else {'content': result.value.model_dump_json()}
+        return httpx.Response(
+            200,
+            json={
+                'choices': [{'message': message, 'finish_reason': 'stop'}],
+                'usage': {'prompt_tokens': 15, 'completion_tokens': 5},
+            },
+        )
+
+    monkeypatch.setattr(dream_seed, 'load', seed)
+    monkeypatch.setattr(transport.dream_capacity, 'available_model', AsyncMock(return_value=transport.DREAM_MODEL))
+    monkeypatch.setattr(transport, 'get_llm_gateway_client', lambda: SimpleNamespace(post=post))
+    monkeypatch.setattr(transport, 'get_llm_gateway_base_url', lambda: 'https://synthetic.invalid')
+    monkeypatch.setattr(transport, 'llm_gateway_headers', lambda **kwargs: {})
+    monkeypatch.setattr(transport, 'get_llm_gateway_semaphore', lambda: asyncio.Semaphore(1))
+    report = asyncio.run(dream_agent.run_pass(UID, judge=False))
+    assert report['outcomes'][0]['status'] == 'verifier_disagree'
+    assert 'reuse_v1' not in report
+    raw = runtime.rows['users', UID, 'dream_runs', report['run_id']]
+    assert 'reuse_v1' not in raw
+    source = review_store.require_doc(UID, raw)['source']
+    assert list(source['reuse_v1']['votes'].values()) == [[False, False]]
+    assert len(set(observed[0].verify)) == 2
+
+
+def replay(owner=UID, *, version: str | None = '1', hit='one', complete=True, window='today', votes=(True, True)):
+    shadow = Shadow(owner)
+    request = Search(mode='temporal', collections=['conversations'])
+    shadow.tool(request, {'results': [{'ref': hit}], 'complete': complete})
+    result = SimpleNamespace(cost_status='priced', cost_micro_usd=25)
+    for lane, role in [(MAIN_LANE, 'plan'), (VERIFY_LANE, 'audit'), (VERIFY_LANE, 'falsify')]:
+        shadow.observe({'model': lane, 'messages': [role]}, result)
+    item = SimpleNamespace(id='one', kind='dismiss_person', fences={'a': 1}, payload=lambda: {'id': 'one'})
+    session = SimpleNamespace(
+        finish=True,
+        rejections={},
+        unavailable={},
+        seed={},
+        counters={'tool:report_defect': 0},
+        staged={'one': item},
+        records=SimpleNamespace(targets={'one'}),
+        limits=SimpleNamespace(),
+        context_window=SimpleNamespace(describe=lambda: window),
+    )
+    shadow.finish(session, [{'version': version}], {'one': votes})
+    return shadow
+
+
+def test_fresh_results_versions_owner_and_expiration():
+    before = replay().snapshot
+    assert before and before == replay().snapshot
+    assert before != replay('other').snapshot
+    assert before != replay(version='2').snapshot
+    assert before != replay(hit='new').snapshot
+    assert before != replay(window='tomorrow').snapshot
+    assert replay(version=None).snapshot is None
+    assert replay(complete=False).snapshot is None
+    assert replay(votes=(True, None)).snapshot is None
+    shadow = replay()
+    for days in (-1, 1):
+        shadow.prior(
+            {'success': True, 'expires_at': datetime.now(timezone.utc) + timedelta(days=days)}, {'reuse_v1': before}
+        )
+        assert shadow.previous == (before if days > 0 else None)
+
+
+@pytest.mark.parametrize('window,group', [('today', 'exact'), ('tomorrow', 'window_shift')])
+def test_both_denominators_and_direction_of_differences(window, group):
+    def counts():
+        return [
+            next(iter(dream_reuse.QUALITY.labels(group, name).collect())).samples[0].value
+            for name in ('live', 'candidate', 'missed', 'stale')
+        ]
+
+    first = replay()
+    second = replay(window=window, votes=(False, False))
+    second.previous = first.snapshot
+    start = counts()
+    second.record()
+    middle = counts()
+    assert [a - b for a, b in zip(middle, start)] == [0, 1, 0, 1]
+    first.previous = second.snapshot
+    first.record()
+    assert [a - b for a, b in zip(counts(), middle)] == [1, 0, 1, 0]
