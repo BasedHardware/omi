@@ -5014,6 +5014,7 @@ environments:
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+            STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
             SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:

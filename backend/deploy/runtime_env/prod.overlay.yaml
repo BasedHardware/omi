@@ -1209,6 +1209,10 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+          # SCA-9798 / SCA-8945: keep paid Pro plan for consumer Stripe past_due subscriptions whose latest
+          # renewal invoice is open, attempted, subscription_cycle with amount_remaining > 0 until Stripe
+          # gives up or current_period_end passes. Rollback: set 'false' (fail-closed; no code revert needed).
+          STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
           # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
           # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
           # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
