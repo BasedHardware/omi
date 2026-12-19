@@ -1126,7 +1126,11 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         busy_owners.add(owner)
         try:
             try:
-                lookup = go_native_record.wants_lookup(pending)
+                # Join the bounded refresh before selecting the lease. The lookup
+                # marker is only an index, so admission still rechecks authority.
+                lookup = go_native_record.lookup_candidate(pending) and await _native_record_cohort_contains(
+                    pending['owner_id']
+                )
                 claimed = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment, lookup))
             except BatchPrivacyBlocked:
                 # The claim write meets the same privacy fence as admission;

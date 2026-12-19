@@ -491,13 +491,11 @@ def _remember_reseal(store, uid, content, segment, fence, revision, now):
     store.run(body)
 
 
-def wants_lookup(job):
-    # Resolve the cohort outside the retried lease transaction.
+def lookup_candidate(job) -> bool:
     return (
         (job.get('record_snapshot') or {}).get('server_batch_only') is True
         and not job.get('partial_coordinator')
         and declared_server_batch_native_record_enabled()
-        and native_record_cohort_contains(job['owner_id'])
     )
 
 

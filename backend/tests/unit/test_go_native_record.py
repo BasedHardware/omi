@@ -2230,6 +2230,13 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
 
 
+def test_cold_declared_grant_selects_lookup_on_first_lease(record_ramp, declared_drains):
+    _, reads, _ = record_ramp
+    assert reads == [1]
+    assert declared_drains.store.rows[JOB][go_native_record.MARKER] == {'lookup': True}
+    assert len(declared_drains.posts) == 1
+
+
 def test_lookup_lease_recovers_accepted_receipt_with_flags_off(declared_drains, monkeypatch):
     run = declared_drains
     job = run.store.rows[JOB]
