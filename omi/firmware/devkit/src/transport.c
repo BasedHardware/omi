@@ -19,6 +19,7 @@
 #include "button.h"
 #include "lib/battery/battery.h"
 #include "mic.h"
+#include "notify_cache.h"
 #include "sdcard.h"
 #include "speaker.h"
 #include "storage.h"
@@ -322,10 +323,24 @@ static ssize_t audio_data_write_handler(struct bt_conn *conn,
                                         uint8_t flags)
 {
     uint16_t amount = 400;
-    int16_t *int16_buf = (int16_t *) buf;
-    uint8_t *data = (uint8_t *) buf;
+#ifdef CONFIG_OMI_ENABLE_NOTIFICATION_CACHE
+    if (notify_cache_is_playing()) {
+        notify_cache_stop();
+    }
+    if (notify_cache_audio_lock(K_MSEC(20)) != 0) {
+        /* Tell the client instead of silently dropping the packet: a dropped
+         * write desyncs its 4-byte length header from the payload stream. */
+        return BT_GATT_ERR(BT_ATT_ERR_INSUFFICIENT_RESOURCES);
+    }
+    notify_cache_note_ble_audio();
+#endif
     bt_gatt_notify(conn, attr, &amount, sizeof(amount));
+#ifdef CONFIG_OMI_ENABLE_NOTIFICATION_CACHE
     amount = speak(len, buf);
+    notify_cache_audio_unlock();
+#else
+    amount = speak(len, buf);
+#endif
     return len;
 }
 
