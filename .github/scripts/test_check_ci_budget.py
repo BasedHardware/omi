@@ -565,6 +565,23 @@ jobs:
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_pull_request_skipped_job_has_no_pr_run_budget(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n", "  test:\n    if: github.event_name != 'pull_request'\n"
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_merge_group_runs_per_day"] = 60
+        row["rationale"] = "Skipped on pull requests; runs only in merge groups"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow skips its job on pull requests"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+        row["if"] = "github.event_name != 'push'"
+        self.save(data)
+        self.assertIn("PR job needs nonzero expected runs/day", " ".join(validate(self.root, self.base)))
+
     def test_merge_group_noop_forecast_requires_nonnegative_runs_and_positive_p50(self):
         self.path.write_text(MERGE_GROUP_WORKFLOW)
         refresh(self.root)

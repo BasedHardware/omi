@@ -153,6 +153,15 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                [
+                    'record_background_stt_exposed',
+                    'record_background_stt_late',
+                    'deleted',
+                    'discarded',
+                    'record_lane_owner',
+                    'record_audio_closed',
+                    'record_audio_partial',
+                ],
                 ['processing_tier'],
                 ['deleted'],
                 ['subscription'],

@@ -144,6 +144,8 @@ Python admission and merge wait for sealed handback to complete.
 
 Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
 `GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures in the external sync bucket.
+Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh.
+`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait. Neither path may use an expired grant.
 With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
@@ -299,6 +301,10 @@ response. A missing or unknown tag on 410, a missing receipt, or an ambiguous
 transport failure keeps the upload retryable. Native record custody is unchanged.
 Vendor speech evidence ends at the decoded WAV duration, before the minimum
 speech check.
+
+HTTP 422 adds an optional, fixed `X-Omi-Session-Rejection-Detail` for
+[diagnostics](changes/2026-12-19-go-session-422.md). Sync still returns 503
+with `Retry-After: 30`.
 
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
