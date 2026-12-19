@@ -10,31 +10,4 @@ export const metadata: Metadata = {
 
 export default function MemoriesPage() {
   redirect('/dreamforce');
-  // const previewId = searchParams.previewId;
-  // return (
-  //   <Fragment>
-  //     {/* <TrendingBanner /> */}
-  //     <div className="my-44 flex w-full px-4">
-  //       <div className="mx-auto w-full max-w-screen-xl">
-  //         <h1 className="text-center text-3xl font-bold text-white md:text-start md:text-4xl">
-  //           Memories
-  //         </h1>
-  //         <SearchControls>
-  //           <div className="mt-10 flex w-full items-start gap-10">
-  //             <div className="w-full">
-  //               <SearchBar />
-  //               <MemoryList />
-  //             </div>
-  //             <Tendencies />
-  //           </div>
-  //         </SearchControls>
-  //       </div>
-  //       <SidePanelWrapper previewId={previewId}>
-  //         <Suspense fallback={<LoadingPreview />}>
-  //           <SidePanel previewId={previewId} />
-  //         </Suspense>
-  //       </SidePanelWrapper>
-  //     </div>
-  //   </Fragment>
-  // );
 }
