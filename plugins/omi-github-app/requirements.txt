@@ -6,4 +6,6 @@ httpx==0.25.2
 openai==2.38.0
 requests==2.34.2
 anthropic==0.39.0
-
+cryptography==50.0.2
+PyJWT==2.15.1
+redis==5.0.8

@@ -1,6 +1,7 @@
 """Process configuration for the Go batch session and compute transports."""
 
 import logging
+import math
 import os
 from urllib.parse import urlsplit
 
@@ -51,6 +52,32 @@ def session_cohort_contains(uid: str) -> bool:
     return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid)
 
 
+BYOK_SYNC_PERCENT_ENV = 'GO_BATCH_BYOK_SYNC_PERCENT'
+
+
+def byok_sync_route_contains(uid: str) -> bool:
+    """Default 0: BYOK owners' sync uploads stay on Python. 1-100 lets that bucket enroll and admit to Go.
+
+    Go records the request's BYOK funding from the signed owner proof (#27933), as
+    Python records ``provider_reason='byok'``; no customer key leaves Python.
+    """
+    raw = os.getenv(BYOK_SYNC_PERCENT_ENV, '').strip()
+    try:
+        percent = float(raw) if raw else 0.0
+    except ValueError:
+        percent = math.nan
+    if not 0 <= percent <= 100:
+        # Never echo the value: a misplaced secret must not reach the logs.
+        logger.warning('%s must be a percent from 0 to 100; BYOK sync uploads stay on Python', BYOK_SYNC_PERCENT_ENV)
+        return False
+    return percent > 0 and valid_uid(uid) and cohort_bucket(uid, BYOK_SYNC_PERCENT_ENV) < percent
+
+
+def byok_held_on_python(uid: str, request_keys: bool) -> bool:
+    """A BYOK-keyed upload outside the BYOK percent cannot enter the Go session route."""
+    return request_keys and not byok_sync_route_contains(uid)
+
+
 NATIVE_RECORD_ROUTE_ENV = 'GO_BATCH_NATIVE_RECORD_ROUTE'
 NATIVE_RECORD_ALLOWLIST_ENV = 'GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST'
 
@@ -80,9 +107,20 @@ def native_record_owner_listed(uid: str) -> bool:
     return uid in owners
 
 
-def native_record_cohort_contains(uid: str) -> bool:
-    """New native recordings route to the Go session log only for listed owners with the route on."""
+def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
+
+
+def external_native_record_enabled(uid: str) -> bool:
+    return (
+        os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
+        and not step0_session_cohort_contains(uid)
+        and external_session_cohort_contains(uid)
+    )
+
+
+def native_record_cohort_contains(uid: str) -> bool:
+    return protected_native_record_enabled(uid) or external_native_record_enabled(uid)
 
 
 def session_log_configured() -> bool:
@@ -109,3 +147,7 @@ def compute_endpoint() -> tuple[str, str] | None:
         logger.warning('Go batch compute disabled: URL and OIDC audience are required')
         return None
     return url, audience
+
+
+def record_wal_route_enabled() -> bool:
+    return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'

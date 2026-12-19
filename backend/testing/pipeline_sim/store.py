@@ -453,6 +453,28 @@ class SimStore:
         self.apply(('jobs', segment_id), revoked)
         return True
 
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Model of database/batch_pipeline_recovery.retire_deleted_conversation_head."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        job = self.rows.get(('jobs', segment_id), {})
+        if job.get('state') != 'ready' or job.get('token'):
+            return None
+        if self.rows.get(('queues', f"{job['priority']}_{job['owner_key']}"), {}).get('head') != segment_id:
+            return None
+        client = self.customer.client
+        transaction = client.transaction()
+        try:
+            reason = retirable_head_reason(client, transaction, job)
+        finally:
+            client.transactions.clear()
+        if reason is None:
+            return None
+        self.run(lambda tx: unlink_ready_in_transaction(tx, job))
+        self.apply(('jobs', segment_id), {**job, **deleted_head_update(now, reason)})
+        return reason.value
+
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Model of cancel_fenced_recovery: revocation-only write allowed after privacy rejects ordinary writes."""
         from database.batch_pipeline_projection_protocol import normalized_binding

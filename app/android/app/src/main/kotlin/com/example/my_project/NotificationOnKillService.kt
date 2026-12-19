@@ -23,7 +23,11 @@ class NotificationOnKillService: Service() {
         title = intent?.getStringExtra("title") ?: ""
         description = intent?.getStringExtra("description") ?: ""
 
-        return START_STICKY
+        // MainActivity starts this service on every launch. A sticky restart after the
+        // OS kills the process arrives with a null intent and can never notify, so it
+        // only keeps a process alive: stop that one instead of rescheduling it.
+        if (title.isBlank() || description.isBlank()) stopSelf(startId)
+        return START_NOT_STICKY
     }
 
     @RequiresApi(Build.VERSION_CODES.O)

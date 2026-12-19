@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protected live relay upgrade. Also validates Helm's final render before any write."""
+"""Protected live relay upgrade: edge percentage or image digest. Also validates Helm's final render before any write."""
 
 import ipaddress
 import json
@@ -24,6 +24,7 @@ NS = "prod-omi-backend"
 RECEIVER = "prod-omi-backend-listen"
 CHART = "backend-go/deploy/listend"
 EDGE = "LISTEND_EDGE_PERCENT"
+PINNED = r"gcr[.]io/based-hardware/listend@sha256:[a-f0-9]{64}"
 METRICS = ["omi_listen_edge_" + suffix + "_total" for suffix in (
     "batches", "vad_shadow_windows", "vad_rotations", "vad_session_seconds",
 )]
@@ -149,27 +150,53 @@ def promotion(values, selector):
     scrape(get("podmonitoring", RECEIVER + "-bulk"), pods)
 
 
+def pod_uids(selector):
+    return {pod["metadata"]["uid"] for pod in get("pods", "-l", ",".join(f"{k}={v}" for k, v in selector.items()))["items"]}
+
+
+def drained(selector, old, image, timeout=240):
+    # Each previous pod closes its sockets within the 120s grace period. Wait
+    # until all are gone, then require every ready relay on the target image.
+    deadline = time.monotonic() + timeout
+    while pod_uids(selector) & old:
+        require(time.monotonic() < deadline, "previous relay pods still draining")
+        time.sleep(5)
+    require(all(container(pod, "listend")["image"] == image for pod in ready_pods(selector)),
+            "relay pods not on the target image")
+
+
 def change(mode, image, number):
-    target = {"listend-edge-one": 1, "listend-edge-zero": 0}[mode]
     revision(number)
     fingerprint = route()
     pinned = [RELEASE, "-n", NS, "--revision", str(number)]
     values = json.loads(read("helm", "get", "values", *pinned, "--all", "-o", "json"))
-    require(values["image"] == image and re.fullmatch(r"gcr[.]io/based-hardware/listend@sha256:[a-f0-9]{64}", image)
+    require(all(re.fullmatch(PINNED, str(ref)) for ref in (image, values["image"]))
             and values["upstream"] == f"ws://{RECEIVER}:8080" and values["replicaCount"] > 0
             and values["negName"] and values["route"]["canaryPercent"] > 0
-            and type(values["edgePercent"]) is int and values["edgePercent"] == 1 - target,
-            "expected live pinned release at opposite percentage")
+            and type(values["edgePercent"]) is int, "expected live pinned release")
+    if mode == "listend-image":
+        # Image only: the live edge percentage stays. The inverse is this mode
+        # with the previous digest at the next revision.
+        target = values["edgePercent"]
+        require(values["image"] != image, "relay already runs the target image")
+    else:
+        target = {"listend-edge-one": 1, "listend-edge-zero": 0}[mode]
+        require(values["image"] == image and values["edgePercent"] == 1 - target,
+                "expected live pinned release at opposite percentage")
     expected = resources(read("helm", "get", "manifest", *pinned))
     selector = check_live(expected)
     relay = container(expected["Deployment"]["spec"]["template"], "listend")
-    require(relay["image"] == image and env_value(relay, EDGE) == str(1 - target), "relay drift")
-    if target:
+    require(relay["image"] == values["image"] and env_value(relay, EDGE) == str(values["edgePercent"]),
+            "relay drift")
+    if target and mode != "listend-image":
         promotion(values, selector)
+    old = pod_uids(selector)
 
+    relay["image"] = image
     for entry in relay["env"]:
         if entry["name"] == EDGE:
             entry["value"] = str(target)
+    values["image"] = image
     values["edgePercent"] = target
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "pinned.json"
@@ -186,8 +213,10 @@ def change(mode, image, number):
     read("kubectl", "-n", NS, "rollout", "status", "deployment/" + RELEASE, "--timeout=120s")
     revision(number + 1)
     check_live(expected)
+    drained(selector, old, image)
     require(route() == fingerprint, "route changed during rollout")
-    print(f"{RELEASE} revision {number + 1} ready at {target}% with unchanged route. Check old sockets and batches.")
+    print(f"{RELEASE} revision {number + 1} ready on {image} at {target}% with unchanged route and "
+          "previous pods gone. Check reconnects and batches.")
 
 
 def post_render(manifest):

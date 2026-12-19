@@ -230,3 +230,16 @@ strategy:
 gateway:
   enabled: true
   name: prod-omi-internal-gateway
+
+# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. Ramp 0 -> 10 -> 100
+# only while prod-omi-batch-pipeline-worker-live-embedding has ready endpoints;
+# 10 moves Cloud Run callers (shared Gateway) only, 100 also moves in-cluster
+# callers. Auto-rollback trigger and readback: the PR for SCA-5987. Rollback: 0.
+liveEmbeddingL4:
+  percent: 0
+  serviceName: prod-omi-batch-pipeline-worker-live-embedding
+  servicePort: 8080
+  targetPort: embedding
+  podSelector:
+    app.kubernetes.io/name: batch-pipeline-worker
+    omi.ai/live-embedding: prod-omi-batch-pipeline-worker

@@ -7,6 +7,12 @@ import 'package:omi/services/devices/models.dart';
 
 const int beeCmdGetFirmwareVersion = 0xC005;
 
+const int _adtsHeaderLength = 7;
+
+/// A valid ADTS frame is at most 8191 bytes, so a backlog this large means the
+/// stream lost sync; drop it rather than grow without bound.
+const int _maxAudioBufferBytes = 64 * 1024;
+
 class BeeDeviceConnection extends CustomDeviceConnection {
   final _audioBuffer = <int>[];
   String? _cachedFirmwareVersion;
@@ -60,25 +66,52 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     return {'type': 'response', 'code': responseCode, 'payload': payload};
   }
 
+  /// Returns the next complete ADTS frame; any further frames stay buffered.
+  /// The audio listener uses [processAudioPackets], which drains them all.
   @override
   List<int>? processAudioPacket(List<int> data) {
-    if (data.length < 2) return null;
-    _audioBuffer.addAll(data.sublist(2));
+    if (!_appendAudioPayload(data)) return null;
+    return _nextAdtsFrame();
+  }
 
-    while (_audioBuffer.length >= 7) {
+  @override
+  List<List<int>> processAudioPackets(List<int> data) {
+    if (!_appendAudioPayload(data)) return const [];
+    final frames = <List<int>>[];
+    for (var frame = _nextAdtsFrame(); frame != null; frame = _nextAdtsFrame()) {
+      frames.add(frame);
+    }
+    return frames;
+  }
+
+  bool _appendAudioPayload(List<int> data) {
+    if (data.length < 2) return false;
+    _audioBuffer.addAll(data.sublist(2));
+    if (_audioBuffer.length > _maxAudioBufferBytes) {
+      _audioBuffer.removeRange(0, _audioBuffer.length - _maxAudioBufferBytes);
+    }
+    return true;
+  }
+
+  /// Mirrors macOS `BeeDeviceConnection.nextADTSFrame`: skip bytes until an
+  /// ADTS sync word whose frame length covers at least its own header.
+  List<int>? _nextAdtsFrame() {
+    while (_audioBuffer.length >= _adtsHeaderLength) {
       if (_audioBuffer[0] != 0xFF || (_audioBuffer[1] & 0xF0) != 0xF0) {
         _audioBuffer.removeAt(0);
         continue;
       }
 
       final frameLength = ((_audioBuffer[3] & 0x03) << 11) | (_audioBuffer[4] << 3) | ((_audioBuffer[5] & 0xE0) >> 5);
-
-      if (_audioBuffer.length >= frameLength) {
-        final frame = _audioBuffer.sublist(0, frameLength);
-        _audioBuffer.removeRange(0, frameLength);
-        return frame;
+      if (frameLength < _adtsHeaderLength) {
+        _audioBuffer.removeAt(0);
+        continue;
       }
-      break;
+      if (_audioBuffer.length < frameLength) return null;
+
+      final frame = _audioBuffer.sublist(0, frameLength);
+      _audioBuffer.removeRange(0, frameLength);
+      return frame;
     }
     return null;
   }
@@ -163,6 +196,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
+    // A saved-pendant reconnect reuses this object; a partial frame from the
+    // previous link would desync the new stream.
+    _audioBuffer.clear();
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
     await _queryFirmwareVersion();
     if (_cachedFirmwareVersion != null) {
