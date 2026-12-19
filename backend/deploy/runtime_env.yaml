@@ -3287,7 +3287,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'true'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
-          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '1', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'true'}
@@ -3536,9 +3536,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: BATCH_FINAL_PASS_ENABLED
-            category: ops_kill
-          BATCH_VENDOR_VAD_SLICING_ENABLED:
-            value: '0'
             category: ops_kill
           STT_GPU_FLEET_OFF:
             value: 'true'
@@ -3890,9 +3887,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: BATCH_FINAL_PASS_ENABLED
-            category: ops_kill
-          BATCH_VENDOR_VAD_SLICING_ENABLED:
-            value: '0'
             category: ops_kill
           PUSHER_MAX_CLOSED_RECORD_DRAINS: {value: '64', category: rollout}
           PUSHER_ABANDON_EVICTED_TOKENS:
@@ -4683,6 +4677,12 @@ environments:
               category: reliability
             SUPERWALL_FIRST_REPORT_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report
+              category: reliability
+            IMPORT_JOBS_TASKS_QUEUE:
+              value: import-jobs
+              category: reliability
+            IMPORT_JOBS_HANDLER_URL:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run
               category: reliability
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
@@ -6836,6 +6836,12 @@ environments:
               category: reliability
             SUPERWALL_FIRST_REPORT_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report
+              category: reliability
+            IMPORT_JOBS_TASKS_QUEUE:
+              value: import-jobs
+              category: reliability
+            IMPORT_JOBS_HANDLER_URL:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run
               category: reliability
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}

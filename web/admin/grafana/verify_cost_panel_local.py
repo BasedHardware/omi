@@ -81,7 +81,8 @@ def ledger_rows():
     """Ledger cost rows (lib/wall-ledger.ts ledgerCostFrame shape), one old-method gap day."""
     groups = ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable", "gcpFixed", "saasInfra", "otherFixed"]
     detail = ["openai", "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone",
-              "ptMemo", "devMemo", "modulateModelled", "codingPlansMemo", "engineeringTooling", "gcpOneTimeMemo"]
+              "ptMemo", "devMemo", "modulateModelled", "codingPlansMemo", "replicateMemo", "xaiMemo",
+              "anthropicSeatsMemo", "engineeringTooling", "gcpOneTimeMemo"]
     rows = []
     for i, day in enumerate(DAYS):
         row = {"date": f"{day}T00:00:00Z", "live": 0, "costSource": "ledger", "basisVersion": "2026-11-28.1",
@@ -94,11 +95,16 @@ def ledger_rows():
         else:
             row.update(gcpUsage=900, llm=500, stt=260, feesPinecone=120, otherVariable=None, gcpFixed=1300,
                        saasInfra=200, prodSaas=80, otherFixed=None, variableTotal=1780, allInTotal=3280, total=3280,
-                       realProdCogs=3360, memoTotal=420, revenuePerDay=3300, trialAdjustedRevenuePerDay=3600,
+                       realProdCogs=3360, revenuePerDay=3300, trialAdjustedRevenuePerDay=3600,
                        openai=150, anthropic=40, vertexPaygo=310, soniox=200,
                        modulate=60, stripeSubscription=40, pinecone=80, ptMemo=380, devMemo=40,
-                       modulateModelled=55, codingPlansMemo=15, engineeringTooling=185,
+                       modulateModelled=55, codingPlansMemo=1.92, engineeringTooling=185,
+                       replicateMemo=None if i == 1 else 78.19, xaiMemo=12 if i == 3 else 0,
+                       anthropicSeatsMemo=23 if i == 3 else 0,
                        gcpOneTimeMemo=640 if i == 4 else None)
+            row["memoTotal"] = round(sum(row[key] or 0 for key in (
+                "ptMemo", "devMemo", "codingPlansMemo", "replicateMemo", "xaiMemo", "anthropicSeatsMemo",
+                "engineeringTooling", "gcpOneTimeMemo", "prodSaas")), 2)
         rows.append(row)
     return rows
 
