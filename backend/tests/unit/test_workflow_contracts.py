@@ -560,6 +560,8 @@ def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     assert "pre-push is intentionally a bounded local-feedback gate" in pre_push
     assert 'BACKEND_FAST_UNIT_WARN_SECONDS="0.1"' in runner
     assert 'BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"' in runner
+    # Timing guards fail only pull_request runs; merge_group, main push and nightly report them.
+    assert "BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}" in workflow_text
 
 
 def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
