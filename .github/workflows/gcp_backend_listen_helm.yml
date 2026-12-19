@@ -34,7 +34,7 @@ on:
         default: ''
         type: string
       mode:
-        description: 'Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or listend dark/install and live edge operations'
+        description: 'Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or listend dark/install, live edge and live image operations'
         required: true
         default: 'deploy'
         type: choice
@@ -48,12 +48,13 @@ on:
           - listend-dark-rollback
           - listend-edge-one
           - listend-edge-zero
+          - listend-image
       listend_source_sha:
         description: 'Listend relay source SHA (dark apply also binds receiver)'
         required: false
         type: string
       listend_image:
-        description: 'Dark apply or live edge: gcr.io/based-hardware/listend@sha256 digest reference'
+        description: 'Dark apply or live edge: gcr.io/based-hardware/listend@sha256 digest reference. listend-image: the target digest'
         required: false
         type: string
       listend_receiver_image:
@@ -1103,13 +1104,13 @@ jobs:
 
   apply-listend-dark:
     needs: admit-listend-dark
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero' || inputs.mode == 'listend-image') }}
     environment: prod
     permissions:
       contents: read
       id-token: write
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -1132,8 +1133,8 @@ jobs:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: us-central1
           project_id: based-hardware
-      - name: Change only the live listend edge percentage
-        if: startsWith(inputs.mode, 'listend-edge-')
+      - name: Change only the live listend edge percentage or image
+        if: startsWith(inputs.mode, 'listend-edge-') || inputs.mode == 'listend-image'
         env:
           MODE: ${{ inputs.mode }}
           IMAGE: ${{ inputs.listend_image }}

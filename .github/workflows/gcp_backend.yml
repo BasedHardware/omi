@@ -1582,10 +1582,13 @@ jobs:
                    "INTAKE_TLS_KEY", "GO_BATCH_SESSION_EDGE_KEY", "GO_BATCH_SESSION_BUCKET", "GO_BATCH_SESSION_NAMESPACE",
                    "GO_BATCH_COMPUTE_AUDIENCE", "GO_BATCH_COMPUTE_SUBJECT", "GO_BATCH_PRIVACY_SUBJECT",
                    "GO_BATCH_SESSION_SUMMARY_QUEUE", "GO_BATCH_SESSION_SUMMARY_HANDLER", "GO_BATCH_SESSION_SUMMARY_INVOKER",
-                   "MODULATE_API_KEY", "SONIOX_API_KEY"] | length) != 0
+                   "MODULATE_API_KEY", "SONIOX_API_KEY", "GO_BATCH_SESSION_NATIVE_RECORD",
+                   "GO_BATCH_ROUTE_METRICS_ENABLED"] | length) != 0
               then error("unexpected queue consumer configuration") else
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
+                 # Admission and metrics toggles, not claim inputs (SCA-9678): they may change on a running worker.
                  env: [$worker.env[] | select(
+                   (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED") or
                    ($enable_erase and (.name | startswith("ERASE_"))) or
                    ($enable_intake and (.name | test("^(INTAKE_|GO_BATCH_|MODULATE_API_KEY$|SONIOX_API_KEY$)")))
                    | not)]}

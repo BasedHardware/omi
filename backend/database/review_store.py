@@ -247,7 +247,7 @@ def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version:
         )
         return True
 
-    return offer(client().transaction())
+    return run_with_transaction_contention_retry(client().transaction, offer, operation_name='review_item_offer')
 
 
 def begin_answer(uid: str, item_id: str, answer_hash: str, now: datetime | None = None) -> dict:

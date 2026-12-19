@@ -326,6 +326,14 @@ def register_recording(
     if (conversation.get('external_data') or {}).get('server_batch_only') is True:
         snapshot['server_batch_only'] = True
 
+    # Only the authenticated registration context can attest funding. Never
+    # copy a BYOK claim from the conversation or persist any key material.
+    from utils.byok import get_byok_uid, has_validated_byok_keys
+
+    validated_byok = (
+        has_validated_byok_keys() and get_byok_uid() == uid and go_native_record.external_native_record_enabled(uid)
+    )
+
     def commit(tx):
         previous = tx.get('jobs', segment)
         if previous:
@@ -346,6 +354,7 @@ def register_recording(
                 'enqueued_at': now,
                 'record_content_id': content,
                 'record_snapshot': snapshot,
+                **({'record_validated_byok': True} if validated_byok else {}),
                 'policy': policy.to_dict(),
                 'policy_source': 'admission',
                 'merge_pending': False,
@@ -904,6 +913,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
             untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
             now=now,
+            provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:

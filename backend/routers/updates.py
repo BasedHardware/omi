@@ -30,7 +30,7 @@ from database.desktop_update_policy import default_desktop_update_policy, get_de
 from utils.admin_key import has_valid_admin_key
 from utils.maintenance_notice import overlay_desktop_policy
 from database.redis_db import delete_generic_cache
-from utils.desktop_update_resolver import live_cache_key, resolve_pointer_release
+from utils.desktop_update_resolver import live_cache_key, publish_beta_pointer_release, resolve_pointer_release
 from utils.executors import db_executor, run_blocking
 from utils.github_releases import get_omi_github_releases, extract_key_value_pairs
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
@@ -543,7 +543,7 @@ def _pointer_release_to_entry(release: Dict[str, Any], channel: str, source: str
         "source": source,
         "release": {
             "tag_name": manifest["release_id"],
-            "published_at": manifest["published_at"],
+            "published_at": manifest.get("published_at") or manifest["created_at"],
             "body": "",
             "assets": assets,
         },
@@ -1290,7 +1290,14 @@ async def mutate_broken_beta(
     except ValueError as exc:
         logger.info("beta_breakglass operation=%s result=conflict", request.operation)
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from None
-    await run_blocking(db_executor, delete_generic_cache, live_cache_key("macos", "beta"))
+    if request.operation == "rollback":
+        release = {"pointer": receipt["pointer"], "manifest": receipt["manifest"]}
+        if await run_blocking(db_executor, publish_beta_pointer_release, release) is None:
+            raise HTTPException(
+                status_code=503, detail="Beta pointer committed. Retry the same request to refresh the feed."
+            )
+    else:
+        await run_blocking(db_executor, delete_generic_cache, live_cache_key("macos", "beta"))
     logger.warning(
         "beta_breakglass operation=%s request_id=%s actor=%s", request.operation, request.request_id, request.actor
     )
