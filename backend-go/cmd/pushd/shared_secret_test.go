@@ -89,7 +89,7 @@ func TestMirrorRefusesMissingRequiredSecret(t *testing.T) {
 	cfg := testConfig()
 	cfg.sharedSecretRequired = true
 	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
-	req := httptest.NewRequest(http.MethodGet, mirrorPath+"?mirror_id="+strings.Repeat("1", 32), nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, mirrorPath+"?mirror_id="+strings.Repeat("1", 32), nil)
 	req.Header.Set("X-Mirror-Owner", "u")
 	req.Header.Set("X-Mirror-Key", strings.Repeat("0", 64))
 	w := httptest.NewRecorder()
