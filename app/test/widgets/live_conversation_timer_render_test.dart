@@ -23,6 +23,7 @@ import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/enums.dart';
 
 import '../helpers/home_fixture_env.dart';
 import '../support/surface_render.dart';
@@ -41,6 +42,18 @@ class _LocalCapture extends CaptureProvider {
           inProgressConversationLoader: () async {},
           localSegmentStore: LocalSegmentStore.disabled(),
         );
+
+  bool _paused = false;
+
+  void setPaused(bool value) {
+    _paused = value;
+    notifyListeners();
+  }
+
+  @override
+  bool get isPaused => _paused;
+  @override
+  RecordingState get recordingState => _paused ? RecordingState.pause : RecordingState.deviceRecord;
 
   final DateTime start;
   final DateTime? windowStart;
@@ -94,6 +107,7 @@ void main() {
     required bool live,
     (String home, String detail)? screenshots,
     bool startKnown = true,
+    bool checkPause = false,
     bool rolled = false,
     bool silentAfterRoll = false,
   }) async {
@@ -142,7 +156,8 @@ void main() {
     OmiColors.active = _renderLight ? OmiPalette.light : OmiPalette.dark;
     addTearDown(() => OmiColors.active = OmiPalette.light);
 
-    final row = ConversationListItem(conversation: home, date: serverStart, conversationIdx: 0);
+    final row =
+        ConversationListItem(conversation: home, date: serverStart, conversationIdx: 0, fromHomeLiveSlot: checkPause);
     final chip = ConversationDetailHeader(onOpenRecordings: (_) {});
     Future<void> show(List<Widget> children) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -189,6 +204,32 @@ void main() {
       expectBoth(silentAfterRoll ? '12s' : (rolled ? '5s' : (local || !startKnown ? '2m 39s' : '12s')));
       await tester.pump(const Duration(seconds: 1));
       expectBoth(silentAfterRoll ? '13s' : (rolled ? '6s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s'))));
+      if (checkPause) {
+        capture.setPaused(true);
+        await tester.pump();
+        void expectPaused() {
+          expect(tester.widget<Text>(find.byKey(_row)).data, 'Paused');
+          expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Paused');
+          expect(find.text('Listening'), findsNothing);
+          expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
+        }
+
+        if (local) {
+          await writeSurfaceRender(tester, '005-mobile-ios-paused');
+          expectPaused();
+          await tester.pump(const Duration(seconds: 9));
+          expectPaused();
+          capture.setPaused(false);
+          await tester.pump();
+          expectBoth('2m 49s');
+          await tester.pump(const Duration(seconds: 1));
+          expectBoth('2m 50s');
+        } else {
+          expectBoth('13s');
+          await tester.pump(const Duration(seconds: 1));
+          expectBoth('14s');
+        }
+      }
       if (screenshots != null) {
         await show([row]);
         await writeSurfaceRender(tester, screenshots.$1);
@@ -223,6 +264,12 @@ void main() {
 
   testWidgets('after a close and a silent gap the server\'s later start wins over the stale close',
       (tester) => exercise(tester, local: true, live: true, rolled: true, silentAfterRoll: true));
+
+  testWidgets('pause replaces both local clocks until resume',
+      (tester) => exercise(tester, local: true, live: true, checkPause: true));
+
+  testWidgets('a local pause leaves another device’s clocks running',
+      (tester) => exercise(tester, local: false, live: true, checkPause: true));
 
   testWidgets('another device uses the same server start on both surfaces',
       (tester) => exercise(tester, local: false, live: true));

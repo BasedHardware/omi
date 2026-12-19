@@ -56,6 +56,20 @@ class LiveConversationPauseButton extends StatelessWidget {
     return capture.isPaused;
   }
 
+  /// A pause on this phone says nothing about a different device's live conversation.
+  static bool pausedFor(BuildContext context, ServerConversation conversation) {
+    final current = context.select<ConversationsV3Provider?, (String?, String?)>(
+      (v3) => (v3?.live?.id, v3?.live?.v3?.captureDeviceId),
+    );
+    return context.select<CaptureProvider?, bool>(
+      (capture) =>
+          capture != null &&
+          readerPaused(capture) &&
+          LiveConversationEndButton.phoneCaptures(conversation, capture,
+              currentLiveId: current.$1, liveCaptureDeviceId: current.$2),
+    );
+  }
+
   static bool _available(CaptureProvider capture) {
     final paused = readerPaused(capture);
     final micTaken = captureInterruption(
