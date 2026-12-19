@@ -1,9 +1,8 @@
 """Permanent self-serve cancellation contract for active Stripe subscribers.
 
-Active or trialing card-backed subscribers calling ``DELETE /v1/payments/subscription`` must
-ALWAYS be able to cancel self-serve (HTTP 200). An attached SubscriptionSchedule — with or
-without an upcoming coupon or promotion code, and even if Stripe fails to return schedule
-metadata — must never produce an HTTP 4xx response or tell the user to contact Support.
+Active or trialing card-backed subscribers can cancel self-serve regardless of schedule
+discounts. If Stripe cannot return the schedule after a retry, return 503 without changes
+so the subscriber can retry safely.
 """
 
 from __future__ import annotations
@@ -124,12 +123,6 @@ def cancel_world(monkeypatch):
             True,
         ),
         (
-            'active_with_schedule_metadata_read_error',
-            _base_sub(schedule='sub_sched_1'),
-            payment.stripe.APIConnectionError('transient schedule read failure'),
-            False,
-        ),
-        (
             'trialing_with_prepaid_year_on_subscription',
             _base_sub(
                 status='trialing',
@@ -150,10 +143,7 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
     cancel_world, label, sub, schedule_result, expect_forfeiture_warning
 ):
     cancel_world.retrieve.return_value = sub
-    if isinstance(schedule_result, Exception):
-        cancel_world.schedule_retrieve.side_effect = schedule_result
-    elif schedule_result is not None:
-        cancel_world.schedule_retrieve.return_value = schedule_result
+    cancel_world.schedule_retrieve.return_value = schedule_result
 
     if sub.get('discount') and sub['discount']['coupon']['id'] == PREPAID_YEAR_COUPON:
         cancel_world.modify.return_value = {**sub, 'cancel_at': YEAR_END, 'cancel_at_period_end': False}
@@ -177,6 +167,24 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
         assert 'X-Omi-Cancel-Warning' not in response.headers
 
 
+def test_active_with_schedule_metadata_read_error(cancel_world):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
+    cancel_world.schedule_retrieve.side_effect = payment.stripe.APIConnectionError('schedule unavailable')
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 503
+    assert 'try again' in response.json()['detail'].lower()
+    assert cancel_world.schedule_retrieve.call_count == 2
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.schedule_modify.assert_not_called()
+    cancel_world.schedule_create.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    cancel_world.update.assert_not_called()
+    cancel_world.clear.assert_not_called()
+
+
+@pytest.mark.parametrize('retry', [False, True])
 @pytest.mark.parametrize('status', ['active', 'trialing'])
 @pytest.mark.parametrize(
     'discount',
@@ -185,9 +193,10 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
         {'promotion_code': {'coupon': {'id': PREPAID_YEAR_COUPON}}},
     ],
 )
-def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, discount):
+def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, discount, retry):
     cancel_world.retrieve.return_value = _base_sub(status=status, schedule='sub_sched_1')
-    cancel_world.schedule_retrieve.return_value = _future_schedule([discount])
+    reads = [payment.stripe.APIConnectionError('transient failure')] if retry else []
+    cancel_world.schedule_retrieve.side_effect = [*reads, _future_schedule([discount])]
 
     response = cancel_world.client.delete('/v1/payments/subscription')
 

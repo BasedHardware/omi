@@ -441,25 +441,24 @@ def cancel_scheduled_subscription(
 ) -> tuple[Mapping, Optional[str]]:
     """Cancel self-serve, preserving purchased time and reporting any forfeited promotion."""
     schedule_id = _schedule_id(subscription['schedule'])
-    try:
-        attached = _read_schedule(schedule_id)
-        future = _future_phases(attached, now)
-        prepaid = any(_phase_has_prepaid_year_coupon(phase) for phase in future)
-        forfeited = schedule_id if any(_phase_has_discount(phase) for phase in future) else None
-    except Exception as error:
-        # A metadata outage must not prevent self-serve cancellation.
-        logger.warning(
-            'Failed to inspect schedule for upcoming discounts during cancel: schedule_id=%s error=%s',
-            schedule_id,
-            type(error).__name__,
-        )
-        attached, prepaid, forfeited = None, False, None
+    # Releasing an unread schedule can forfeit a prepaid year. Keeping it can bill a paid phase.
+    for attempt in range(2):
+        try:
+            attached = _read_schedule(schedule_id)
+            break
+        except stripe.StripeError as error:
+            if attempt == 1:
+                raise CancellationUnconfirmed from error
+
+    future = _future_phases(attached, now)
+    prepaid = any(_phase_has_prepaid_year_coupon(phase) for phase in future)
+    forfeited = schedule_id if any(_phase_has_discount(phase) for phase in future) else None
 
     if prepaid:
         stripe.SubscriptionSchedule.modify(schedule_id, end_behavior='cancel')
         return subscription, None
 
-    released = stripe.SubscriptionSchedule.release(schedule_id)
+    stripe.SubscriptionSchedule.release(schedule_id)
     try:
         return cancel_subscription(subscription_id, keep_until=keep_until), forfeited
     except (stripe.StripeError, CancellationUnconfirmed):
@@ -468,7 +467,7 @@ def cancel_scheduled_subscription(
         if cancellation_confirmed(live):
             return live, forfeited
         if not live.get('schedule'):
-            subscription_schedule_discounts.restore_released_schedule(subscription_id, attached or released)
+            subscription_schedule_discounts.restore_released_schedule(subscription_id, attached)
         raise
 
 
