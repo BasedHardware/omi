@@ -22,6 +22,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from models.users import PlanType, Subscription, SubscriptionStatus  # noqa: E402
 from routers import payment  # noqa: E402
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: E402,F401
+
+# Plan changes run under main's per-subscription Stripe lock.
+pytestmark = pytest.mark.usefixtures('subscription_locks')
 
 PRO_MONTH = 'price_unlimited_v2_month_fixture'
 PRO_YEAR = 'price_unlimited_v2_year_fixture'
@@ -115,24 +119,28 @@ def _build_env(
     sub_modify = Mock(side_effect=fake_sub_modify)
     promo_map = promos or {}
 
-    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: sub)
-    monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: sub)
-    monkeypatch.setattr(payment.users_db, 'update_user_subscription', Mock())
-    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', Mock(return_value=True))
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', fake_sub_retrieve)
-    monkeypatch.setattr(stripe.Subscription, 'modify', sub_modify)
-    monkeypatch.setattr(stripe.Price, 'retrieve', lambda pid, **kw: prices[pid])
-    monkeypatch.setattr(stripe.SubscriptionSchedule, 'list', lambda **kw: SimpleNamespace(data=schedule_list))
-    monkeypatch.setattr(stripe.SubscriptionSchedule, 'release', schedule_release)
-    monkeypatch.setattr(stripe.SubscriptionSchedule, 'create', schedule_create)
-    monkeypatch.setattr(stripe.SubscriptionSchedule, 'modify', schedule_modify)
-    monkeypatch.setattr(
-        stripe.PromotionCode,
-        'list',
-        lambda **kw: SimpleNamespace(
-            data=[SimpleNamespace(id=promo_map[kw['code']])] if kw['code'] in promo_map else []
+    fakes = [
+        (payment.users_db, 'get_user_subscription', lambda uid: sub),
+        (payment.users_db, 'get_user_valid_subscription', lambda uid: sub),
+        (payment.users_db, 'update_user_subscription', Mock()),
+        (payment.users_db, 'set_stripe_renewal_state', Mock(return_value=True)),
+        (stripe.Subscription, 'retrieve', fake_sub_retrieve),
+        (stripe.Subscription, 'modify', sub_modify),
+        (stripe.Price, 'retrieve', lambda pid, **kw: prices[pid]),
+        (stripe.SubscriptionSchedule, 'list', lambda **kw: SimpleNamespace(data=schedule_list)),
+        (stripe.SubscriptionSchedule, 'release', schedule_release),
+        (stripe.SubscriptionSchedule, 'create', schedule_create),
+        (stripe.SubscriptionSchedule, 'modify', schedule_modify),
+        (
+            stripe.PromotionCode,
+            'list',
+            lambda **kw: SimpleNamespace(
+                data=[SimpleNamespace(id=promo_map[kw['code']])] if kw['code'] in promo_map else []
+            ),
         ),
-    )
+    ]
+    for owner, name, fake in fakes:
+        monkeypatch.setattr(owner, name, fake)
     for owner, name in [
         (payment, 'set_credits_invalidation_signal'),
         (payment, 'clear_fair_use_on_upgrade'),
