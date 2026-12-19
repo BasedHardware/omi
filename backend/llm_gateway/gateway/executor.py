@@ -164,7 +164,7 @@ async def execute_chat_completion(
     _validate_credential_mode(serving_route, credential_context)
     budget_ms = serving_route.timeouts.request_ms
     caller_budget_ms = background_flex_budget_ms or 0
-    has_background_budget = 0 < caller_budget_ms <= BACKGROUND_FLEX_MAX_BUDGET_MS
+    has_background_budget = 0 < caller_budget_ms <= background_flex_limit_ms(serving_route.lane_id)
     if has_background_budget:
         budget_ms = min(budget_ms, caller_budget_ms)
     deadline_monotonic = monotonic() + budget_ms / 1000.0
@@ -573,6 +573,7 @@ def _flex_first_applies(
         and route.lane_id not in DREAM_LANES
         and lane_service_tier(route.lane_id) != 'flex'
         and route.lane_id not in V3_SUMMARY_LANES
+        and route.lane_id != STRUCTURE_LANE
         and credential_context.mode != CredentialMode.BYOK
         and max_provider_attempts is None
         and 'service_tier' not in resolved_route.validated_request.forwarded_params
@@ -582,6 +583,7 @@ def _flex_first_applies(
     )
 
 
+STRUCTURE_LANE = 'omi:auto:conv-structure'
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
@@ -626,6 +628,10 @@ def _switched_on(name: str) -> bool:
     return os.getenv(name, '').strip().lower() in {'on', 'true', '1', 'yes'}
 
 
+def background_flex_limit_ms(lane_id: str) -> int:
+    return 147_000 if lane_id == V3_SUMMARY_LANE else BACKGROUND_FLEX_MAX_BUDGET_MS
+
+
 def _background_flex_applies(resolved, route, credentials, max_attempts):
     if route.lane_id == 'omi:auto:conversation-v3-outline':
         if not _enabled(OUTLINE_FLEX_SWITCH):
@@ -641,7 +647,7 @@ def _background_flex_applies(resolved, route, credentials, max_attempts):
         and credentials.mode != CredentialMode.BYOK
         and max_attempts is None
         and not params.get('stream')
-        and not params.get('tools')
+        and (not params.get('tools') or route.lane_id == STRUCTURE_LANE)
         and 'service_tier' not in params
     )
 
@@ -996,7 +1002,9 @@ async def _attempt_provider(
                 # can spend the scoped Standard reserve without paying twice, except on
                 # lanes that accept that risk to keep publishing (FLEX_TIMEOUT_STANDARD_LANES).
                 timeout_fallback = (
-                    timed_out and flex_deadline is not None and route.lane_id in FLEX_TIMEOUT_STANDARD_LANES
+                    timed_out
+                    and flex_deadline is not None
+                    and (route.lane_id == STRUCTURE_LANE or route.lane_id in FLEX_TIMEOUT_STANDARD_LANES)
                 )
                 if not timeout_fallback and (
                     timed_out or (flex_deadline is not None and (exc.accounting is not None or not rejected))

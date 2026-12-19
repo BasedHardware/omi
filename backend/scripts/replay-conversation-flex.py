@@ -34,7 +34,7 @@ from utils.llm.notes_output import NotesOutput
 OUTLINE = 'conversation-v3-outline'
 SUMMARY = 'conversation-v3-summary'
 FIXTURE_REVISION = 'synthetic-v1'
-BUDGET_MS = {OUTLINE: 110_000, SUMMARY: 57_000}
+BUDGET_MS = {OUTLINE: 110_000, SUMMARY: 147_000}
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PUBLICATION_LIMIT_MS = 2 * 60 * 60 * 1000
 SCENARIOS = ('ordinary', 'open_race', 'late_append', 'overlap', 'timeout', '429')

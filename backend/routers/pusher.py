@@ -1946,6 +1946,7 @@ async def _run_websocket_util_trigger(
                             dispatch_generation=(dispatch_generation if isinstance(dispatch_generation, int) else None),
                             client_kind=resolved_client_kind,
                             finalization_result_protocol=finalization_result_protocol,
+                            background_rollover=res.get('background_rollover') is True,
                         ),
                         name=f'pusher_finalization:{uid}:{conversation_id}',
                     )

@@ -1,21 +1,17 @@
 # Conversation Flex and outline cache replay
 
 SCA-4247 uses the existing Luna lanes.
-Cloud Tasks CAPTURE_END structure and L1 fanout opt in using the recording
-close time. An admitted phase has at most 57 seconds of gateway time, with
-Standard reserves of 40 seconds for structure and 24 for L1. A phase with a
-positive budget too short for Flex uses Standard within that budget.
-With the default-on switch, interactive, catch-up, pusher socket, sync
-finalization, silent backfill, server recovery and derive calls use Standard
-unless they enter an eligible durable scope with time remaining. Tool turns,
-streaming requests, BYOK, and caller-selected tiers are excluded from scoped
-Flex. The gateway can retry one receipt-free upstream Flex HTTP 429 when another
-useful attempt fits. In scoped mode, only a confirmed receipt-free 429 can use
-the Standard reserve. Any other Flex failure ends scoped dispatch. Standard
-retries and failover share the caller's original deadline. Flex timeouts end
-dispatch in both modes because the provider may bill the timed-out call. The
-exception is the background V3 summary lane, which spends its Standard reserve
-after a Flex timeout so the summary still publishes.
+Structure gets a shared budget at the notes step for durable Cloud Tasks
+CAPTURE_END, [inline background rollover](../listen_pusher_pipeline/changes/2026-12-17-background-notes-flex.md)
+and automatic SYNC_UPDATE outbox work. Waited and promoted work, keyed notes,
+streaming, BYOK and caller-selected tiers stay outside this path. Only
+conv-structure accepts scoped tool turns. Its 110-second window shrinks across
+the agent and one-shot recovery. Agent turns also leave five seconds for
+transport before forced submit. A 75-second submit point allows up to 30 seconds
+of Flex and 40 of Standard. Below 52 seconds, send no structure budget.
+The gateway retries at most one confirmed receipt-free Flex 429 when it fits.
+A scoped structure or summary timeout can spend the Standard reserve even if
+the first attempt also bills. Attempts share the original request deadline.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
 non-manual outline with headroom before close + 2 hours, or one already past it
@@ -27,9 +23,11 @@ already in flight can still charge. The Flex attempt has its own counter and
 leaves both realtime attempts available. On a background gateway timeout the
 builder can publish the deterministic outline within its publication budget.
 The fallback stays out of the result cache so an open can try Standard.
+Check [recording-detail recovery](../listen_pusher_pipeline/changes/2026-12-10-v3-flex-outline-open-recovery.md)
+separately from summary takeover when validating an open race.
 
 Set `LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off` in the gateway and backend to disable
-scoped Flex and use legacy Flex-first for configured lanes. Legacy Flex-first
+scoped Flex. Structure never enters legacy Flex-first. Other configured lanes may. Legacy Flex-first
 can fall back to Standard on non-timeout failures. To roll a lane back to
 Standard, exclude it from `LLM_GATEWAY_FLEX_FIRST_LANES`. Set the lane list to
 `off` to disable every listed lane and turn off the separate outline Flex arm
@@ -45,12 +43,20 @@ summaries on Standard. The backend still sends the summary budget while
 summary switch spends it on Flex. The paired replay turns both gateway switches on.
 The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
 Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
-counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins `LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1`,
-which keeps conv-structure Standard-only (Margin, 2026-12-10). The v3 memory stage opens the
-`memory_l1` budget when its pass can wait the full 57 seconds; a Flex timeout there leaves the
-memory marker owed for the stage's retry. Only eligible
-finished background summaries in bounded Cloud Tasks deliveries can send a
-Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
+counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins
+`LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1,omi:auto:conv-structure`.
+Restore `omi:auto:memory-l1` alone for a structure rollback.
+
+An eligible leased summary can add 42 seconds once to a 120-second Cloud
+Tasks pass. Up to 147 seconds reach the gateway (105 Flex and 42 Standard),
+bounded by remaining pass time less five seconds and by close + two hours
+less 15 seconds while that deadline is still ahead. The SDK timeout is 152
+seconds with no retries. If the original pass cannot fit 12 seconds of Flex,
+42 of Standard and five of transport, it gets no extension. Publication and
+subsequent memory admission keep the same pass clock.
+Compare [summary latency from speech landing](../listen_pusher_pipeline/changes/2026-11-30-v3-summary-latency-observability.md)
+and check [continuation after a settled summary](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)
+when a later stage runs out of time.
 An explicit recording detail open can take over the model lease and use the
 Standard summary-open lane. The previous token cannot persist a result. The gateway requires the
 summary-specific budget header, which old backends do not send. Roll the

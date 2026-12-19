@@ -47,7 +47,7 @@ from llm_gateway.gateway.schemas import ProviderRejection
 from llm_gateway.gateway.executor import (
     ProviderRegistry,
     execute_chat_completion,
-    BACKGROUND_FLEX_MAX_BUDGET_MS,
+    background_flex_limit_ms,
     V3_SUMMARY_LANE,
     _map_provider_failure,  # type: ignore[reportPrivateUsage]  # shared gateway failure mapper
     output_budget_for,
@@ -97,7 +97,7 @@ def _background_flex_budget(request: Request, service: str, lane: str) -> int | 
     if not (raw.isascii() and raw.isdigit() and 1 <= len(raw) <= 6):
         return None
     budget = int(raw)
-    return budget if 0 < budget <= BACKGROUND_FLEX_MAX_BUDGET_MS else None
+    return budget if 0 < budget <= background_flex_limit_ms(lane) else None
 
 
 @router.post('/v1/chat/completions', response_model=None)

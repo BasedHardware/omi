@@ -494,6 +494,10 @@ into independent field writes.
 Listen persists a Firestore finalization job before dispatch. Python owns
 live-capture finalization. In inline mode, pusher claims the job and runs it at
 process scope after opcode 104, so the listener can disconnect after handoff.
+For a new server silence rollover without BYOK, listen may include the
+boolean `background_rollover: true` on that internal frame. Only the durable
+claim owner may use it for scoped notes Flex. Missing fields, retries and
+older readers keep realtime routing. It grants no finalization authority.
 Cloud Tasks passes only the job ID and dispatch generation to backend-sync.
 A gated, key-bearing listener can run the same Python claim and finalizer at
 process scope using its validated BYOK keys. The Firestore job is authoritative
