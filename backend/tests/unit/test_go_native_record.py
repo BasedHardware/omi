@@ -1895,10 +1895,60 @@ def test_partial_failure_settles_declared_capture_and_is_terminal(external_recor
     )
     conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
     before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get()
-    assert asyncio.run(go_native_record._terminal(OWNER, store.rows[FENCE], NOW)) is True
+    assert asyncio.run(go_native_record._terminal(OWNER, store.rows[FENCE], NOW))[0] is True
+    # Lose the worker after the debit but before closing the job.
+    with monkeypatch.context() as crash:
+
+        def fail_close(*args):
+            raise RuntimeError('crash before close')
+
+        crash.setattr(go_native_record, '_close', fail_close)
+        with pytest.raises(RuntimeError, match='crash before close'):
+            asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW - 1))
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert store.rows[FENCE]['usage_committed_seconds'] == 24.5
+    committed_at = store.rows[FENCE]['usage_committed_at']
     outcome = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
     assert outcome == {'outcome': 'go_completed', 'job_id': handle}
     assert store.rows[JOB]['state'] == 'committed'
     assert store.rows[JOB][go_native_record.MARKER]['failed_segments'] == 1
     assert store.rows[FENCE]['usage_committed_seconds'] == 24.5
     assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get() == before + 1
+
+    assert store.rows[JOB]['native_record_handback_pending'] is True
+    expected = {handle: {'upload_revision': 3, 'created_at': NOW}}
+    assert store.rows[JOB]['native_record_handbacks'] == expected
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW + 1)) == outcome
+    assert store.rows[JOB]['native_record_handbacks'] == expected
+    assert store.rows[FENCE]['usage_committed_at'] == committed_at
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get() == before + 1
+
+
+def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatch):
+    store, _ = go_owned_store()
+    store.rows[FENCE]['server_batch_only'] = True
+    store.rows[TARGET]['record_upload_revision'] = 4
+    current = conversation(record_upload_revision=4)
+    reply = {'job_id': H1, 'status': 'partial_failure', 'failed_segments': 1, 'speech_seconds': 7.5}
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: reply))
+    for at in (NOW, NOW + 10):
+        proof = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=at))
+        assert proof and proof['outcome'] == go_native_record.REROUTE
+        assert store.rows[JOB]['state'] == 'record_pending'
+        assert store.rows[FENCE]['usage_committed_seconds'] == 7.5
+        assert store.rows[JOB]['native_record_handbacks'] == {H1: {'upload_revision': 3, 'created_at': NOW}}
+    result = asyncio.run(
+        go_native_record.route(
+            store,
+            store.rows[JOB],
+            current,
+            units(),
+            reader(),
+            verified_terminal_handle=H1,
+            verified_terminal_token=T1,
+            now=NOW + 10,
+        )
+    )
+    assert result and result['outcome'] == 'go'
+    assert H1 in store.rows[JOB]['native_record_handbacks']
+    assert store.rows[FENCE]['usage_committed_seconds'] == 7.5

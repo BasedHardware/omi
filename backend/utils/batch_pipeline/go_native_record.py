@@ -645,12 +645,30 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
     return store.run(body)
 
 
-def _close(store, segment, handle, status, now):
+def _close(store, segment, handle, token, status, now, resealing):
     def body(tx):
         latest = tx.get('jobs', segment)
         marker = latest.get(MARKER) or {}
-        if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
+        if (
+            latest.get('state') != 'record_pending'
+            or marker.get('handle') != handle
+            or marker.get('claim_token') != token
+        ):
             return False
+        if status.get('status') == 'partial_failure' or status.get('failed_segments'):
+            # Operator handback, never a Python retry of the entire recording.
+            # The exact failed set lives in Postgres (native_record_handback.sql).
+            # Keep the pointer outside MARKER so a later claim cannot replace it.
+            handbacks = latest.setdefault('native_record_handbacks', {})
+            if handle not in handbacks:
+                latest['native_record_handback_pending'] = True
+                handbacks[handle] = {'upload_revision': marker['upload_revision'], 'created_at': now}
+            elif resealing:
+                return True
+        if resealing:
+            # The next seal still needs this reservation.
+            tx.put('jobs', segment, latest)
+            return True
         latest.update(
             state='committed',
             merge_pending=False,
@@ -780,10 +798,10 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
     return store.run(body)
 
 
-async def _settle(store, uid, content, segment, fence, now):
+async def _settle(store, uid, content, segment, fence, now, *, prior_partial=None):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
-    state, status = await _status(uid, handle)
+    state, status = ('partial_failure', prior_partial) if prior_partial is not None else await _status(uid, handle)
 
     async def held(outcome, reason):
         await run_blocking(db_executor, _hold, store, segment, handle, now)
@@ -822,7 +840,12 @@ async def _settle(store, uid, content, segment, fence, now):
             if not settled:
                 _observe('fence_lost', content)
                 return {'outcome': 'go_fence_lost'}
-        if await run_blocking(db_executor, _close, store, segment, handle, status, now):
+        closed = await run_blocking(
+            db_executor, _close, store, segment, handle, token, status, now, prior_partial is not None
+        )
+        if prior_partial is not None:
+            return {'outcome': REROUTE if closed else 'go_fence_lost'}
+        if closed:
             outcome = (
                 'completed_partial' if (state == 'partial_failure' or status.get('failed_segments')) else 'completed'
             )
@@ -849,15 +872,12 @@ def _stalled(fence, now) -> bool:
     return isinstance(routed_at, (int, float)) and now - routed_at > STALL_SECONDS
 
 
-async def _terminal(uid, fence, now) -> bool:
-    """The prior session can no longer publish, and no request for it is still in flight."""
+async def _terminal(uid, fence, now):
+    """Return terminal proof and the status needed to settle a mixed prior seal."""
     if in_flight(fence, now):
-        return False
-    state, _ = await _status(uid, fence.get('job_id'))
-    if not absence_terminal(fence):
-        # No accepted reply is recorded: only workerd's own terminal status counts.
-        return state in ('completed', 'partial_failure', 'failed')
-    return state in (None, 'completed', 'partial_failure', 'failed')
+        return False, {}
+    state, status = await _status(uid, fence.get('job_id'))
+    return state in ('completed', 'partial_failure', 'failed') or (state is None and absence_terminal(fence)), status
 
 
 async def resume(store, pending, current, *, now=None):
@@ -882,7 +902,12 @@ async def resume(store, pending, current, *, now=None):
         reason = 'route_off'
         if native_record_cohort_contains(uid) and not current.get('record_audio_partial'):
             # Only once the prior session can no longer publish may a new one replace it.
-            if await _terminal(uid, fence, now):
+            terminal, prior = await _terminal(uid, fence, now)
+            if terminal:
+                if prior.get('status') == 'partial_failure':
+                    result = await _settle(store, uid, content, segment, fence, now, prior_partial=prior)
+                    if not result or result['outcome'] != REROUTE:
+                        return result
                 return {
                     'outcome': REROUTE,
                     'verified_terminal_handle': fence.get('job_id'),
