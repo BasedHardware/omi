@@ -343,6 +343,19 @@
     },
     {
       "site": "backend/database/batch_engine_pin.py",
+      "expression": "f'{store.namespace}_coalesce_quota'",
+      "collection_pattern": "batch_pipeline_*_coalesce_quota",
+      "unit": "one first Go enrollment attempt including Firestore transaction retries",
+      "reads_per_unit_budget": 5,
+      "reads_per_day_budget": 500,
+      "source": "SCA-9689. One global quota point read per attempt, up to five Firestore attempts. Same initial 100 handoffs/day planning envelope as the SCA-4373 owner budget. Measure retries and contention before expansion. Existing pins and disabled routes add no quota reads.",
+      "owner": "Goal: Margin / SCA-9689",
+      "basis": "planning-bound",
+      "retention": "Existing singleton quota row retained for the queue lifetime. Group counters are released at fanout or erasure. Enrollment never writes the row.",
+      "reviewed": "2026-12-18"
+    },
+    {
+      "site": "backend/database/batch_engine_pin.py",
       "expression": "f'{store.namespace}_owners'",
       "collection_pattern": "batch_pipeline_*_owners",
       "unit": "one pre-admission Go ownership handoff",

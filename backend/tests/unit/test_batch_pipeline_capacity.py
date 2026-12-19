@@ -346,6 +346,39 @@ def test_within_limits_skips_recent_privacy_parked_fifo_without_walking_tail(mon
     assert budget.points < 90
 
 
+def test_within_limits_skips_deleted_capture_source_fifo_head(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    assert 'capture_source_conversation_id' in census.JOB_FIELDS
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for index in range(40):
+        scheduler.enqueue(
+            replace(
+                item(f'receipt-parked-{index}'),
+                owner_id='parked-source',
+                priority=Priority.DEEP,
+                conversation_id=f'receipt-{index}',
+                capture_source_conversation_id='source-gone',
+            ),
+            99,
+        )
+
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    extra = {
+        'users/parked-source': {},
+        'batch_pipeline_privacy/' + owner_key('parked-source'): {'generation': 0},
+        'users/parked-source/deleted_conversations/source-gone': {},
+    }
+    idle, budget = _within_limits_snapshot(monkeypatch, store.rows, extra, now=100, max_ahead=64, max_deep=32)
+    assert idle is True
+    # 64 shards + 1 queue + 1 parked head + authority docs; never walks the 39 behind-privacy units.
+    assert budget.points < 80
+
+
 def test_within_limits_stops_early_on_ahead_and_deep_thresholds(monkeypatch):
     from dataclasses import replace
     from utils.batch_pipeline import claimable_ready as census

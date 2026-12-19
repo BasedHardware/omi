@@ -403,7 +403,7 @@ def get_popular_apps() -> List[App]:
             app
             for app in _records_with_ids(popular_apps)
             # Cached entries predate later visibility changes, so recheck them here.
-            if is_listable_popular_app(app) and (not has_mcp_integration(app) or app.get('approved'))
+            if is_listable_popular_app(app) and app.get('approved')
         ]
 
         # Process apps (add installs, reviews, ratings)
@@ -546,8 +546,8 @@ def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     return not app['private'] or bool(uid and is_tester(uid))
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_cache_by_id(app_id)
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    app = None if fresh else get_app_cache_by_id(app_id)
     from_cache = bool(app)
     if from_cache:
         logger.info('get_app_cache_by_id from cache')
@@ -556,7 +556,7 @@ def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | No
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    if not from_cache:
+    if not fresh and not from_cache:
         set_app_cache_by_id(app_id, app)
     return app
 
@@ -924,7 +924,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
@@ -1070,7 +1070,7 @@ async def update_persona_prompt(persona: Dict[str, Any]):
 
     condensed_tweets = None
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [tweet.text for tweet in timeline.timeline]

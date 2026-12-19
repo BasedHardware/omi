@@ -39,12 +39,52 @@ def test_appcast_deduplicates_staging_and_preserves_stable_default_channel():
     assert xml.count("<sparkle:channel>") == 1
 
 
+def test_release_secret_comparison_handles_non_ascii_header(monkeypatch):
+    monkeypatch.setenv('RELEASE_SECRET', 'synthetic-secret')
+    assert router._release_authorized('synthetic-secret')
+    assert not router._release_authorized('synthetic-sécret')
+
+
 def test_manual_download_prefers_explicit_dmg_then_github_zip_derivation():
     assert (
         _manual_download_url(_release(manual_download_url="https://example.com/custom.dmg"))
         == "https://example.com/custom.dmg"
     )
     assert _manual_download_url(_release()) == "https://example.com/Omi.dmg"
+
+
+@pytest.mark.parametrize('upstream_status', [500, 502, 503, 504, 529, None])
+def test_legacy_tts_attempts_provider_once_on_failure(monkeypatch, upstream_status):
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
+    real_client = httpx.AsyncClient
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        if upstream_status is None:
+            raise httpx.ReadTimeout('synthetic timeout', request=request)
+        return httpx.Response(upstream_status)
+
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
+    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'legacy')
+    monkeypatch.setattr(router, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(router, 'get_byok_key', lambda _: None)
+    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
+    monkeypatch.setattr(
+        router.httpx, 'AsyncClient', lambda **kwargs: real_client(transport=httpx.MockTransport(transport), **kwargs)
+    )
+
+    with TestClient(app) as client:
+        response = client.post('/v1/tts/synthesize', json={'text': 'hello', 'voice_id': 'cedar'})
+
+    assert response.status_code == (upstream_status or 502)
+    assert len(calls) == 1
 
 
 async def _audio_chunks():
@@ -65,7 +105,11 @@ async def test_desktop_route_uses_shared_gemini_stream_and_style(monkeypatch):
         calls.append(kwargs)
         return _audio_chunks()
 
-    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
+    async def run_blocking(executor, function, *args, **kwargs):
+        assert kwargs['char_count'] == len('hello') + len('warm and calm')
+        return await _run_blocking(executor, function, *args, **kwargs)
+
+    monkeypatch.setattr(router, 'run_blocking', run_blocking)
     monkeypatch.setattr(router, 'get_byok_key', lambda _provider: None)
     monkeypatch.setattr(router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(router, 'open_gemini_mp3_stream', open_stream)
@@ -156,3 +200,19 @@ async def test_desktop_gemini_provider_401_cannot_invalidate_omi_session(monkeyp
         await router.tts_synthesize(router.TtsSynthesizeRequest(text='hello', voice_id='shimmer'), uid='u')
 
     assert exc_info.value.status_code == 502
+
+
+def test_desktop_route_rejects_overlong_instructions(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(router, 'get_tts_provider', lambda: pytest.fail('provider selected'))
+
+    with TestClient(app) as client:
+        response = client.post(
+            '/v1/tts/synthesize', json={'text': 'hi', 'instructions': 'x' * (router._MAX_TTS_INSTRUCTION_CHARS + 1)}
+        )
+    assert response.status_code == 400, response.text

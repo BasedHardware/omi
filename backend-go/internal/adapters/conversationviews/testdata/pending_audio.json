@@ -1,0 +1,52 @@
+{
+  "unit": {
+    "capture_at": 1796730299.875,
+    "duration_seconds": 60,
+    "enqueued_at": 1796731185.0,
+    "state": "ready"
+  },
+  "cases": {
+    "present": {
+      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
+      "status": 200,
+      "retry": "",
+      "body": "{\"sync_content_revision\":null,\"sync_relevance\":null,\"id\":\"ae2e1e6c-4579-53ac-b20a-d0c82740c33c\",\"created_at\":\"2026-12-08T11:44:59.875000Z\",\"updated_at\":null,\"started_at\":\"2026-12-08T11:44:59.875000Z\",\"finished_at\":\"2026-12-08T11:59:45Z\",\"capture_timezone\":null,\"capture_time_trust\":null,\"recorded_start\":null,\"recorded_end\":null,\"arrival_at\":null,\"clock\":null,\"episode_id\":null,\"recording\":null,\"kind\":null,\"home_hidden\":null,\"home_hidden_reason\":null,\"outline_kind\":null,\"tile_state\":\"transcribing\",\"title_locked\":false,\"recording_pieces\":null,\"manual_end\":null,\"v3_manual_cut_at\":null,\"summary_covers_through\":null,\"v3_derived\":true,\"v3_recording_ids\":null,\"v3_process_pending\":null,\"v3_rewrites\":null,\"backfilled\":null,\"source\":\"omi\",\"language\":null,\"uses_custom_stt\":false,\"record_audio_partial\":null,\"structured\":{\"title\":\"\",\"overview\":\"\",\"emoji\":\"\",\"category\":\"other\",\"sections\":[],\"action_items\":[],\"events\":[],\"participants\":[]},\"client_processing\":null,\"processing_state\":null,\"summary_retryable\":false,\"home_step\":\"transcribing\",\"transcript_segments\":[],\"transcript_segments_compressed\":false,\"geolocation\":null,\"photos\":[],\"audio_files\":[],\"conversation_audio\":null,\"private_cloud_sync_enabled\":false,\"audio_timeline\":null,\"capture_coverage\":null,\"excluded_speakers\":null,\"speaker_resolution\":null,\"screenshot_sharing_enabled\":true,\"apps_results\":[],\"suggested_summarization_apps\":[],\"plugins_results\":[],\"user_corrections\":[],\"user_overview\":null,\"external_data\":null,\"app_id\":null,\"capture_group\":null,\"content_kind\":null,\"discarded\":false,\"imported\":false,\"visibility\":\"private\",\"starred\":false,\"processing_memory_id\":null,\"processing_conversation_id\":null,\"status\":\"processing\",\"is_locked\":false,\"deferred\":false,\"data_protection_level\":null,\"folder_id\":null,\"is_call\":null,\"call_platform\":null,\"calendar_event_id\":null,\"geolocation_scope\":null,\"other_participants_location\":null,\"call_id\":null,\"calendar_event\":null,\"client_device_id\":null,\"client_platform\":null,\"meeting_treatment_eligible\":false,\"meeting_treatment_reason\":null,\"meeting_duration_s\":null,\"meeting_dedup_speech_s\":null}"
+    },
+    "step_off": {
+      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
+      "status": 200,
+      "retry": "",
+      "body": "{\"sync_content_revision\":null,\"sync_relevance\":null,\"id\":\"ae2e1e6c-4579-53ac-b20a-d0c82740c33c\",\"created_at\":\"2026-12-08T11:44:59.875000Z\",\"updated_at\":null,\"started_at\":\"2026-12-08T11:44:59.875000Z\",\"finished_at\":\"2026-12-08T11:59:45Z\",\"capture_timezone\":null,\"capture_time_trust\":null,\"recorded_start\":null,\"recorded_end\":null,\"arrival_at\":null,\"clock\":null,\"episode_id\":null,\"recording\":null,\"kind\":null,\"home_hidden\":null,\"home_hidden_reason\":null,\"outline_kind\":null,\"tile_state\":\"transcribing\",\"title_locked\":false,\"recording_pieces\":null,\"manual_end\":null,\"v3_manual_cut_at\":null,\"summary_covers_through\":null,\"v3_derived\":true,\"v3_recording_ids\":null,\"v3_process_pending\":null,\"v3_rewrites\":null,\"backfilled\":null,\"source\":\"omi\",\"language\":null,\"uses_custom_stt\":false,\"record_audio_partial\":null,\"structured\":{\"title\":\"\",\"overview\":\"\",\"emoji\":\"\",\"category\":\"other\",\"sections\":[],\"action_items\":[],\"events\":[],\"participants\":[]},\"client_processing\":null,\"processing_state\":null,\"summary_retryable\":false,\"transcript_segments\":[],\"transcript_segments_compressed\":false,\"geolocation\":null,\"photos\":[],\"audio_files\":[],\"conversation_audio\":null,\"private_cloud_sync_enabled\":false,\"audio_timeline\":null,\"capture_coverage\":null,\"excluded_speakers\":null,\"speaker_resolution\":null,\"screenshot_sharing_enabled\":true,\"apps_results\":[],\"suggested_summarization_apps\":[],\"plugins_results\":[],\"user_corrections\":[],\"user_overview\":null,\"external_data\":null,\"app_id\":null,\"capture_group\":null,\"content_kind\":null,\"discarded\":false,\"imported\":false,\"visibility\":\"private\",\"starred\":false,\"processing_memory_id\":null,\"processing_conversation_id\":null,\"status\":\"processing\",\"is_locked\":false,\"deferred\":false,\"data_protection_level\":null,\"folder_id\":null,\"is_call\":null,\"call_platform\":null,\"calendar_event_id\":null,\"geolocation_scope\":null,\"other_participants_location\":null,\"call_id\":null,\"calendar_event\":null,\"client_device_id\":null,\"client_platform\":null,\"meeting_treatment_eligible\":false,\"meeting_treatment_reason\":null,\"meeting_duration_s\":null,\"meeting_dedup_speech_s\":null}"
+    },
+    "absent": {
+      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
+      "status": 404,
+      "retry": "",
+      "body": "{\"detail\":\"Conversation not found\"}"
+    },
+    "disabled": {
+      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
+      "status": 404,
+      "retry": "",
+      "body": "{\"detail\":\"Conversation not found\"}"
+    },
+    "read_failure": {
+      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
+      "status": 503,
+      "retry": "2",
+      "body": "{\"detail\":\"Pending audio temporarily unavailable\"}"
+    },
+    "other_owner": {
+      "id": "32849fd4-bf21-52a2-bdc2-ad4d522bd76b",
+      "status": 404,
+      "retry": "",
+      "body": "{\"detail\":\"Conversation not found\"}"
+    },
+    "ordinary": {
+      "id": "ordinary",
+      "status": 404,
+      "retry": "",
+      "body": "{\"detail\":\"Conversation not found\"}"
+    }
+  }
+}

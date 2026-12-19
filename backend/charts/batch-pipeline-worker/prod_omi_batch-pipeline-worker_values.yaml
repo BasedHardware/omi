@@ -25,6 +25,11 @@ firestoreDatabaseId: "omi-uc1"
 stage: prod
 podMonitoring:
   # GMP only. Local Prometheus keeps all buckets and the worker_flight HPA input.
+  # GMP only: the HPA reads local Prometheus (prometheus-adapter), and no GMP
+  # rule, alert or dashboard reads these families over a window under 5m.
+  # ~24.7k samples per scrape: 15s cost ~$7.7/day, 60s ~$1.9/day (2026-12-18).
+  # Was 15s; rollback: 15s.
+  interval: 60s
   dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
@@ -64,6 +69,8 @@ autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
   useClaimableReady: true
+  # Rollback: useGpuStageBusy: false (HPA-only Helm update, zero pod restarts)
+  useGpuStageBusy: true
   # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
   # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
   claimableExcludesDeep: true
@@ -185,6 +192,8 @@ worker:
   # Rollback: pipelineDepth 3 (values-only Helm roll).
   pipelineDepth: 3
   servingMetricsMinRefreshSeconds: 60
+  # SCA-3656: match the backend hosts' live record admission flag (deploy contract reader-split).
+  liveAdmissionEnabled: true
   # Matches the prod backend hosts (deploy contract reader-split invariant):
   # window allocation 100, replica recovery explicitly off, and the
   # independently-approved language recovery activation.

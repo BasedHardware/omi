@@ -78,6 +78,10 @@ def load_app(selected_labels=('bug',)):
         'agent_providers': dict(
             run_agent_provider=Mock(), PROVIDERS={}, get_provider_label=Mock(),
             get_provider_default_key=Mock(), get_provider_base_url=Mock()),
+        # Account binding for the settings pages is covered by plugins/test_omi_plugin_auth.py.
+        'omi_plugin_auth': dict(
+            clear_oauth=Mock(), finish_oauth=Mock(), page_account=Mock(), require_status=Mock(),
+            session_uid=Mock(), signin_required_page=Mock(), start_oauth=Mock(), start_session=Mock()),
     }
     for name, values in definitions.items():
         modules[name] = ModuleType(name)

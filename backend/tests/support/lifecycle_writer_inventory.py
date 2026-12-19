@@ -841,7 +841,12 @@ FIELD_SITES = {
             "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
             ('status',),
         ),
-        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
+        (
+            'change_app_approval_status.change',
+            'status',
+            "'approved' if approved else 'rejected'",
+            ('approved', 'status'),
+        ),
     ],
     'database/batch_pipeline_artifact_missing.py': [
         (
@@ -3071,7 +3076,6 @@ FIELD_SITES = {
             "{'$eq': 'open'}",
             ('account_generation', 'schema_version', 'status', 'uid'),
         ),
-        ('upsert_memory_vector', 'status', "'accepted'", ('category', 'id', 'status', 'subject_entity_id')),
         (
             'upsert_memory_vectors_batch',
             'status',
@@ -3368,6 +3372,24 @@ FIELD_SITES = {
                 'record_snapshot',
                 'segment_id',
                 'state',
+            ),
+        ),
+    ],
+    'utils/batch_pipeline/live_upload.py': [
+        (
+            '_external_replay.bind',
+            'status',
+            "'go_session_receipt'",
+            (
+                'engine',
+                'engine_epoch',
+                'expires_at',
+                'job_id',
+                'native_unit_count',
+                'privacy_generation',
+                'record_content_id',
+                'status',
+                'upload_revision',
             ),
         ),
     ],
@@ -4719,6 +4741,14 @@ FIELD_SITES = {
     ],
     'utils/stt/streaming.py': [('ProviderAccountRejection.__init__', 'status', 'status', ('status',))],
     'utils/subscription.py': [('reconcile_basic_plan_with_stripe', 'status', 'SubscriptionStatus.active', ('status',))],
+    'utils/subscription_schedule_discounts.py': [
+        (
+            'schedule_to_dict',
+            'status',
+            "getattr(schedule, 'status', None)",
+            ('current_phase', 'end_behavior', 'id', 'metadata', 'phases', 'status', 'subscription'),
+        )
+    ],
     'utils/sync/assignment.py': [
         (
             '_donor_redirect_patch',

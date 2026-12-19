@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -13,6 +14,26 @@ import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
+
+/// Opens the WebSocket for a streaming STT socket. Tests inject a fake channel.
+typedef StreamingSttChannelFactory = WebSocketChannel Function(String url, Map<String, String> headers);
+
+WebSocketChannel _connectIoChannel(String url, Map<String, String> headers) {
+  return IOWebSocketChannel.connect(
+    url,
+    headers: headers,
+    pingInterval: const Duration(seconds: 20),
+    connectTimeout: const Duration(seconds: 15),
+  );
+}
+
+/// Close [channel] without letting a sync throw or async close error escape.
+void _closeChannelQuietly(WebSocketChannel? channel) {
+  if (channel == null) return;
+  try {
+    unawaited(channel.sink.close().then((_) {}, onError: (Object _) {}));
+  } catch (_) {}
+}
 
 /// Configuration for streaming STT WebSocket connections
 class StreamingSttConfig {
@@ -140,13 +161,16 @@ class GeminiStreamingSttSocket implements IPureSocket {
   int _bufferedBytes = 0;
   static const int _minBytesBeforeSend = 16000;
 
+  final StreamingSttChannelFactory _channelFactory;
+
   GeminiStreamingSttSocket({
     required this.apiKey,
     this.model = 'gemini-2.5-flash-native-audio-preview-12-2025',
     this.language = 'en',
     this.sampleRate = 16000,
     this.transcoder,
-  });
+    @visibleForTesting StreamingSttChannelFactory? channelFactory,
+  }) : _channelFactory = channelFactory ?? _connectIoChannel;
 
   @override
   void setListener(IPureSocketListener listener) {
@@ -166,16 +190,23 @@ class GeminiStreamingSttSocket implements IPureSocket {
     _status = PureSocketStatus.connecting;
 
     try {
-      _channel = IOWebSocketChannel.connect(
-        _wsUrl,
-        pingInterval: const Duration(seconds: 20),
-        connectTimeout: const Duration(seconds: 15),
-      );
+      _channel = _channelFactory(_wsUrl, const {});
 
       await _channel!.ready;
 
-      _status = PureSocketStatus.connected;
+      // Send setup before listening: without it every send() is dropped, so a
+      // failed setup must not report the socket as connected. The stream
+      // buffers until listened, so nothing is lost by listening after.
       _setupSent = false;
+      if (!_sendSetupMessage()) {
+        _closeChannelQuietly(_channel);
+        _channel = null;
+        _status = PureSocketStatus.notConnected;
+        DebugLogManager.logWarning('gemini_streaming_setup_failed', {'model': model});
+        return false;
+      }
+
+      _status = PureSocketStatus.connected;
       DebugLogManager.logEvent('gemini_streaming_connected', {
         'model': model,
         'language': language,
@@ -188,8 +219,6 @@ class GeminiStreamingSttSocket implements IPureSocket {
         onDone: () => onClosed(_channel?.closeCode),
         cancelOnError: true,
       );
-
-      await _sendSetupMessage();
 
       onConnected();
       return true;
@@ -216,8 +245,9 @@ class GeminiStreamingSttSocket implements IPureSocket {
     }
   }
 
-  Future<void> _sendSetupMessage() async {
-    if (_setupSent) return;
+  /// Returns whether the setup message reached the sink.
+  bool _sendSetupMessage() {
+    if (_setupSent) return true;
 
     final setupMessage = {
       'setup': {
@@ -233,8 +263,10 @@ class GeminiStreamingSttSocket implements IPureSocket {
       _channel!.sink.add(jsonEncode(setupMessage));
       _setupSent = true;
       CustomSttLogService.instance.info('GeminiStreaming', 'Setup message sent');
+      return true;
     } catch (e) {
       CustomSttLogService.instance.error('GeminiStreaming', 'Failed to send setup: $e');
+      return false;
     }
   }
 
@@ -438,6 +470,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
   @override
   void onClosed([int? closeCode]) {
     _status = PureSocketStatus.disconnected;
+    _setupSent = false;
     CustomSttLogService.instance.warning('GeminiStreaming', 'Closed with code: $closeCode');
     DebugLogManager.logEvent('gemini_streaming_closed', {'close_code': closeCode ?? -1});
     _listener?.onClosed(closeCode);
@@ -447,6 +480,14 @@ class GeminiStreamingSttSocket implements IPureSocket {
   void onError(Object err, StackTrace trace) {
     CustomSttLogService.instance.error('GeminiStreaming', 'Error: $err');
     DebugLogManager.logError(err, trace, 'gemini_streaming_error');
+    // cancelOnError means onDone never fires after a stream error, so tear the
+    // dead socket down here; otherwise it stays `connected` and is reused.
+    _status = PureSocketStatus.disconnected;
+    _setupSent = false;
+    _frameBuffer.clear();
+    _bufferedBytes = 0;
+    _closeChannelQuietly(_channel);
+    _channel = null;
     _listener?.onError(err, trace);
   }
 }
@@ -469,7 +510,10 @@ class PureStreamingSttSocket implements IPureSocket {
   final List<Uint8List> _frameBuffer = [];
   int _bufferedBytes = 0;
 
-  PureStreamingSttSocket({required this.config});
+  final StreamingSttChannelFactory _channelFactory;
+
+  PureStreamingSttSocket({required this.config, @visibleForTesting StreamingSttChannelFactory? channelFactory})
+      : _channelFactory = channelFactory ?? _connectIoChannel;
 
   @override
   void setListener(IPureSocketListener listener) {
@@ -486,12 +530,7 @@ class PureStreamingSttSocket implements IPureSocket {
     _status = PureSocketStatus.connecting;
 
     try {
-      _channel = IOWebSocketChannel.connect(
-        config.url,
-        headers: config.headers,
-        pingInterval: const Duration(seconds: 20),
-        connectTimeout: const Duration(seconds: 15),
-      );
+      _channel = _channelFactory(config.url, config.headers);
 
       await _channel!.ready;
 
@@ -709,6 +748,7 @@ class PureStreamingSttSocket implements IPureSocket {
   @override
   void onClosed([int? closeCode]) {
     _status = PureSocketStatus.disconnected;
+    _keepAliveTimer?.cancel();
     CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
     DebugLogManager.logEvent('streaming_stt_closed', {'service_id': config.serviceId, 'close_code': closeCode ?? -1});
     _listener?.onClosed(closeCode);
@@ -718,6 +758,14 @@ class PureStreamingSttSocket implements IPureSocket {
   void onError(Object err, StackTrace trace) {
     CustomSttLogService.instance.error(config.serviceId, 'Error: $err');
     DebugLogManager.logError(err, trace, 'streaming_stt_error', {'service_id': config.serviceId});
+    // cancelOnError means onDone never fires after a stream error, so tear the
+    // dead socket down here; otherwise it stays `connected` and is reused.
+    _status = PureSocketStatus.disconnected;
+    _keepAliveTimer?.cancel();
+    _frameBuffer.clear();
+    _bufferedBytes = 0;
+    _closeChannelQuietly(_channel);
+    _channel = null;
     _listener?.onError(err, trace);
   }
 }

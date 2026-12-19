@@ -1,0 +1,3 @@
+{
+  "change": "Phone calls made in Omi now fully release the microphone when they end, and a lost Bluetooth reply no longer stalls your pendant's commands until it reconnects."
+}

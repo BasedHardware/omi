@@ -68,7 +68,6 @@ tests/unit/test_action_item_tool_result_bound.py	9.0
 tests/unit/test_action_item_tools_sanitization.py	10.0
 tests/unit/test_action_item_vector_best_effort.py	8.0
 tests/unit/test_action_items_batch_chunking.py	3.0
-tests/unit/test_action_items_bounded_scan.py	3.0
 tests/unit/test_action_items_completed_at_preserve.py	3.0
 tests/unit/test_action_items_conversation_list_malformed.py	2.0
 tests/unit/test_action_items_conversation_tombstone_guard.py	6.0
@@ -568,10 +567,10 @@ tests/unit/test_capture_group_meeting_context.py	3.0
 tests/unit/test_capture_group_notes_refresh.py	11.0
 tests/unit/test_capture_group_notes_state.py	2.0
 tests/unit/test_capture_groups.py	12.0
+tests/unit/test_capture_lease_expiry.py	9.0
 tests/unit/test_capture_loss_accounting.py	2.0
 tests/unit/test_capture_receipt_upload_503_telemetry.py	4.0
 tests/unit/test_capture_repeat_evidence.py	2.0
-tests/unit/test_capture_retry_hygiene.py	9.0
 tests/unit/test_capture_shared_speech_policy.py	3.0
 tests/unit/test_capture_window_exclusive_end_r9.py	13.0
 tests/unit/test_capture_window_merge_union_r5.py	13.0

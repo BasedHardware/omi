@@ -182,6 +182,10 @@
       "why": "Reviewed 2026-12-17 (#28715 + #28809 / #28410 Stage 3 at 200/hr after clean 24h Stage 2 soak #28915): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader (BATCH_PIPELINE_SERVING_ENABLED=true, BATCH_PIPELINE_RECOVERY_MODE=on). The Helm GPU worker (diarizer.batch_pipeline_runtime) runs Pump/Scheduler, imports config transitively, never runs QuarantineRecovery, and keeps the switch off."
     },
     {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PYTHON_INTAKE_REFUSE",
+      "why": "SCA-4373 (#29140): python_intake_refused() gates only the sync-edge intake (utils/batch_pipeline/intake.py), the upload-coalescing producer (config.batch_pipeline_coalescing.enabled via upload_coalescing.offer and the serving drain) and Serving.tick_allowance_holds, all on the Cloud Run backend hosts. The Helm GPU worker (diarizer.batch_pipeline_runtime) runs Pump/Scheduler, imports config transitively, and never calls any of them. Keep the worker unset."
+    },
+    {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR",
       "why": "Reviewed 2026-12-17 (#28715 + #28809 / #28410 Stage 3 at 200/hr after clean 24h Stage 2 soak #28915): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_max_per_hour(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the switch unset/off."
     },

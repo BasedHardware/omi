@@ -5,8 +5,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
-The worker calls `process_batch` once per flight and returns dispositions in request order. The model window limit remains independent of the flight size.
-This replay does not change production admission or serving configuration.
+The worker calls `process_batch` once per flight, returning dispositions in request order. Flight size does not affect the model window limit.
+Replay preserves production admission and serving settings.
 
 ## Batch final pass binding
 
@@ -17,32 +17,30 @@ share one conversation/unit-membership obligation; direct terminal settlement
 follows canonical persistence. Live or closed claims permit manual overlays but
 no second automatic pass. See the [serving and rollback contract](../runbooks/batch-conversation-speakers.md#rollback-on-every-serving-runtime).
 
-Prerecorded Modulate STT/LID and Parakeet v1/v2 POST boundaries count attempted
-audio payload bytes in `omi_prerecorded_vendor_payload_bytes_total` with fixed
-provider/endpoint labels. Retries count each attempt; breaker refusals count none.
-No audio, URL, user or job identity enters the metric. The two routine STT
-`*_prerecorded_from_bytes bytes_len` breadcrumbs are DEBUG; errors and existing
-outcome metrics remain unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
+Prerecorded Modulate STT/LID and Parakeet v1/v2 POSTs count attempted audio bytes
+in `omi_prerecorded_vendor_payload_bytes_total` by fixed provider/endpoint.
+Each retry counts. Breaker refusals add nothing. The metric excludes audio, URLs
+and user/job IDs. Both routine STT `*_prerecorded_from_bytes bytes_len` logs use
+DEBUG. Errors and outcome metrics are unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
 
 ## Pre-recorded Modulate credit-refusal failover
 
-`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicitly declared
-on every pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal
-or an open Modulate breaker retries the same WAV once through the existing Soniox
-batch client. Soniox must accept the resolved language hint (or `multi` auto-detection)
-and its positive duration must not exceed two hours. Empty transcripts, client or
-validation errors, plain rate limits, other transient errors, and timeouts of a
-posted request whose billing state is unknown keep the original Modulate behavior.
-A Soniox 429 returns the original Modulate failure class without another provider
-loop. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
+`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicit on every
+pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal or open
+Modulate breaker triggers one retry of the same WAV via the Soniox batch client.
+Soniox must support the resolved language hint (or `multi` auto-detection).
+Audio duration must be positive and at most two hours. Modulate behavior is unchanged
+for empty transcripts, client or validation errors, plain rate limits, other transient
+errors and POST timeouts with unknown billing state. A Soniox 429 returns the original
+Modulate failure class without further failover. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
 failure reports `exhausted`; both use `component=stt_prerecorded` with the bounded
 `provider_budget_exhausted` or `circuit_open` reason. Soniox audio seconds
 use `omi_prerecorded_vendor_audio_seconds_total{provider=soniox}`.
 
-Held-piece recovery and prompt-verification coordinators retain their existing single-provider attempt budgets. A prior failed Modulate POST suppresses cross-vendor failover even if a later retry receives a credit refusal. Direct authentication/client refusals do not fail over; a request refused locally by an open breaker can fail over as specified.
+Held-piece recovery and prompt-verification coordinators keep their single-provider attempt budgets. A failed Modulate POST blocks failover even after a later credit refusal. Direct auth/client refusals block failover, but local open-breaker refusals allow it as above.
 
-Rollback sets `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` everywhere it is declared.
-No Deepgram route or ordinary `soniox` pre-recorded model token is added.
+Roll back with `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` on all co-hosts.
+This adds no Deepgram route or ordinary `soniox` pre-recorded model token.
 
 ### Flagged shared batch diarization
 
@@ -56,10 +54,10 @@ acceptance gates and rollback: [batch cohort ramp](../diarizer-batch-cohort.md).
 
 `TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` preserves the current shadow and sync
 paths. `pyannote_shadow` admits the private `transcription-final-pass` cohort or
-`TRANSCRIPTION_FINAL_PASS_PERCENT`. The former UID env list remains a migration
+`TRANSCRIPTION_FINAL_PASS_PERCENT`. The old UID env list is a migration
 fallback only. `TRANSCRIPTION_FINAL_PASS_BACKEND` selects
 `pyannote` (default), `legacy_ahc`, or the contract-compatible `nemotron` HTTP
-adapter. The latter requires its own serving endpoint and qualification.
+adapter. Nemotron needs its own serving endpoint and qualification.
 
 The shadow worker retains the already decoded registered PCM with exact silence
 padding between capture chunks; it sends no second storage download. Anonymous
@@ -144,9 +142,11 @@ Under `go` and `to_python`, only native results may append to the Python log.
 Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
 Python admission and merge wait for sealed handback to complete.
 
-Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
-may submit native audio to Go. The claim rechecks the epoch, reservation and
-sealed revision before writing the fence and token. Ambiguous replies retain Go custody.
+Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
+`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures in the external sync bucket.
+With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
+The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
+Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
 
 ### Batch projection summary custody
 
@@ -549,19 +549,12 @@ best-effort cleanup and may persist to documented 30-day expiry after a crash.
 `config/prerecorded_stt.py` owns the Soniox model/key requirement shared by
 runtime and deployment validation. The CPU recovery audience requires a bound
 `SONIOX_API_KEY` when this path is enabled. A missing key refuses before the
-independent claim; it cannot consume that attempt. David approved the existing
-secret's production backend-integration binding (lead ruling ce5485), included
-here; dev remains unbound. Op1 verifies the live binding and accessor permission
-before deployment. Any needed IAM grant requires separate approval. Both
+independent claim; it cannot consume that attempt. Both
 dev/prod CPU recovery manifests and code remain off under ruling 404ca5.
 The worker chart also pins `worker.independentLanguageRecoveryEnabled=false`,
 keeping the separately deployed reader aligned. The approved config change must
 align both controls; no new Soniox credential is exposed to the GPU worker.
-The rollout lead owns a 2026-10-26 morning review, then op1 uses an exact-ID
-one-unit canary, verifies recovered words or evidenced hold and clean T1/T2/T4,
-and expands the approved ten-unit prefix only after lead approval. Keep batch
-admission at its approved percentage until the existing ramp gates clear;
-report an unactivated path at the morning review rather than silently deferring it.
+Approval and canary plan: [rollout note](changes/2026-12-18-independent-language-recovery-rollout.md).
 
 The serving coordinator awaits Soniox requests and polling outside the shared
 sync executor, using the shared async STT client and releasing its semaphore
