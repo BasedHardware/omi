@@ -4,42 +4,21 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Day pagination and reconcile reads
 
-Two Python `FIRESTORE_READ_LEVERS` keys default to 0. With
-`conversation_day_list_cursor` enabled, the day list echoes the client's
-`X-Omi-Day-Cursor: 1` header. Only then may the app resume with
-`X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback.
-If the day switch is off, the route ignores cursors from this opt-in client.
-Home keeps its existing cursor policy.
+Two Python `FIRESTORE_READ_LEVERS` keys default to 0. With `conversation_day_list_cursor` enabled, the day list echoes the client's `X-Omi-Day-Cursor: 1` header. Only then may the app resume with `X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback. If the day switch is off, the route ignores cursors from this opt-in client. Home keeps its existing cursor policy.
 
-With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile
-load under `lean_builder_pass` can use full pending scan snapshots for linked
-sources. Retries read fresh documents. Commit still validates the lease, source
-revisions and tombstones.
+With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile load under `lean_builder_pass` can use full pending scan snapshots for linked sources. Retries read fresh documents. Commit still validates the lease, source revisions and tombstones. [Rollout and checks](changes/2026-12-19-firestore-origin-reads.md).
 
 ## Correcting an early title from the first notes
 
-`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with
-150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview
-supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual
-edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with 150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
 
 ## Daily synthesis coverage
 
-`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and
-money episodes get a free highlight or an overview mention; extra threads fold into the last of ten
-highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and money episodes get a free highlight or an overview mention; extra threads fold into the last of ten highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
-`stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held
-may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An
-already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting
-End. Before an outline model call, a background pass may yield the lease and schedule a next-minute
-wake. It retains previously completed outlines. The first yield opens a 60-second window per account.
-Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run.
-A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the
-existing route contract.
+The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the `stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
