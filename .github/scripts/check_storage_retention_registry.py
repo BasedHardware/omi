@@ -139,12 +139,23 @@ def _extract_collection_segments_from_literal(raw_path: str) -> set[str]:
     return out
 
 
-def _extract_collection_segments_from_fstring(node: ast.JoinedStr) -> set[str]:
-    # Rebuild slash-delimited segments, marking interpolated positions as dynamic.
+def _extract_collection_segments_from_fstring(
+    node: ast.JoinedStr,
+    module_constants: Mapping[str, str] | None = None,
+) -> set[str]:
+    # Rebuild slash-delimited segments, resolving module-level string constants and
+    # marking other interpolated positions as dynamic.
+    consts = module_constants or {}
     tokens: list[str] = []
     for part in node.values:
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
             tokens.append(part.value)
+        elif (
+            isinstance(part, ast.FormattedValue)
+            and isinstance(part.value, ast.Name)
+            and part.value.id in consts
+        ):
+            tokens.append(consts[part.value.id])
         else:
             tokens.append("{DYNAMIC}")
     joined = "".join(tokens).strip("/")
@@ -194,7 +205,7 @@ def extract_firestore_collections(source: str) -> set[str]:
         elif isinstance(arg, ast.Name) and arg.id in module_constants:
             collections.update(_extract_collection_segments_from_literal(module_constants[arg.id]))
         elif isinstance(arg, ast.JoinedStr):
-            collections.update(_extract_collection_segments_from_fstring(arg))
+            collections.update(_extract_collection_segments_from_fstring(arg, module_constants))
     return collections
 
 
@@ -265,22 +276,6 @@ def is_storage_lifecycle_json(rel_path: str) -> bool:
     return norm.startswith(STORAGE_LIFECYCLE_PREFIX) and norm.endswith(".json")
 
 
-def _git_show(root: Path, ref: str, rel_path: str) -> str | None:
-    try:
-        res = subprocess.run(
-            ["git", "-C", str(root), "show", f"{ref}:{rel_path}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
-        )
-        if res.returncode != 0:
-            return None
-        return res.stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
 def _git_changed_files(root: Path, base: str, head: str) -> list[str]:
     try:
         res = subprocess.run(
@@ -295,6 +290,80 @@ def _git_changed_files(root: Path, base: str, head: str) -> list[str]:
         return []
 
 
+def _git_ls_tree_blobs(root: Path, ref: str, prefix: str) -> dict[str, str]:
+    """Read all tracked file contents under prefix at ref in two bounded git calls."""
+    try:
+        ls_res = subprocess.run(
+            ["git", "-C", str(root), "ls-tree", "-r", "--full-tree", ref, "--", prefix],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        if ls_res.returncode != 0:
+            return {}
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+    entries: list[tuple[str, str]] = []
+    for line in ls_res.stdout.splitlines():
+        if "\t" not in line:
+            continue
+        meta, rel = line.split("\t", 1)
+        parts = meta.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            entries.append((parts[2], rel))
+    if not entries:
+        return {}
+
+    batch_input = "".join(f"{sha}\n" for sha, _ in entries).encode("utf-8")
+    try:
+        cat_res = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input=batch_input,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if cat_res.returncode != 0:
+            return {}
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+    raw = cat_res.stdout
+    pos = 0
+    out: dict[str, str] = {}
+    for _sha, rel in entries:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = raw[pos:nl].decode("utf-8", "replace").split()
+        pos = nl + 1
+        if len(header) >= 3 and header[1] == "blob":
+            size = int(header[2])
+            out[rel] = raw[pos : pos + size].decode("utf-8", "replace")
+            pos += size + 1  # trailing newline after blob payload
+    return out
+
+
+def _base_wide_collections(root: Path, ref: str) -> set[str]:
+    blobs = _git_ls_tree_blobs(root, ref, DATABASE_PREFIX)
+    found: set[str] = set()
+    for rel, text in blobs.items():
+        if is_database_source(rel):
+            found.update(extract_firestore_collections(text))
+    return found
+
+
+def _base_wide_gcs_prefixes(root: Path, ref: str) -> set[str]:
+    blobs = _git_ls_tree_blobs(root, ref, STORAGE_LIFECYCLE_PREFIX)
+    found: set[str] = set()
+    for rel, text in blobs.items():
+        if is_storage_lifecycle_json(rel):
+            found.update(extract_gcs_prefixes(text))
+    return found
+
+
 def check_changes(
     root: Path,
     changed_files: list[str],
@@ -302,6 +371,8 @@ def check_changes(
     base: str = "origin/main",
     registry_path: Path | None = None,
     base_reader=None,
+    base_collections: set[str] | None = None,
+    base_gcs_prefixes: set[str] | None = None,
 ) -> list[str]:
     reg_file = registry_path or (root / REGISTRY_REL)
     if not reg_file.is_file():
@@ -313,39 +384,60 @@ def check_changes(
         return [f"failed to parse {REGISTRY_REL}: {exc}"]
 
     errors = validate_registry(registry)
-    read_base = base_reader or (lambda rel: _git_show(root, base, rel))
 
-    for raw_rel in sorted(set(changed_files)):
-        rel = raw_rel.replace("\\", "/").lstrip("./")
-        abs_path = root / rel
-        if not abs_path.is_file():
-            continue
+    normalized_changed = sorted({raw_rel.replace("\\", "/").lstrip("./") for raw_rel in changed_files})
+    changed_db_files = [rel for rel in normalized_changed if is_database_source(rel) and (root / rel).is_file()]
+    changed_lc_files = [rel for rel in normalized_changed if is_storage_lifecycle_json(rel) and (root / rel).is_file()]
 
-        if is_database_source(rel):
-            current = extract_firestore_collections(abs_path.read_text(encoding="utf-8"))
-            base_text = read_base(rel)
-            previous = extract_firestore_collections(base_text) if base_text is not None else set()
-            added = sorted(current - previous)
-            for col in added:
-                if col not in registry["firestore_collections"]:
-                    errors.append(
-                        f"{rel}: new Firestore collection {col!r} is missing from {REGISTRY_REL} "
-                        f'(add `  {col}: {{"retention_class": "user_data | internal_ttl:<Nd> | coldline:<Nd>", "notes": "..."}}` '
-                        "under `firestore_collections:`)"
-                    )
+    # Determine pre-existing collections/prefixes repo-wide at base so moving,
+    # renaming, or reusing an existing unlisted collection stays grandfathered.
+    existing_collections: set[str] | None = None
+    if changed_db_files:
+        if base_collections is not None:
+            existing_collections = set(base_collections)
+        elif base_reader is not None:
+            existing_collections = set()
+            for rel in changed_db_files:
+                base_text = base_reader(rel)
+                if base_text is not None:
+                    existing_collections.update(extract_firestore_collections(base_text))
+        else:
+            existing_collections = _base_wide_collections(root, base)
 
-        elif is_storage_lifecycle_json(rel):
-            current = extract_gcs_prefixes(abs_path.read_text(encoding="utf-8"))
-            base_text = read_base(rel)
-            previous = extract_gcs_prefixes(base_text) if base_text is not None else set()
-            added = sorted(current - previous)
-            for prefix in added:
-                if prefix not in registry["gcs_prefixes"]:
-                    errors.append(
-                        f"{rel}: new GCS prefix {prefix!r} is missing from {REGISTRY_REL} "
-                        f'(add `  {prefix}: {{"retention_class": "user_data | internal_ttl:<Nd> | coldline:<Nd>", "notes": "..."}}` '
-                        "under `gcs_prefixes:`)"
-                    )
+    existing_prefixes: set[str] | None = None
+    if changed_lc_files:
+        if base_gcs_prefixes is not None:
+            existing_prefixes = set(base_gcs_prefixes)
+        elif base_reader is not None:
+            existing_prefixes = set()
+            for rel in changed_lc_files:
+                base_text = base_reader(rel)
+                if base_text is not None:
+                    existing_prefixes.update(extract_gcs_prefixes(base_text))
+        else:
+            existing_prefixes = _base_wide_gcs_prefixes(root, base)
+
+    for rel in changed_db_files:
+        current = extract_firestore_collections((root / rel).read_text(encoding="utf-8"))
+        added = sorted(current - (existing_collections or set()))
+        for col in added:
+            if col not in registry["firestore_collections"]:
+                errors.append(
+                    f"{rel}: new Firestore collection {col!r} is missing from {REGISTRY_REL} "
+                    f'(add `  {col}: {{"retention_class": "user_data | internal_ttl:<Nd> | coldline:<Nd>", "notes": "..."}}` '
+                    "under `firestore_collections:`)"
+                )
+
+    for rel in changed_lc_files:
+        current = extract_gcs_prefixes((root / rel).read_text(encoding="utf-8"))
+        added = sorted(current - (existing_prefixes or set()))
+        for prefix in added:
+            if prefix not in registry["gcs_prefixes"]:
+                errors.append(
+                    f"{rel}: new GCS prefix {prefix!r} is missing from {REGISTRY_REL} "
+                    f'(add `  {prefix}: {{"retention_class": "user_data | internal_ttl:<Nd> | coldline:<Nd>", "notes": "..."}}` '
+                    "under `gcs_prefixes:`)"
+                )
 
     return errors
 

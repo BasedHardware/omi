@@ -1474,8 +1474,6 @@ checks:
     command: ["python3", ".github/scripts/check_storage_retention_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
     triggers: ["backend/database/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    local: fast
-    ci_p90_s: 0.2
     reason: "Require every new Firestore collection literal in backend/database/ and every new GCS prefix in backend/deploy/storage-lifecycle/ to declare a retention_class (user_data | internal_ttl:<Nd> | coldline:<Nd>) in backend/config/storage_retention_registry.yaml"
   - id: storage-retention-registry-tests
     command: ["python3", ".github/scripts/test_check_storage_retention_registry.py"]

@@ -51,14 +51,26 @@ class StorageRetentionRegistryTest(unittest.TestCase):
     def test_extracts_firestore_literals_constants_and_fstrings(self) -> None:
         src = """
 AUDIT_COLL = "new_audit_table"
+CONST_SUB = "interpolated_const_table"
 def f(db, uid):
     db.collection("users").document(uid).collection("unregistered_queue")
     db.collection(AUDIT_COLL)
     db.collection_group("sub_bookkeeping")
     db.collection(f"users/{uid}/fstring_table")
+    db.collection(f"users/{uid}/{CONST_SUB}")
 """
         found = mod.extract_firestore_collections(src)
-        self.assertEqual(found, {"users", "unregistered_queue", "new_audit_table", "sub_bookkeeping", "fstring_table"})
+        self.assertEqual(
+            found,
+            {
+                "users",
+                "unregistered_queue",
+                "new_audit_table",
+                "sub_bookkeeping",
+                "fstring_table",
+                "interpolated_const_table",
+            },
+        )
 
     def test_blocks_unregistered_new_firestore_collection_and_grandfathers_existing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,6 +146,24 @@ def f(db, uid):
             self.assertEqual(len(errors), 1)
             self.assertIn("mystery-dumps/", errors[0])
             self.assertNotIn("archive-staging/", errors[0])
+
+    def test_moved_or_reused_preexisting_collection_stays_grandfathered_repo_wide(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "backend/config").mkdir(parents=True)
+            (root / "backend/database").mkdir(parents=True)
+            (root / mod.REGISTRY_REL).write_text(SAMPLE_REGISTRY, encoding="utf-8")
+
+            # A brand-new file reusing a pre-existing repo-wide unlisted collection
+            # (e.g., after git mv or cross-module reuse) must stay grandfathered.
+            moved_file = root / "backend/database/support_v2.py"
+            moved_file.write_text('def read(db):\n    db.collection("supportData")\n', encoding="utf-8")
+            errors = mod.check_changes(
+                root,
+                ["backend/database/support_v2.py"],
+                base_collections={"supportData", "users"},
+            )
+            self.assertEqual(errors, [])
 
     def test_rejects_invalid_retention_class_in_registry_and_cli_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
