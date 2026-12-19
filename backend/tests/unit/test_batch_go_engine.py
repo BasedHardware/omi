@@ -944,3 +944,54 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
         f'event=go_session_admission status=410 reason={detail}',
         *([] if fenced else ['event=go_session_submit outcome=error reason=gone']),
     ]
+
+
+def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    content = 'a' * 64
+    receipt = {
+        'job_id': 'bp_go_' + 'f' * 64,
+        'status': 'queued',
+        'total_files': 1,
+        'total_segments': 1,
+        'poll_after_ms': 3000,
+        'lane': 'backfill',
+    }
+
+    def lookup(method, path, uid, body):
+        assert (method, path, uid) == ('POST', '/internal/batch/session-receipt', OWNER)
+        assert json.loads(body) == {'epoch': 2, 'content_id': content}
+        return {'version': 1, **json.loads(body), 'receipt': receipt}
+
+    monkeypatch.setattr(go_session, '_call', lookup)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['audio_pcm16_16000_1800000700.bin'],
+            lambda _: pytest.fail('decoded an accepted upload'),
+            EnginePin('go', 2),
+            SimpleNamespace(generation=0),
+            replace(staged_work()[0], conversation_id=None),
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            record_owned=False,
+            user={},
+            content_id=content,
+        )
+    )
+    assert response.status_code == 202 and json.loads(response.body) == receipt
+    monkeypatch.setattr(go_session, '_call', lambda *_: None)
+    with pytest.raises(go_session.GoAdmissionUnavailable):
+        go_session.committed_receipt(OWNER, 2, content)

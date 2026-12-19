@@ -1337,6 +1337,8 @@ overlay:
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          # SCA-4373. Enable only after workerd serves the receipt endpoint, before any apid upload ramp.
+          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
           GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema

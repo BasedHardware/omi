@@ -610,6 +610,15 @@ Inline coordinators retain their own terminal-write authority. The recovery
 and retained-audio limits are documented in the
 [two-lane sync runbook](../runbooks/sync-two-lane.md).
 
+### Targetless WAL receipt before decode
+
+Only `GO_BATCH_SESSION_RECEIPT_LOOKUP=on` enables lookup. Otherwise backend-sync
+decodes and admits directly. When enabled, it sends the owner proof, epoch and content
+HMAC to `POST /internal/batch/session-receipt` before decoding a targetless external WAL.
+Only a version 1 reply echoing both keys with a null receipt permits decode. A committed
+receipt returns the original job handle. A sealed epoch or failed read is retryable.
+Chunk keys use WAL capture times. See [targetless WAL replay](changes/2026-12-17-sync-upload-replay.md).
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one
