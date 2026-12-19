@@ -26,6 +26,7 @@ import ast
 from dataclasses import replace
 import inspect
 import json
+import os
 import re
 import socket
 import sys
@@ -520,12 +521,34 @@ _CONVERSATION_PAYLOAD_EXEMPTIONS = frozenset(
     (group, path) for group, path in FIELD_INDEXING_EXEMPTIONS if group == 'conversations'
 )
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_QUERY_NAMES = (
+    'where',
+    'order_by',
+    'FieldFilter',
+    'FirestoreQueryFilter',
+    'Where',
+    'OrderBy',
+    '_asc',
+    '_desc',
+    '_contains',
+)
+_QUERY_PREFIXES = tuple(name + '(' for name in _QUERY_NAMES)
 _QUERY_CALL = re.compile(
-    r"""(?:where|order_by|FieldFilter|FirestoreQueryFilter|Where|OrderBy|_asc|_desc|_contains)"""
+    rf"""(?:{'|'.join(_QUERY_NAMES)})"""
     r"""\(\s*(?:filter\s*=\s*)?(?:firestore\.)?(?:FieldFilter\(\s*)?(?:field_path\s*=\s*)?['"]([A-Za-z_][\w.]*)['"]"""
 )
 # Go docstore queries name fields in struct literals: docstore.Filter{Field: ...}, docstore.ScanOrder{Field: ...}.
 _GO_FIELD_LITERAL = re.compile(r'\bField:\s*"([A-Za-z_][\w.]*)"')
+
+
+def _query_sources():
+    # Skip test fixtures and installed dependencies before walking their subdirectories.
+    for root, suffix in (('backend', '.py'), ('backend-go', '.go')):
+        for directory, children, files in os.walk(_REPO_ROOT / root):
+            children[:] = [name for name in children if name not in ('tests', '.venv', '.openapi-venv')]
+            for name in files:
+                if name.endswith(suffix) and not name.endswith('_test.go'):
+                    yield Path(directory) / name
 
 
 @pytest.mark.slow
@@ -534,13 +557,10 @@ def test_no_source_queries_an_exempted_conversation_payload_field():
     paths = [path for _, path in _CONVERSATION_PAYLOAD_EXEMPTIONS]
     assert 'transcript_segments' in paths and 'structured.overview' in paths
     offenders = []
-    sources = [*(_REPO_ROOT / 'backend').rglob('*.py'), *(_REPO_ROOT / 'backend-go').rglob('*.go')]
-    for source in sources:
-        if 'tests' in source.parts or '.venv' in source.parts or source.name.endswith('_test.go'):
-            continue
+    for source in _query_sources():
         text = source.read_text(encoding='utf-8', errors='ignore')
-        matches = [*_QUERY_CALL.finditer(text)]
-        if source.suffix == '.go':
+        matches = list(_QUERY_CALL.finditer(text)) if any(prefix in text for prefix in _QUERY_PREFIXES) else []
+        if source.suffix == '.go' and 'Field:' in text:
             matches.extend(_GO_FIELD_LITERAL.finditer(text))
         for match in matches:
             field = match.group(1)

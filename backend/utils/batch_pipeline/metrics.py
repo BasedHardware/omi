@@ -38,7 +38,7 @@ from database.batch_pipeline_store import (
 from utils.batch_pipeline.leader import TIMELINESS_LEASE_GRACE_SECONDS, TIMELINESS_METRICS, LeaderLease
 from utils.batch_pipeline.contracts import Priority, WORK_OUTCOMES
 from utils.observability.reasons import AdmissionHoldReason, ReasonFamily, reason_label
-from utils.lifecycle_metrics import PhaseMetrics
+from utils.lifecycle_metrics import DEFAULT_REFRESH_SECONDS, PhaseMetrics
 from utils.batch_pipeline import vendor_route_metrics as vendor_metrics, record_wal_metrics
 from utils.batch_pipeline.fresh_guard import FreshGuard
 from utils.batch_pipeline.delivered_share import DeliveredShare
@@ -195,9 +195,6 @@ def record_privacy_stop(stop: str) -> None:
         )
     ).inc()
 
-
-# Per tick: eight count aggregations (one read per 1,000 index entries, minimum one each) and three head reads.
-VENDOR_HELD_REFRESH_SECONDS = 300.0
 
 LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep', Priority.BACKLOG: 'backlog'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
@@ -440,6 +437,8 @@ class QueueMetrics:
         live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
+        retry_min_refresh_seconds: float = 0.0,
+        lifecycle_refresh_seconds: float = DEFAULT_REFRESH_SECONDS,
         uncapped_leader=None,
         claimable_leader=None,
     ):
@@ -464,6 +463,10 @@ class QueueMetrics:
         self.uncapped_leader = uncapped_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
+        self.retry_min_refresh_seconds = retry_min_refresh_seconds
+        self.lifecycle_refresh_seconds = lifecycle_refresh_seconds
+        self._retry_due = 0.0
+        self._retry_observed = None
         self._held_due = 0.0
         self._provider_observed = None
         self._oldest_lock = threading.Lock()
@@ -617,9 +620,19 @@ class QueueMetrics:
         self._timeliness_due = 0.0
         phase_gauge = partial(_FreshQueueGauge, fresh=self._worker_sample_visible)
         self.record_pending = PhaseMetrics(
-            'omi_batch_record_pending', ['state'], registry=registry, gauge_factory=phase_gauge
+            'omi_batch_record_pending',
+            ['state'],
+            registry=registry,
+            gauge_factory=phase_gauge,
+            refresh_seconds=lifecycle_refresh_seconds,
         )
-        self.nojob = PhaseMetrics('omi_record_seal_nojob', ['kind'], registry=registry, gauge_factory=phase_gauge)
+        self.nojob = PhaseMetrics(
+            'omi_record_seal_nojob',
+            ['kind'],
+            registry=registry,
+            gauge_factory=phase_gauge,
+            refresh_seconds=lifecycle_refresh_seconds,
+        )
         self.oldest_age = _FreshQueueGauge(
             'omi_batch_pipeline_oldest_age_seconds',
             'Oldest admitted uncommitted item age',
@@ -639,7 +652,10 @@ class QueueMetrics:
             'Age since first compute failure; alert above 600 seconds',
             ['priority', 'worker_release', 'namespace'],
             registry=registry,
-            fresh=lambda: self._sample_fresh(self._oldest_observed),
+            fresh=lambda: self._sample_fresh(
+                self._retry_observed,
+                max(CAPACITY_SAMPLE_FRESH_SECONDS, self.retry_min_refresh_seconds + QUEUE_SAMPLE_FRESH_SECONDS),
+            ),
         )
         self.sampler_observed_at = Gauge(
             'omi_batch_pipeline_sampler_observed_at_seconds',
@@ -886,11 +902,9 @@ class QueueMetrics:
         leader = self.worker_sampler_leader
         return leader is None or not lever_enabled('batch_metrics_oldest_leader') or leader.allows_advisory_work()
 
-    def _sample_fresh(self, observed: float | None) -> bool:
+    def _sample_fresh(self, observed: float | None, max_age: float = CAPACITY_SAMPLE_FRESH_SECONDS) -> bool:
         return not lever_enabled('batch_metrics_oldest_leader') or (
-            self._worker_sample_visible()
-            and observed is not None
-            and time.monotonic() - observed < CAPACITY_SAMPLE_FRESH_SECONDS
+            self._worker_sample_visible() and observed is not None and time.monotonic() - observed < max_age
         )
 
     def _uncapped_elected(self) -> bool:
@@ -934,6 +948,7 @@ class QueueMetrics:
         vendor_metrics.HELD_OLDEST_AGE.set(0)
         self._held_due = 0.0
         self._provider_observed = None
+        self._retry_observed, self._retry_due = None, 0.0
         self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
         self._live_ready_attempted = None
         self._uncapped_observed, self._uncapped_due = None, 0.0
@@ -972,14 +987,45 @@ class QueueMetrics:
         self.sampler_observed_at.labels(*self.scope).set(now)
 
     def _refresh_queue(self, store: Store, now: float) -> None:
+        # Publish the complete scaling sample before the advisory age scans.
+        self._refresh_capacity(store, now)
         observed = time.monotonic()
-        # Collect every query before changing gauges. Failed refresh retains last
-        # values and does not advance freshness; adapters must reject stale data.
         samples = []
         for priority in Priority:
             pending = store.oldest(int(priority), ready_only=False)
             ready = store.oldest(int(priority), ready_only=True)
-            samples.append((priority, pending, ready, store.oldest_retry(int(priority))))
+            samples.append((priority, pending, ready))
+        for priority, pending, ready in samples:
+            self.oldest_age.labels(LABELS[priority], *self.scope).set(age_seconds(pending, now))
+            self.ready_age.labels(LABELS[priority], *self.scope).set(max(0.0, now - ready) if ready is not None else 0)
+        self.refreshed_at.labels(*self.scope).set(now)
+        self._oldest_observed = observed
+        self._refresh_retry_age(store, now)
+        self._refresh_live_ready(store, now)
+        self._refresh_vendor_held(store, now)
+        if self.claimable is not None:
+            self.claimable.refresh(store)
+
+    def _refresh_retry_age(self, store: Store, now: float) -> None:
+        observed = time.monotonic()
+        if lever_enabled('batch_metrics_oldest_leader') and now < self._retry_due:
+            return
+        # A failed scan can still bill reads. Keep its interval and expire the
+        # previous sample on its own clock rather than borrowing queue freshness.
+        self._retry_due = now + self.retry_min_refresh_seconds
+        try:
+            samples = [(priority, store.oldest_retry(int(priority))) for priority in Priority]
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=batch_retry_age_sample outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            return
+        for priority, retry in samples:
+            self.retry_age.labels(LABELS[priority], *self.scope).set(age_seconds(retry, now))
+        self._retry_observed = observed
+
+    def _refresh_capacity(self, store: Store, now: float) -> None:
+        observed = time.monotonic()
         capacity = []
         # The HPA sums the three priorities and saturates at maxReplicas; past the chart-rendered cap
         # every count yields maxReplicas (tests/unit/test_batch_ready_count_cap.py), so a count capped
@@ -1012,12 +1058,6 @@ class QueueMetrics:
                 logging.getLogger(__name__).warning(
                     'event=batch_capacity_sample outcome=unavailable exception_type=%s', type(error).__name__
                 )
-        for priority, pending, ready, retry in samples:
-            self.oldest_age.labels(LABELS[priority], *self.scope).set(age_seconds(pending, now))
-            self.ready_age.labels(LABELS[priority], *self.scope).set(max(0.0, now - ready) if ready is not None else 0)
-            self.retry_age.labels(LABELS[priority], *self.scope).set(age_seconds(retry, now))
-        self.refreshed_at.labels(*self.scope).set(now)
-        self._oldest_observed = observed
         if capacity:
             for priority, count in capacity:
                 labels = (LABELS[priority], *self.scope)
@@ -1032,10 +1072,6 @@ class QueueMetrics:
             if uncapped:
                 self._uncapped_observed = observed
                 self._uncapped_due = observed + READY_UNCAPPED_SAMPLE_SECONDS
-        self._refresh_live_ready(store, now)
-        self._refresh_vendor_held(store, now)
-        if self.claimable is not None:
-            self.claimable.refresh(store)
 
     def _live_ready_fresh(self) -> bool:
         observed = self._live_ready_attempted
@@ -1092,12 +1128,12 @@ class QueueMetrics:
     def _refresh_vendor_held(self, store: Store, now: float) -> None:
         """Feed ``vendor_route_metrics.held_units``, which had no producer: the gauges read 0 over a real stock.
 
-        Runs on the queue sampler's (leader-elected) path, at most every VENDOR_HELD_REFRESH_SECONDS.
+        Runs on the elected queue sampler. The lifecycle cadence also gates provider-stage reads.
         A failed read keeps the last values; it never publishes a synthetic zero.
         """
         if not isinstance(store, FirestoreStore) or now < self._held_due:
             return
-        self._held_due = now + VENDOR_HELD_REFRESH_SECONDS
+        self._held_due = now + self.lifecycle_refresh_seconds
         from database.lifecycle_metrics_queries import vendor_held
 
         try:
@@ -1127,12 +1163,13 @@ class QueueMetrics:
         self._provider_observed = time.monotonic()
 
     def _provider_fresh(self) -> bool:
-        # Two missed ticks expire the sample; a follower that lost the lease stops exporting it.
+        # Allow the existing freshness grace, including when the worker lifecycle interval is longer.
         observed = self._provider_observed
         return (
             self._worker_sample_visible()
             and observed is not None
-            and time.monotonic() - observed < 2 * VENDOR_HELD_REFRESH_SECONDS + 60
+            and time.monotonic() - observed
+            < max(2 * DEFAULT_REFRESH_SECONDS, self.lifecycle_refresh_seconds) + QUEUE_SAMPLE_FRESH_SECONDS
         )
 
     def _timeliness_sample_visible(self) -> bool:

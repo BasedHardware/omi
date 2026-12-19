@@ -25,6 +25,19 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.observability import batch_rollout
 from utils.sync import capture_receipt_telemetry
 
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
+
 POLICY = BatchUnitPolicy(batch_enabled=True)
 NAMESPACE = 'batch_pipeline_test_edge'
 OWNER = 'synthetic'
@@ -686,7 +699,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     owner = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
     store.rows['owners', KEY] = owner.copy()
     before = batch_rollout.go_admission_required._value.get()
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     item = staged_work()[1]
     binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
     outbox = MagicMock()
@@ -704,7 +717,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     )
     assert outcome == EnginePin(engine, 4)
     assert batch_rollout.go_admission_required._value.get() == before + failures
-    assert batch_rollout.python_intake_error._value.get() == errors  # redirect can still recover
+    assert python_intake_errors() == errors  # redirect can still recover
     assert store.rows == {('owners', KEY): owner}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
