@@ -195,9 +195,16 @@ class BackgroundSTT:
         receiver.raw_archive.background_stt_exposed = True
         SOCKET_CLOSES.inc()
         # Capture the binding before drain or rotation can change it. Never await telemetry.
-        if self.covered_id and self.covered_id != self.exposed_id and custody.enabled():
+        if self.covered_id and self.covered_id != self.exposed_id:
             self.exposed_id = self.covered_id
-            custody.detached(receiver.host.request.uid, self.covered_id)
+            # detached() reads the switch and queues its own Firestore write; hand it to the
+            # db executor so the loop makes no custody call at all.
+            try:
+                from utils.executors import db_executor, submit_with_context
+
+                submit_with_context(db_executor, custody.detached, receiver.host.request.uid, self.covered_id)
+            except (Exception, asyncio.CancelledError):
+                pass  # The exposure is telemetry; a refused submit must never block a pause.
         drain_task = None
         try:
             note_stream_close_intent(socket, US_BACKGROUND)
