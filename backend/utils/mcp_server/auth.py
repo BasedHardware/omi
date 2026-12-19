@@ -154,11 +154,6 @@ def authenticate_mcp_request(
             # Keeps an active MCP account's V3 summaries eager (SCA-3655) without a Firestore read.
             agent_reader_db.note(context.uid)
         return context
-    except HTTPException as exc:
-        # The shared deletion fence converts storage errors to its own 503.
-        if exc.status_code == 503 and exc.detail == {"code": "account_deletion_state_unavailable", "retryable": True}:
-            raise mcp_auth_store_unavailable_exception() from exc
-        raise
     except (google_api_exceptions.GoogleAPIError, TimeoutError) as exc:
         logger.warning("MCP auth lookup failed against the token store: %s", exc)
         raise mcp_auth_store_unavailable_exception() from exc
@@ -176,6 +171,16 @@ def mcp_auth_store_unavailable_exception() -> HTTPException:
     )
 
 
+def _enforce_mcp_deletion_access(uid: str) -> None:
+    """Keep deletion denials intact and give fence outages the hosted MCP retry header."""
+    try:
+        enforce_account_deletion_http_access(uid)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise mcp_auth_store_unavailable_exception() from exc
+        raise
+
+
 def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Optional[MCPAuthContext]:
     if token.startswith("omi_mcp_"):
         auth_result = mcp_api_key_db.get_api_key_auth_result(token)
@@ -183,7 +188,7 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
         user_data = auth_result.context
         if not user_data or not user_data.get("user_id"):
             return None
-        enforce_account_deletion_http_access(user_data["user_id"])
+        _enforce_mcp_deletion_access(user_data["user_id"])
         _enforce_mcp_cutover_access(user_data["user_id"], request)
         schedule_mcp_key_first_used(user_data)
         return MCPAuthContext(
@@ -199,7 +204,7 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
     oauth_context = mcp_oauth_db.validate_access_token(token, MCP_RESOURCE_URL)
     if not oauth_context:
         return None
-    enforce_account_deletion_http_access(oauth_context["uid"])
+    _enforce_mcp_deletion_access(oauth_context["uid"])
     _enforce_mcp_cutover_access(oauth_context["uid"], request)
     return MCPAuthContext(
         uid=oauth_context["uid"],
