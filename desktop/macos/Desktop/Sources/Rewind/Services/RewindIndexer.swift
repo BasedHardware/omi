@@ -636,28 +636,21 @@ actor RewindIndexer {
 
           guard let id = screenshot.id else { continue }
 
-          do {
-            let imageData = try await RewindStorage.shared.loadScreenshotData(for: screenshot)
-            guard let cgImage = NSImage(data: imageData)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-              continue
-            }
-
-            let ocrResult = try await Task(priority: .utility) {
-              try await RewindOCRService.shared.extractTextWithBounds(from: cgImage)
-            }.value
-
-            try await RewindDatabase.shared.updateOCRResult(id: id, ocrResult: ocrResult)
+          let outcome = await Self.backfillBatterySkippedRow(
+            id: id,
+            loadImageData: { try await RewindStorage.shared.loadScreenshotData(for: screenshot) },
+            recognize: { cgImage in
+              try await Task(priority: .utility) {
+                try await RewindOCRService.shared.extractTextWithBounds(from: cgImage)
+              }.value
+            },
+            save: { ocrResult in
+              try await RewindDatabase.shared.updateOCRResult(id: id, ocrResult: ocrResult)
+            },
+            clearSkipped: { try? await RewindDatabase.shared.clearSkippedForBattery(id: id) }
+          )
+          if outcome == .indexed {
             totalProcessed += 1
-          } catch RewindError.screenshotNotFound {
-            // Screenshot/video file is permanently missing — clear skippedForBattery so we don't retry forever
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
-          } catch let RewindError.corruptedVideoChunk(path) {
-            log("RewindIndexer: Skipping corrupted chunk \(path) for screenshot \(id)")
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
-          } catch {
-            logError("RewindIndexer: Backfill OCR failed for screenshot \(id): \(error)")
-            // Clear flag to prevent infinite retry loop for permanently broken screenshots
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
           }
 
           // Small delay to avoid hogging CPU
@@ -669,6 +662,50 @@ actor RewindIndexer {
     } catch {
       logError("RewindIndexer: OCR backfill failed: \(error)")
     }
+  }
+
+  enum BatteryBackfillOutcome: Equatable {
+    case indexed
+    case cleared
+  }
+
+  /// OCRs one battery-skipped screenshot. Every outcome other than `.indexed`
+  /// clears `skippedForBattery`, so a permanently broken row (missing file,
+  /// corrupted chunk, undecodable image) cannot be re-queried forever.
+  static func backfillBatterySkippedRow(
+    id: Int64,
+    loadImageData: @Sendable () async throws -> Data,
+    recognize: @Sendable (CGImage) async throws -> OCRResult,
+    save: @Sendable (OCRResult) async throws -> Void,
+    clearSkipped: @Sendable () async -> Void
+  ) async -> BatteryBackfillOutcome {
+    do {
+      let imageData = try await loadImageData()
+      // Release the decoded bitmap per row instead of accumulating it across the loop.
+      let cgImage = autoreleasepool {
+        NSImage(data: imageData)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      }
+      guard let cgImage else {
+        logError("RewindIndexer: Backfill skipping undecodable screenshot \(id) (\(imageData.count) bytes)")
+        await clearSkipped()
+        return .cleared
+      }
+
+      let ocrResult = try await recognize(cgImage)
+      try await save(ocrResult)
+      return .indexed
+    } catch RewindError.screenshotNotFound {
+      // Screenshot/video file is permanently missing — clear skippedForBattery so we don't retry forever
+      await clearSkipped()
+    } catch let RewindError.corruptedVideoChunk(path) {
+      log("RewindIndexer: Skipping corrupted chunk \(path) for screenshot \(id)")
+      await clearSkipped()
+    } catch {
+      logError("RewindIndexer: Backfill OCR failed for screenshot \(id): \(error)")
+      // Clear flag to prevent infinite retry loop for permanently broken screenshots
+      await clearSkipped()
+    }
+    return .cleared
   }
 
   /// Set up PowerMonitor callback for OCR backfill on AC reconnect

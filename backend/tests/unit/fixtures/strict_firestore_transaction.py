@@ -579,6 +579,9 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
+                # The Go enrollment marker merges one scalar into existing revocation state.
+                self._database.rows.setdefault(ref.path, {}).update(payload)
             elif ref.path[0] == 'users' and len(ref.path) == 2:
                 # Firestore merge=True recursively merges nested maps while replacing
                 # scalar/list leaves, matching emulator behavior for users/{uid} writes.
