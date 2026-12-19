@@ -75,6 +75,7 @@ from config.go_batch import (
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_drain import record_intake_priority
 from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
+from database import record_pause_custody as custody
 from database.batch_go_privacy import GO_BATCH_CUSTODY
 from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
 from utils.batch_pipeline import go_session
@@ -510,6 +511,8 @@ def prepare_drain_marker(tx, job, lookup):
     if marker == {'lookup': True}:
         fence = tx.get('content', _fence_key(job['owner_id'], job['record_content_id']))
         if go_owned(fence):
+            if custody.exposed(fence):
+                job[custody.EXPOSED] = True
             job[MARKER] = {
                 'handle': fence['job_id'],
                 **{
@@ -702,6 +705,7 @@ def _claim(
             _fence_key(uid, content),
             {
                 **preserved_usage,
+                **({custody.EXPOSED: True} if lookup and custody.exposed(row) else {}),
                 'engine': 'go',
                 'kind': KIND,
                 **({'server_batch_only': True, 'byok': bool(marker.get('byok'))} if declared_server_batch else {}),
@@ -716,6 +720,8 @@ def _claim(
             },
         )
         if not lookup:
+            if custody.exposed(row):
+                latest[custody.EXPOSED] = True
             latest.pop('native_record_reseal', None)
             latest[MARKER] = marker
             latest['available_at'] = now + POLL_SECONDS
@@ -808,7 +814,7 @@ def _record_handback(job, marker, now):
     )
 
 
-def _close(store, segment, handle, token, status, now, resealing):
+def _close(store, segment, handle, token, status, now, resealing, current):
     def body(tx):
         latest = tx.get('jobs', segment)
         marker = latest.get(MARKER) or {}
@@ -817,25 +823,28 @@ def _close(store, segment, handle, token, status, now, resealing):
             or marker.get('handle') != handle
             or marker.get('claim_token') != token
         ):
-            return False
+            return False, None
         if status.get('status') == 'partial_failure' or status.get('failed_segments'):
             if resealing and handle in latest.get('native_record_handbacks', {}):
-                return True
+                return True, None
             _record_handback(latest, marker, now)
         if resealing:
             # The next seal still needs this reservation.
             tx.put('jobs', segment, latest)
-            return True
+            return True, None
         latest.update(
             state='committed',
             merge_pending=False,
             completed_at=now,
             **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},
         )
+        outcome = custody.stamp(latest, current, 'go_claimed')
         tx.put('jobs', segment, latest)
-        return True
+        return True, outcome
 
-    return store.run(body)
+    closed, outcome = store.run(body)
+    custody.finalized(outcome)
+    return closed
 
 
 async def _read_fence(store, uid, content):
@@ -950,7 +959,7 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
     return store.run(body)
 
 
-async def _settle(store, uid, content, segment, fence, now, *, prior_status=None, atomic_handback=False):
+async def _settle(store, uid, content, segment, fence, now, current, *, prior_status=None, atomic_handback=False):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
     state, status = (prior_status['status'], prior_status) if prior_status is not None else await _status(uid, handle)
@@ -1003,7 +1012,7 @@ async def _settle(store, uid, content, segment, fence, now, *, prior_status=None
             # The new revision still needs the reservation, even during rollback.
             return {'outcome': REROUTE}
         closed = await run_blocking(
-            db_executor, _close, store, segment, handle, token, status, now, prior_status is not None
+            db_executor, _close, store, segment, handle, token, status, now, prior_status is not None, current
         )
         if prior_status is not None:
             return {'outcome': REROUTE if closed else 'go_fence_lost'}
@@ -1070,7 +1079,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
             terminal, prior = await _terminal(uid, fence, now)
             if terminal:
                 if prior.get('status') == 'partial_failure' or (declared and prior.get('status') == 'completed'):
-                    result = await _settle(store, uid, content, segment, fence, now, prior_status=prior)
+                    result = await _settle(store, uid, content, segment, fence, now, current, prior_status=prior)
                     if not result or result['outcome'] != REROUTE:
                         return result
                 if declared and not fence.get('byok'):
@@ -1102,7 +1111,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
         and not current.get('record_audio_partial')
         and not pending.get('partial_coordinator')
     )
-    return await _settle(store, uid, content, segment, fence, now, atomic_handback=atomic_handback)
+    return await _settle(store, uid, content, segment, fence, now, current, atomic_handback=atomic_handback)
 
 
 async def route(

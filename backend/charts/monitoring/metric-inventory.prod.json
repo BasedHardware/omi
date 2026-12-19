@@ -2283,12 +2283,16 @@
     "workqueue_work_duration_seconds_sum"
   ],
   "declared_metrics": [
+    "omi_listen_background_stt_custody_faults_total",
+    "omi_listen_background_stt_exposed_captures_total",
+    "omi_listen_background_stt_finalized_captures_total",
     "omi_listen_background_stt_last_risk_timestamp_seconds",
     "omi_listen_background_stt_redials_suppressed_total",
     "omi_listen_background_stt_resume_open_seconds_bucket",
     "omi_listen_background_stt_resume_open_seconds_count",
     "omi_listen_background_stt_resume_open_seconds_sum",
     "omi_listen_background_stt_resumes_total",
+    "omi_listen_background_stt_sealed_captures_total",
     "omi_listen_background_stt_sessions_total",
     "omi_listen_background_stt_socket_closes_total",
     "omi_batch_idle_backlog_promoted_total",

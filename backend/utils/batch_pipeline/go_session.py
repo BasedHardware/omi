@@ -206,15 +206,24 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _submit_failure(status, phase, error):
+def _submit_failure(status, phase, error, detail=None):
     """Classify the edge failure independently of the workerd rejection tag."""
+    if status == 422:
+        if phase == 'receipt_conflict':
+            return AdmissionFailure.RECEIPT_CONFLICT
+        if phase != 'http' and detail:
+            # Only the closed 422 subset may reach logs and metrics, even with a newer workerd.
+            try:
+                return AdmissionFailure(f'invalid_{detail}')
+            except ValueError:
+                pass
+        return AdmissionFailure.INVALID
     if status not in (0, 200):
         return {
             401: AdmissionFailure.UNAUTHORIZED,
             403: AdmissionFailure.FORBIDDEN,
             404: AdmissionFailure.MISSING,
             410: AdmissionFailure.GONE,
-            422: AdmissionFailure.INVALID,
         }.get(status, AdmissionFailure.HTTP)
     if phase == 'identity':
         return AdmissionFailure.IDENTITY
@@ -259,6 +268,7 @@ def _call(
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     status = 0
     reason = 'identity'
+    detail = None
     try:
         token = fetch_id_token(
             GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
@@ -287,6 +297,8 @@ def _call(
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
                 reason = tag if tag in _REJECTION_TAGS else 'http'
+                if path == ADMISSION_PATH and status == 422:
+                    detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -296,7 +308,7 @@ def _call(
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
-        failure = _submit_failure(status, reason, error)
+        failure = _submit_failure(status, reason, error, detail)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'

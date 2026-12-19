@@ -148,8 +148,6 @@ overlay:
         BATCH_FINAL_PASS_ENABLED:
           config_map: {name: prod-omi-backend-config, key: BATCH_FINAL_PASS_ENABLED}
           category: ops_kill
-        # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
-        BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
         # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
         # artifacts on open/play/download only. Kill switch: set false.
         STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
@@ -213,7 +211,7 @@ overlay:
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
         LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
-          value: '1'
+          value: '0'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
         STT_FAILOVER_RECOVERY_ENABLED:
@@ -422,8 +420,6 @@ overlay:
         BATCH_FINAL_PASS_ENABLED:
           config_map: {name: prod-omi-backend-config, key: BATCH_FINAL_PASS_ENABLED}
           category: ops_kill
-        # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
-        BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
         PUSHER_MAX_CLOSED_RECORD_DRAINS: {value: '64', category: rollout}
         PUSHER_ABANDON_EVICTED_TOKENS: {value: 'on', category: ops_kill}
         PUSHER_MAX_ABANDON_RECORD_DRAINS: {value: '4', category: rollout}
@@ -796,6 +792,10 @@ overlay:
           # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
           SUPERWALL_FIRST_REPORT_HANDLER_URL: &superwall_first_report_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report', category: reliability}
+          # Limitless import (#29225): POST /v1/import/limitless (backend) enqueues chunk tasks onto import-jobs;
+          # the OIDC worker runs on backend-integration (/v2/internal/imports/limitless/run).
+          IMPORT_JOBS_TASKS_QUEUE: &import_jobs_queue {value: import-jobs, category: reliability}
+          IMPORT_JOBS_HANDLER_URL: &import_jobs_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run', category: reliability}
           # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
           # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
@@ -936,7 +936,8 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
@@ -1483,7 +1484,8 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
@@ -2072,7 +2074,8 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
           # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
@@ -2470,6 +2473,8 @@ overlay:
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
+          IMPORT_JOBS_TASKS_QUEUE: *import_jobs_queue
+          IMPORT_JOBS_HANDLER_URL: *import_jobs_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
@@ -2614,7 +2619,8 @@ overlay:
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-3656 kill: K-043 seam eval failed (650-826 seam words/10 h vs gate 5); send full audio. Rollback: unset.
+          # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
+          # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # SCA-4917: the shipped table (vendor_route_table.prod.json, ja-modulate-1218), the one it replaced and
           # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
