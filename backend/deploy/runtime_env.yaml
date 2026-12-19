@@ -5744,7 +5744,7 @@ environments:
             BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
               value: 'true'
               category: ops_kill
-            SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
+            SYNC_BACKFILL_ROUTING_ENABLED: {value: 'false', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
               default: https://backend-sync-backfill-208440318997.us-central1.run.app/v2/sync-jobs/run
