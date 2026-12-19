@@ -511,6 +511,10 @@
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
   },
+  "backend/routers/users.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Owner-scoped existence and deletion projection, with no conversation data returned on the wire."
+  },
   "backend/routers/users.py:get_in_progress_conversation": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
@@ -894,6 +898,10 @@
   "backend/utils/conversations/v3/summary.py:user_conversations": {
     "policy": "both",
     "reason": "Owner-scoped v3 projection/summary/pending transactions through the explicit recording-aware storage helper."
+  },
+  "backend/utils/conversations/v3/unopened.py:user_conversations": {
+    "policy": "conversations",
+    "reason": "An explicit GUI open of a validated visible detail releases only its owner's pending V3 projection at the same revision."
   },
   "backend/utils/developer_item_reads.py:get_conversation": {
     "policy": "conversations",

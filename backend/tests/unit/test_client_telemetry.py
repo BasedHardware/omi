@@ -539,6 +539,27 @@ def _app(owner: str | None):
     return app
 
 
+def test_enroll_channel_serializes_the_persisted_timestamp(monkeypatch):
+    db = TelemetryMemoryFirestore()
+    key = "test-admin-key-value-0123456789"
+    monkeypatch.setattr(store, "get_firestore_client", lambda: db)
+    monkeypatch.setenv("ADMIN_KEY", key)
+
+    with TestClient(_app(None)) as client:
+        response = client.post(
+            "/v1/telemetry/client/ops/enroll-channel",
+            json={"owner": OWNER, "channel": "beta"},
+            headers={"X-Admin-Key": key},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    stored = db.read_committed((store.ROSTER, OWNER))
+    assert body["owner"] == OWNER
+    assert body["channel"] == stored["channel"] == "beta"
+    assert datetime.fromisoformat(body["updated_at"]) == stored["updated_at"]
+
+
 def test_http_auth_size_and_admin_gate(monkeypatch):
     db = TelemetryMemoryFirestore()
     monkeypatch.setattr(store, "get_firestore_client", lambda: db)
@@ -707,6 +728,43 @@ def test_voice_actor_capacity_sharded_across_documents(monkeypatch):
     assert sum(row["count"] for row in response["voice_rows"]) == 2200
 
 
+def test_seal_rechecks_freshness_after_a_concurrent_acceptance(monkeypatch):
+    from database.client_telemetry_ops import seal_settled_day
+
+    db = TelemetryMemoryFirestore()
+    day = '2026-10-11'
+    create_transaction = db.transaction
+    first = create_transaction()
+    commit = first.commit
+
+    def accept_before_commit():
+        db.plant(DAYS, day, {'day': day, 'last_accepted_at': (NOW - timedelta(minutes=1)).isoformat()})
+        commit()
+
+    monkeypatch.setattr(first, 'commit', accept_before_commit)
+    transactions = iter([first, create_transaction()])
+    monkeypatch.setattr(db, 'transaction', lambda: next(transactions))
+
+    with pytest.raises(TelemetryContractError) as exc:
+        seal_settled_day(day, firestore_client=db, now=NOW)
+
+    assert exc.value.code == 'telemetry_conflict'
+    assert not db.read_committed((DAYS, day)).get('rollup_sealed')
+
+
+def test_purge_pages_expired_observations_and_respects_the_exact_cutoff():
+    from database.client_telemetry_ops import purge_expired_observations
+
+    db = TelemetryMemoryFirestore()
+    db.plant(store.OBSERVATIONS, 'expired-1', {'expires_at': '2026-10-12T11:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'expired-2', {'expires_at': '2026-10-12T12:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'still-active', {'expires_at': '2026-10-12T12:00:00.010000Z'})
+
+    assert purge_expired_observations(firestore_client=db, now=NOW, batch_limit=1)[store.OBSERVATIONS] == 1
+    assert purge_expired_observations(firestore_client=db, now=NOW)[store.OBSERVATIONS] == 1
+    assert db.read_committed((store.OBSERVATIONS, 'still-active')) is not None
+
+
 def test_seal_settled_day_guardrails_and_roster_exclusion(monkeypatch):
     import pytest as _pytest
 
@@ -752,8 +810,9 @@ def test_seal_settled_day_guardrails_and_roster_exclusion(monkeypatch):
     assert actors, "fixture must produce voice rows"
     response, _ = query_is_stale(days=3, channel="all", firestore_client=db, now=settled, channel_by_actor=None)
     assert response["partial"] is True
+    assert channel_roster(set(actors), firestore_client=db) is None
     enroll_channel(sorted(actors)[0], "production", firestore_client=db, now=settled)
-    db.plant("client_telemetry_channel_roster", "__anchor__", {"seeded": True})
+    assert channel_roster({"unenrolled-owner"}, firestore_client=db) == {}
     mapping = channel_roster(set(actors), firestore_client=db)
     assert sorted(actors)[0] in mapping
     response, _ = query_is_stale(days=3, channel="all", firestore_client=db, now=settled, channel_by_actor=mapping)

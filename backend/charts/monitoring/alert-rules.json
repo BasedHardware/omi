@@ -32661,7 +32661,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected\"}[3h])) >= bool 3",
+          "expr": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error\"}[3h])) >= bool 3",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32762,7 +32762,7 @@
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Repeated app-review lifecycle or submission-hook failures need attention",
-      "threshold": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected\"}[3h])) >= 3",
+      "threshold": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error\"}[3h])) >= 3",
       "user_impact": "A store review state may not match subscription visibility; token failures can also leave Android review hides unapplied.",
       "scope": "Hourly app-review config sweep on backend-sync and Codemagic submission receipt hook.",
       "verification": "Check backend-sync and Codemagic submission-hook logs for app_review_config platform/reason, then inspect submission-token and store-credential bindings using backend/docs/runbooks/app-review-config.md.",
@@ -37960,12 +37960,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wal-backlog-over-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -37975,7 +37975,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -38055,12 +38058,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wedge-count-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -38070,7 +38073,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },

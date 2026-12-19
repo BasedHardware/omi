@@ -584,6 +584,13 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('month'), _asc('year'), _asc('id'), _asc('__name__')),
     ),
+    # caller: backend/scripts/finops/pull_hourly_usage.py
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_name_asc_collection_group',
+        'hourly_usage',
+        'COLLECTION_GROUP',
+        (_asc('month'), _asc('year'), _asc('__name__')),
+    ),
     # caller: unmapped
     FirestoreIndexRequirement(
         'import_jobs_uid_asc_created_at_desc_name_desc',
@@ -2137,6 +2144,21 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('batch_pipeline_prod_jobs', 'policy'),
     ('batch_pipeline_prod_jobs', 'policy_parts'),
     ('batch_pipeline_prod_results', 'projection'),
+    # SCA-6847: conversation payloads are read by document ID or field mask only; no query filters,
+    # orders, or aggregates on them. Keep structured.category (category filters + composite),
+    # structured.emoji (backfill_notes_v2_default_emoji equality), structured.action_items
+    # (migration 004 `!=`), and the small enum subfields, which are plausible future filters.
+    ('conversations', 'transcript_segments'),
+    ('conversations', 'apps_results'),
+    ('conversations', 'audio_files'),
+    ('conversations', 'structured.title'),
+    ('conversations', 'structured.overview'),
+    ('conversations', 'structured.gist'),
+    ('conversations', 'structured.sections'),
+    ('conversations', 'structured.events'),
+    ('conversations', 'structured.participants'),
+    ('conversations', 'structured.insights'),
+    ('conversations', 'structured.note_claims'),
 )
 
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (

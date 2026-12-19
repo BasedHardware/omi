@@ -2034,11 +2034,16 @@ class MergeConversationsResponse {
   }
 }
 
+/// A merge admission answer. [response] is set when the server admitted the merge. [rejected] means
+/// the server answered with a 4xx, so nothing was admitted; otherwise (no answer, or a 5xx) the
+/// merge may have been admitted even though no response arrived.
+typedef MergeAdmission = ({MergeConversationsResponse? response, bool rejected});
+
 /// Initiate merging of multiple conversations
-Future<MergeConversationsResponse?> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
+Future<MergeAdmission> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
   if (conversationIds.length < 2) {
     Logger.debug('mergeConversations: At least 2 conversations required');
-    return null;
+    return (response: null, rejected: true);
   }
 
   var response = await makeApiCall(
@@ -2048,16 +2053,19 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     body: jsonEncode({'conversation_ids': conversationIds, 'reprocess': reprocess}),
   );
 
-  if (response == null) return null;
+  if (response == null) return (response: null, rejected: false);
 
   Logger.debug('mergeConversations: ${response.body}');
 
   if (response.statusCode == 200) {
-    return MergeConversationsResponse.fromGenerated(
-      wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+    return (
+      response: MergeConversationsResponse.fromGenerated(
+        wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      ),
+      rejected: false,
     );
   } else {
     Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
-    return null;
+    return (response: null, rejected: response.statusCode >= 400 && response.statusCode < 500);
   }
 }

@@ -197,6 +197,13 @@
       "why": "pre-existing; unreviewed"
     },
     {
+      "path": "utils/batch_pipeline/serving.py",
+      "function": "start_serving_from_env",
+      "name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF",
+      "count": 1,
+      "why": "SCA-7495: process-role ops_kill beside BATCH_PIPELINE_SERVING_ENABLED (which loops this process starts), not stage policy; set only on backend-integration"
+    },
+    {
       "path": "utils/batch_pipeline/shadow_worker.py",
       "function": "ShadowRunner.__init__",
       "name": "HOSTNAME",
