@@ -90,7 +90,10 @@ def entries():
             domains={'store': stores},
             base={'owner_key': 'synthetic-owner-hash'},
         ),
-        DriverEntry('database.batch_pipeline_store.allowance_held_count', domains={'namespace': namespaces}),
+        DriverEntry(
+            'database.batch_pipeline_store.allowance_held_count',
+            domains={'namespace': namespaces, 'provider_only': [False, True]},
+        ),
         DriverEntry('database.batch_pipeline_allowance_migration.counts', domains={'store': stores}),
         DriverEntry(
             'database.batch_pipeline_allowance_migration.apply_page',

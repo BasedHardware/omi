@@ -363,11 +363,11 @@ STATES = (
                 'a plain usage-month rollover does not. The staged input is kept at any age (#27930): the bucket '
                 'moves it to Coldline at day 60 and no age ends the hold. The phone retains its local copy.'
             ),
-            entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
+            entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'record_park'),),
             note=(
                 'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
                 'changes do. No age ends it (#27930). '
-                'When enabled, idle release uses closed capture months and day-45 promotion. '
+                'For GPU jobs, idle release uses closed capture months and day-45 promotion. '
                 'Outside retry and pending-work sweeps.'
             ),
         ),

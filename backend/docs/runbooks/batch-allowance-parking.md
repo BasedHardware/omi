@@ -1,14 +1,13 @@
 # Batch allowance parking (SCA-2195)
 
-Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
+Current `held / allowance_exhausted` GPU jobs and eligible provider jobs with the writer enabled enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
 policy snapshot and obligation remains when the job enters the hold. The held
 audio is kept until it is released or its owner erases it: no age ends the hold
 (owner decision 2026-12-09, #27930). This replaced the day-59 server expiry of
 2026-12-08 (`event:ev-b0911b15627430e5ea3f`). Mobile UI copy is SCA-7497.
 See [held-staging-inputs.md](held-staging-inputs.md#held-and-parked-audio-does-not-expire-by-age).
-A previous sticky hold without a current decision never qualifies. Provider-STT,
-fair-use, budget-only denials, allowed/decisionless retries and worker failures
+A previous sticky hold without a current decision never qualifies. Fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
 ## Readers, writers and sweeps
@@ -241,6 +240,49 @@ and census separately from lateness; a lower late-work count alone is not
 evidence of processing. `job:batch_allowance_hold:tick` attributes controller
 reads. SCA-2015 owns the residual fresh-selection defects.
 
+### Provider-STT writer rollout (SCA-4089)
+
+1. Deploy the route-aware release controller with
+   `BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED=false`. Verify the serving SHA on
+   every host that can take the allowance leader lease. Confirm the release
+   host can create wakes on the provider queue.
+2. Enable the writer on the provider-STT handler after the controller checkpoint.
+   Existing provider rows park on their next scheduled funding recheck. Use the
+   existing queue for migration traffic and leave intake on its current route.
+3. For rollback, set the provider writer to false across serving revisions
+   and verify new parks stop. With route-aware controllers still serving,
+   set `BATCH_ALLOWANCE_PARK_ENABLED=off` to force-drain existing holds to
+   their original routes. Wait for provider and GPU held stock to reach zero
+   before reverting the controller. The same bounded drain applies to both
+   routes. Keep servicing provider outbox wakes throughout rollback.
+
+Parking removes the older unit's merge membership. A later BYOK unit may
+commit before the older platform-funded unit. On release the older unit
+returns to the normal provider and ordered-merge path. Hold transactions
+retain the original staged audio reference and clock.
+Age alone never ends the hold. After release, only a metadata 404 for the
+same generation-pinned staged object allows the current delivery to mark
+the input `failed_held` with `input_missing`. This clears merge membership
+without creating a vendor intent. An unconfirmed miss remains retryable.
+
+Record the controller and writer revisions and enable time under SERVING.
+In READBACK, compare matched 24-hour windows for `batch_provider` allowance
+exhaustion decisions (target at least 90% lower), `provider_pending` and
+`omi_batch_pipeline_provider_allowance_held_units`, and billed reads for
+`/v2/batch-pipeline/provider-stt/run`. Check the provider-pending census
+ceiling and age signal against the smaller dispatch backlog. Record the
+distinct held-owner count using count-only data and the observed owner-pass
+time. With 20 owners per 30-second tick, a saturated pass through 2,202 owners
+takes about 55 minutes before contention and extra drain pages.
+
+For a designated test owner record their parked-unit count, grant time,
+first owner selection, each release commit, and provider dequeue/intent
+times. Report grant-to-selection and release-to-dispatch separately. Verify
+one effective dispatch per release generation without a duplicate intent.
+Measure the tail against remaining queue capacity after ordinary traffic.
+At 10 dispatches/s, 370,000 tasks alone take over 10 hours. Several
+large owner drains and clustered scheduled rechecks share that capacity.
+
 ## Read planning envelope (round-1 correction)
 
 The prior 606-read release-page / <7M-day declaration understated queue-tail
@@ -430,7 +472,7 @@ backend and backend-sync-backfill mount the same routers. The GPU workers, recor
 | --- | --- |
 | GPU compute admission, `admission.batch_admission` (the per-lease dispatch re-check) | Allowed with reason `legacy_period`. The seal records `legacy_usage_period` on the job, and the shadow lease reservation uses that month |
 | Worker `Scheduler.defer(held_reason='allowance_exhausted')` | Unchanged. The worker parks only on a refusal from admission, which a legacy unit no longer gets |
-| Provider-STT route, `ProviderSttStage._prepare` (both checks) | Skipped with `legacy_period`. The intent mint records `legacy_usage_period`, and the reservation uses that month |
+| Provider-STT route, `ProviderSttStage._prepare_call` (both checks) | Skipped with `legacy_period`. Legacy units bypass provider parking while this policy is active. The intent mint records `legacy_usage_period`, and the reservation uses that month |
 | Quarantine recovery (Modulate redrive, second provider) and speech redrive (preflight, guarded take-over) | Skipped with `legacy_period`, counted once per pass. Every paid recovery intent records `legacy_usage_period` in its own transaction |
 | Allowance release, `Scheduler.release_allowance_in_transaction` (controller) | A legacy row rejoins at DEEP at most, so it never outranks new or incident-window work |
 | Fair use (`get_hard_restriction_status`, daily ceiling), the backfill speech reservation, privacy | Unchanged |

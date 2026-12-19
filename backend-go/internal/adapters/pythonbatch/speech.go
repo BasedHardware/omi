@@ -32,6 +32,16 @@ type ResultSpeech struct{ Source *Source }
 
 var _ batchunit.Speech = ResultSpeech{}
 
+// Prepare binds observation of the Python result digest under the caller's guard.
+func (s ResultSpeech) Prepare(_ context.Context, g queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	if err := checkOwner(g.Err(), g.Tenant(), req.Owner); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, active queue.Guarded) (batchunit.Transcript, error) {
+		return s.Transcribe(ctx, active, req)
+	}, nil
+}
+
 // Transcribe observes the result digest or classifies the current Python job state.
 func (s ResultSpeech) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
 	if err := checkOwner(g.Err(), g.Tenant(), req.Owner); err != nil {

@@ -30,3 +30,20 @@ func TestConditionHoldSwitch(t *testing.T) {
 		t.Fatal("invalid switch must fail startup")
 	}
 }
+
+func TestProviderAllowanceWriterDefaultsOff(t *testing.T) {
+	const flag = "GO_BATCH_PROVIDER_ALLOWANCE_PARK"
+	t.Setenv(flag, "")
+	if err := os.Unsetenv(flag); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil || cfg.DispatchEntitlementHold {
+		t.Fatalf("unset provider switch: enabled=%v, err=%v", cfg.DispatchEntitlementHold, err)
+	}
+	t.Setenv(flag, "true")
+	cfg, err = loadConfig()
+	if err != nil || !cfg.DispatchEntitlementHold {
+		t.Fatalf("explicit provider switch: enabled=%v, err=%v", cfg.DispatchEntitlementHold, err)
+	}
+}

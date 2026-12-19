@@ -27,6 +27,11 @@ type Scope struct {
 // reaches outside the process during admission.
 func (sc *Scope) Admitting() Admitting { return Admitting{open: sc.open, tenant: sc.tenant} }
 
+// DispatchFundingEnabled reports whether admissions can use the consumer-side hold.
+func (sc *Scope) DispatchFundingEnabled() bool {
+	return sc.store.cfg.DispatchEntitlementHold && !sc.store.cfg.TimeOnlyEntitlementHold
+}
+
 // Tenant runs fn while holding the tenant's shared erasure barrier. It returns ErrErased
 // for a tenant that was erased.
 func (s *Store) Tenant(ctx context.Context, tenant string, fn func(*Scope) error) error {
@@ -129,6 +134,9 @@ func (sc *Scope) Enqueue(ctx context.Context, n NewJob) (Job, bool, error) {
 		return Job{}, false, err
 	}
 	if sc.store.kinds.kinds[n.Kind].paidProcessing && !n.FundingExempt {
+		if n.FundingAtDispatch {
+			return sc.enqueueDispatchFunded(ctx, n)
+		}
 		return sc.enqueuePaid(ctx, n)
 	}
 	job, inserted, err := sc.store.insert(ctx, sc.conn, n, fundingWait{})

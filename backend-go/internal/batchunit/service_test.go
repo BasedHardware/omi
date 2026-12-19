@@ -39,11 +39,21 @@ type vendor struct {
 	mu         sync.Mutex
 	committed  map[string]string
 	charges    int
+	prepared   int
 	operations []string
 	// failBefore fails that many calls before anything is charged.
 	failBefore int
 	// loseResponses fails that many calls after the charge is committed.
 	loseResponses int
+}
+
+func (v *vendor) Prepare(_ context.Context, _ queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	v.mu.Lock()
+	v.prepared++
+	v.mu.Unlock()
+	return func(ctx context.Context, g queue.Guarded) (batchunit.Transcript, error) {
+		return v.Transcribe(ctx, g, req)
+	}, nil
 }
 
 func (v *vendor) Transcribe(_ context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
@@ -104,9 +114,10 @@ func (s *results) Put(_ context.Context, g queue.Guarded, req batchunit.Request,
 }
 
 type accounts struct {
-	fact     queue.EntitlementSnapshot
-	mu       sync.Mutex
-	deleting map[string]bool
+	fact          queue.EntitlementSnapshot
+	runnableFacts []queue.EntitlementSnapshot
+	mu            sync.Mutex
+	deleting      map[string]bool
 }
 
 func (a *accounts) is(owner string) bool {
@@ -131,6 +142,13 @@ func (a *accounts) Runnable(_ context.Context, g queue.Guarded, owner string) (b
 	}
 	if a.is(owner) {
 		return batchunit.AccountFunding{}, classified{queue.Hold(causeDeleting, time.Hour)}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.runnableFacts) > 0 {
+		fact := a.runnableFacts[0]
+		a.runnableFacts = a.runnableFacts[1:]
+		return batchunit.AccountFunding{Entitlement: fact}, nil
 	}
 	return batchunit.AccountFunding{Entitlement: a.fact}, nil
 }
@@ -188,7 +206,9 @@ func newRigWithPolicy(t *testing.T, policy queue.Config) *rig {
 	return r
 }
 
-func (r *rig) start() { r.Start(map[string]queue.Handler{batchunit.Kind: r.service}) }
+func (r *rig) start() *queue.Workers {
+	return r.Start(map[string]queue.Handler{batchunit.Kind: r.service})
+}
 
 func (r *rig) admit(t *testing.T, u batchunit.Unit) queue.Job {
 	t.Helper()

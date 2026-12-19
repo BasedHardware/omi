@@ -134,6 +134,12 @@ func (vendor) Transcribe(context.Context, queue.Guarded, batchunit.Request) (bat
 	return batchunit.Transcript{Text: spoken}, nil
 }
 
+func (v vendor) Prepare(_ context.Context, _ queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	return func(ctx context.Context, g queue.Guarded) (batchunit.Transcript, error) {
+		return v.Transcribe(ctx, g, req)
+	}, nil
+}
+
 func (vendor) Recover(context.Context, queue.Guarded, batchunit.Request) (batchunit.Transcript, error) {
 	return batchunit.Transcript{}, batchunit.ErrNotCommitted
 }
@@ -313,6 +319,12 @@ type routeRecorder struct {
 func (v routeRecorder) Transcribe(ctx context.Context, g queue.Guarded, req batchunit.Request) (batchunit.Transcript, error) {
 	v.calls <- req
 	return v.vendor.Transcribe(ctx, g, req)
+}
+
+func (v routeRecorder) Prepare(_ context.Context, _ queue.Guarded, req batchunit.Request) (batchunit.PreparedSpeech, error) {
+	return func(ctx context.Context, g queue.Guarded) (batchunit.Transcript, error) {
+		return v.Transcribe(ctx, g, req)
+	}, nil
 }
 
 // Capture order is observed at the result writer, after a later BYOK capture committed.

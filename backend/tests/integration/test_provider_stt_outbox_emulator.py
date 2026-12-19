@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -79,6 +80,7 @@ def test_default_privacy_fence_claims_an_allowed_owner_and_discards_a_deleted_on
     assert outbox.claim_key(gone, fenced.wake_token, 1800.0, now=101.0) is Outcome.DISCARDED
     row = client.collection(collection).document(gone).get().to_dict()
     assert row['state'] == 'closed' and row['closed_reason'] == 'privacy_blocked'
+    assert row['expires_at'] == datetime.fromtimestamp(101, timezone.utc) + timedelta(days=14)
 
 
 def test_default_privacy_fence_runs_inside_the_sweep(emulator):
@@ -92,6 +94,69 @@ def test_default_privacy_fence_runs_inside_the_sweep(emulator):
     customer.delete_account(deleted)
     counts = outbox.sweep(now=5000.0)
     assert (counts.discarded, counts.errors) == (1, 0)
+    row = client.collection(collection).document(gone).get().to_dict()
+    assert row['expires_at'] == datetime.fromtimestamp(5000, timezone.utc) + timedelta(days=14)
+
+
+def test_parked_outbox_can_expire_and_release_still_reopens_without_ttl(emulator):
+    from database.batch_pipeline_store import FirestoreStore
+
+    client, collection = emulator
+    store = FirestoreStore(collection.removesuffix('_provider_stt_outbox'), firestore_client=client)
+    owner = _segment('owner')
+    ClientCustomerData(client).add_user(owner)
+    outbox = _outbox(client, collection, [])
+    segment = _segment('parked')
+    queued = outbox.enqueue(segment, owner, {'segment_id': segment}, 100.0, now=100.0)
+    claim = outbox.claim_key(segment, queued.wake_token, 1800, now=101.0)
+    assert isinstance(claim, Claim)
+    doc = client.collection(collection).document(segment)
+    assert 'expires_at' not in doc.get().to_dict()
+    job = {'segment_id': segment, 'owner_id': owner}
+
+    for parked_at, remove_closed in ((102.0, False), (106.0, True)):
+        assert store.run(lambda tx: outbox.park_in_transaction(tx, claim, parked_at))
+        closed = doc.get().to_dict()
+        assert closed['closed_reason'] == 'allowance_held'
+        assert closed['expires_at'] == datetime.fromtimestamp(parked_at, timezone.utc) + timedelta(days=14)
+        if remove_closed:
+            doc.delete()  # Simulate the TTL service deleting the closed wake receipt.
+        token = store.run(lambda tx: outbox.reopen_in_transaction(tx, job, parked_at + 1))
+        reopened = doc.get().to_dict()
+        assert reopened['state'] == 'open' and 'expires_at' not in reopened
+        assert outbox.claim_key(segment, claim.wake_token, 1800, now=parked_at + 2) is Outcome.STALE
+        claim = outbox.claim_key(segment, token, 1800, now=parked_at + 2)
+        assert isinstance(claim, Claim)
+
+
+def test_history_prune_preserves_open_ttl_and_concurrently_reopened_rows(emulator, monkeypatch):
+    from scripts import prune_legacy_provider_stt_outbox as cleanup
+
+    client, collection = emulator
+    rows = client.collection(collection)
+    rows.document('a-legacy').set({'state': 'closed'})
+    rows.document('b-closed').set({'state': 'closed', 'expires_at': datetime.now(timezone.utc)})
+    rows.document('c-reopen').set({'state': 'closed'})
+    rows.document('d-legacy').set({'state': 'closed'})
+    rows.document('e-open').set({'state': 'open'})
+    monkeypatch.setattr(cleanup, 'PAGE_SIZE', 3)
+    monkeypatch.setattr(cleanup, 'sleep', lambda _: None)
+    assert cleanup.prune(client, collection) == {'scanned': 4, 'legacy_closed': 3, 'deleted': 0, 'conflicts': 0}
+
+    delete_page = cleanup._delete_page
+
+    def reopen_before_delete(client, snapshots):
+        rows.document('c-reopen').set({'state': 'open'})
+        return delete_page(client, snapshots)
+
+    monkeypatch.setattr(cleanup, '_delete_page', reopen_before_delete)
+    assert cleanup.prune(client, collection, apply=True) == {
+        'scanned': 4,
+        'legacy_closed': 3,
+        'deleted': 2,
+        'conflicts': 1,
+    }
+    assert {row.id for row in rows.stream()} == {'b-closed', 'c-reopen', 'e-open'}
 
 
 def test_provider_running_intent_may_register_its_one_result(emulator):
@@ -160,6 +225,8 @@ def test_job_side_sweep_reaches_ancient_open_missing_and_closed_wakes(emulator):
     initial_closed = outbox.enqueue(closed, owner, {'segment_id': closed}, 100.0, now=100.0)
     claim = outbox.claim_key(closed, initial_closed.wake_token, 1800, now=101.0)
     assert isinstance(claim, Claim) and outbox.ack(claim, 'processed', now=110.0)
+    closed_row = client.collection(collection).document(closed).get().to_dict()
+    assert closed_row['expires_at'] == datetime.fromtimestamp(110, timezone.utc) + timedelta(days=14)
 
     live = segments['live']
     active = outbox.enqueue(live, owner, {'segment_id': live}, now - 1, now=now - 1)
@@ -187,7 +254,7 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
     jobs = client.collection(f"{collection.removesuffix('_provider_stt_outbox')}_jobs")
     now = LIFECYCLE_SECONDS + 1_000_000.0
     overdue = now - 10 * REWAKE_AFTER_SECONDS
-    labels = ('lost', 'missing', 'closed', 'future', 'fresh_wake', 'staged_expired', 'bad_clock', 'pending')
+    labels = ('lost', 'missing', 'closed', 'future', 'fresh_wake', 'staged_expired', 'retained', 'bad_clock', 'pending')
     segments = {label: _segment(label) for label in labels}
     for label, segment in segments.items():
         redrive_at = now + 300 if label == 'future' else overdue
@@ -200,6 +267,7 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
         }
         if label == 'staged_expired':
             job['audio_uri'] = f'gs://{STAGING_BUCKET}/session-staging/{owner}/{segment}.enc'
+        if label in {'staged_expired', 'retained'}:
             job['audio_staged_at'] = now - LIFECYCLE_SECONDS - 1  # staged before the cutoff, enqueued since
         if label == 'bad_clock':
             job['audio_staged_at'] = 'not-a-clock'
@@ -212,15 +280,20 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
     outbox._mutate(segments['fresh_wake'], lambda old: ({**old, 'woken_at': now - 1}, None))
     wakes.clear()
 
-    # Two-row pages reach every held job. Only overdue holds whose staged audio is provably inside the
-    # lifecycle and whose wake is not fresh are re-armed; an open row keeps its due time, and a missing or
+    # Two-row pages reach every held job. Only overdue holds whose staged audio is retained or
+    # inside its lifecycle and whose wake is not fresh are re-armed; an open row keeps its due time, and a missing or
     # closed row is recreated due now. Holds past retention or with an invalid staging clock are counted.
     passes = [outbox.sweep_held(now=now, limit=2) for _ in range(4)]
-    assert sum(rewoken for rewoken, _, _ in passes) == 3
+    assert sum(rewoken for rewoken, _, _ in passes) == 4
     assert sum(errors for _, errors, _ in passes) == 0
     assert sum(expired for _, _, expired in passes) == 2
     due = {segment: at for segment, _, at in wakes}
-    assert due == {segments['lost']: overdue, segments['missing']: now, segments['closed']: now}
+    assert due == {
+        segments['lost']: overdue,
+        segments['missing']: now,
+        segments['closed']: now,
+        segments['retained']: overdue,
+    }
     assert all(outbox.sweep_held(now=now, limit=2)[:2] == (0, 0) for _ in range(4))
 
 

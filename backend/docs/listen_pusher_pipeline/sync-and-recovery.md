@@ -1498,3 +1498,11 @@ The drain checks it at each step and before comparison, including for previously
 To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document.
 A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`.
 Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
+
+## Provider allowance holds
+
+`BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED` defaults to false. When enabled,
+the provider consumer can park an unattempted unit on an allowance denial.
+A later funded unit may merge first. Release opens a fresh provider wake
+in the same transaction and keeps the original capture time. A confirmed
+missing pinned input leaves merge as `failed_held` without a vendor intent.

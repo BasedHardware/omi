@@ -7,7 +7,7 @@ worker can reuse the unlink without importing the purge and its coalescing reade
 
 from config.batch_pipeline import scheduler_control_key
 from database import batch_pipeline_privacy_queries as queries
-from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
+from database.batch_pipeline_allowance_hold import decrement, STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
 
 
 def detach_job(client, namespace, segment_id, job, transaction):
@@ -26,8 +26,7 @@ def detach_job(client, namespace, segment_id, job, transaction):
     touched = [('queues', queue_key)]
     touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
     if hold:
-        hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
-        hold['active'] = hold['held_count'] > 0
+        decrement(hold)
         transaction.set(hold_ref, hold)
         touched.append((ALLOWANCE_OWNERS, key))
     if queue.get('head') == segment_id:

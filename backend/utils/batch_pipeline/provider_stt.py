@@ -34,6 +34,8 @@ from typing import Any, Awaitable, Callable, ClassVar, Literal
 from uuid import uuid4
 import wave
 
+from google.api_core.exceptions import NotFound
+
 from config.batch_conversation_speakers import vendor_turns_enabled
 from config.batch_language_recovery import enabled as independent_recovery_enabled, language_guarded
 from config.batch_pipeline import provider_merge_membership_enabled
@@ -44,7 +46,9 @@ from config.batch_pipeline_vendor_failover import (
     held_redrive_seconds,
     min_speech_seconds,
 )
+from database import batch_pipeline_allowance_hold as allowance_hold
 from database import batch_privacy_cert
+from database.outbox_provider_stt import FirestoreProviderSttOutbox
 from database.batch_pipeline_staging import (
     ResultReservationUnavailable,
     result_attach_retirement_enabled,
@@ -281,6 +285,53 @@ class ProviderSttStore:
     def read(self, segment_id: str) -> dict:
         return self.store.run(lambda tx: self.fence.checked(tx, segment_id)[0])
 
+    def read_for_dispatch(self, segment_id: str, now: float, claim: Claim | None):
+        def read(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            refusal = None
+            if (
+                claim is not None
+                and allowance_hold.provider_enabled()
+                and job.get('state') == PENDING
+                and (job.get('stt_route') or {}).get('provider_reason') != 'byok'
+                and 'provider_intent' not in job
+            ):
+                owner_fence = allowance_hold.release_fence(tx.get(allowance_hold.OWNERS, job['owner_key']))
+                if owner_fence is not None:
+                    refusal = allowance_hold.IntakeRefusal(now, owner_fence)
+            return job, refusal
+
+        return self.store.run(read)
+
+    def park_allowance(self, claim: Claim, refusal: allowance_hold.IntakeRefusal, now: float) -> bool:
+        def commit(tx):
+            job, _ = self.fence.checked(tx, claim.row_id)
+            if (
+                not allowance_hold.provider_enabled()
+                or job.get('state') != PENDING
+                or not allowance_hold.is_provider(job)
+                or job['stt_route'].get('provider_reason') == 'byok'
+                or claim.row_id != job['segment_id']
+                or claim.owner_id != job['owner_id']
+                or job.get('token')
+                or job.get('lease_until', 0) > now
+                or job.get('result')
+                or job.get(ATTEMPTS_FIELD)
+                or 'provider_intent' in job
+                or tx.get_existing('results', claim.row_id) is not None
+                or not refusal.current(tx.get(allowance_hold.OWNERS, job['owner_key']), now)
+                or not FirestoreProviderSttOutbox.park_in_transaction(tx, claim, now)
+            ):
+                return False
+            job.update(
+                compute_decision={'outcome': 'held', 'reason': allowance_hold.EXHAUSTED, 'at': now},
+                last_policy_hold={'reason': allowance_hold.EXHAUSTED, 'at': now},
+            )
+            allowance_hold.record_park(tx, job, now)
+            return True
+
+        return self.store.run(commit)
+
     def peek(self, segment_id: str) -> dict:
         """The job row without the privacy fence: a hint for slot_precheck only."""
         return self.store.run(lambda tx: tx.get('jobs', segment_id))
@@ -296,6 +347,7 @@ class ProviderSttStore:
         measured_vad_speech_seconds: float | None = None,
         attempt_vad: dict | None = None,
         vendor_skipped: bool = False,
+        claim: Claim | None = None,
         legacy_usage_period: str | None = None,
     ):
         """CAS pending -> running, minting attempt N. Returns the job if running (ours or a prior
@@ -314,6 +366,13 @@ class ProviderSttStore:
             if job.get('state') == RUNNING:
                 return job
             if job.get('state') != PENDING:
+                return None
+            # Only a current delivery may mint an intent after an allowance release.
+            if (
+                claim is not None
+                and job.get('provider_allowance_released_at') is not None
+                and not FirestoreProviderSttOutbox.owns_claim_in_transaction(tx, claim, now)
+            ):
                 return None
             attempts = bounding_attempts(attempts_of(job))
             number = check_new_attempt(attempts, service)
@@ -476,7 +535,13 @@ class ProviderSttStore:
         return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)
 
     def terminal(
-        self, segment_id: str, now: float, failure: dict, *, measured_held_vad_speech_seconds: float | None = None
+        self,
+        segment_id: str,
+        now: float,
+        failure: dict,
+        *,
+        measured_held_vad_speech_seconds: float | None = None,
+        missing_input: tuple[Claim, str] | None = None,
     ) -> bool:
         """Quarantine an exhausted unit; guarded empty answers may enter bounded recovery."""
 
@@ -484,6 +549,18 @@ class ProviderSttStore:
             job, _ = self.fence.checked(tx, segment_id)
             if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
                 return False
+            if missing_input is not None:
+                claim, uri = missing_input
+                if (
+                    claim.row_id != segment_id
+                    or claim.owner_id != job['owner_id']
+                    or job.get('audio_uri') != uri
+                    or job.get('provider_allowance_released_at') is None
+                    or job.get(ATTEMPTS_FIELD)
+                    or 'provider_intent' in job
+                    or not FirestoreProviderSttOutbox.owns_claim_in_transaction(tx, claim, now)
+                ):
+                    return False
             key = owner_key(job['owner_id'])
             owner = tx.get('owners', key)
             job.update(
@@ -494,7 +571,14 @@ class ProviderSttStore:
                 quarantined_at=now,
                 recovery_state=_exhausted_recovery_state(job),
             )
-            job.setdefault('provider_intent', {})['failure'] = {'stage': failure['stage'], 'reason': failure['reason']}
+            if missing_input is not None:
+                job['recovery'] = {}
+                self.fence.settle_failed_input(job, now, 'input_missing')
+            else:
+                job.setdefault('provider_intent', {})['failure'] = {
+                    'stage': failure['stage'],
+                    'reason': failure['reason'],
+                }
             _record_held_vad(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
             tx.put('owners', key, owner)
@@ -959,9 +1043,9 @@ class ProviderSttStage:
 
     # -- drivers ----------------------------------------------------------------------------------
 
-    def run(self, segment_id: str) -> UnitOutcome:
+    def run(self, segment_id: str, *, claim: Claim | None = None) -> UnitOutcome:
         """One delivery, synchronously (vendor call through the sync seam)."""
-        plan = self._guarded(segment_id, self._prepare, segment_id)
+        plan = self._guarded(segment_id, self._prepare, segment_id, claim)
         if isinstance(plan, UnitOutcome):
             return plan
         started = time.monotonic()
@@ -972,10 +1056,12 @@ class ProviderSttStage:
             self._release_call_slot(plan)
         return self._guarded(segment_id, self._finish, plan, response, latency)
 
-    async def run_async(self, segment_id: str, run_sync: Callable[..., Awaitable[Any]]) -> UnitOutcome:
+    async def run_async(
+        self, segment_id: str, run_sync: Callable[..., Awaitable[Any]], *, claim: Claim | None = None
+    ) -> UnitOutcome:
         """One delivery: Firestore/GCS/VAD work through ``run_sync`` (an executor), the vendor call
         awaited on the event loop, so a long vendor answer never holds an executor thread."""
-        preparation = asyncio.ensure_future(run_sync(self._guarded, segment_id, self._prepare, segment_id))
+        preparation = asyncio.ensure_future(run_sync(self._guarded, segment_id, self._prepare, segment_id, claim))
         try:
             plan = await asyncio.shield(preparation)
         except asyncio.CancelledError:
@@ -1115,10 +1201,36 @@ class ProviderSttStage:
 
     # -- phases -----------------------------------------------------------------------------------
 
-    def _prepare(self, segment_id: str) -> UnitOutcome | _Call:
+    def _funding_hold(
+        self,
+        item: WorkItem,
+        route: SttRoute,
+        job: dict,
+        claim: Claim | None,
+        refusal: allowance_hold.IntakeRefusal | None,
+    ) -> UnitOutcome | None:
+        decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+        now = self.clock()
+        wait = funding_retry_seconds(decision, job=job, now=now)
+        if wait is None:
+            return None
+        if (
+            claim is not None
+            and refusal is not None
+            and decision == (False, DispatchReason.ALLOWANCE_EXHAUSTED)
+            and self.protocol.park_allowance(claim, refusal, now)
+        ):
+            logger.info('event=batch_provider_stt outcome=allowance_held reason=allowance_exhausted count=1')
+            return UnitOutcome('done', 'allowance_held')
+        retry_at = now + wait
+        self.protocol.invalidate_eligibility(item.segment_id, eligible_at=retry_at)
+        durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+        return UnitOutcome('deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None)
+
+    def _prepare(self, segment_id: str, claim: Claim | None = None) -> UnitOutcome | _Call:
         slots: dict[str, float] = {}
         try:
-            plan = self._prepare_call(segment_id, slots)
+            plan = self._prepare_call(segment_id, slots, claim)
             if isinstance(plan, _Call):
                 slots.pop(plan.service, None)  # the driver now owns this generation
             return plan
@@ -1126,13 +1238,13 @@ class ProviderSttStage:
             for service, lease in slots.items():
                 self._release_slot(segment_id, service, lease)
 
-    def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
+    def _prepare_call(self, segment_id: str, slots: dict[str, float], claim: Claim | None) -> UnitOutcome | _Call:
         streak = self.slot_streak
         if streak is not None and slot_precheck.may_skip_fence(streak):
             waiting = self._still_full(segment_id, streak)
             if waiting is not None:
                 return waiting
-        job = self.protocol.read(segment_id)
+        job, refusal = self.protocol.read_for_dispatch(segment_id, self.clock(), claim)
         if job.get('state') not in STAGE_STATES:
             return UnitOutcome('done', 'superseded')
         item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
@@ -1154,17 +1266,8 @@ class ProviderSttStage:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
         elif legacy is not None:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
-        else:
-            funding_now = self.clock()
-            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
-            wait = funding_retry_seconds(decision, job=job, now=funding_now)
-            if wait is not None:
-                retry_at = funding_now + wait
-                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
-                return UnitOutcome(
-                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
-                )
+        elif (held := self._funding_hold(item, route, job, claim, refusal)) is not None:
+            return held
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
@@ -1181,7 +1284,18 @@ class ProviderSttStage:
             # Every vendor this unit may use is full: wait for a slot before reading its audio, so
             # a slot wait costs no download, decode or inspection.
             return self._slot_wait(open_services[0])
-        audio = self.artifacts.fetch_audio(item)
+        try:
+            audio = self.artifacts.fetch_audio(item)
+        except NotFound:
+            # A missing referenced chunk alone does not prove the staged object is gone.
+            if claim is None or job.get('provider_allowance_released_at') is None:
+                raise
+            if not self.artifacts.missing_audio_evidence(item, now=self.clock()):
+                raise
+            if not self.protocol.terminal(segment_id, self.clock(), {}, missing_input=(claim, item.audio_uri)):
+                raise
+            self._log('failed_held', 'input_missing')
+            return UnitOutcome('done', 'processed')
         inspected, failure = None, None
         try:
             inspected = self.inspect(item, audio)
@@ -1189,17 +1303,12 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if route.provider_reason != 'byok' and legacy is None:
-            funding_now = self.clock()
-            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
-            wait = funding_retry_seconds(decision, job=job, now=funding_now)
-            if wait is not None:
-                retry_at = funding_now + wait
-                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
-                return UnitOutcome(
-                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
-                )
+        if (
+            route.provider_reason != 'byok'
+            and legacy is None
+            and (held := self._funding_hold(item, route, job, claim, refusal)) is not None
+        ):
+            return held
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {
@@ -1237,6 +1346,7 @@ class ProviderSttStage:
                 # Same condition _call_sync uses to answer silence without a vendor call.
                 attempt_vad=measurement,
                 vendor_skipped=skip_vendor,
+                claim=claim,
                 legacy_usage_period=legacy,
             )
         except AttemptRefused:
@@ -1247,6 +1357,12 @@ class ProviderSttStage:
             return UnitOutcome('done', 'superseded')
         if started['provider_intent']['token'] != token:
             return self._reconcile(segment_id, started, item, route)
+        released_at = started.get('provider_allowance_released_at')
+        if released_at is not None and len(started[ATTEMPTS_FIELD]) == 1:
+            logger.info(
+                'event=batch_provider_stt action=allowance_dispatch delay_seconds=%.3f count=1',
+                max(0.0, started['provider_intent']['started_at'] - released_at),
+            )
         if service != route.provider_service:
             vendor_metrics.failover(route.provider_service, service)
 
@@ -1672,7 +1788,7 @@ class ProviderSttConsumer:
         self.pump = pump
 
     def _wake_merge(self, owner_id: str, unit: UnitOutcome) -> None:
-        if self.settled is None or (unit.outcome, unit.reason) != ('done', 'processed'):
+        if self.settled is None or unit.outcome != 'done' or unit.reason not in ('processed', 'allowance_held'):
             return
         try:
             self.settled(owner_id)
@@ -1691,7 +1807,13 @@ class ProviderSttConsumer:
         if unit.outcome == 'retry':
             return Result(Outcome.RETRY, RetryReason(unit.reason), self.clock() + RETRY_SECONDS)
         outcome = {'done': Outcome.DONE, 'deferred': Outcome.DEFERRED, 'discarded': Outcome.DISCARDED}[unit.outcome]
-        return Result(outcome, ConsumerReason(unit.reason), unit.available_at, defer_cause=unit.defer_cause)
+        return Result(
+            outcome,
+            ConsumerReason(unit.reason),
+            unit.available_at,
+            defer_cause=unit.defer_cause,
+            already_settled=unit.reason == 'allowance_held',
+        )
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         segment_id = self._segment(claim)
@@ -1700,7 +1822,9 @@ class ProviderSttConsumer:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = self.stage_factory()
         stage.slot_streak = slot_precheck.unfenced_streak(claim)
-        return self._result(stage.run(segment_id))
+        unit = stage.run(segment_id, claim=claim)
+        self._wake_merge(claim.owner_id, unit)
+        return self._result(unit)
 
     async def process_async(
         self, claim: Claim, heartbeat: Callable[[], bool], run_sync: Callable[..., Awaitable[Any]]
@@ -1710,7 +1834,7 @@ class ProviderSttConsumer:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = await run_sync(self.stage_factory)
         stage.slot_streak = slot_precheck.unfenced_streak(claim)
-        unit = await stage.run_async(segment_id, run_sync)
+        unit = await stage.run_async(segment_id, run_sync, claim=claim)
         self._wake_merge(claim.owner_id, unit)
         if self.pump is not None:
             try:

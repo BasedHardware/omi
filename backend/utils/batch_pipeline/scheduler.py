@@ -1346,7 +1346,7 @@ class Scheduler:
 
     @staticmethod
     def release_backlog_in_transaction(tx, job, now, *, promote=False):
-        if job.get('state') != allowance_hold.STATE:
+        if job.get('state') != allowance_hold.STATE or allowance_hold.is_provider(job):
             return False
         marker = job.get('idle_backlog') or {}
         capture = batch_idle_backlog.trustworthy_capture(job, now)
