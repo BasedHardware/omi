@@ -766,6 +766,7 @@ overlay:
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
           # four services; never delete the line (Cloud Run keeps omitted env entries).
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'off', category: rollout}
           # SCA-4373: BYOK sync uploads enter Go only inside this percent; 0 keeps them on Python.
           GO_BATCH_BYOK_SYNC_PERCENT: &go_batch_byok_sync_percent {value: '0', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
@@ -1332,6 +1333,7 @@ overlay:
             version: latest
         env:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'off', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -1902,6 +1904,7 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'off', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -2398,6 +2401,7 @@ overlay:
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'off', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
             value: 'off'
             category: rollout

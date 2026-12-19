@@ -61,6 +61,18 @@ def _json_bytes(value):
     return json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
 
 
+def chunk_key(owner, audio, capture_at):
+    # Matches session.Key, including the canonical representation of -0.0.
+    return hashlib.sha256(
+        struct.pack('>Q', len(owner)) + owner + struct.pack('>d', capture_at + 0.0) + hashlib.sha256(audio).digest()
+    ).hexdigest()
+
+
+def upload_handle(keys):
+    digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
+    return 'bp_go_' + digest
+
+
 class Upload:
     """Spool decoded chunks until the complete set of keys is known."""
 
@@ -74,13 +86,7 @@ class Upload:
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
             _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
-        # Matches session.Key, including the canonical representation of -0.0.
-        key = hashlib.sha256(
-            struct.pack('>Q', len(self._owner))
-            + self._owner
-            + struct.pack('>d', capture_at + 0.0)
-            + hashlib.sha256(audio).digest()
-        ).hexdigest()
+        key = chunk_key(self._owner, audio, capture_at)
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -99,9 +105,7 @@ class Upload:
         return sorted({key for key, _ in self._chunks})
 
     def handle(self):
-        keys = self._keys()
-        digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
-        return 'bp_go_' + digest
+        return upload_handle(self._keys())
 
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
