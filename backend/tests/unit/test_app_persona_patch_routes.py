@@ -1,18 +1,17 @@
-"""App/persona logo replacement is upload-first, and a null `connected_accounts` never 500s.
+"""App/persona PATCH routes: logo replacement is upload-first, and a null `connected_accounts` never 500s.
 
 Logo: the PATCH routes deleted the stored GCS logo *before* uploading the new one, so a failed
 upload left Firestore pointing at a deleted object; the `_temp/apps/{id}.png` staging file was
 never removed. Now the upload happens first, the staging file is always unlinked, and the old
 logo is deleted only after the DB write and only when its URL differs from the new one.
 
-connected_accounts: a stored `null` made `'omi' not in None` raise TypeError, a missing key made
-`persona['connected_accounts']` raise KeyError, and one bad persona aborted the whole migration.
+connected_accounts: a stored `null` made `'omi' not in None` raise TypeError and a missing key made
+`persona['connected_accounts']` raise KeyError. Migration and prompt cases: test_persona_connected_accounts.py.
 
 Seam: route functions are called directly with collaborators patched; no HTTP, Firestore or GCS.
 """
 
 import asyncio
-import contextlib
 import json
 import os
 from unittest.mock import MagicMock
@@ -20,7 +19,6 @@ from unittest.mock import MagicMock
 import pytest
 
 import routers.apps as apps_router
-import utils.apps as utils_apps
 
 OLD_LOGO = 'https://storage.googleapis.com/omi-apps/old-logo.png'
 NEW_LOGO = 'https://storage.googleapis.com/omi-apps/app-1.png'
@@ -62,6 +60,19 @@ def storage(monkeypatch, staging):
     return events
 
 
+@pytest.fixture
+def failing_upload(monkeypatch, storage):
+    monkeypatch.setattr(apps_router, 'upload_app_logo', MagicMock(side_effect=RuntimeError('gcs down')))
+    return storage
+
+
+def _stub_app_store(monkeypatch, events, stored):
+    """Shared by both PATCH routes: read returns `stored`, writes are recorded, cache drop is a no-op."""
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid: dict(stored))
+    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: events.append(('db', data.get('image'))))
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda *a, **k: None)
+
+
 # ---------- app PATCH (sync route) ----------
 
 
@@ -78,23 +89,17 @@ def _app_patch(monkeypatch, events, stored_image=OLD_LOGO):
         'approved': False,
         'private': True,
     }
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid: dict(stored))
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: events.append(('db', data.get('image'))))
+    _stub_app_store(monkeypatch, events, stored)
     monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *a, **k: None)
-    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda *a, **k: None)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda *a, **k: None)
     return apps_router.update_app('app-1', app_data=json.dumps({'name': 'App'}), file=_Upload(), uid='owner')
 
 
-def test_app_patch_upload_failure_keeps_old_logo_and_db_and_cleans_staging(monkeypatch, storage, staging):
-    def _boom(path, app_id):
-        raise RuntimeError('gcs down')
-
-    monkeypatch.setattr(apps_router, 'upload_app_logo', _boom)
+def test_app_patch_upload_failure_keeps_old_logo_and_db_and_cleans_staging(monkeypatch, failing_upload, staging):
     with pytest.raises(RuntimeError):
-        _app_patch(monkeypatch, storage)
+        _app_patch(monkeypatch, failing_upload)
 
-    assert storage == []  # no delete of the old logo, no DB write
+    assert failing_upload == []  # no delete of the old logo, no DB write
     assert not list(staging.iterdir())
 
 
@@ -131,12 +136,10 @@ PERSONA = {
 def _persona_patch(monkeypatch, events, payload, stored=None, file=None):
     stored = dict(PERSONA if stored is None else stored)
     monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda pid, uid: dict(stored))
+    _stub_app_store(monkeypatch, events, stored)
     monkeypatch.setattr(apps_router, 'save_username', lambda *a: None)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'generated')
     monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: events.append(('db', data.get('image'))))
-    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
 
     async def _prompt(uid, persona):
         events.append(('prompt', persona.get('connected_accounts')))
@@ -148,15 +151,11 @@ def _persona_patch(monkeypatch, events, payload, stored=None, file=None):
     )
 
 
-def test_persona_patch_upload_failure_keeps_old_logo_and_cleans_staging(monkeypatch, storage, staging):
-    def _boom(path, app_id):
-        raise RuntimeError('gcs down')
-
-    monkeypatch.setattr(apps_router, 'upload_app_logo', _boom)
+def test_persona_patch_upload_failure_keeps_old_logo_and_cleans_staging(monkeypatch, failing_upload, staging):
     with pytest.raises(RuntimeError):
-        _persona_patch(monkeypatch, storage, {'name': 'Ada'}, file=_Upload())
+        _persona_patch(monkeypatch, failing_upload, {'name': 'Ada'}, file=_Upload())
 
-    assert storage == []
+    assert failing_upload == []
     assert not list(staging.iterdir())
 
 
@@ -186,64 +185,12 @@ def test_persona_patch_tolerates_null_or_absent_connected_accounts(monkeypatch, 
 # ---------- create app: staging file cleanup ----------
 
 
-def test_upload_logo_unlinks_staging_on_success_and_failure(monkeypatch, storage, staging):
+def test_upload_logo_unlinks_staging_on_success(storage, staging):
     assert apps_router._upload_logo('app-1', b'png') == NEW_LOGO
     assert not list(staging.iterdir())
 
-    monkeypatch.setattr(apps_router, 'upload_app_logo', MagicMock(side_effect=RuntimeError('gcs down')))
+
+def test_upload_logo_unlinks_staging_on_failure(failing_upload, staging):
     with pytest.raises(RuntimeError):
         apps_router._upload_logo('app-1', b'png')
     assert not list(staging.iterdir())
-
-
-# ---------- connected_accounts migration ----------
-
-
-def test_migration_continues_past_a_bad_persona(monkeypatch):
-    personas = [
-        {'id': 'bad', 'name': 'Bad', 'connected_accounts': None},
-        {'id': 'good', 'name': 'Good'},
-        {'id': 'done', 'name': 'Done', 'connected_accounts': ['omi']},
-    ]
-    written = []
-
-    async def _prompt(uid, persona):
-        if persona['id'] == 'bad':
-            raise RuntimeError('llm down')
-        return 'prompt'
-
-    monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
-    monkeypatch.setattr(apps_router, 'get_omi_persona_apps_by_uid_db', lambda uid: personas)
-    monkeypatch.setattr(apps_router, 'generate_persona_prompt', _prompt)
-    monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'desc')
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: written.append(dict(data)))
-    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
-
-    asyncio.run(apps_router.update_omi_persona_connected_accounts('uid-1'))
-
-    assert [(w['id'], w['connected_accounts']) for w in written] == [('good', ['omi'])]
-
-
-# ---------- generate_persona_prompt ----------
-
-
-@pytest.mark.parametrize('persona', [{'name': 'Ada'}, {'name': 'Ada', 'connected_accounts': None}])
-def test_generate_persona_prompt_tolerates_missing_connected_accounts(monkeypatch, persona):
-    async def _rb(executor, fn, *args, **kwargs):
-        if fn is utils_apps.get_user_name:
-            return 'Ada'
-        if fn is utils_apps.get_conversations or isinstance(fn, MagicMock):
-            return []
-        return 'condensed'
-
-    monkeypatch.setattr(utils_apps, 'run_blocking', _rb)
-    monkeypatch.setattr(utils_apps, 'MemoryService', MagicMock())
-    monkeypatch.setattr(utils_apps, 'track_usage', lambda *a, **k: contextlib.nullcontext())
-    twitter = MagicMock(side_effect=AssertionError('twitter must not be read'))
-    monkeypatch.setattr(utils_apps, 'get_twitter_timeline', twitter)
-
-    prompt = asyncio.run(utils_apps.generate_persona_prompt('uid-1', persona))
-
-    assert 'Ada' in prompt
-    twitter.assert_not_called()
