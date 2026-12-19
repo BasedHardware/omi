@@ -189,32 +189,22 @@ def _patch_canonical_extraction_deps(monkeypatch, standalone=None):
         def drop(self, *args, **kwargs):
             return False
 
-    attr_patches = [
-        (pc, 'MemoryService', FakeMemoryService),
-        (pc.quality_levers, 'MemoryGate', FakeGate),
-        (pc.users_db, 'get_user_language_preference', lambda _uid: 'en'),
-        (pc.users_db, 'get_people_by_ids', lambda _uid, _ids: []),
-        (pc.notification_db, 'get_user_time_zone', lambda _uid: 'UTC'),
-        (pc, 'get_user_name', lambda _uid: 'Alex'),
-        (pc, 'conversation_known_spellings', lambda _uid: []),
-        (pc, '_stored_meeting_context', lambda _conv: None),
-        (pc, '_rejected_memory_examples_for_l1', lambda _uid, db_client=None: ()),
-        (pc, '_memory_model_dispatch_guard', lambda _uid, _db, _src: None),
-        (pc, 'record_usage', lambda *args, **kwargs: None),
-    ]
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'off')
+    monkeypatch.setattr(pc, 'MemoryService', FakeMemoryService)
+    monkeypatch.setattr(pc.quality_levers, 'MemoryGate', FakeGate)
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda _uid: 'en')
+    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda _uid: 'UTC')
+    monkeypatch.setattr(pc, 'get_user_name', lambda _uid: 'Alex')
+    monkeypatch.setattr(pc, 'conversation_known_spellings', lambda _uid: [])
+    monkeypatch.setattr(pc, '_rejected_memory_examples_for_l1', lambda _uid, db_client=None: ())
+    monkeypatch.setattr(pc, 'record_usage', lambda *args, **kwargs: None)
     if standalone is not None:
-        attr_patches.append((pc, 'extract_canonical_l1_memory_candidates', standalone))
-    for target, attr, value in attr_patches:
-        monkeypatch.setattr(target, attr, value)
-    for dotted_path, value in (
-        ('config.sync_reprocess.dedupe_enabled', lambda: False),
-        ('utils.conversations.llm_input_dedupe.l1_succeeded', lambda *args, **kwargs: False),
-        (
-            'utils.memory.canonical_consolidation.complete_observation_intake',
-            lambda uid, memory_ids, **kwargs: l2_calls.append((uid, list(memory_ids))),
-        ),
-    ):
-        monkeypatch.setattr(dotted_path, value)
+        monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', standalone)
+    monkeypatch.setattr('utils.conversations.llm_input_dedupe.l1_succeeded', lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        'utils.memory.canonical_consolidation.complete_observation_intake',
+        lambda uid, memory_ids, **kwargs: l2_calls.append((uid, list(memory_ids))),
+    )
     return replaced, l2_calls
 
 
@@ -259,14 +249,11 @@ def test_canonical_extraction_uses_collapsed_candidates_with_zero_l1_llm_calls(m
 
 def test_saved_notes_never_supply_l1(monkeypatch, notes_payload):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    for attr, value in (
-        ('recovered_notes_text', lambda *args: json.dumps(notes_payload)),
-        ('_shaped_notes_evidence', lambda *args: (None,) * 4),
-        ('serving_for', lambda *args: True),
-        ('open_loops_enabled', lambda: False),
-        ('_finish_shaped_notes', lambda structured, *args, **kwargs: structured),
-    ):
-        monkeypatch.setattr(notes, attr, value)
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'serve')
+    monkeypatch.setenv('OPEN_LOOPS_ENABLED', 'off')
+    monkeypatch.setattr(notes, 'recovered_notes_text', lambda *args: json.dumps(notes_payload))
+    monkeypatch.setattr(notes, '_shaped_notes_evidence', lambda *args: (None,) * 4)
+    monkeypatch.setattr(notes, '_finish_shaped_notes', lambda structured, *args, **kwargs: structured)
     prefix = SimpleNamespace(shaped_context='Hello', has_usable_content=True, conversation_id='saved')
     sink = {}
     steps = notes._shaped_conversation_notes_steps(prefix, uid='uid-1', memory_candidates_out=sink, tz='UTC')
