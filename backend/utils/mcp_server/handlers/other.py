@@ -16,6 +16,7 @@ from database._client import db
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
+from config.llm_spend import pinecone_enabled
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -26,6 +27,7 @@ from utils.daily_summary_read_contract import redact_daily_summary_memories_dict
 from utils.other.recap_window import MAX_SPAN, parse_utc
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone, offset_timestamp
 from utils.mcp_server.constants import (
+    MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     MCP_SCREEN_ACTIVITY_OBSERVATION_GAP_SECONDS,
     MCP_SCREEN_ACTIVITY_TOP_TITLES,
 )
@@ -37,8 +39,12 @@ from utils.mcp_server.cursors import (
     resolve_offset_cursor,
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
+from utils.mcp_server.payloads import admitted_row_count
+from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
+
+_LEXICAL_X_POST_SCAN = 200
 
 
 def _mcp_can_read_memories(auth_context: Optional[ProductAuthorizationContext]) -> bool:
@@ -71,12 +77,20 @@ def search_x_posts(
 
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
-    matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
-    if not matches:
-        return {"posts": []}
-
-    score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
-    posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    if pinecone_enabled():
+        matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
+        if not matches:
+            return {"posts": []}
+        score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
+        posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    else:
+        # Pinecone Exit: rank the newest posts by query-term coverage (bounded read, no embedding).
+        recent = x_posts_db.get_x_posts(uid, limit=_LEXICAL_X_POST_SCAN)
+        ranked = rank_by_overlap(str(query), recent, lambda post: post.get('text'), limit=limit)
+        if not ranked:
+            return {"posts": []}
+        score_map = {str(post.get('id')): score for post, score in ranked}
+        posts = [post for post, _score in ranked]
     results: List[Dict[str, Any]] = []
     for p in posts:
         results.append(
@@ -356,6 +370,7 @@ def get_screen_activity(
         timezone_name=str(zone),
         timestamp_format=arguments.get("timestamp_format"),
         use_iso_offset=arguments.get("timezone") is not None,
+        max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
 
 
@@ -373,12 +388,14 @@ def screen_activity_core(
     timezone_name: str = "UTC",
     timestamp_format: Optional[str] = None,
     use_iso_offset: bool = False,
+    max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Shared screen-activity read for the MCP tool and the REST endpoint.
 
     ``cursor_kind`` binds the keyset cursor to the calling surface. Callers
     validate/parse their own inputs (dates arrive as datetimes; REST always
-    passes ``group_by="none"``).
+    passes ``group_by="none"``). ``max_response_chars`` caps a row page's
+    serialized size; the cursor then resumes after the last emitted row.
     """
     zone = resolve_timezone(uid, timezone_name)
     if timestamp_format not in (None, "legacy", "iso_offset"):
@@ -487,30 +504,38 @@ def screen_activity_core(
     except FailedPrecondition as e:
         raise_screen_activity_index_error(e)
 
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            kind=cursor_kind,
-            uid=uid,
-            position={
-                "ts": str(last.get("timestamp") or ""),
-                "id": str(last.get("id") or ""),
-                "app": last.get("appName"),
-            },
-            filters=filters,
-        )
+    cleaned = [clean_screen_activity_row(r) for r in rows]
 
-    result: Dict[str, Any] = {"screen_activity": [clean_screen_activity_row(r) for r in rows]}
-    if next_cursor is not None:
-        result["next_cursor"] = next_cursor
-    return localize_timestamps(result, zone) if use_iso_offset else result
+    def build(count: int) -> Dict[str, Any]:
+        result: Dict[str, Any] = {"screen_activity": cleaned[:count]}
+        if count < len(rows) or (has_more and rows):
+            last = rows[count - 1]
+            result["next_cursor"] = encode_cursor(
+                kind=cursor_kind,
+                uid=uid,
+                position={
+                    "ts": str(last.get("timestamp") or ""),
+                    "id": str(last.get("id") or ""),
+                    "app": last.get("appName"),
+                },
+                filters=filters,
+            )
+        if count < len(rows):
+            result["has_more"] = True
+            result["truncated_by"] = "response_size"
+        return localize_timestamps(result, zone) if use_iso_offset else result
+
+    if max_response_chars is None:
+        return build(len(rows))
+    return build(admitted_row_count(len(rows), build, max_response_chars))
 
 
 def get_daily_summaries(
     uid: str,
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
+    *,
+    max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=30, minimum=1, maximum=100)
@@ -600,12 +625,28 @@ def get_daily_summaries(
         raw_page, consumed, has_more = offset_page(fetched, limit)
         include_memories = _mcp_can_read_memories(auth_context) if raw_page else False
         page = [_mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories) for row in raw_page]
-    result = {'daily_summaries': localize_timestamps(page, zone)}
-    if has_more:
+    localized = localize_timestamps(page, zone)
+
+    def build(count: int) -> Dict[str, Any]:
+        # Every page entry advances the offset by one unit (a summary row, or
+        # one calendar day in a bounded window), so a prefix resumes at +count.
+        result: Dict[str, Any] = {'daily_summaries': localized[:count]}
+        if count < len(localized):
+            result['has_more'] = True
+            result['truncated_by'] = 'response_size'
+            position = offset + count
+        elif has_more:
+            position = offset + consumed
+        else:
+            return result
         result['next_cursor'] = encode_cursor(
-            kind='get_daily_summaries', uid=uid, position={'offset': offset + consumed}, filters=filters
+            kind='get_daily_summaries', uid=uid, position={'offset': position}, filters=filters
         )
-    return result
+        return result
+
+    if max_response_chars is None:
+        return build(len(localized))
+    return build(admitted_row_count(len(localized), build, max_response_chars))
 
 
 def _generated_recap_start(row: Optional[Dict[str, Any]]) -> Optional[datetime]:

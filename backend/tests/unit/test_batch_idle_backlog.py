@@ -74,7 +74,7 @@ def test_fresh_and_deep_precede_idle(monkeypatch, protected):
     held(store, 'idle', epoch('2026-11-03'))
     assert store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'idle'), NOW))
     assert not store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'idle'), NOW))
-    queue.enqueue(item('high', owner='other', priority=Priority.DEEP), NOW)
+    queue.enqueue(item('high', owner='other', capture=NOW - 60, priority=Priority.DEEP), NOW)
     assert [x.item.segment_id for x in queue.pull(NOW, 8)] == ['high']
     assert [x.item.segment_id for x in queue.pull(NOW, 8)] == ['idle']
 
@@ -371,3 +371,16 @@ def test_clockless_row_behind_blocked_page_promotes(monkeypatch):
         idle_promote.promote_page(store, NOW + 600 * tick, None)
     assert store.rows['jobs', 'waiting']['state'] == 'allowance_held'
     assert store.rows['jobs', 'old']['priority'] == Priority.DEEP
+
+
+def test_paused_allowance_does_not_strand_an_ordinary_late_upload(monkeypatch):
+    store = MemoryStore()
+    queue = Scheduler(store)
+    monkeypatch.setattr(policy, 'enabled', lambda: False)
+    held(store, 'paused', epoch('2026-10-03'))
+    assert store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'paused'), NOW))
+    queue.enqueue(item('ordinary', capture=NOW - 1000), NOW)
+    assert [lease.item.segment_id for lease in queue.pull(NOW, 8)] == ['ordinary']
+    assert store.rows['jobs', 'paused']['state'] == 'ready'
+    monkeypatch.setattr(policy, 'enabled', lambda: True)
+    assert queue.pull(NOW)[0].item.segment_id == 'paused'

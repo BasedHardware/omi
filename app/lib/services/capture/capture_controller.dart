@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
 import 'package:omi/models/voice_question_result.dart';
@@ -15,7 +16,6 @@ import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -27,10 +27,15 @@ import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'dart:io';
 
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/experiments/native_locked_bg_park.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/services/experiments/phone_microphone_gate.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -73,6 +78,7 @@ import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/backend/http/shared.dart' show accountDeletionWebSocketCloseCode;
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/services/capture/capture_session_owner.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
@@ -131,6 +137,13 @@ import 'package:omi/backend/schema/message_event.dart'
         SegmentsDeletedEvent,
         SttCapLiveHeldEvent;
 
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/wals/wal_ring_position.dart' show ringDeviceKey;
+import 'package:omi/providers/user_provider.dart';
+import 'package:provider/provider.dart' show ReadContext;
+
+part 'capture_socket_event_listener.dart';
+part 'capture_pendant_journal.dart';
 part 'capture_speaker_events.dart';
 part 'capture_transcript_snapshot.dart';
 part 'capture_uplink_policy.dart';
@@ -142,51 +155,9 @@ part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
+part 'capture_in_progress_poll.dart';
 
 enum _VoiceCommandTrigger { toggle, legacyLongPress }
-
-class _CaptureSocketEventListener implements ITransctiptSegmentSocketServiceListener, ListenCustodyReceiptListener {
-  const _CaptureSocketEventListener({required this.controller, required this.socket, required this.generation});
-
-  final CaptureController controller;
-  final TranscriptSegmentSocketService socket;
-  final int generation;
-
-  bool get _isCurrent => controller._isCurrentSocketListener(socket, generation);
-
-  @override
-  void onMessageEventReceived(MessageEvent event) {
-    if (_isCurrent) controller.onMessageEventReceived(event);
-  }
-
-  @override
-  void onSegmentReceived(List<TranscriptSegment> segments) {
-    if (_isCurrent) controller.onSegmentReceived(segments);
-  }
-
-  @override
-  void onError(Object err) {
-    if (_isCurrent) controller.onError(err);
-  }
-
-  @override
-  void onConnected() => controller._onSocketConnected(socket, generation);
-
-  @override
-  void onClosed([int? closeCode]) => controller._onSocketClosed(socket, generation, closeCode);
-
-  @override
-  void onCustodyReceipt(
-    TranscriptSegmentSocketService socket,
-    MessageEvent event, {
-    required String owner,
-    String? recordingSessionId,
-  }) {
-    if (_isCurrent) {
-      controller.onCustodyReceipt(socket, event, owner: owner, recordingSessionId: recordingSessionId);
-    }
-  }
-}
 
 class CaptureController extends ChangeNotifier
     with MessageNotifierMixin, CaptureSpeakerAssignment
@@ -197,6 +168,7 @@ class CaptureController extends ChangeNotifier
 
   final ConversationLocationCapture _conversationLocationCapture;
   final Future<void> Function()? _inProgressConversationLoader;
+  final Future<List<String>?> Function()? _nativeTranscriptDrain;
   final Future<BleAudioCodec> Function(String deviceId)? _audioCodecLoader;
   // Controllable external boundaries (capture_seams.dart). Null means the
   // production default: the shared singletons, wall clock, and dart:async
@@ -236,7 +208,10 @@ class CaptureController extends ChangeNotifier
   int? _announcedNoConversationGeneration;
   final CalendarCaptureGapMonitor? _calendarGapMonitor;
   MobileStandardBatch? _mobileStandardBatch;
-  bool _mobileStandardBatchAllowed = false;
+
+  /// Lets a host test enter native park, which otherwise runs only on Android and iOS.
+  @visibleForTesting
+  static bool nativeParkForTesting = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
 
@@ -302,7 +277,7 @@ class CaptureController extends ChangeNotifier
         homeRowTelemetry?.speech((recordingId: recordingId, windowRevision: windowRevision), at);
       }
     };
-    lane.authorize(_mobileStandardBatchAllowed, localPreview: _localPreview.admitted);
+    lane.authorize(_localPreview.admitted);
     lifetime.listenTo(lane.visibility, lane.visibilityChanged);
     lifetime.own(lane.close);
   }
@@ -436,6 +411,9 @@ class CaptureController extends ChangeNotifier
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
+  late final void Function(String deviceId) _ringCustodyListener = _onRingCustodyProgress;
+  bool _ringCustodyCheckQueued = false;
+  _NativeParkRetryKey? _nativeParkRetryKey;
 
   @visibleForTesting
   LockedUplinkPark get lockedUplinkParkForTesting => _lockedPark;
@@ -447,6 +425,10 @@ class CaptureController extends ChangeNotifier
   Timer? _inProgressConversationRefreshTimer;
   int _inProgressConversationRefreshAttempts = 0;
   bool _isRefreshingInProgressConversation = false;
+
+  /// The in-progress poll is a display refresh: it waits while the app is in the background and runs
+  /// once when the app returns.
+  bool _inProgressConversationRefreshDeferred = false;
 
   IWalService get _wal => _walServiceOverride ?? ServiceManager.instance().wal;
 
@@ -647,6 +629,7 @@ class CaptureController extends ChangeNotifier
     SpeakerLineRejectionCall excludeLine = rejectConversationLine,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function()? inProgressConversationLoader,
+    @visibleForTesting Future<List<String>?> Function()? nativeTranscriptDrain,
     Future<BleAudioCodec> Function(String deviceId)? audioCodecLoader,
     RecordingLifecycleTelemetry? recordingTelemetry,
     MicrophoneInput Function()? microphoneInput,
@@ -681,6 +664,7 @@ class CaptureController extends ChangeNotifier
         externalActions = externalActions ?? const NoopCaptureExternalActions(),
         _conversationLocationCapture = conversationLocationCapture ?? ConversationLocationCapture(),
         _inProgressConversationLoader = inProgressConversationLoader,
+        _nativeTranscriptDrain = nativeTranscriptDrain,
         _audioCodecLoader = audioCodecLoader,
         _makeMicrophone = microphoneInput ?? MicrophoneInput.new,
         _requestMicrophone = requestMicrophone ?? (() async => (await Permission.microphone.request()).isGranted),
@@ -754,6 +738,8 @@ class CaptureController extends ChangeNotifier
     }
     _installIngressByteObserver();
     _installLiveRecovery();
+    unawaited(Future<void>.microtask(_reportButtonTapsBeforeEngine)
+        .catchError((Object e) => Logger.debug('[Capture] tap report before engine failed: $e')));
     final omiCall = _omiCallState;
     if (omiCall != null) {
       omiCall.addListener(_onOmiCallStateChanged);
@@ -814,6 +800,7 @@ class CaptureController extends ChangeNotifier
     if (!_appSuspended) {
       _appSuspended = true;
       _syncCalendarGapTimer();
+      _deferInProgressConversationRefresh();
     }
   }
 
@@ -822,6 +809,7 @@ class CaptureController extends ChangeNotifier
     _appSuspended = false;
     _lockedPark.appResumed();
     _syncCalendarGapTimer();
+    _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());
     _recoverCaptureOnResume();
   }
@@ -1280,6 +1268,7 @@ class CaptureController extends ChangeNotifier
   get bleBytesStream => _bleBytesStream;
 
   StreamSubscription? _bleButtonStream;
+  int _buttonBinding = 0;
   DateTime? _voiceCommandSession;
   _VoiceCommandTrigger? _voiceCommandTrigger;
   DateTime? _lastVoiceCommandAutoSubmitAt;
@@ -1287,6 +1276,7 @@ class CaptureController extends ChangeNotifier
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
+  bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
   Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
@@ -1579,6 +1569,7 @@ class CaptureController extends ChangeNotifier
   bool _deviceIdentityStale(int? revision) => revision != null && _deviceIdentityRevision != revision;
 
   void _rollCaptureSession(String identity) {
+    if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
     _retireEndBarrier();
     _unansweredEndAt = null;
     _unansweredEndCheckpoint = null;
@@ -1587,7 +1578,6 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _captureSttRevision = null;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
     _localPreview.end(send: _openSocketSender);
@@ -1853,7 +1843,7 @@ class CaptureController extends ChangeNotifier
             _completeWedgeSession(socket, intentional: true);
             if (identical(_socket, socket)) {
               _socket?.unsubscribe(this);
-              _retireEndBarrier();
+              _releaseEndBarrier();
               _socket = null;
               _transcriptServiceReady = false;
             }
@@ -2106,7 +2096,7 @@ class CaptureController extends ChangeNotifier
   Future<void> _releaseStaleTranscriptionSocket(TranscriptSegmentSocketService socket) async {
     if (identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _retireEndBarrier();
+      _releaseEndBarrier();
       _socket = null;
       _transcriptServiceReady = false;
       _completeWedgeSession(socket, intentional: true);
@@ -2134,11 +2124,12 @@ class CaptureController extends ChangeNotifier
     final socketEventGeneration = ++_socketEventGeneration;
     if (!identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _retireEndBarrier();
+      _releaseEndBarrier();
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
+      _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       _lockedPark
@@ -2259,19 +2250,8 @@ class CaptureController extends ChangeNotifier
     return _processVoiceCommandBytes(deviceId, data);
   }
 
-  // Start a 15s timeout timer for voice commands - auto-ends if user forgets to tap again
-  void _startVoiceCommandTimeout(String deviceId) {
-    _voiceCommandTimeoutTimer?.cancel();
-    _voiceCommandTimeoutTimer = _scheduling.once(const Duration(seconds: 15), () {
-      debugPrint("Voice command timeout - auto-ending session after 15s");
-      if (_voiceCommandSession != null) {
-        _endVoiceCommandSession(deviceId, autoSubmitted: true);
-      }
-    });
-  }
-
-  // End voice command session and process the collected audio
   void _endVoiceCommandSession(String deviceId, {bool autoSubmitted = false}) {
+    final tapStop = !autoSubmitted && _voiceCommandTrigger == _VoiceCommandTrigger.toggle;
     _voiceCommandTimeoutTimer?.cancel();
     _voiceCommandTimeoutTimer = null;
     _voiceCommandSession = null;
@@ -2294,7 +2274,7 @@ class CaptureController extends ChangeNotifier
         'auto_submitted': autoSubmitted,
       }),
     );
-    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled));
+    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop));
   }
 
   void cancelActiveVoiceSession() {
@@ -2333,12 +2313,20 @@ class CaptureController extends ChangeNotifier
     _endVoiceCommandSession(deviceId, autoSubmitted: autoSubmitted);
   }
 
-  Future streamButton(String deviceId) async {
+  Future<void> streamButton(String deviceId, {DeviceConnection? connection}) async {
     Logger.debug('streamButton in capture_provider');
+    final binding = ++_buttonBinding;
     final previous = _bleButtonStream;
-    final listener = await _getBleButtonListener(
-      deviceId,
+    final link = connection ?? await _ensureDeviceConnection(deviceId);
+    StreamSubscription? listener;
+    listener = await link?.getBleButtonListener(
       onButtonReceived: (List<int> value) {
+        if (_captureControllerDisposed ||
+            _recordingDevice?.id != deviceId ||
+            listener == null ||
+            !identical(listener, _bleButtonStream)) {
+          return;
+        }
         final snapshot = List<int>.from(value);
         if (snapshot.length < 4) {
           _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.invalidButtonPayload);
@@ -2349,12 +2337,20 @@ class CaptureController extends ChangeNotifier
         ).getUint32(0);
         Logger.debug("device button $buttonState");
         _handleButtonEvent(deviceId, buttonState,
-            pendantEndPacket: buttonState == 2 ? EndCheckpoint.markerFromButtonPayload(snapshot) : null);
+            link: link, pendantEndPacket: buttonState == 2 ? EndCheckpoint.markerFromButtonPayload(snapshot) : null);
       },
     );
-    // Without this a shared log cannot tell "pendant button never subscribed" from "never pressed".
-    unawaited(DebugLogManager.logEvent('pendant_button_listener', {'subscribed': listener != null}));
-    _bleButtonStream = lifetime.takeSubscription(previous, listener);
+    if (_captureControllerDisposed || binding != _buttonBinding || _recordingDevice?.id != deviceId) {
+      await listener?.cancel();
+      return;
+    }
+    // A brief connection check failure during resume must not retire a working listener.
+    if (listener != null) _bleButtonStream = lifetime.takeSubscription(previous, listener);
+    unawaited(DebugLogManager.logEvent('pendant_button_listener', {
+      'subscribed': _bleButtonStream != null,
+      'retained': listener == null && previous != null,
+    }));
+    if (_bleButtonStream != null) unawaited(_sendNativeVoiceQuestions(deviceId));
   }
 
   @visibleForTesting
@@ -2364,7 +2360,7 @@ class CaptureController extends ChangeNotifier
 
   /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
   /// the tap (end checkpoint).
-  void _handleButtonEvent(String deviceId, int buttonState, {int? pendantEndPacket}) {
+  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
@@ -2372,6 +2368,7 @@ class CaptureController extends ChangeNotifier
     final tutorial = deviceOnboardingProvider;
     if (tutorial?.isOnboardingActive == true) {
       if (tutorial!.currentStep != DeviceOnboardingProvider.askQuestionStep) {
+        if (buttonState == 1) _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.tutorialConsumed);
         tutorial.onButtonEvent(buttonState);
         return;
       }
@@ -2387,6 +2384,11 @@ class CaptureController extends ChangeNotifier
       return;
     }
 
+    if (buttonState < 1 || buttonState > 5) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.unknownButtonState);
+      return;
+    }
+
     // double tap
     if (buttonState == 2) {
       Logger.debug("Double tap detected");
@@ -2397,7 +2399,9 @@ class CaptureController extends ChangeNotifier
         return;
       }
 
-      int doubleTapAction = SharedPreferencesUtil().doubleTapAction;
+      final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
+      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
+      unawaited(_acknowledgeButton(deviceId, link));
 
       if (doubleTapAction == 1) {
         // Pause/resume recording
@@ -2435,7 +2439,6 @@ class CaptureController extends ChangeNotifier
         }
       } else {
         // End conversation and process (default)
-        if (!_finalizeGate.allowsDoubleTap) return;
         Logger.debug("Double tap: processing conversation");
         PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
         HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
@@ -2477,10 +2480,14 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        _playSpeakerHaptic(deviceId, 1);
+        unawaited(_acknowledgeButton(deviceId, link));
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
+        // A stop is a gesture even when the first audio packet has not arrived.
+        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
+          unawaited(_acknowledgeButton(deviceId, link));
+        }
         _endVoiceCommandSession(deviceId);
       }
       return;
@@ -2495,7 +2502,7 @@ class CaptureController extends ChangeNotifier
       _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
 
       _startVoiceCommandTimeout(deviceId);
-      _playSpeakerHaptic(deviceId, 1);
+      unawaited(_acknowledgeButton(deviceId, link));
     }
 
     // Legacy support: release (end voice command) - older firmware
@@ -2526,6 +2533,8 @@ class CaptureController extends ChangeNotifier
         final snapshot = BleDeviceSource.ownPacket(value);
         if (snapshot.length < BleDeviceSource.headerSize) return;
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
+        // Native returns the original packet on an I/O or policy failure.
+        if (_lockedPark.nativeActive) _lockedPark.unpark('native_fallback');
         _noteLivePendantPacket(packetIndex);
         // Home recording has no device-audio tap. Skip the empty listener copy.
         if (deviceAudioTap != null || _deviceAudioListenerRegistry.isNotEmpty) {
@@ -2571,6 +2580,16 @@ class CaptureController extends ChangeNotifier
           _commandBytes.add(routedPayload);
         }
 
+        if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
+          CaptureIntervals.active?.receivedFrame(_preferences.uid);
+        }
+        if (blePayload != null &&
+            codec == BleAudioCodec.opusFS320 &&
+            _journalPacket(packetIndex, snapshot[2], blePayload)) {
+          // The journal owns custody, but preview and live words still observe the frame.
+          _captureFrameListeners.emit(blePayload, null);
+          return;
+        }
         final socket = _socket;
         if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
           _sampleBackgroundSocketHealth(socket, id);
@@ -2594,6 +2613,7 @@ class CaptureController extends ChangeNotifier
     if (subscription == null) return false;
     _startMetricsTracking();
     _bleBytesStream = lifetime.takeSubscription(_bleBytesStream, subscription);
+    _observePendantSubscription();
     notifyListeners();
     return true;
   }
@@ -2618,14 +2638,14 @@ class CaptureController extends ChangeNotifier
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
     _localPreview.refuseForSocket(send: _sendPendantToSocket);
-    _mobileStandardBatch?.dropLocalPreview();
+    _mobileStandardBatch?.authorize(false);
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
       send: _sendPendantToSocket,
-      dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
+      revokeJournal: () => _mobileStandardBatch?.authorize(false));
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
@@ -2656,8 +2676,15 @@ class CaptureController extends ChangeNotifier
 
   // ---- End checkpoint (experiment `end_checkpoint`) -------------------------------------------------
 
+  /// The capture ended or was replaced: an End still waiting on it must not close what follows.
   void _retireEndBarrier() {
     _endCaptureGeneration++;
+    _releaseEndBarrier();
+  }
+
+  /// Only the socket changed (renewal, stale open, close): an End waiting for its closing packet
+  /// goes on without the barrier, and stays fenced to the capture it ended.
+  void _releaseEndBarrier() {
     _pendingEnd?.complete(EndLane.none);
     _pendingEnd = null;
   }
@@ -2793,15 +2820,6 @@ class CaptureController extends ChangeNotifier
     return _rememberingCodec(deviceId, connection.getAudioCodec);
   }
 
-  Future<bool> _playSpeakerHaptic(String deviceId, int level) async {
-    if (_speakerHaptic != null) return _speakerHaptic!(deviceId, level);
-    var connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) {
-      return false;
-    }
-    return connection.performPlayToSpeakerHaptic(level);
-  }
-
   Future<StreamSubscription?> _getBleAudioBytesListener(
     String deviceId,
     String? stepsOf, {
@@ -2815,17 +2833,6 @@ class CaptureController extends ChangeNotifier
     final subscription = await connection.getBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
     if (subscription == null) _noteStartStep(RecordingStartStep.audioSubscribeFailed, stepsOf);
     return subscription;
-  }
-
-  Future<StreamSubscription?> _getBleButtonListener(
-    String deviceId, {
-    required void Function(List<int>) onButtonReceived,
-  }) async {
-    var connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) {
-      return Future.value(null);
-    }
-    return connection.getBleButtonListener(onButtonReceived: onButtonReceived);
   }
 
   Future<void> _ensureDeviceSocketConnection() async {
@@ -2898,7 +2905,7 @@ class CaptureController extends ChangeNotifier
     }
     _wal.getSyncs().phone.setDeviceInfo(deviceId, deviceModel);
 
-    await streamButton(deviceId);
+    await streamButton(deviceId, connection: connection);
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
     final priorBytesStream = _bleBytesStream;
     final foregroundAudioReady = await streamAudioToWs(deviceId, codec, stepsOf, deviceRevision: deviceRevision);
@@ -2906,6 +2913,7 @@ class CaptureController extends ChangeNotifier
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
+        CaptureIntervals.active?.listen(_preferences.uid, false);
         await installed.cancel();
       }
       return note(changed);
@@ -3252,7 +3260,6 @@ class CaptureController extends ChangeNotifier
     final edge = CaptureIdentityChanged(accountDeleted: accountDeleted);
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (microphone) {
       // Every held phone packet is already in the retiring account's journal.
@@ -3301,7 +3308,10 @@ class CaptureController extends ChangeNotifier
     await _setIngressAuthorized(false);
     await _cancelUplinkAudio();
     await _blePhotoStream?.cancel();
-    await _bleButtonStream?.cancel();
+    _buttonBinding++;
+    final buttonStream = _bleButtonStream;
+    _bleButtonStream = null;
+    await buttonStream?.cancel();
     _stopMetricsTracking();
     if (disableNativeBackground) {
       await _preferences.saveBool('nativeBleForegroundReady', false);
@@ -3342,7 +3352,9 @@ class CaptureController extends ChangeNotifier
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
     }
+    CaptureIntervals.active?.listen(_preferences.uid, false);
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
+    PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();
@@ -3366,6 +3378,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
+    PendantRingCustody.shared.removeProgressListener(_ringCustodyListener);
     final coordinator = RecordingTransferCoordinator.instance;
     if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
       coordinator.holdsBacklogForParkedUplink = null;
@@ -3478,6 +3491,7 @@ class CaptureController extends ChangeNotifier
 
   void _onOmiCallStateChanged() {
     if (!_captureControllerDisposed && _omiCallActive) {
+      _lockedPark.unpark('call');
       _callCaptureEpoch++;
       _micIntent++;
     }
@@ -3607,7 +3621,6 @@ class CaptureController extends ChangeNotifier
       }
     }
     final closedGeneration = ++_socketEventGeneration;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     _localPreview.revoke();
     _socketCloseQueued = true;
@@ -3869,29 +3882,6 @@ class CaptureController extends ChangeNotifier
   Future<void>? _exclusionReconcileRefresh;
   bool _exclusionReconcileQueued = false;
 
-  bool get _canRefreshInProgressConversation =>
-      recordingDeviceServiceReady ||
-      recordingState == RecordingState.initialising ||
-      recordingState == RecordingState.interrupted ||
-      recordingState == RecordingState.pause ||
-      recordingState == RecordingState.deviceRecord;
-
-  void _startInProgressConversationRefresh() {
-    if (!_canRefreshInProgressConversation || segments.isNotEmpty || photos.isNotEmpty) return;
-    // The socket calls this on every connect. If a cycle is already running, leave it
-    // alone: restarting it resets the attempt counter, so a connection that reconnects
-    // more often than the give-up window keeps this polling
-    // GET /v1/conversations?...&statuses=in_progress forever instead of ever
-    // reaching the cap.
-    if (_inProgressConversationRefreshTimer?.isActive ?? false) return;
-
-    _stopInProgressConversationRefresh();
-    _inProgressConversationRefreshAttempts = 0;
-    _inProgressConversationRefreshTimer = _scheduling.periodic(_inProgressConversationRefreshInterval, (_) {
-      _refreshInProgressConversationTick();
-    });
-  }
-
   @visibleForTesting
   void startInProgressConversationRefreshForTesting() => _startInProgressConversationRefresh();
 
@@ -3901,47 +3891,13 @@ class CaptureController extends ChangeNotifier
   @visibleForTesting
   int get inProgressConversationRefreshAttemptsForTesting => _inProgressConversationRefreshAttempts;
 
-  void _stopInProgressConversationRefresh() {
-    _inProgressConversationRefreshTimer?.cancel();
-    _inProgressConversationRefreshTimer = null;
-    _inProgressConversationRefreshAttempts = 0;
-    _isRefreshingInProgressConversation = false;
-  }
-
-  Future<void> _refreshInProgressConversationTick() async {
-    if (_isRefreshingInProgressConversation) return;
-    if (!_canRefreshInProgressConversation ||
-        segments.isNotEmpty ||
-        photos.isNotEmpty ||
-        _inProgressConversationRefreshAttempts >= _maxInProgressConversationRefreshAttempts) {
-      _stopInProgressConversationRefresh();
-      return;
-    }
-
-    _inProgressConversationRefreshAttempts++;
-    _isRefreshingInProgressConversation = true;
-    try {
-      await _drainNativeBleTranscriptMessages();
-      if (segments.isEmpty && photos.isEmpty) {
-        await _loadInProgressConversation();
-      }
-    } finally {
-      _isRefreshingInProgressConversation = false;
-    }
-
-    if (segments.isNotEmpty ||
-        photos.isNotEmpty ||
-        _inProgressConversationRefreshAttempts >= _maxInProgressConversationRefreshAttempts) {
-      _stopInProgressConversationRefresh();
-    }
-  }
-
   Future<void> _drainNativeBleTranscriptMessages() async {
-    if (!Platform.isAndroid) return;
+    final drain = _nativeTranscriptDrain;
+    if (drain == null && !Platform.isAndroid) return;
 
     List<String>? messages;
     try {
-      messages = await _nativeBleTranscriptChannel.invokeListMethod<String>('drain');
+      messages = await (drain ?? () => _nativeBleTranscriptChannel.invokeListMethod<String>('drain'))();
     } on MissingPluginException {
       return;
     } catch (e) {
@@ -4207,8 +4163,7 @@ class CaptureController extends ChangeNotifier
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,
         );
-        _mobileStandardBatchAllowed = event.mobileStandardBatch;
-        _mobileStandardBatch?.authorize(event.mobileStandardBatch, localPreview: localPreview);
+        _mobileStandardBatch?.authorize(localPreview);
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;

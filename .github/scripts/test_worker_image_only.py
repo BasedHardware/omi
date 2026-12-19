@@ -201,6 +201,25 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 2)
         self.assertEqual(self.cluster.target["spec"], before)
 
+    def test_forward_and_rollback_track_digest_with_a_stale_prior_revision(self):
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        labels[worker.REVISION_LABEL] = "stale"
+        baseline = worker.snapshot(self.cluster)[1]
+        with mock.patch.dict(os.environ, {worker.DRY_RUN_ENV: "1"}), contextlib.redirect_stdout(io.StringIO()):
+            preview = worker.dry_run(baseline, NEW, self.receipt_path, self.cluster)
+        self.assertTrue(preview["forward"]["inverse_restores_before"])
+        self.assertEqual(self.cluster.writes, 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            receipt = worker.deploy(baseline, NEW, self.receipt_path, self.cluster)
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: NEW.rsplit(":", 1)[1][:40]})
+        baseline = worker.snapshot(self.cluster)[1]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rollback = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(rollback["after"], receipt["rollback_target"])
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: OLD.rsplit(":", 1)[1][:40]})
+
     def test_target_spec_drift_refuses_before_write(self):
         self.cluster.target["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = 30
         with self.assertRaisesRegex(ValueError, "drift"):
@@ -1225,10 +1244,14 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(writer["name"]))
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
-        self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal", "batch-worker-provenance"})
+        self.assertEqual(set(self.workflow["jobs"]), {
+            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only",
+        })
+        self.assertEqual(self.workflow["jobs"]["record-seal-image-only"]["if"],
+                         "inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true")
         self.assertEqual(
             self.workflow["jobs"]["deploy"]["if"],
-            "!cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "inputs.mode != 'record-seal-image-only' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
             "&& (needs.batch-worker-provenance.result == 'success' "
             "|| needs.batch-worker-provenance.result == 'skipped')",
         )
@@ -1571,7 +1594,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "045e844a070788563cf6d1ef886f1c34d2e89f32f592ccc5c66e02280d91ee91"
+    DRY_RUN_CONTEXT_DIGEST = "faf3fd42de3c281b65f6a6f4379e66cb83e24071f04f64ddf81f0f383da37815"
 
     def context_digest(self):
         context = {
@@ -1716,7 +1739,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "07d7bc466f5e01f3e230154beb91ac076e2642718844ee2724e25d60ba2a9fff"
+    INPUTS_DIGEST = "b1bc8186e733d97f7777cc0b34159ecc918c3ec8323e6c7f83245ad6ccd98019"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

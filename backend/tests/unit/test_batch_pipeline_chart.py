@@ -101,6 +101,7 @@ def test_default_chart_has_no_resources_or_admission():
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
     assert values['autoscaling']['useClaimableReady'] is False
+    assert values['autoscaling']['claimableExcludesDeep'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -284,7 +285,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
     assert pod['serviceAccountName'] == 'batch-pipeline-worker'
-    assert pod['terminationGracePeriodSeconds'] == 1500 and 'priorityClassName' not in pod
+    assert pod['terminationGracePeriodSeconds'] == 480 and 'priorityClassName' not in pod
     expected_selector = {'service': 'batch-pipeline', 'env': stage}
     if environment in ('dev', 'prod'):  # prod pins OD-first (f05065); dev keeps its pool pin
         expected_selector['cloud.google.com/gke-nodepool'] = 'batch-pipeline-pool'
@@ -382,12 +383,13 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         assert pod['metadata']['labels'] == {
             **d['spec']['selector']['matchLabels'],
             'service_name': 'batch-pipeline-worker',
+            'omi_image_revision': 'a' * 40,
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
         assert 'topologySpreadConstraints' not in pod['spec']
         assert d['spec']['strategy'] == NO_SURGE_ROLL
-        assert pod['spec']['terminationGracePeriodSeconds'] == 1500
+        assert pod['spec']['terminationGracePeriodSeconds'] == 480
         env = {v['name']: v.get('value') for v in pod['spec']['containers'][0]['env']}
         assert env['BATCH_PIPELINE_WORKER_RELEASE'] == 'synthetic-worker'
         assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
@@ -488,6 +490,22 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
+def test_production_projection_jobs_discover_regional_audio_without_assigning_writes():
+    result = render_prod(
+        '-f', str(CHART / 'prod_projection_jobs_values.yaml'), '--set', 'recordProjectionRebuild.sweepEnabled=true'
+    )
+    assert result.returncode == 0, result.stderr
+    jobs = by_name(yaml.safe_load_all(result.stdout), 'CronJob')
+    for mode in ('consume', 'census', 'sweep'):
+        pod = jobs[f'record-projection-{mode}']['spec']['jobTemplate']['spec']['template']['spec']
+        container = next(c for c in pod['containers'] if c['name'] == 'projection')
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     result = render_prod()
     assert result.returncode == 0, result.stderr
@@ -523,7 +541,7 @@ def test_production_cutover_preserves_single_od_hpa_min6_max12():
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
     assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
-    assert pod['terminationGracePeriodSeconds'] == 1500
+    assert pod['terminationGracePeriodSeconds'] == 480
     assert 'affinity' not in pod and 'priorityClassName' not in pod
     # The T4 stockout fallback ships at zero replicas with no HPA.
     assert by_name(docs, 'Deployment')['synthetic-worker-t4']['spec']['replicas'] == 0
@@ -547,6 +565,44 @@ def worker_envs(result):
             envs[name] = {v['name']: v.get('value') for v in container['env']}
     assert envs
     return envs
+
+
+def test_production_workers_send_only_admission_to_the_integration_audience_it_serves():
+    # SCA-5987 Track 1A: authorize-compute on backend-integration, whose admission audience is its own URL;
+    # every other worker RPC stays on backend-sync.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
+    integration = overlay['cloud_run']['services']['backend-integration']['env']
+    admission = 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    for name, env in worker_envs(result).items():
+        assert env['BATCH_PIPELINE_ADMISSION_API_URL'] == admission, name
+        assert env['BATCH_PIPELINE_API_URL'] == 'https://backend-sync-hhibjajaja-uc.a.run.app', name
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE']['value'] == admission
+    unset = render_prod('--set-string', 'admissionApiUrl=')
+    assert unset.returncode == 0, unset.stderr
+    assert all(not env['BATCH_PIPELINE_ADMISSION_API_URL'] for env in worker_envs(unset).values())
+    plain = render_prod('--set-string', 'admissionApiUrl=http://backend-integration.invalid')
+    assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
+
+
+def test_dispatch_grant_window_reviewed_at_60_in_production_and_only_the_cas_writer_moves_it():
+    # SCA-5987 PR C: David's recorded window is 60 s. A fresh render carries it; a live Deployment keeps
+    # its own value (preserveLiveEnv), so only worker-env-primary moves it. Unset rechecks every submit.
+    key = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert {env[key] for env in worker_envs(result).values()} == {'60'}
+    unset = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=')
+    assert unset.returncode == 0, unset.stderr
+    assert {env[key] for env in worker_envs(unset).values()} == {''}
+    base = yaml.safe_load((CHART / 'values.yaml').read_text())
+    assert base['dispatchGrantMaxAgeSeconds'] == ''
+    prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
+    assert prod['dispatchGrantMaxAgeSeconds'] == '60'
+    assert key in prod['worker']['preserveLiveEnv']
+    template = (CHART / 'templates/deployment.yaml').read_text()
+    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}' in template
 
 
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
@@ -629,7 +685,7 @@ PROD_BORROWED = ['parakeet-pool', 'parakeet-pool-b', 'parakeet-pool-v2']
 def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     # L4 stockout (l4capacity 2026-11-01): nodes Parakeet frees go to borrower
     # workers instead of back to GCE. Parakeet (no class, priority 0) preempts a
-    # borrower, which must release the GPU in minutes, not the OD 1500s drain.
+    # borrower, which must release the GPU in minutes, not the OD 480s drain.
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
@@ -841,6 +897,7 @@ def test_shared_embedding_trunk_ships_on_with_helm_kill_switch(arguments, expect
         ('vadSegmentationReuseEnabled', 'BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED'),
         ('prepareFlightEnabled', 'BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED'),
         ('asrCudaGraphsEnabled', 'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED'),
+        ('kernelFastpathEnabled', 'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED'),
     ],
 )
 @pytest.mark.parametrize('kill', [False, True])
@@ -851,6 +908,16 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env[env_name] == ('false' if kill else 'true')
+
+
+@pytest.mark.parametrize('arguments,expected', [((), ''), (('--set', 'parakeetPhraseBoostingEnabled=true'), 'true')])
+def test_phrase_boosting_ships_unset_and_arms_only_from_the_top_level_value(arguments, expected):
+    # SCA-9157: unset is off; worker-env-primary moves the top-level value on the primary only.
+    result = render(*enabled_arguments(), *arguments)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'] == expected
 
 
 @pytest.mark.parametrize(
@@ -1011,6 +1078,7 @@ def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
     assert pod['metadata']['labels'] == {
         **t4['spec']['selector']['matchLabels'],
         'service_name': 'batch-pipeline-worker',
+        'omi_image_revision': 'a' * 40,
     }
     assert pod['spec']['nodeSelector'] == {
         **primary['spec']['template']['spec']['nodeSelector'],
@@ -1331,6 +1399,8 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': {'value': 'true'},
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
+    'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
+    'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED': {'value': 'true'},
 }
 
 
@@ -1629,9 +1699,68 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
         ready, chain = hpas[name]['spec']['metrics']
         queue = ready['external']['metric']
-        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
-        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
-        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+        # SCA-5987: prod sizes the backlog on FRESH + RECENT; idle-only DEEP never buys a GPU.
+        assert queue['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
+    # Rollback of the deep exclusion changes only the backlog metric name.
+    assert rendered('--set', 'autoscaling.claimableExcludesDeep=false') == expected
+    invalid = render_prod('--set-string', 'autoscaling.claimableExcludesDeep=false')
+    assert invalid.returncode != 0
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        hpas[name]['spec']['metrics'][0]['external']['metric']['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    # The admissible rollback wins over the deep exclusion, as before.
     assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0
+
+
+@pytest.mark.parametrize('excludes_deep', [True, False])
+@pytest.mark.parametrize('gpu_stage', [True, False])
+def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_stage):
+    # SCA-5987: claimableExcludesDeep picks only the backlog metric and
+    # useGpuStageBusy picks only the chain metric; every combination renders
+    # and differs from prod (both on) in exactly those names.
+    result = render_prod(
+        '--set',
+        f'autoscaling.claimableExcludesDeep={str(excludes_deep).lower()},'
+        f'autoscaling.useGpuStageBusy={str(gpu_stage).lower()}',
+    )
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    prod = [d for d in yaml.safe_load_all(render_prod().stdout) if d]
+    hpas = by_name(prod, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        assert ready['external']['metric']['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        if not excludes_deep:
+            ready['external']['metric']['name'] = 'omi_batch_pipeline_claimable_ready_units'
+        if not gpu_stage:
+            chain['external']['metric']['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    assert docs == prod
+
+
+def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
+    # SCA-5987 (David, 2026-12-17): prod sizes the chain metric on GPU leaf stage
+    # time. Rollback (useGpuStageBusy=false) is HPA-only: it restores the
+    # worker_flight metric name and changes nothing else, target 0.56 included.
+    def rendered(*args):
+        result = render_prod(*args)
+        assert result.returncode == 0, result.stderr
+        return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+    expected = rendered()
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        _, chain = hpas[name]['spec']['metrics']
+        metric = chain['external']['metric']
+        assert metric['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        assert metric['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}
+        assert chain['external']['target'] == {'type': 'AverageValue', 'averageValue': '0.56'}
+        metric['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    assert rendered('--set', 'autoscaling.useGpuStageBusy=false') == expected
+    # A string "false" is truthy; the chart must refuse it rather than keep the new signal.
+    assert render_prod('--set-string', 'autoscaling.useGpuStageBusy=false').returncode != 0
+    defaults = yaml.safe_load((CHART / 'values.yaml').read_text())['autoscaling']
+    assert defaults['useGpuStageBusy'] is False

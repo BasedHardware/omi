@@ -76,6 +76,9 @@ class OmiBleManager private constructor(private val application: Application) {
         @Volatile
         var isFlutterAlive: Boolean = false
             set(value) {
+                if (value && !field && _instance?.batchAudioWriter?.lockedParkActive == true) {
+                    _instance?.batchAudioWriter?.exitLockedPark()
+                }
                 val batches = _instance?.audioBatches
                 if (!value && field && batches != null) batches.flushAll { field = false } else field = value
             }
@@ -120,8 +123,16 @@ class OmiBleManager private constructor(private val application: Application) {
     @Volatile
     var connectionListener: BleConnectionListener? = null
 
+    val batchAudioWriter by lazy { com.friend.ios.batch.OmiBatchAudioWriter(application) }
+
+    fun enterLockedPark(config: org.json.JSONObject): Boolean {
+        if (characteristicValueListener == null || !batchAudioWriter.enterLockedPark(config)) return false
+        audioBatches.flushAll()
+        return true
+    }
+
     interface CharacteristicValueListener {
-        fun onCharacteristicValue(address: String, serviceUuid: String, characteristicUuid: String, value: ByteArray)
+        fun onCharacteristicValue(address: String, serviceUuid: String, characteristicUuid: String, value: ByteArray): Boolean
     }
 
     @Volatile
@@ -529,15 +540,28 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
-        readCompletions[key] = completion
+        var cancelDeadline: (() -> Unit)? = null
+        val callback: (Result<ByteArray>) -> Unit = { result ->
+            cancelDeadline?.invoke()
+            completion(result)
+        }
+        readCompletions[key] = callback
 
-        enqueueCommand {
+        lateinit var command: Runnable
+        command = Runnable {
             if (!gatt.readCharacteristic(characteristic)) {
                 Log.e(TAG, "readCharacteristic returned false for $key")
                 readCompletions.remove(key)?.invoke(Result.failure(Exception("Read request rejected")))
                 completeCommand()
+            } else {
+                cancelDeadline = commandDeadlines.arm(command) {
+                    Log.w(TAG, "readCharacteristic timed out for $key")
+                    readCompletions.remove(key, callback)
+                    callback(Result.failure(Exception("Read timed out")))
+                }
             }
         }
+        enqueueCommand(command)
     }
 
     fun writeCharacteristic(
@@ -563,17 +587,21 @@ class OmiBleManager private constructor(private val application: Application) {
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
         var transfer: Transfer? = null
-        if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
-            writeCompletions[key] = { result ->
-                if (result.isFailure) {
-                    transfer?.let { transferPriority.release(addr, gatt, it) }
-                    ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
-                }
-                completion(result)
+        var cancelDeadline: (() -> Unit)? = null
+        val callback: (Result<Unit>) -> Unit = { result ->
+            cancelDeadline?.invoke()
+            if (result.isFailure) {
+                transfer?.let { transferPriority.release(addr, gatt, it) }
+                ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
             }
+            completion(result)
+        }
+        if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
+            writeCompletions[key] = callback
         }
 
-        enqueueCommand {
+        lateinit var command: Runnable
+        command = Runnable {
             transfer = startTransferWrite(addr, gatt, serviceUuid.lowercase(), characteristicUuid.lowercase(), data)
             ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
             @Suppress("deprecation")
@@ -596,8 +624,15 @@ class OmiBleManager private constructor(private val application: Application) {
                 completeCommand()
             } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
                 completeCommand()
+            } else {
+                cancelDeadline = commandDeadlines.arm(command) {
+                    Log.w(TAG, "writeCharacteristic timed out for $key")
+                    writeCompletions.remove(key, callback)
+                    callback(Result.failure(Exception("Write timed out")))
+                }
             }
         }
+        enqueueCommand(command)
 
         if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
             completion(Result.success(Unit))
@@ -614,6 +649,13 @@ class OmiBleManager private constructor(private val application: Application) {
     )
 
     internal val discoveryReconnectPolicy = DiscoveryReconnectPolicy()
+
+    private val commandDeadlines = GattCommandDeadline(
+        ownsCommand = { ownsCommand(it) },
+        completeCommand = { completeCommand(it) },
+        schedule = { task, delay -> mainHandler.postDelayed(task, delay) },
+        cancel = { mainHandler.removeCallbacks(it) },
+    )
 
     private val cccdWrites = CccdWriteCoordinator<BluetoothGatt, BluetoothGattDescriptor>(
         isConnected = { connectedGatts[it.device.address.uppercase()] === it },
@@ -866,12 +908,24 @@ class OmiBleManager private constructor(private val application: Application) {
         startRssiKeepAlive(addr)
     }
 
+    // Caller holds this monitor. RSSI is diagnostics only: skip a sample rather than
+    // queue it behind (or collide with) characteristic and CCCD traffic.
     private fun readRssi(gatt: BluetoothGatt) {
-        try {
-            gatt.readRemoteRssi()
-        } catch (e: SecurityException) {
-            Log.w(TAG, "RSSI permission lost", e)
-        }
+        if (isProcessingCommand || gattQueue.isNotEmpty()) return
+        val addr = gatt.device.address.uppercase()
+        enqueueCommand(QueuedRssiRead(
+            gatt = gatt,
+            read = {
+                try {
+                    connectedGatts[addr] === gatt && gatt.readRemoteRssi()
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "RSSI permission lost", e)
+                    false
+                }
+            },
+            deadlines = commandDeadlines,
+            completeCommand = ::completeCommand,
+        ))
     }
 
     private fun stopRssiTimer(address: String) {
@@ -1154,7 +1208,7 @@ class OmiBleManager private constructor(private val application: Application) {
             }
 
             ringReadDiagnostics.received(address, gatt, charUuid, value, SystemClock.elapsedRealtime())
-            characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf())
+            if (characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf()) == true) return
             observeTransferNotification(address, gatt, serviceUuid, charUuid, value)
             if (!isFlutterAlive) return
             val api = flutterApi ?: return
@@ -1198,7 +1252,9 @@ class OmiBleManager private constructor(private val application: Application) {
                 completion?.invoke(Result.failure(Exception("Read failed with status $status")))
             }
 
-            completeCommand()
+            // A callback with no pending completion (one that arrived after its timeout)
+            // must not release whichever command owns the queue now.
+            if (completion != null) completeCommand()
         }
 
         // Deprecated overload called on Android < 13 (API < 33)
@@ -1220,7 +1276,8 @@ class OmiBleManager private constructor(private val application: Application) {
                 completion?.invoke(Result.failure(Exception("Write failed with status $status")))
             }
 
-            completeCommand()
+            // No-response writes and writes that already timed out own no queue slot here.
+            if (completion != null) completeCommand()
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = dispatchGattCallback(gatt) {
@@ -1230,6 +1287,7 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) = dispatchGattCallback(gatt) {
+            (gattQueue.peek() as? QueuedRssiRead)?.takeIf { it.gatt === gatt }?.onCallback()
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "RSSI read failed: status=$status for ${gatt.device.address}")
                 return@dispatchGattCallback

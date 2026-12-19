@@ -277,12 +277,12 @@ def test_omitted_image_opt_in_refuses_before_registry_transport(service):
         )
 
 
-def test_global_lock_and_closed_default_remain_unchanged():
+def test_cloud_run_lock_and_closed_default():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency'] == {
         # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
         # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
@@ -624,8 +624,8 @@ def test_real_sync_routing_step_composes_only_local_expectations(tmp_path):
 
 
 def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
-    """SCA-9016: apid-image-only pushes an immutable image off prod-train; apid-install and
-    apid-rollback mutate GKE under prod-train and can never admit traffic."""
+    """SCA-9016: apid-image-only pushes an immutable image off deploy-backend-cloud-run-prod; apid-install and
+    apid-rollback mutate GKE under deploy-backend-cloud-run-prod and can never admit traffic."""
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     inputs = workflow[True]['workflow_dispatch']['inputs']
     assert {'apid-image-only', 'apid-install', 'apid-rollback'} <= set(inputs['mode']['options'])
@@ -634,8 +634,8 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     assert len(inputs) <= 25
 
     group = workflow['concurrency']['group']
-    off_train = group.split("'prod-train'")[0]
-    assert "github.event.inputs.mode == 'apid-image-only'" in off_train
+    build_clauses = group.split("'deploy-backend-cloud-run-prod'")[0]
+    assert "github.event.inputs.mode == 'apid-image-only'" in build_clauses
     assert 'apid-install' not in group and 'apid-rollback' not in group
 
     jobs = workflow['jobs']
@@ -672,14 +672,19 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     assert 'route["weight"] == 0' in render
     provenance = steps['Verify the image was built from the admitted source']['run']
     assert '"$revision" != "$ADMITTED_SHA" && "$image_tree" != "$tree"' in provenance
-    # The live URL map, not the Helm stage, decides traffic: both writes refuse while it routes to apid.
+    # apid rolls under live traffic; both writes refuse only a release that drops a unit the live
+    # URL map routes to apid (ruling event:ev-df168545de37282ef240).
     names = [s['name'] for s in helm['steps']]
-    url_map = names.index('Refuse while the URL map routes traffic to apid')
+    url_map = names.index('Refuse a release that would drop a routed unit')
     assert url_map < names.index('Install chart at weight 0') and url_map < names.index(
         'Roll back to requested revision'
     )
-    assert 'if' not in steps['Refuse while the URL map routes traffic to apid']
-    assert 'canary.current_weight(' in steps['Refuse while the URL map routes traffic to apid']['run']
+    guard = steps['Refuse a release that would drop a routed unit']
+    assert 'if' not in guard
+    assert 'wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml"' in guard['run']
+    assert 'get manifest "$RELEASE" --revision "$APID_HELM_REVISION"' in guard['run']
+    verify = steps['Verify rollout, image and NEG']['run']
+    assert '.status.containerStatuses[0].imageID' in verify and 'manifest_allowlist' in verify
     before = steps['Record current release']['run']
     assert 'serviceaccount/$SERVICE_ACCOUNT' in before
     # A rollback may only restore a weight-0 revision.

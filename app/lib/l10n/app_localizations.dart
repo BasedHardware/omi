@@ -2037,16 +2037,16 @@ abstract class AppLocalizations {
   /// **'Display conversations shorter than the threshold'**
   String get showShortConversationsDesc;
 
-  /// No description provided for @showDiscardedConversations.
+  /// Conversation Display switch that includes filtered recordings on Home
   ///
   /// In en, this message translates to:
-  /// **'Show Discarded Conversations'**
+  /// **'Show Filtered Conversations'**
   String get showDiscardedConversations;
 
-  /// No description provided for @showDiscardedConversationsDesc.
+  /// Explains which conversations the Home visibility switch adds
   ///
   /// In en, this message translates to:
-  /// **'Include conversations marked as discarded'**
+  /// **'Include filtered and background-noise conversations on Home'**
   String get showDiscardedConversationsDesc;
 
   /// No description provided for @shortConversationThreshold.
@@ -22569,10 +22569,10 @@ abstract class AppLocalizations {
   /// **'No passes yet'**
   String get dreamReportEmptyTitle;
 
-  /// Empty state body.
+  /// Body of the Dream Report empty state, under the title 'No passes yet'. 'Run Now' is the label of the button above it.
   ///
   /// In en, this message translates to:
-  /// **'Dream looks at what changed in your account about once an hour.'**
+  /// **'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.'**
   String get dreamReportEmptyBody;
 
   /// Label for a run started by the hourly schedule.
@@ -25173,18 +25173,6 @@ abstract class AppLocalizations {
   /// **'Getting speech ready · {percent}%'**
   String onDeviceGettingSpeechReady(int percent);
 
-  /// Body of the home card when recordings are saved and waiting for cloud transcription. date is a formatted date.
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ve reached this month\'s limit. Your recordings are saved and will be transcribed after your limit resets on {date}.'**
-  String heldAudioSavedBody(String date);
-
-  /// Body after the user chooses on-phone transcription. date is when recordings already waiting will be transcribed.
-  ///
-  /// In en, this message translates to:
-  /// **'New recordings will transcribe on this phone. Waiting recordings will be transcribed after your limit resets on {date}.'**
-  String heldAudioPhoneChosenBody(String date);
-
   /// Title of one held recording in the conversations list. time is a formatted clock time.
   ///
   /// In en, this message translates to:
@@ -25215,23 +25203,11 @@ abstract class AppLocalizations {
   /// **'{minutes} min recorded since the limit'**
   String heldAudioRecordedSinceLimit(int minutes);
 
-  /// Second line of the live transcript placeholder. date is a formatted date.
-  ///
-  /// In en, this message translates to:
-  /// **'Transcribes after your limit resets on {date}'**
-  String heldAudioTranscribesOn(String date);
-
   /// Settings usage row title. duration is a compact length of audio waiting to be transcribed.
   ///
   /// In en, this message translates to:
   /// **'{duration} waiting'**
   String heldAudioWaiting(String duration);
-
-  /// Settings usage row subtitle. date is when waiting audio is transcribed automatically.
-  ///
-  /// In en, this message translates to:
-  /// **'Transcribed after your limit resets on {date}'**
-  String heldAudioWaitingOn(String date);
 
   /// Title of the held-audio card. duration is a compact length such as 2m 30s, already including its unit.
   ///
@@ -27183,6 +27159,12 @@ abstract class AppLocalizations {
   /// **'Uploads waiting on the server'**
   String get deviceUploadsWaitingOnServer;
 
+  /// Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded'**
+  String get syncSectionUploaded;
+
   /// Subtitle under 'Uploads waiting on the server' in Device Settings: reassures that the recorded audio is still stored on the Omi device or the phone, so nothing is lost while the server catches up.
   ///
   /// In en, this message translates to:
@@ -27662,24 +27644,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restart Omi to refresh'**
   String get batteryRestartToRefresh;
-
-  /// On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.
-  ///
-  /// In en, this message translates to:
-  /// **'Will process on {date} when your minutes renew'**
-  String onTheWayAllowanceHeldTitle(String date);
-
-  /// Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page.
-  ///
-  /// In en, this message translates to:
-  /// **'Or process them right away with a plan upgrade'**
-  String get onTheWayAllowanceHeldUpgrade;
-
-  /// Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes {date}'**
-  String onTheWayDayProcessesOn(String date);
 
   /// Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android.
   ///
@@ -29012,24 +28976,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing is waiting to process'**
   String get heldProcessNothingWaiting;
-
-  /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes free after your minutes renew on {date}'**
-  String cloudHeldAudioStatus(String date);
-
-  /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes free after your minutes renew on {date}. Process it now with this month\'s minutes, or upgrade.'**
-  String heldConversationBody(String date);
-
-  /// Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes free after {date}, or upgrade to process it now'**
-  String onTheWayCloudHeldSubtitle(String date);
 
   /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
   ///
@@ -30518,6 +30464,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Project'**
   String get taskProjectPickerTitle;
+
+  /// Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to upload'**
+  String get syncDetailsWaitingToUpload;
+
+  /// Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device only'**
+  String get syncDetailsOnDeviceOnly;
+
+  /// Short explainer at the top of the Dream Report screen. 'Dream' is the product name of a background agent and is not translated.
+  ///
+  /// In en, this message translates to:
+  /// **'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.'**
+  String get dreamReportExplainer;
+
+  /// Second line of the Dream Report explainer: defines the word 'pass' used in the list of runs below it. 'Dream' is a product name; 'Recent Changes' is the name of another screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.'**
+  String get dreamReportPassExplainer;
+
+  /// Subtitle under 'Connected to Google Tasks' in the Google Tasks integration settings: explains that Google's API drops due times. 'Google Tasks' and 'Omi' are product names.
+  ///
+  /// In en, this message translates to:
+  /// **'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.'**
+  String get googleTasksDueDateOnly;
+
+  /// Title of the page listing recordings kept on this phone that were never transcribed, which the user can pick one by one to send for cloud transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device recordings'**
+  String get phoneRecordingsPickerTitle;
+
+  /// Short explanation at the top of the On-device recordings page. Nothing is selected by default.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.'**
+  String get phoneRecordingsPickerHint;
+
+  /// Placeholder of the search field on the On-device recordings page. Users type a date, weekday or time such as 'Dec 10', 'Tuesday' or '3:45'.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by day or time'**
+  String get phoneRecordingsSearch;
+
+  /// Small source label on a recording row: this audio was recorded by the Omi pendant and copied to the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'From Omi'**
+  String get phoneRecordingFromOmi;
+
+  /// Line above the Send button on the On-device recordings page: how many recordings the user picked. {count} is a number.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording selected} other{{count} recordings selected}}'**
+  String phoneRecordingsSelected(int count);
+
+  /// Button on the On-device recordings page that sends the picked recordings for cloud transcription. {duration} is the total length, like '4m' or '1h 5m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {duration} to Cloud'**
+  String phoneRecordingsSendDuration(String duration);
+
+  /// Title of the confirmation dialog before picked recordings are sent for cloud transcription. {count} is a number.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}'**
+  String phoneRecordingsSendTitle(int count);
+
+  /// Manage Storage section title: phone copies of audio whose conversations are already saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved conversation backups'**
+  String get storageSavedBackupsTitle;
+
+  /// Manage Storage explanation under 'Saved conversation backups'. Reassuring, not alarming.
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.'**
+  String get storageSavedBackupsSubtitle;
+
+  /// Manage Storage action that deletes the phone backup copies of already-saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete backups from this phone'**
+  String get storageDeleteBackups;
+
+  /// Confirmation dialog title before deleting phone backup copies of saved conversations. {duration} is the total length, like '36h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of conversation backups?'**
+  String storageDeleteBackupsTitle(String duration);
+
+  /// Confirmation dialog message before deleting phone backup copies of saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.'**
+  String get storageDeleteBackupsMessage;
+
+  /// Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.'**
+  String storageDeleteAllBackupsNote(String duration);
+
+  /// Device Diagnostics when connection history cannot be read or collection is disabled
+  ///
+  /// In en, this message translates to:
+  /// **'Connection history unavailable'**
+  String get diagnosticsHistoryUnavailable;
+
+  /// Restore Purchases empty result on the paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'No active plan found. Did your purchase include Pro? Check your order email for a link or code.'**
+  String get restoreNoPlanHint;
+
+  /// Restore Purchases empty result on the paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter code'**
+  String get restoreEnterCode;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This offer has already been claimed.'**
+  String get shopifyClaimUsed;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'You already have an active plan.'**
+  String get shopifyClaimHasPlan;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This offer is no longer available.'**
+  String get shopifyClaimRevoked;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This link is invalid. Check your order email for the original link.'**
+  String get shopifyClaimInvalid;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t claim Omi Pro. Please try again.'**
+  String get shopifyClaimFailed;
+
+  /// Confirmation after claiming Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro is active until {date}.'**
+  String shopifyClaimSuccess(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -16,6 +16,7 @@ import stripe
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
@@ -78,6 +79,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state.current)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: None)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
@@ -966,7 +968,7 @@ def _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_plus'):
     monkeypatch.setattr(payment, '_release_attached_schedules', lambda stripe_sub: None)
 
 
-def test_upgrade_subscription_normal_path_unchanged(lane, monkeypatch):
+def test_upgrade_subscription_normal_path_unchanged(lane, monkeypatch, subscription_locks):
     _arm_cross_plan_upgrade(lane, monkeypatch)
     result = payment.upgrade_subscription_endpoint(
         payment.UpgradeSubscriptionRequest(price_id='price_unlimited_v2'), uid='fixture-user'
@@ -986,7 +988,7 @@ def test_upgrade_subscription_normal_path_unchanged(lane, monkeypatch):
 
 
 @pytest.mark.parametrize('fence_type', ['deletion_gate', 'data_plane_read'])
-def test_upgrade_subscription_retries_unlock_after_fence_clears(lane, monkeypatch, fence_type):
+def test_upgrade_subscription_retries_unlock_after_fence_clears(lane, monkeypatch, fence_type, subscription_locks):
     blocked = {'on': True}
 
     def conversations(uid):
@@ -1036,7 +1038,7 @@ def test_upgrade_subscription_retries_unlock_after_fence_clears(lane, monkeypatc
 _ALREADY_SUBSCRIBED = "You are already subscribed to this plan. Please select a different plan to upgrade or downgrade."
 
 
-def test_already_subscribed_replays_unlock_only_when_locked_content_remains(lane, monkeypatch):
+def test_already_subscribed_replays_unlock_only_when_locked_content_remains(lane, monkeypatch, subscription_locks):
     _arm_cross_plan_upgrade(lane, monkeypatch, current_price='price_unlimited_v2')
     locked = {'on': False}
     monkeypatch.setattr(payment, 'has_recoverable_locked_content', lambda uid: locked['on'])

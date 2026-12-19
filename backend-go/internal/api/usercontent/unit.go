@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -108,6 +107,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	body.JSONBody = true
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
+	// Background desktop clients have no other activity path (SCA-9189). The hook runs
+	// after the limiter, so a 429 records none; Python records it before the limit.
+	usage.AuthActivity = apix.AuthWithActivityHooks
 	chat := query
 	chat.Headers = []string{"X-App-Version", "X-App-Build"}
 	// Only public recap retrieval avoids Python device registration.
@@ -203,6 +205,7 @@ func invalidBody(name, kind string, value any) *apix.Error {
 	}
 	return apix.Invalid(apix.Issue{Type: kind, Loc: loc, Input: value, Msg: msg})
 }
+
 func required(name string) func(apix.Input) (string, *apix.Error) {
 	return func(in apix.Input) (string, *apix.Error) {
 		value, issues := apix.QueryString(in, name)
@@ -436,19 +439,19 @@ func decodeUsage(in apix.Input, now time.Time) (Usage, *apix.Error) {
 	}
 	day, err := time.Parse(time.DateOnly, u.Date)
 	if err != nil || day.Format(time.DateOnly) != u.Date {
-		return u, invalidBody("date", "value_error", u.Date)
+		return u, valueError("date", "date must be a real date in YYYY-MM-DD format", u.Date)
 	}
 	loc, err := time.LoadLocation(u.Zone)
 	if err != nil || u.Zone == "" || u.Zone == "Local" {
-		return u, invalidBody("timezone", "value_error", u.Zone)
+		return u, valueError("timezone", "timezone must be a valid IANA timezone", u.Zone)
 	}
 	local := now.In(loc)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	if delta := day.Sub(today); delta < -48*time.Hour || delta > 48*time.Hour {
-		return u, invalidBody("", "value_error", nil)
+		return u, valueError("", "date must be within 2 days of today in the supplied timezone", json.RawMessage(in.Body))
 	}
-	if strings.TrimSpace(u.Device) == "" || strings.Contains(u.Device, "/") || utf8.RuneCountInString(u.Device) > 200 {
-		return u, invalidBody("client_device_id", "value_error", u.Device)
+	if e := checkDevice(u.Device); e != nil {
+		return u, e
 	}
 	for _, field := range []struct {
 		name string

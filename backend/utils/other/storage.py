@@ -830,6 +830,7 @@ def upload_audio_chunk(
     formatted_timestamp = f'{timestamp:.3f}'
 
     upload_data = encode_pcm_to_opus(chunk_data)
+    plain_sha256 = hashlib.sha256(upload_data).hexdigest()
 
     with owner_storage_write_gate(uid, bucket):
         if protection_level == 'enhanced':
@@ -847,6 +848,7 @@ def upload_audio_chunk(
             'canonical': 'false',
             'codec': 'opus',
             'rendition': 'sync-pcm-reencode',
+            'sha256': plain_sha256,
         }
         blob.metadata = wanted_metadata
         try:
@@ -867,6 +869,7 @@ def upload_audio_chunk(
             if strict:  # A confirmed conflict: never overwrite the committed object.
                 raise StoredChunkConflict('stored chunk holds different bytes')
             # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
+            blob.metadata = wanted_metadata
             blob.upload_from_string(payload, content_type='application/octet-stream')
 
     del upload_data
@@ -961,7 +964,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
 
 def _chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
-    others = (private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip())
+    others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
 
 
@@ -1169,7 +1172,7 @@ def delete_audio_chunks(uid: str, conversation_id: str, timestamps: List[float])
     (listed and matched by start timestamp). Sweeps every chunk bucket: a
     regional-cohort owner's batches live in BUCKET_AUDIO_DERIVED.
     """
-    for name in _chunk_bucket_names(private_cloud_sync_bucket):
+    for name in dict.fromkeys(filter(None, (private_cloud_sync_bucket, audio_archive.derived_audio_bucket()))):
         _delete_audio_chunks_in(_get_storage_client().bucket(name), uid, conversation_id, timestamps)
 
 
@@ -1245,7 +1248,7 @@ def list_audio_chunks(
     return list_chunk_inventory(
         _get_storage_client() if client is None else client,
         private_cloud_sync_bucket,
-        os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
+        audio_archive.derived_chunk_bucket(),
         uid,
         conversation_id,
         timeout=timeout,
@@ -1449,7 +1452,7 @@ def download_and_decode_chunk_blob(
                 )
             avoided('private_sync_metadata', 'metadata')
     except NotFound:
-        regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
+        regional = audio_archive.derived_chunk_bucket()
         if (
             regional
             and not (download_kwargs or {}).get('if_generation_match')
@@ -2084,11 +2087,11 @@ def get_playback_failure_retry_epoch(
 ) -> str | None:
     """Allow an accessed failed merge one new task per marker generation.
 
-    Permanent missing/empty/source-changed verdicts stay terminal. A failed
-    retry writes a fresh marker and waits another 15 minutes, rather than
-    creating a task on every client poll or waiting for the 30-day lifecycle.
-    No marker or audio object is deleted. The marker's GCS generation also
-    escapes Cloud Tasks' tombstone for the original task name.
+    Merge failures and conversation piece-readiness expiry (pieces may land late)
+    retry; missing/empty/source-changed verdicts stay terminal. A failed retry
+    writes a fresh marker and waits another 15 minutes, rather than creating a
+    task on every client poll or waiting for the 30-day lifecycle. No marker or
+    audio object is deleted. Marker generation escapes the task-name tombstone.
     """
     if not playback_manifest_recovery_enabled():
         return None
@@ -2105,8 +2108,8 @@ def get_playback_failure_retry_epoch(
         content = blob.download_as_bytes(if_generation_match=blob.generation).decode()
     except (BlobNotFound, PreconditionFailed, UnicodeDecodeError):
         return None
-    expected = f'{fingerprint}:merge_failed' if audio_file_id is None else 'merge_failed'
-    return f'mf{blob.generation}' if content == expected else None
+    expected = {f'{fingerprint}:merge_failed', f'{fingerprint}:piece_readiness_expired'}
+    return f'mf{blob.generation}' if content in (expected if audio_file_id is None else {'merge_failed'}) else None
 
 
 def enqueue_conversation_audio_merge(

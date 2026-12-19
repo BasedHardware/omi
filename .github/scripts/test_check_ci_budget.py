@@ -57,6 +57,32 @@ class BudgetTests(unittest.TestCase):
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
 
+    def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  workflow_dispatch:\n    inputs:\n      flag:\n        description: Old help\n"
+            "        type: boolean\n        default: false",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        inventory_path = self.root / ".github/ci-budget.yaml"
+        base = json.loads(inventory_path.read_text())
+        updated = workflow.replace("Old help", "New help")
+        self.path.write_text(updated)
+        self.assertIn("stale triggers", " ".join(validate(self.root, base)))
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads(inventory_path.read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Updated help for the manual flag."
+            self.save(data)
+            return validate(self.root, base)
+
+        self.assertEqual(check(updated), [])
+        for change in (updated.replace("false", "true"), updated.replace("flag:", "other:")):
+            self.assertIn("trigger change needs explicit budget", " ".join(check(change)))
+
     def test_dispatch_modes_only_charge_jobs_that_can_receive_the_new_mode(self):
         workflow = """name: Fixture
 on:
@@ -199,6 +225,32 @@ jobs:
         data["jobs"]["fixture.yml/test"]["rationale"] = "The existing job explicitly excludes new push events"
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
+
+    def test_push_trigger_skips_jobs_pinned_to_another_event(self):
+        baseline = MERGE_GROUP_WORKFLOW + """  pr-only:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps: []
+  either:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(baseline)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(baseline.replace(
+            "  merge_group:\n    types: [checks_requested]\n",
+            "  push:\n    branches: main\n",
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "Push replaces the merge group"
+        self.save(data)
+        errors = validate(self.root, self.base)
+        self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertIn("fixture.yml/either: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertNotIn("fixture.yml/pr-only: trigger change needs explicit budget or expected-runs change", errors)
 
     def test_draft_guard_defers_heavy_check_until_ready_without_budget_expansion(self):
         updated = WORKFLOW.replace(

@@ -327,6 +327,8 @@ def test_a_chain_is_finished_before_a_later_one_starts(monkeypatch):
     report = run(lane, window=1, wait=lambda seconds: (seen.extend(pending(lane)), serve(lane)))
     assert seen == ['a0', 'a1', 'a2', 'a0', 'a1', 'b0', 'b1', 'b2', 'b0', 'b1']
     assert (report['cards'], report['short_cards'], report['drained']) == (2, 0, True)
+    # The first chain is over 72 hours old. Only the second owes an automatic overview.
+    assert report['cards_by_state'] == {'historical': 1, 'titled': 1}
 
 
 def test_an_unreadable_held_neighbour_counts_nothing_and_stops_nothing(monkeypatch):
@@ -663,8 +665,16 @@ def test_each_owner_edit_keeps_the_card_from_joins_and_undo(monkeypatch, field):
     assert run(lane, 'undo')['changed'] == {'user_edited': 1}
 
 
-def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
-    """A title retry keeps the projection service's stored dispatch binding (never shell env) and wakes it."""
+@pytest.mark.parametrize(
+    'queue, expected_queue',
+    [
+        ('sync-backfill', 'sync-backfill'),
+        ('projects/based-hardware/locations/us-central1/queues/enrichment', 'enrichment'),
+        ('invalid/queues/enrichment', None),
+    ],
+)
+def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch, queue, expected_queue):
+    """Wake bare and canonical server queues immediately. Leave malformed paths for sweep repair."""
     from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key as outbox_key
     from database.outbox_firestore import FirestoreEnrichmentOutbox
     from utils.enrichment import outbox as enrichment_outbox
@@ -675,7 +685,7 @@ def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
     ((cid, _),) = lane.conversations_of_owner().items()
     handler = f'https://backend-sync.run.app{enrichment_outbox.HANDLER_PATHS[0]}'
     server_dispatch = {
-        'queue': 'projects/based-hardware/locations/us-central1/queues/enrichment',
+        'queue': queue,
         'handler': handler,
         'audience': handler,
         'invoker_sa': 'invoker@based-hardware.iam.gserviceaccount.com',
@@ -696,8 +706,13 @@ def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
 
     assert command._retry_title_tx(lane.client, T.OWNER, cid, T.RUN, now) == 'enqueued'
     stored = lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)]
-    assert stored['dispatch'] == server_dispatch and not stored.get('dormant')
-    assert len(woken) == 1 and woken[0]['task_token'] == stored['task_token']
+    assert not stored.get('dormant')
+    assert stored['dispatch'] == {**server_dispatch, 'queue': expected_queue or queue}
+    if expected_queue:
+        assert len(woken) == 1 and woken[0]['task_token'] == stored['task_token']
+        assert woken[0]['dispatch'] == stored['dispatch']
+    else:
+        assert stored['task_token'] and not woken
 
 
 @pytest.mark.parametrize(

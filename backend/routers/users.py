@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
@@ -46,6 +47,7 @@ from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATU
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
@@ -83,6 +85,8 @@ from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
+from config import shopify_prepaid_grant as shopify_grant_config
+from utils import shopify_prepaid_grants
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
@@ -904,7 +908,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
         memory = get_conversation(uid, memory_id)
-    if not memory or memory.get('deleted', False) or memory.get('recording'):
+    if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
@@ -935,11 +939,13 @@ def set_memory_summary_rating(
     '/v1/users/analytics/memory_summary',
     tags=['v1'],
     response_model=MemorySummaryRatingResponse,
-    dependencies=[Depends(auth.get_current_user_uid)],
 )
-def get_memory_summary_rating(memory_id: str):
+def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_current_user_uid)):
     rating = get_conversation_summary_rating_score(memory_id)
-    if not rating:
+    if not rating or rating.get('uid') != uid:
+        return {'has_rating': False}
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
+    if owner_record is None or owner_record.get('deleted'):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 
@@ -962,7 +968,9 @@ def set_chat_message_analytics(
         reason: Optional reason for thumbs down. Enum keys only.
     """
     rating_value = None if value == 0 else value
-    snapshot = chat_db.update_message_rating(uid, message_id, rating_value) or {}
+    snapshot = chat_db.update_message_rating(uid, message_id, rating_value)
+    if snapshot is None:
+        return {'status': 'ok'}
     triage = extract_rating_triage_fields(snapshot)
     normalized_reason = normalize_rating_reason(reason)
     app_version = (x_app_version or '').strip()[:64] or None
@@ -1452,8 +1460,31 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+        if await _auto_claim_shopify_grant(uid, response):
+            already_read.clear()
+            response = await _user_subscription_response(
+                uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
+            )
     await read_billing_db(_attach_subscription_allowance, response, uid, x_app_platform, x_app_build, already_read)
     return response, already_read
+
+
+async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse) -> bool:
+    """Claim a Shopify prepaid month bought with this user's verified email. Off: no read at all.
+
+    Fails open: any error logs a warning and the normal subscription response is returned."""
+    if shopify_grant_config.mode() == 'off' or response.subscription.plan != PlanType.basic:
+        return False
+    try:
+        claimed = await run_blocking(db_executor, shopify_prepaid_grants.auto_claim_for_user, uid)
+    except Exception as error:  # noqa: BLE001 - never break the subscription route
+        logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
+        return False
+    if claimed:
+        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
+        # logs and swallows its own errors.
+        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
+    return claimed
 
 
 def _attach_subscription_allowance(
@@ -3056,3 +3087,45 @@ async def report_surface_state(
 
     await run_blocking(db_executor, observe_surface, uid, body.session_id, body.model_dump())
     return {'status': 'ok'}
+
+
+class DevicePairingStateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_key: str = Field(..., min_length=1, max_length=256)
+    firmware_version: Optional[str] = Field(default=None, max_length=64)
+    mark_paired: bool = False
+
+    @field_validator('device_key')
+    @classmethod
+    def _validate_device_key(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError('device_key must not be blank')
+        return stripped
+
+
+class DevicePairingStateResponse(BaseModel):
+    previously_paired: bool
+    first_paired_at: Optional[str] = None
+    first_device_paired_at: Optional[str] = None
+    account_created_at: Optional[str] = None
+
+
+@router.post(
+    '/v1/users/devices/pairing-state',
+    tags=['users'],
+    response_model=DevicePairingStateResponse,
+)
+async def device_pairing_state(
+    body: DevicePairingStateRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Read or idempotently record server-side pairing state for a pendant device."""
+    return await run_blocking(
+        db_executor,
+        device_pairing_state_db.get_or_update_device_pairing_state,
+        uid,
+        body.device_key,
+        firmware_version=body.firmware_version,
+        mark_paired=body.mark_paired,
+    )

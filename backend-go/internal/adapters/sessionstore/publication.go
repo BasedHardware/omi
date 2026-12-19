@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -21,9 +22,11 @@ type PublicationTarget struct {
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
+
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
+	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +160,10 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		target, err = writer.Initialize(ctx, a, row)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = s.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", a.Tenant(), row.ID)
-		return err
+		uid := a.Tenant()
+		return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			return markSessionDeleted(ctx, tx, uid, row.ID)
+		})
 	}
 	if err != nil {
 		return err
@@ -181,17 +186,26 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
+	// The session interval also includes admitted chunks without a transcript result.
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
 		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
 	if err != nil {
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
+	var handles []string
 	for results.Next() {
 		var c session.Chunk
-		if queryErr := results.Scan(chunkFields(&c)...); queryErr != nil {
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
@@ -201,9 +215,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	row.FirstFlush = first && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if err != nil {
+		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -216,7 +228,10 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, a.Tenant(), handles)
+	}
+	return err
 }
 
 type emptyDiscarder interface {
@@ -242,8 +257,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 		err = discard.DiscardEmpty(ctx, a, row)
 		if errors.Is(err, session.ErrDeleted) {
-			_, err = tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", row.UID, id)
-			if err != nil {
+			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)
@@ -257,4 +271,20 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2`, uid, id); err != nil {
+		return err
+	}
+	// Compute claims skip deleted sessions, so unclaimable pending chunks and
+	// expired unauthorized reservations must settle here instead of blocking SealEpoch.
+	// Active or authorized reservations stay open until their worker settles or expires.
+	_, err := tx.Exec(ctx, `UPDATE session_chunks
+		SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2
+		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
+		uid, id)
+	return err
 }

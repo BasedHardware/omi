@@ -971,10 +971,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговори пократки од прагот';
 
   @override
-  String get showDiscardedConversations => 'Покажи отфрлени разговори';
+  String get showDiscardedConversations => 'Прикажи филтрирани разговори';
 
   @override
-  String get showDiscardedConversationsDesc => 'Вклучи разговори означени како отфрлени';
+  String get showDiscardedConversationsDesc =>
+      'Вклучи ги филтрираните разговори и разговорите со позадинска бука на почетниот екран';
 
   @override
   String get shortConversationThreshold => 'Праг на кратък разговор';
@@ -12630,7 +12631,8 @@ class AppLocalizationsMk extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Сè уште нема извршувања';
 
   @override
-  String get dreamReportEmptyBody => 'Dream отприлика еднаш на час прегледува што се променило во вашата сметка.';
+  String get dreamReportEmptyBody =>
+      'Dream извршува премин во позадина кога ќе се насобере нова активност, или секогаш кога ќе го допрете Изврши сега.';
 
   @override
   String get dreamReportScheduled => 'Закажано';
@@ -14156,16 +14158,6 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ја достигнавте границата за овој месец. Вашите снимки се зачувани и ќе бидат транскрибирани откако границата ќе се ресетира на $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новите снимки ќе се транскрибираат на овој телефон. Снимките што чекаат ќе се транскрибираат откако границата ќе се ресетира на $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Снимка, $time';
   }
@@ -14187,18 +14179,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Се транскрибира откако границата ќе се ресетира на $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration на чекање';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Се транскрибира откако границата ќе се ресетира на $date';
   }
 
   @override
@@ -15494,6 +15476,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Подигнувања што чекаат на серверот';
 
   @override
+  String get syncSectionUploaded => 'Прикачени';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Вашето аудио е безбедно на вашиот уред или телефон';
 
   @override
@@ -15770,19 +15755,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Рестартирајте го Omi за освежување';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Ќе се обработат на $date, кога ќе се обноват вашите минути';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Или обработете ги веднаш со надградба на планот';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Обработка на $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Притиснете и задржете ред за да именувате кој зборува.';
@@ -16574,21 +16546,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Нема ништо што чека обработка';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бесплатно се обработува откако минутите ќе се обноват на $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бесплатно се обработува откако минутите ќе се обноват на $date. Обработи го сега со минутите за овој месец или надгради го планот.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бесплатно се обработува по $date, или надгради го планот за да го обработиш сега';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Преземај само додека се полни';
@@ -17563,4 +17520,116 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Проект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Се чека подигнување';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на уред';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream ја средува вашата сметка во позадина. Ги поправа правописните грешки и погрешно слушнатите имиња во вашите разговори, ги спојува дупликатите и претвора она за што зборувате во спомени и предложени задачи.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Секое извршување е еден премин: една проверка на тоа што се променило во вашата сметка од последниот пат. Сите промени на Dream можете да ги вратите во Скорешни промени.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Вашите задачи се синхронизираат со вашата Google Tasks сметка. Google Tasks го задржува датумот на краен рок, но не и времето, така што сопствените потсетници на Omi сепак ќе ве известат во времето што сте го поставиле.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Снимки на уредот';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Изберете снимки за транскрипција во облакот. Ништо не се испраќа додека не потврдите.';
+
+  @override
+  String get phoneRecordingsSearch => 'Пребарај по ден или време';
+
+  @override
+  String get phoneRecordingFromOmi => 'Од Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Избрани се $count снимки',
+      one: 'Избрана е 1 снимка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Испрати $duration во облак';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Да се испратат $count снимки во облакот?',
+      one: 'Да се испрати 1 снимка во облакот?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Резервни копии на зачувани разговори';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Вашите разговори веќе се зачувани. Бришењето на овие копии од телефонот ослободува простор, но кратките празнини што транскрипцијата на уредот ги пропуштила не може да се вратат.';
+
+  @override
+  String get storageDeleteBackups => 'Избриши резервни копии од овој телефон';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Избриши $duration резервни копии на разговори?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Вашите зачувани разговори остануваат. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат од овие копии. Синхронизацијата се паузира додека тие се бришаат.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Ќе се избришат и $duration резервни копии на зачувани разговори. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Историјата на врските не е достапна';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Не е пронајден активен план. Дали вашето купување вклучува Pro? Проверете ја е-поштата од нарачката за линк или код.';
+
+  @override
+  String get restoreEnterCode => 'Внесете код';
+
+  @override
+  String get shopifyClaimUsed => 'Оваа понуда е веќе искористена.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Веќе имате активен план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Оваа понуда повеќе не е достапна.';
+
+  @override
+  String get shopifyClaimInvalid => 'Овој линк е неважечки. Проверете ја е-поштата од нарачката за оригиналниот линк.';
+
+  @override
+  String get shopifyClaimFailed => 'Не успеавме да го активираме Omi Pro. Обидете се повторно.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro е активен до $date.';
+  }
 }

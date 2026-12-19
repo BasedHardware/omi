@@ -18,9 +18,28 @@ agent row uses its previous schedule. If only Mac or Tasks is running, the agent
 the fallback. Settings has the Mac row in both Mac arms.
 
 Both variants emit `$feature_flag_called` at the same eligible opportunity on the selected
-Home tab in the foreground. The
-separate Shown events count impressions. The opportunity can include a slot built off screen
-because the assignment decision uses the same slot evaluation for both arms.
+Home tab in the foreground. The separate Shown events count impressions.
+
+On builds with the AI disconnect fix, Home remembers an AI control assignment for
+that account on that installation. Forgetting the pendant keeps the fallback while
+the AI rule is active or unreadable. A confirmed off result restores the ordinary
+agent card. Unpaired users without a recorded control assignment keep the existing
+card behavior and receive no new assignment. Earlier builds did not persist AI
+control, so an upgrade alone cannot recover an earlier assignment.
+
+Mac and Tasks each wait for their insertion point to enter the viewport before
+choosing either arm, even when the control fallback has zero height. If a higher-priority
+prompt takes the slot before it becomes visible, neither arm gets an exposure.
+A test impression still requires the card itself to render. Disabling a card leaves
+its days in the rotation. AI keeps its original assignment timing.
+
+Track the two visibility fixes separately. For delivery checks, use the platform
+and build of each card's first exposure by event time. Verify the public build's
+source includes that card's fix before counting it with visible-slot builds.
+A build with only the Mac fix still uses early assignment for Tasks. Keep unverified
+builds separate and never credit a later build's impression to an earlier build.
+Keep the original fixed_days_v1 assignment for wear, including accounts without a
+Shown event. An upgrade does not start a new cohort or reset the first day.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use

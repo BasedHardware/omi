@@ -131,7 +131,7 @@ def test_units_that_may_never_move_do_not_fill_the_scan(store):
     # A large unstamped backlog older than every stamped unit (legacy-on or GPU-only owners, or units
     # admitted before this build) must not hide the stamped unit behind it from a bounded scan.
     for index in range(AGED_READY_SCAN_LIMIT + 20):
-        gpu_unit(store, f'old-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp=None)
+        gpu_unit(store, f'old-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, stamp=None)
     gpu_unit(store, 'stamped', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     result = run(store, Outbox(), health(), vendors=('modulate',))
     assert (result.scanned, result.moved) == (1, 1)
@@ -182,9 +182,9 @@ def test_the_next_vendor_with_a_slot_takes_the_unit(store):
 def test_a_unit_behind_its_owner_head_moves_and_the_fifo_stays_linked(store):
     # The head may not move (unstamped); the waited unit behind it still does, so one owner's burst
     # never limits a pass to its head.
-    gpu_unit(store, 'first', OWNERS[0], enqueued_at=NOW - ENTER - 100, capture_at=1.0, stamp=None)
-    gpu_unit(store, 'second', OWNERS[0], enqueued_at=NOW - ENTER - 50, capture_at=2.0)
-    gpu_unit(store, 'third', OWNERS[0], enqueued_at=NOW - ENTER + 600, capture_at=3.0)  # too young
+    gpu_unit(store, 'first', OWNERS[0], enqueued_at=NOW - ENTER - 100, stamp=None)
+    gpu_unit(store, 'second', OWNERS[0], enqueued_at=NOW - ENTER - 50)
+    gpu_unit(store, 'third', OWNERS[0], enqueued_at=NOW - ENTER + 600)  # too young
     queue_key = f"{int(Priority.FRESH)}_{store.get('jobs', 'first')['owner_key']}"
     assert run(store, Outbox(), health(limits={'modulate': 1}), vendors=('modulate',)).moved == 1
     assert store.get('jobs', 'second')['state'] == PENDING
@@ -196,13 +196,13 @@ def test_a_unit_behind_its_owner_head_moves_and_the_fifo_stays_linked(store):
 
 
 def test_the_tail_moves_and_the_queue_tail_follows(store):
-    gpu_unit(store, 'first', OWNERS[0], enqueued_at=NOW - ENTER - 100, capture_at=1.0, stamp=None)
-    gpu_unit(store, 'last', OWNERS[0], enqueued_at=NOW - ENTER - 50, capture_at=2.0)
+    gpu_unit(store, 'first', OWNERS[0], enqueued_at=NOW - ENTER - 100, stamp=None)
+    gpu_unit(store, 'last', OWNERS[0], enqueued_at=NOW - ENTER - 50)
     assert run(store, Outbox(), health(), vendors=('modulate',)).moved == 1
     queue = store.get('queues', f"{int(Priority.FRESH)}_{store.get('jobs', 'first')['owner_key']}")
     assert (queue['head'], queue['tail']) == ('first', 'first')
     assert store.get('jobs', 'first')['next'] == ''
-    gpu_unit(store, 'after', OWNERS[0], enqueued_at=NOW, capture_at=3.0)  # appends after the new tail
+    gpu_unit(store, 'after', OWNERS[0], enqueued_at=NOW)  # appends after the new tail
     assert store.get('jobs', 'first')['next'] == 'after'
 
 
@@ -268,10 +268,10 @@ def test_a_moved_unit_carries_the_vendor_routes_merge_class(store):
     GPU class, was transcribed by the vendor and held with the provider backlog; none merged."""
     from utils.batch_pipeline.merge import _backlog_held
 
-    assert late_unit(store, 'hour-late', HOUR)['fresh_capture'] is False  # the GPU lane's ten-minute bar
+    assert late_unit(store, 'quarter-hour', 900)['fresh_capture'] is False  # the GPU lane's ten-minute bar
     gpu_unit(store, 'on-time', OWNERS[1], enqueued_at=NOW - ENTER - 50)
     assert run(store, Outbox(), health()).moved == 2
-    late, on_time = store.get('jobs', 'hour-late'), store.get('jobs', 'on-time')
+    late, on_time = store.get('jobs', 'quarter-hour'), store.get('jobs', 'on-time')
     # What provider admission stamps for the same upload: fresh for the merge, backfill for conflicts.
     assert late['state'] == PENDING and late['fresh_capture'] is True and late['late_upload'] is True
     assert on_time['fresh_capture'] is True and 'late_upload' not in on_time
@@ -283,7 +283,7 @@ def test_a_unit_the_merge_would_hold_stays_on_the_gpu(store, monkeypatch):
     late_unit(store, 'past-the-bar', 2 * HOUR)
     h, outbox = health(), Outbox()
     result = run(store, outbox, h)
-    assert (result.moved, result.settled) == (0, 1) and outbox.enqueued == []
+    assert (result.moved, result.settled) == (0, 0) and outbox.enqueued == []
     job = store.get('jobs', 'past-the-bar')
     # Out of the scan and still the GPU's, where its result is not held.
     assert job['state'] == 'ready' and 'overflow_language' not in job and job['fresh_capture'] is False
@@ -298,21 +298,21 @@ def test_without_merge_membership_the_gpu_class_decides(store, monkeypatch):
     assert store.get('jobs', 'hour-late')['fresh_capture'] is False
 
 
-def test_with_the_backlog_released_a_late_unit_moves_as_catch_up(store, monkeypatch):
+def test_open_commit_gate_cannot_send_idle_gpu_stock_to_a_vendor(store, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv(PROVIDER_BAR, '3600')
     late_unit(store, 'past-the-bar', 2 * HOUR)
-    assert run(store, Outbox(), health()).moved == 1
+    assert run(store, Outbox(), health()).moved == 0
     job = store.get('jobs', 'past-the-bar')
-    assert job['state'] == PENDING and job['fresh_capture'] is False and 'late_upload' not in job
+    assert job['state'] == 'ready' and job['priority'] == Priority.DEEP
 
 
 def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     # After a ramp-down, a prefix of stamped rows now outside the cohort must not starve the
     # included row behind it: each pass takes the rows it could not move out of the scan.
     for index in range(AGED_READY_SCAN_LIMIT + 20):
-        gpu_unit(store, f'excluded-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+        gpu_unit(store, f'excluded-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000)
     gpu_unit(store, 'included', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
     h = health()
@@ -330,7 +330,7 @@ def test_rows_whose_move_raises_never_hold_the_scan_prefix(store, monkeypatch):
     # even with the privacy defer switched off (its kill switch).
     monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')
     for index in range(AGED_READY_SCAN_LIMIT + 20):
-        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000)
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     h = health(limits={'modulate': 4})
@@ -363,9 +363,7 @@ def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
 def test_rows_held_for_a_full_vendor_do_not_hide_rows_another_vendor_can_take(store):
     # SCA-7909: a candidate whose vendor is full is held, and the pass reads on for the vendor with a slot.
     for index in range(AGED_READY_SCAN_LIMIT + 5):
-        gpu_unit(
-            store, f'a-held-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
-        )
+        gpu_unit(store, f'a-held-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, stamp='es')
     gpu_unit(store, 'b-english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     vendors = {'es': ('soniox',), 'en': ('modulate',)}
     h = health(limits={'soniox': 1, 'modulate': 4})
@@ -379,7 +377,7 @@ def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monk
     monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
     monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)  # Read at pass time, like the page size.
     for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
-        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000)
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     result = run(store, Outbox(), health())
@@ -394,7 +392,7 @@ def test_a_page_of_fenced_rows_whose_settle_fails_never_holds_the_scan(store, mo
     """SCA-7909: non-candidates go to settle; a fenced settle raised, was not counted, and the pass stopped."""
     monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
     for index in range(AGED_READY_SCAN_LIMIT + 20):
-        gpu_unit(store, f'fenced-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+        gpu_unit(store, f'fenced-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000)
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
@@ -406,9 +404,7 @@ def test_a_page_of_fenced_rows_whose_settle_fails_never_holds_the_scan(store, mo
 
 def test_a_unit_waiting_for_its_vendor_is_held_first_in_line(store):
     for index in range(3):
-        gpu_unit(
-            store, f'spanish-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
-        )
+        gpu_unit(store, f'spanish-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, stamp='es')
     gpu_unit(store, 'english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     vendors = {'es': ('soniox',), 'en': ('modulate',)}
     h = health(limits={'soniox': 1, 'modulate': 4})
@@ -422,7 +418,7 @@ def test_a_unit_waiting_for_its_vendor_is_held_first_in_line(store):
 def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
     # One upload's units share a due time; the cursor is (due, segment id), so no page skips or repeats one.
     for index in range(5):
-        gpu_unit(store, f'same-{index}', OWNERS[0], enqueued_at=NOW - ENTER - 100, capture_at=float(index))
+        gpu_unit(store, f'same-{index}', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     first = store.aged_ready(NOW, 2)
     second = store.aged_ready(NOW, 2, after=(first[-1]['overflow_due_at'], first[-1]['segment_id']))
     third = store.aged_ready(NOW, 2, after=(second[-1]['overflow_due_at'], second[-1]['segment_id']))
@@ -433,7 +429,7 @@ def blocked_head(store, count=AGED_READY_SCAN_LIMIT + 20):
     """``count`` due stamped units of an owner the privacy fence blocks, older than anything else."""
     segments = [f'blocked-{index:03d}' for index in range(count)]
     for index, segment in enumerate(segments):
-        gpu_unit(store, segment, OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+        gpu_unit(store, segment, OWNERS[1], enqueued_at=NOW - ENTER - 5000)
     store.customer.block_privacy(OWNERS[1])
     return segments
 

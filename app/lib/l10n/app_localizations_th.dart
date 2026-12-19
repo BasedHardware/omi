@@ -967,10 +967,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get showShortConversationsDesc => 'แสดงบทสนทนาที่สั้นกว่าเกณฑ์';
 
   @override
-  String get showDiscardedConversations => 'แสดงบทสนทนาที่ถูกทิ้ง';
+  String get showDiscardedConversations => 'แสดงบทสนทนาที่กรองแล้ว';
 
   @override
-  String get showDiscardedConversationsDesc => 'รวมบทสนทนาที่ถูกทำเครื่องหมายว่าทิ้ง';
+  String get showDiscardedConversationsDesc =>
+      'รวมบทสนทนาที่กรองแล้วและบทสนทนาที่มีเสียงรบกวนจากเบื้องหลังไว้ในหน้าหลัก';
 
   @override
   String get shortConversationThreshold => 'เกณฑ์บทสนทนาสั้น';
@@ -12511,7 +12512,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ยังไม่มีรอบการทำงาน';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ตรวจดูสิ่งที่เปลี่ยนในบัญชีของคุณประมาณชั่วโมงละครั้ง';
+  String get dreamReportEmptyBody =>
+      'Dream จะทำรอบตรวจในเบื้องหลังเมื่อกิจกรรมใหม่สะสมมากพอ หรือทุกครั้งที่คุณแตะ “เรียกใช้เดี๋ยวนี้”';
 
   @override
   String get dreamReportScheduled => 'ตามกำหนดเวลา';
@@ -14026,16 +14028,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว การบันทึกของคุณถูกเก็บไว้และจะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'การบันทึกใหม่จะถูกถอดความเป็นข้อความบนโทรศัพท์นี้ การบันทึกที่รออยู่จะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'การบันทึก, $time';
   }
@@ -14057,18 +14049,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration กำลังรอ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
   }
 
   @override
@@ -15361,6 +15343,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'อัปโหลดที่กำลังรออยู่บนเซิร์ฟเวอร์';
 
   @override
+  String get syncSectionUploaded => 'อัปโหลดแล้ว';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'เสียงของคุณปลอดภัยบนอุปกรณ์หรือโทรศัพท์ของคุณ';
 
   @override
@@ -15634,19 +15619,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'จะประมวลผลในวันที่ $date เมื่อจำนวนนาทีของคุณต่ออายุ';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'หรืออัปเกรดแพ็กเกจเพื่อประมวลผลทันที';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'ประมวลผลในวันที่ $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
@@ -16426,21 +16398,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ประมวลผลฟรีหลัง $date หรืออัปเกรดเพื่อประมวลผลตอนนี้';
-  }
 
   @override
   String get onDeviceChargingOnly => 'ดาวน์โหลดเฉพาะขณะชาร์จ';
@@ -17406,4 +17363,116 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'กำลังรออัปโหลด';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'อยู่ในอุปกรณ์เท่านั้น';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream จัดระเบียบบัญชีของคุณให้เรียบร้อยในเบื้องหลัง โดยจะแก้ไขคำพิมพ์ผิดและชื่อที่ได้ยินผิดในบทสนทนาของคุณ รวมรายการที่ซ้ำกันเข้าด้วยกัน และเปลี่ยนสิ่งที่คุณพูดถึงให้กลายเป็นความทรงจำและงานที่แนะนำ';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'แต่ละรอบการทำงานคือหนึ่งรอบตรวจ: การตรวจดูสิ่งที่เปลี่ยนแปลงในบัญชีของคุณตั้งแต่รอบก่อนหน้า ในหน้า “การเปลี่ยนแปลงล่าสุด” คุณสามารถเลิกทำการเปลี่ยนแปลงใด ๆ ที่ Dream ทำได้';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'งานของคุณจะซิงค์ไปยังบัญชี Google Tasks ของคุณ โดย Google Tasks จะเก็บวันครบกำหนดไว้แต่ไม่เก็บเวลา ดังนั้นการแจ้งเตือนของ Omi เองจึงยังคงแจ้งคุณตามเวลาที่คุณตั้งไว้';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'การบันทึกเสียงในเครื่อง';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'เลือกการบันทึกเสียงที่ต้องการให้ถอดข้อความในคลาวด์ จะไม่มีอะไรถูกส่งจนกว่าคุณจะยืนยัน';
+
+  @override
+  String get phoneRecordingsSearch => 'ค้นหาตามวันหรือเวลา';
+
+  @override
+  String get phoneRecordingFromOmi => 'จาก Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'เลือกการบันทึกเสียงไว้ $count รายการ',
+      one: 'เลือกการบันทึกเสียงไว้ 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ส่ง $duration ไปยังคลาวด์';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ส่งการบันทึกเสียง $count รายการไปยังคลาวด์ใช่ไหม',
+      one: 'ส่งการบันทึกเสียง 1 รายการไปยังคลาวด์ใช่ไหม',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'ข้อมูลสำรองบทสนทนาที่บันทึกไว้';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'บทสนทนาของคุณถูกบันทึกไว้แล้ว การลบสำเนาในโทรศัพท์เหล่านี้จะช่วยเพิ่มพื้นที่ว่าง แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้';
+
+  @override
+  String get storageDeleteBackups => 'ลบข้อมูลสำรองจากโทรศัพท์เครื่องนี้';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'ลบข้อมูลสำรองบทสนทนา $duration หรือไม่';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'บทสนทนาที่บันทึกไว้ของคุณจะยังอยู่ครบถ้วน แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนจากสำเนาเหล่านี้ได้อีก การซิงค์จะหยุดชั่วคราวระหว่างการลบ';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'จะลบข้อมูลสำรองบทสนทนาที่บันทึกไว้ $duration ด้วย ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้อีกต่อไป';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'ประวัติการเชื่อมต่อไม่พร้อมใช้งาน';
+
+  @override
+  String get restoreNoPlanHint =>
+      'ไม่พบแผนที่ใช้งานอยู่ การซื้อของคุณมี Pro รวมอยู่หรือไม่ กรุณาตรวจสอบลิงก์หรือโค้ดในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get restoreEnterCode => 'ป้อนโค้ด';
+
+  @override
+  String get shopifyClaimUsed => 'ข้อเสนอนี้ถูกใช้สิทธิ์ไปแล้ว';
+
+  @override
+  String get shopifyClaimHasPlan => 'คุณมีแผนที่ใช้งานอยู่แล้ว';
+
+  @override
+  String get shopifyClaimRevoked => 'ข้อเสนอนี้ไม่พร้อมใช้งานอีกต่อไปแล้ว';
+
+  @override
+  String get shopifyClaimInvalid => 'ลิงก์นี้ไม่ถูกต้อง กรุณาตรวจสอบลิงก์ต้นฉบับในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get shopifyClaimFailed => 'ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ใช้งานได้ถึง $date';
+  }
 }

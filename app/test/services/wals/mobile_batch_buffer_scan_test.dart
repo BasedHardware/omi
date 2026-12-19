@@ -51,9 +51,8 @@ void main() {
     );
     addTearDown(buffer.close);
 
-    final workersBefore = offUiIsolateWorkerCompletions;
     await buffer.initialize();
-    expect(offUiIsolateWorkerCompletions, workersBefore, reason: 'cold start scans inline');
+    final workersBefore = offUiIsolateWorkerCompletions;
 
     // Repeated re-initializations well below 50% of maxFiles/maxBytes must not
     // spawn background workers.
@@ -93,14 +92,14 @@ void main() {
     final workersBefore = offUiIsolateWorkerCompletions;
     lane.authorize(true);
     await lane.pendingInitialization;
-    expect(offUiIsolateWorkerCompletions, workersBefore);
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1, reason: 'the first scan runs on a worker (SCA-9445)');
 
     for (var i = 0; i < 4; i++) {
       clock = clock.add(const Duration(minutes: 1));
       lane.authorize(true);
       await lane.pendingInitialization;
     }
-    expect(offUiIsolateWorkerCompletions, workersBefore,
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1,
         reason: 'repeated reauthorization retries below budget must not enumerate Documents');
   });
 
@@ -165,10 +164,14 @@ void main() {
     final workersBefore = offUiIsolateWorkerCompletions;
     await buffer.initialize(background: true);
     expect(offUiIsolateWorkerCompletions, workersBefore);
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: 'the refusal starts a worker re-scan instead of reading Documents inline (SCA-9445)');
+    await buffer.rescanIdle;
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
     expect(
       buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock),
       isTrue,
-      reason: 'the refusal refresh re-reads the counts once the interval has passed',
+      reason: 'the next frame sees the re-scanned counts',
     );
   });
 
@@ -216,9 +219,8 @@ void main() {
     );
     addTearDown(buffer.close);
 
-    final workersBefore = offUiIsolateWorkerCompletions;
     await buffer.initialize();
-    expect(offUiIsolateWorkerCompletions, workersBefore);
+    final workersBefore = offUiIsolateWorkerCompletions;
 
     // First rescan at capacity runs immediately on a worker.
     await buffer.initialize();
@@ -251,8 +253,8 @@ void main() {
     );
     addTearDown(buffer.close);
 
-    final workersBefore = offUiIsolateWorkerCompletions;
     await buffer.initialize();
+    final workersBefore = offUiIsolateWorkerCompletions;
     await buffer.initialize();
     expect(offUiIsolateWorkerCompletions, workersBefore + 1);
 
@@ -317,8 +319,11 @@ void main() {
     expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
         reason: 'inline refusal scan stays bounded inside rescanMinInterval');
 
-    // Once rescanMinInterval elapses, append refreshes inline once and recovers without needing initialize().
+    // Once rescanMinInterval elapses, a refusal starts one worker re-scan and recovers without initialize().
     clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+        reason: 'never an inline Documents scan on the frame path (SCA-9445)');
+    await buffer.rescanIdle;
     expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
         reason: 'bounded interval refusal refresh prevents permanent at-budget lockup');
   });
@@ -354,10 +359,12 @@ void main() {
     clock = clock.add(const Duration(seconds: 60));
     expect(buffer.append([4], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
 
-    // Once rescanMinInterval elapses, a single bounded inline refresh recovers freed space.
+    // Once rescanMinInterval elapses, a single worker re-scan recovers freed space.
     clock = clock.add(const Duration(seconds: 60));
+    expect(buffer.append([5], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+    await buffer.rescanIdle;
     expect(buffer.append([5], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: 'inline refusal refresh recovers capacity freed by external deletion once interval elapses');
+        reason: 'the refusal re-scan recovers capacity freed by external deletion once interval elapses');
   });
 
   test('cold-start scan counts only retained batch .bin and .bin.torn files', () async {
@@ -396,5 +403,109 @@ void main() {
         reason: '10 existing + 5 new = 15 <= maxBytes');
     expect(byteCapped.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
         reason: '15 + 5 = 20 > maxBytes');
+  });
+
+  // SCA-9445 (M7 trace): the budget counted every batch file in Documents, so a heavy user's synced copies,
+  // kept by their local-audio retention, held the buffer at budget for good. Every frame was refused, and
+  // a refused frame re-read Documents on the UI isolate every 2 min.
+  group('the budget bounds unacknowledged batch audio only (SCA-9445)', () {
+    void seedPublished(int count) {
+      for (var i = 0; i < count; i++) {
+        File('${directory.path}/audio_omimobilebatch${i}_opus_16000_1_fs320_$i.bin')
+            .writeAsBytesSync(List.filled(64, i));
+      }
+    }
+
+    test('synced copies kept on the phone never hold the buffer at budget', () async {
+      seedPublished(5);
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        maxFiles: 2,
+        maxBytes: 128,
+        now: () => clock,
+        pendingPublishedUsage: () => (files: 0, bytes: 0), // the index: all five are synced
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize();
+      expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    });
+
+    // Astra pre-release review of #28889, finding 7: the budget's cache check reused no timestamp.
+    test('admitting frames reads no clock beyond the timestamp each append carries', () async {
+      var clockReads = 0;
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        now: () {
+          clockReads++;
+          return clock;
+        },
+        pendingPublishedUsage: () => (files: 0, bytes: 0),
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize(now: clock);
+      buffer.append([0], uid: 'u', codec: BleAudioCodec.opus, now: clock);
+      final before = clockReads;
+      for (var i = 1; i <= 40; i++) {
+        expect(buffer.append([i], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+      }
+      expect(clockReads - before, 0);
+    });
+
+    test('published audio the server has not acknowledged still counts', () async {
+      seedPublished(5);
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        maxFiles: 2,
+        now: () => clock,
+        pendingPublishedUsage: () => (files: 2, bytes: 128),
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize();
+      expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+    });
+
+    test('with no index answer, every published batch file counts, as before', () async {
+      seedPublished(5);
+      for (final reader in <({int files, int bytes})? Function()?>[null, () => null]) {
+        final buffer = MobileBatchBuffer(
+          directory: directory,
+          maxFiles: 2,
+          now: () => clock,
+          pendingPublishedUsage: reader,
+          publish: (_) async {},
+        );
+        await buffer.initialize();
+        expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse);
+        await buffer.close();
+      }
+    });
+
+    test("a file this buffer publishes moves to the index's count", () async {
+      var acknowledged = true;
+      final published = <Wal>[];
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        maxFiles: 2,
+        now: () => clock,
+        pendingPublishedUsage: () =>
+            acknowledged ? (files: 0, bytes: 0) : (files: published.length, bytes: published.length * 8),
+        publish: (wal) async => published.add(wal),
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize();
+      for (var i = 0; i < 4; i++) {
+        expect(buffer.append([i], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue, reason: 'file $i');
+        buffer.seal();
+        await buffer.pending;
+      }
+      expect(published, hasLength(4), reason: 'acknowledged files free their slots');
+      acknowledged = false;
+      clock = clock.add(const Duration(seconds: 11)); // past the index read's 10 s cache
+      expect(buffer.append([9], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
+          reason: 'four unacknowledged files exceed the two-file budget');
+    });
   });
 }

@@ -19,6 +19,7 @@ from routers.developer_segments_models import (
 import asyncio
 import hashlib
 import json
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from functools import partial
@@ -95,7 +96,7 @@ from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.from_segments_timing import FromSegmentsTiming, mark_from_segments_persisted
-from utils.other.raise_site import raise_site_of
+from utils.other.raise_site import raise_site_of, serialized_detail_bytes
 from utils.other.request_deadline import (
     FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
@@ -110,7 +111,13 @@ from utils.llm.gateway_error_contract import (
     retryable_processing_response,
     retryable_provider_failure_http_exception,
 )
-from utils.other.list_budget import finish_list_budget, list_read_budget_for_request
+from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+    ListReadBudgetExhausted,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY,
+    finish_list_budget,
+    list_read_budget_for_request,
+)
 from utils.observability.external_lists import (
     observe_action_items_page,
     observe_action_items_rows,
@@ -506,6 +513,8 @@ def search_memories_vector(
     limit: int = Query(10, ge=1, le=100),
 ):
     """Search developer-readable default memory memory through hydrated vector candidates.
+
+    By default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.
 
     This narrow developer API vector endpoint fails closed unless the authenticated
     Developer API app/key has a verified memories.read scope and a persisted app/key
@@ -1455,7 +1464,11 @@ def _ask_context_from_conversations(conversations: List[Conversation]) -> str:
     tags=["Conversations"],
     operation_id="ask",
 )
-def ask_conversations(request: DeveloperAskRequest, uid: str = Depends(get_uid_with_conversations_read_ask)):
+def ask_conversations(
+    request: DeveloperAskRequest,
+    uid: str = Depends(get_uid_with_conversations_read_ask),
+    http_request: Request = None,  # type: ignore[assignment]
+):
     """
     Answer a natural-language question grounded in the user's own conversations.
 
@@ -1469,12 +1482,30 @@ def ask_conversations(request: DeveloperAskRequest, uid: str = Depends(get_uid_w
     if not question:
         raise HTTPException(status_code=400, detail="question must not be empty")
 
+    started = getattr(getattr(http_request, 'state', None), REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    budget = list_read_budget_for_request(
+        http_request,
+        route='developer-ask',
+        seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+    )
     # Exclude discarded conversations from retrieval (the search default includes
     # them), so a deleted/discarded conversation is never fed into the LLM.
     try:
-        results = search_conversations(uid, question, per_page=request.limit, include_discarded=False)
-    except ConversationSearchUnavailableError as exc:
-        raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
+        results = search_conversations(
+            uid, question, per_page=request.limit, include_discarded=False, read_budget=budget
+        )
+    except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
+        error = HTTPException(status_code=503, detail="Search temporarily unavailable")
+        fields = {
+            'event': 'developer_ask_search_503',
+            'route': '/v1/dev/user/ask',
+            'http_status': error.status_code,
+            'raise_site': 'developer_ask_search_unavailable',
+            'body_bytes': serialized_detail_bytes(error.detail),
+            'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+        }
+        logger.warning('developer_ask_search_503 %s', json.dumps(fields, sort_keys=True), extra=fields)
+        raise error from exc
     items = results.get("items", []) if isinstance(results, dict) else []
     conversation_ids = [item["id"] for item in items if item.get("id")][: request.limit]
     if not conversation_ids:
@@ -2732,27 +2763,96 @@ def delete_conversation_endpoint(
     - **conversation_id**: The ID of the conversation to delete
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+        # A prior attempt may have purged the lake transcript blob before failing
+        # with 503; fall back to the raw parent row so retries can finish cleanup.
+        try:
+            conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503, detail='Conversation storage deletion is busy, please retry'
+            ) from error
+    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
+    import os
+
+    from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.legal_holds import (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        destructive_operation_gate,
+    )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.other.storage import delete_owner_prompt_embedding_cache
+    from utils.conversations.deletion_batch_purge import deferred_batch_purges
+    from utils.log_sanitizer import sanitize
+    from utils.other import object_lake
+    from utils.other.account_gate_http import account_gate_busy_http_exception
+    from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
-    conversation_tombstones.record_deletion(uid, conversation_id)
-    # Prompt vectors are derived evidence even when primary audio is retained.
-    delete_owner_prompt_embedding_cache(uid, conversation_id)
-    # Must run before delete_conversation_and_frame_evidence purges the parent doc
-    # below: Firestore does not cascade subcollection deletes, and the GCS objects
-    # have no other cleanup path once the parent doc is gone.
-    delete_conversation_screen_frames(uid, conversation_id)
-    # Deletes the conversation doc itself (and any sync-merge sources) as its
-    # default deleter, alongside photo/frame-request GCS evidence.
-    delete_conversation_and_frame_evidence(uid, conversation_id)
+    try:
+        with deferred_batch_purges(uid):
+            with destructive_operation_gate(
+                uid,
+                kind='audio_conversation_deletion',
+                wait_seconds=20.0,
+                peer_kinds=frozenset({'explicit_memory_deletion'}),
+            ):
+                conversation_tombstones.record_deletion(uid, conversation_id)
+                delete_owner_prompt_embedding_cache(uid, conversation_id)
+                source_ids = list(conversation.get('sync_merged_from') or [])
+                if os.getenv('BUCKET_CANONICAL_AUDIO'):
+                    try:
+                        raw = conversations_db.get_conversation_raw_snapshot(
+                            uid, conversation_id, field_paths=['sync_merged_from']
+                        )
+                    except Exception as error:
+                        raise HTTPException(
+                            status_code=503, detail='Conversation storage deletion is busy, please retry'
+                        ) from error
+                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                try:
+                    delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                except StoragePrefixPurgeError as error:
+                    logger.error(
+                        'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
+                        uid,
+                        conversation_id,
+                        'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
+                        sanitize(error),
+                    )
+                    raise HTTPException(
+                        status_code=503, detail='Conversation storage deletion is busy, please retry'
+                    ) from error
+                # Must run before delete_conversation_and_frame_evidence purges the parent doc
+                # below: Firestore does not cascade subcollection deletes, and the GCS objects
+                # have no other cleanup path once the parent doc is gone.
+                delete_conversation_screen_frames(uid, conversation_id)
+
+            # Deletes the conversation doc itself (and any sync-merge sources) as its
+            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
+            # the gate-exception handler so retained sync-donor retraction conflicts map
+            # to retryable 409 rather than 500.
+            try:
+                delete_conversation_and_frame_evidence(uid, conversation_id)
+            except object_lake.LakeFetchError as error:
+                raise HTTPException(
+                    status_code=503, detail='Conversation storage deletion is busy, please retry'
+                ) from error
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
+        raise account_gate_busy_http_exception() from error
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     return {"success": True}

@@ -975,10 +975,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get showShortConversationsDesc => 'Εμφάνιση συνομιλιών συντομότερων από το όριο';
 
   @override
-  String get showDiscardedConversations => 'Εμφάνιση Απορριφθεισών Συνομιλιών';
+  String get showDiscardedConversations => 'Εμφάνιση φιλτραρισμένων συνομιλιών';
 
   @override
-  String get showDiscardedConversationsDesc => 'Συμπερίληψη συνομιλιών που επισημάνθηκαν ως απορριφθείσες';
+  String get showDiscardedConversationsDesc =>
+      'Συμπερίληψη φιλτραρισμένων συνομιλιών και συνομιλιών με θόρυβο παρασκηνίου στην αρχική οθόνη';
 
   @override
   String get shortConversationThreshold => 'Όριο Σύντομης Συνομιλίας';
@@ -12653,7 +12654,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Δεν υπάρχουν περάσματα ακόμα';
 
   @override
-  String get dreamReportEmptyBody => 'Το Dream ελέγχει τι άλλαξε στον λογαριασμό σου περίπου μία φορά την ώρα.';
+  String get dreamReportEmptyBody =>
+      'Το Dream εκτελεί έναν κύκλο στο παρασκήνιο όταν συσσωρευτεί νέα δραστηριότητα ή όποτε πατήσετε Εκτέλεση τώρα.';
 
   @override
   String get dreamReportScheduled => 'Προγραμματισμένη';
@@ -14186,16 +14188,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Φτάσατε το όριο αυτού του μήνα. Οι εγγραφές σας έχουν αποθηκευτεί και θα απομαγνητοφωνηθούν αφού το όριό σας μηδενιστεί στις $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Οι νέες εγγραφές θα απομαγνητοφωνηθούν σε αυτό το τηλέφωνο. Οι εγγραφές σε αναμονή θα απομαγνητοφωνηθούν αφού το όριό σας μηδενιστεί στις $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Εγγραφή, $time';
   }
@@ -14217,18 +14209,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Απομαγνητοφώνηση αφού το όριο μηδενιστεί στις $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration σε αναμονή';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Απομαγνητοφωνείται αφού το όριο μηδενιστεί στις $date';
   }
 
   @override
@@ -15531,6 +15513,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Μεταφορτώσεις που περιμένουν στον διακομιστή';
 
   @override
+  String get syncSectionUploaded => 'Μεταφορτώθηκαν';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ο ήχος σας είναι ασφαλής στη συσκευή ή στο τηλέφωνό σας';
 
   @override
@@ -15810,19 +15795,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Κάντε επανεκκίνηση του Omi για να ανανεωθεί η ένδειξη';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Θα επεξεργαστούν στις $date όταν ανανεωθούν τα λεπτά σας';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ή επεξεργαστείτε τα αμέσως με μια αναβάθμιση προγράμματος';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Επεξεργασία στις $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
@@ -16621,21 +16593,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date. Επεξεργαστείτε την τώρα με τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Λήψη μόνο κατά τη φόρτιση';
@@ -17623,4 +17580,117 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Έργο';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Αναμονή για μεταφόρτωση';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Μόνο στη συσκευή';
+
+  @override
+  String get dreamReportExplainer =>
+      'Το Dream τακτοποιεί τον λογαριασμό σας στο παρασκήνιο. Διορθώνει τυπογραφικά λάθη και ονόματα που ακούστηκαν λανθασμένα στις συνομιλίες σας, συγχωνεύει τα διπλότυπα και μετατρέπει όσα συζητάτε σε αναμνήσεις και προτεινόμενες εργασίες.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Κάθε εκτέλεση είναι ένας κύκλος: ένας έλεγχος των αλλαγών στον λογαριασμό σας από τον προηγούμενο κύκλο. Μπορείτε να αναιρέσετε οποιαδήποτε αλλαγή του Dream στις Πρόσφατες αλλαγές.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Οι εργασίες σας συγχρονίζονται με τον λογαριασμό σας στο Google Tasks. Το Google Tasks διατηρεί την ημερομηνία λήξης αλλά όχι την ώρα, οπότε οι υπενθυμίσεις του ίδιου του Omi εξακολουθούν να σας ειδοποιούν στην ώρα που έχετε ορίσει.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Εγγραφές στη συσκευή';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Επιλέξτε τις εγγραφές προς μεταγραφή στο cloud. Δεν αποστέλλεται τίποτα μέχρι να επιβεβαιώσετε.';
+
+  @override
+  String get phoneRecordingsSearch => 'Αναζήτηση ανά ημέρα ή ώρα';
+
+  @override
+  String get phoneRecordingFromOmi => 'Από το Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Επιλέχθηκαν $count εγγραφές',
+      one: 'Επιλέχθηκε 1 εγγραφή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Αποστολή $duration στο cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Αποστολή $count εγγραφών στο cloud;',
+      one: 'Αποστολή 1 εγγραφής στο cloud;',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Οι συνομιλίες σας είναι ήδη αποθηκευμένες. Η διαγραφή αυτών των αντιγράφων από το τηλέφωνο ελευθερώνει χώρο, αλλά τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν.';
+
+  @override
+  String get storageDeleteBackups => 'Διαγραφή αντιγράφων ασφαλείας από αυτό το τηλέφωνο';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Διαγραφή $duration από τα αντίγραφα ασφαλείας συνομιλιών;';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Οι αποθηκευμένες συνομιλίες σας παραμένουν. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν από αυτά τα αντίγραφα στη συνέχεια. Ο συγχρονισμός τίθεται σε παύση όσο διαγράφονται.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Διαγράφει επίσης $duration από τα αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν στη συνέχεια.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Το ιστορικό σύνδεσης δεν είναι διαθέσιμο';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Δεν βρέθηκε ενεργό πλάνο. Περιλαμβάνει η αγορά σας το Pro; Ελέγξτε το email της παραγγελίας για σύνδεσμο ή κωδικό.';
+
+  @override
+  String get restoreEnterCode => 'Εισαγωγή κωδικού';
+
+  @override
+  String get shopifyClaimUsed => 'Αυτή η προσφορά έχει ήδη εξαργυρωθεί.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Έχετε ήδη ενεργό πλάνο.';
+
+  @override
+  String get shopifyClaimRevoked => 'Αυτή η προσφορά δεν είναι πλέον διαθέσιμη.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Αυτός ο σύνδεσμος δεν είναι έγκυρος. Ελέγξτε το email της παραγγελίας για τον αρχικό σύνδεσμο.';
+
+  @override
+  String get shopifyClaimFailed => 'Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Το Omi Pro είναι ενεργό έως $date.';
+  }
 }

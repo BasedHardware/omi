@@ -268,7 +268,10 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
-                current, (current.get('structured') or {}).get('title', ''), patch['structured'].get('title')
+                current,
+                (current.get('structured') or {}).get('title', ''),
+                patch['structured'].get('title'),
+                overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
         # The scoped reconcile may time out while its outline is still running.
@@ -1137,6 +1140,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
+            **({'v3_unopened': False} if current.get('v3_unopened') else {}),
             **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
             'v3_process_failed': False,
             'v3_process_failure_reason': None,

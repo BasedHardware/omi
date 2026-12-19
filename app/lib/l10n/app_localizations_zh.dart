@@ -959,10 +959,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showShortConversationsDesc => '显示短于阈值的对话';
 
   @override
-  String get showDiscardedConversations => '显示已丢弃对话';
+  String get showDiscardedConversations => '显示已过滤的对话';
 
   @override
-  String get showDiscardedConversationsDesc => '包含标记为已丢弃的对话';
+  String get showDiscardedConversationsDesc => '在首页包含已过滤和背景噪音的对话';
 
   @override
   String get shortConversationThreshold => '简短对话阈值';
@@ -12371,7 +12371,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dreamReportEmptyTitle => '还没有运行记录';
 
   @override
-  String get dreamReportEmptyBody => 'Dream 大约每小时查看一次你账户中的更改。';
+  String get dreamReportEmptyBody => '当新活动累积到一定程度，或您点击“立即运行”时，Dream 就会在后台运行一轮。';
 
   @override
   String get dreamReportScheduled => '定时';
@@ -13874,16 +13874,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '你已达到本月的用量上限。录音已保存，将在你的用量于 $date 重置后转写。';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '新的录音将在这台手机上转写。等待中的录音将在你的用量于 $date 重置后转写。';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '录音，$time';
   }
@@ -13905,18 +13895,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '将在用量于 $date 重置后转写';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration 等待中';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '将在用量于 $date 重置后转写';
   }
 
   @override
@@ -15185,6 +15165,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '上传内容正在等待服务器处理';
 
   @override
+  String get syncSectionUploaded => '已上传';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '您的音频安全保存在您的设备或手机上';
 
   @override
@@ -15452,19 +15435,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => '重启 Omi 以刷新';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '将在您的分钟数于 $date 刷新时处理';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => '或升级套餐以立即处理';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '将于 $date 处理';
-  }
 
   @override
   String get transcriptHoldLineHint => '长按某一行，可为说话人命名。';
@@ -16231,21 +16201,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '没有待处理内容';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '您的分钟数将于 $date 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date 后免费处理，或升级以立即处理';
-  }
 
   @override
   String get onDeviceChargingOnly => '仅在充电时下载';
@@ -17204,4 +17159,110 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '项目';
+
+  @override
+  String get syncDetailsWaitingToUpload => '等待上传';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '仅在设备上';
+
+  @override
+  String get dreamReportExplainer => 'Dream 会在后台整理您的账户。它会修正对话中的错别字和听错的名字，合并重复项，并将您谈论的内容转化为记忆和建议的任务。';
+
+  @override
+  String get dreamReportPassExplainer => '每次运行就是一轮：对自上一轮以来您账户中发生的变化进行一次检查。您可以在“最近更改”中撤销 Dream 所做的任何更改。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '您的任务会同步到您的 Google Tasks 账户。Google Tasks 只保留截止日期而不保留时间，因此 Omi 自身的提醒仍会在您设定的时间提醒您。';
+
+  @override
+  String get phoneRecordingsPickerTitle => '设备上的录音';
+
+  @override
+  String get phoneRecordingsPickerHint => '选择要在云端转写的录音。确认前不会发送任何内容。';
+
+  @override
+  String get phoneRecordingsSearch => '按日期或时间搜索';
+
+  @override
+  String get phoneRecordingFromOmi => '来自 Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已选择 $count 条录音',
+      one: '已选择 1 条录音',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '将 $duration 发送到云端';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '将 $count 条录音发送到云端？',
+      one: '将 1 条录音发送到云端？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '已保存对话的备份';
+
+  @override
+  String get storageSavedBackupsSubtitle => '您的对话已保存。删除这些手机副本可释放空间，但设备端转写遗漏的短暂片段将无法恢复。';
+
+  @override
+  String get storageDeleteBackups => '删除此手机上的备份';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '删除 $duration 的对话备份？';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage => '您已保存的对话不会受影响。设备端转写遗漏的短暂片段此后将无法从这些副本恢复。删除期间同步将暂停。';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '同时删除 $duration 的已保存对话备份。设备端转写遗漏的短暂片段此后将无法恢复。';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '连接历史不可用';
+
+  @override
+  String get restoreNoPlanHint => '未找到有效套餐。您的购买是否包含 Pro？请查看订单邮件，获取链接或兑换码。';
+
+  @override
+  String get restoreEnterCode => '输入兑换码';
+
+  @override
+  String get shopifyClaimUsed => '该优惠已被领取。';
+
+  @override
+  String get shopifyClaimHasPlan => '您已有生效中的套餐。';
+
+  @override
+  String get shopifyClaimRevoked => '该优惠已失效。';
+
+  @override
+  String get shopifyClaimInvalid => '该链接无效。请在订单邮件中查看原始链接。';
+
+  @override
+  String get shopifyClaimFailed => '无法领取 Omi Pro。请重试。';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro 有效期至 $date。';
+  }
 }

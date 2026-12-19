@@ -1,5 +1,6 @@
 """Declare Flex budget only at a durable background caller, before model dispatch."""
 
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -9,21 +10,38 @@ from config.llm_spend import background_flex_retry_enabled
 
 BUDGET_HEADER = 'X-Omi-Background-Flex-Budget-Ms'
 SUMMARY_BUDGET_HEADER = 'X-Omi-Background-Summary-Flex-Budget-Ms'
-SCOPED_FEATURES = frozenset({'conv_structure', 'memory_l1', 'conversation_v3_summary'})
+# Kill switch for Flex on async jobs with no conversation deadline (desktop extraction and
+# maintenance, the daily recap cron). off/false/0/no sends those calls Standard again.
+ASYNC_JOB_FLEX_SWITCH = 'OMI_ASYNC_JOB_FLEX'
 
 # These sync call sites borrow a shared worker. Stay inside its existing 60s
 # limit, leave 3s for gateway transport, and share one deadline across calls.
 _MAX_WORKER_SECONDS = 57
 _PUBLICATION_RESERVE_SECONDS = 15
 _deadline: ContextVar[tuple[float, frozenset[str]] | None] = ContextVar('background_flex_deadline', default=None)
+_job_budget: ContextVar[tuple[int, frozenset[str]] | None] = ContextVar('background_flex_job_budget', default=None)
 
 
 @contextmanager
-def background_flex(closed_at: datetime | None, *, features: frozenset[str]):
+def background_flex(
+    closed_at: datetime | None,
+    *,
+    features: frozenset[str],
+    max_seconds: float = _MAX_WORKER_SECONDS,
+    after_deadline: bool = False,
+):
+    """Scope a Flex budget of at most ``max_seconds`` that keeps close + 2h publishable.
+
+    With ``after_deadline``, a conversation already past close + 2h has no publication deadline left to
+    protect, so only ``max_seconds`` bounds its budget; without it, that conversation gets no Flex.
+    """
     deadline = None
     if background_flex_retry_enabled() and isinstance(closed_at, datetime) and closed_at.tzinfo is not None:
+        seconds = max_seconds
         remaining = (closed_at + timedelta(hours=2) - datetime.now(timezone.utc)).total_seconds()
-        deadline = (monotonic() + min(remaining - _PUBLICATION_RESERVE_SECONDS, _MAX_WORKER_SECONDS), features)
+        if remaining > 0 or not after_deadline:
+            seconds = min(seconds, remaining - _PUBLICATION_RESERVE_SECONDS)
+        deadline = (monotonic() + seconds, features)
     token = _deadline.set(deadline)
     try:
         yield
@@ -31,7 +49,44 @@ def background_flex(closed_at: datetime | None, *, features: frozenset[str]):
         _deadline.reset(token)
 
 
+def async_job_flex_enabled() -> bool:
+    return background_flex_retry_enabled() and os.getenv(ASYNC_JOB_FLEX_SWITCH, 'on').strip().lower() not in {
+        'off',
+        'false',
+        '0',
+        'no',
+    }
+
+
+@contextmanager
+def job_flex(*, features: frozenset[str], max_seconds: float):
+    """Give each matching request a fresh ``max_seconds`` Flex budget, counted from when it is built.
+
+    Durable jobs have no publication deadline, so slow preparation before the model call must not
+    shrink the gateway deadline below the lane's Standard reserve.
+    """
+    scope = (int(max_seconds * 1000), features) if async_job_flex_enabled() else None
+    token = _job_budget.set(scope)
+    try:
+        yield
+    finally:
+        _job_budget.reset(token)
+
+
+# The cron daily recap's one daily_summary call: under the feature's 60s client timeout, so
+# Flex gets what is left after the gateway lane's Standard reserve.
+DAILY_RECAP_FLEX_SECONDS = 55.0
+DAILY_RECAP_FLEX_FEATURES = frozenset({'daily_summary'})
+
+
+def daily_recap_flex():
+    return job_flex(features=DAILY_RECAP_FLEX_FEATURES, max_seconds=DAILY_RECAP_FLEX_SECONDS)
+
+
 def budget_ms(feature: str) -> int:
+    job = _job_budget.get()
+    if job is not None and feature in job[1]:
+        return job[0]
     scope = _deadline.get()
     if scope is None or feature not in scope[1]:
         return 0

@@ -20,11 +20,10 @@ which total candidate loss trips at the routed ratio. An incumbent at
 
 | Candidate share | Minimum bake | Trip floor at 60% incumbent | Trip floor at 77% incumbent |
 | ---: | ---: | ---: | ---: |
-| 10% | 30 min | 10 | 19 |
-| 25% | 20 min | 12 | 22 |
-| 50% | 20 min | 14 | 29 |
-| 75% | 20 min | 9 | 16 |
-| 90% | 20 min | 4 | 7 |
+| 10% | 10 min | 10 | 19 |
+
+The 25%, 50%, 75% and 90% stages were retired on 2026-12-14. After the 10%
+stage passes, 100% of new sockets go to the candidate.
 
 At the 77% example, the first stage needs 19 sessions in the smaller arm and trips
 only on total candidate failure at that floor. With the measured median
@@ -33,7 +32,7 @@ would trip.
 These examples illustrate detection limits. The November 26–29 baseline
 contains real provider-path failures and does not identify live dispatch
 or terminal branch on each session outcome. Keep the lane dark pending the
-Release desk investigation and an off-peak incumbent instrumentation run.
+Release desk investigation and an incumbent instrumentation run.
 
 The provisional socket-close ceiling uses the final five minutes of the
 same window. Exclude planned drain closes, require 25 remaining closes per
@@ -58,12 +57,15 @@ The read-only tools are `python3 -m scripts.listen_canary_preflight`,
 `python3 -m scripts.listen_canary_guard RECEIPT.json`, and
 `python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
 --from-share 0 --to-share 10`, run from `backend/`. The route plan carries
-the snapshot fingerprint and preserves unrelated path matchers.
+the snapshot fingerprint and preserves unrelated path matchers. The preflight
+pools all aligned windows per signal and duration. Missing pairs suppress
+the precision estimate.
 
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
 The standalone readback checks the named map, slot A's backend and zonal
-NEGs, and whether the job identity can create a backend in the project.
+NEGs, whether the job identity can create a backend in the project, and
+permission boundaries on `LISTEN_CANARY_DECISION_BUCKET`.
 The first weighted stage brings up slot B with zero route weight and waits
 for its standalone zonal NEGs. If its backend is absent, the job creates it
 with the slot A settings, attaches the four slot B NEGs, and applies and
@@ -74,6 +76,17 @@ and refuses all unresolved results. The release owner can dispatch it
 after workflow review and merge by setting `environment=prod` and
 `expected_sha` to the exact current main SHA. A successful readback only
 establishes the tested permissions.
+
+Before the separately authorized permissions dispatch, Release seeds
+`listen-canary/admission/v1/permission-probe.json` and
+`listen-canary/permission-probe.json` in the decision bucket and records their
+names, generations, sizes, hashes and creation times. After the run Release
+verifies the outside fixture's generation again, posts that evidence with the
+receipt, and removes both fixtures. The job uses only `TestIamPermissions`
+for storage. Its object rows report grants for the named fixtures and leave
+existence to Release's evidence. Its bucket row tests list and create and
+catches unconditional grants. Security uses the reviewed bindings to assess
+object-prefix conditions. Overwrite requires both create and delete.
 
 The zero-replica slot B overlay is
 `backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart
@@ -116,11 +129,16 @@ or a timeout restores the recorded incumbent. Rollback makes no request.
 Release checks the final `listen-canary-receipt-RUN_ID-ATTEMPT` artifact for
 the verified serving slot and digest.
 
-The 100% step follows a successful 90% comparison and starts a 20-minute
+The 100% step follows a successful 10% comparison and starts a 5-minute
 watch against the last incumbent reading. After that watch, the promoted
-slot serves and the old slot drains. Both slots must expose the exact
-reconnect and stream-error series after the off-peak instrumentation roll
-before peak activation. Release records the 24-hour follow-up reading.
+slot serves and the old slot drains actively. When the old slot's backend
+service keeps removed endpoints for at least 300 s
+(`connectionDraining.drainingTimeoutSec`), the adapter scales the old slot
+to zero. Each pod's preStop then closes its sockets with `1012` over 20 s
+plus 240 s, and the adapter waits at most 420 s. With a shorter LB drain it
+keeps the passive wait for zero sockets. Both slots must expose the exact
+reconnect and stream-error series after the instrumentation roll
+before activation. Release records the 24-hour follow-up reading.
 
 ## Coordinator-owned STT experiment
 
@@ -191,9 +209,9 @@ read-only deployment metadata, never customer documents or secret payloads.
 - `gcp_backend_auto_dev.yml` is driven by successful main Release Eligibility
   workflow runs, re-admits the newest eligible main commit and builds that SHA.
   It cannot build #20391's unmerged head.
-- `gcp_backend_listen_helm.yml` checks out main for prod (requested branch for
-  dev), never builds an image, and requires a prod image tag to be an ancestor
-  of main. Its dev branch input is a chart source, not a dev image factory.
+- `gcp_backend_listen_helm.yml` checks out the dispatch commit for prod
+  (requested branch for dev), never builds an image, and requires a prod image
+  tag to be an ancestor of main. Its dev branch input is a chart source, not a dev image factory.
 - The deploy composite builds/smokes/pushes
   `gcr.io/<compute-project>/backend:<git-short=7-sha>`. `cloud-run-only` still
   builds and promotes Cloud Run; `all` also rolls listen. There is no build-only
@@ -228,10 +246,10 @@ flag true. **They do not establish that the image recognizes it.** Coordinator
 must verify that implementation before merge-first deployment. Full enablement
 is a subsequent config PR aligned across chart and runtime overlay.
 
-## Off-peak instrumentation receipt
+## Instrumentation receipt
 
 Release pins the reviewed merge source and admitted digest, then uses the
-approved off-peak Listen Helm path with the existing production gates. Keep
+approved Listen Helm path with the existing production gates. Keep
 slot B at zero for the incumbent instrumentation roll. Record the dispatch
 and drain bounds, the Helm revision, and continuous readiness intervals for
 every serving pod, including the retiring revision. Retain the source records
@@ -254,7 +272,7 @@ seconds for ingestion. The JSON input uses the following fields.
   through the final scrape observation. Each entry contains `pod`, `backend`
   (slot), `revision` (pod-template hash), `ready`, and an optional `retired`
   timestamp. Include retiring pods through the end of their serving interval.
-- Optional `guard_stage` for an off-peak two-arm reading, with the pinned
+- Optional `guard_stage` for a two-arm reading, with the pinned
   `candidate` slot, `share` percentage and the release controller's independent
   `capacity_healthy` boolean. Extract `guard_evidence` from a complete receipt
   and pass it to `python3 -m scripts.listen_canary_guard`.
@@ -288,10 +306,10 @@ evaluates five-minute windows at 15-second cadence from dispatch through drain,
 includes planned reconnects, and uses the same settlement offset for every
 window. Deduplicate the shared socket-end counters by taking the maximum per
 slot, revision and outcome across fresh exporters before differencing. Use
-the same cadence and offset for the subsequent peak comparison.
+the same cadence and offset for the subsequent comparison.
 
 On the first carrier install, a retiring revision without this instrumentation
 leaves the dispatch-through-drain maximum blank. Keep that receipt for
-readiness and stable incumbent evidence. A subsequent approved off-peak roll
+readiness and stable incumbent evidence. A subsequent approved roll
 with both revisions instrumented can supply the comparable fleet maximum.
 The dark lane and protected permission gates remain governed by Release.

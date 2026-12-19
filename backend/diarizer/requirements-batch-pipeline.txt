@@ -13,6 +13,10 @@ cryptography==50.0.2
 # Stage-qualified Firestore reference helper imports the backend HTTP/env types.
 fastapi==0.121.0
 python-dotenv==1.2.2
+# SCA-5987 live /v2/embedding server (diarizer.live_embedding_app) as an MPS client in
+# the worker pod; same pins as the T4 diarizer image (backend/diarizer/requirements.txt).
+uvicorn==0.40.0
+python-multipart==0.0.27
 
 # Decode generation-pinned retained Opus captures; native libopus comes from ffmpeg.
 opuslib==3.0.1

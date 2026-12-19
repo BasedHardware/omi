@@ -74,12 +74,14 @@ backend/
 Shared: Firestore, Redis
 
 backend (main.py)
+  ├── ws ──► pushd /v1/trigger/mirror (private-cloud custody comparison, off by default)
   ├── ws ──► pusher (pusher/) or the gated pushd candidate (backend-go/cmd/pushd)
   ├── ──────► diarizer (diarizer/)
   ├── ──────► vad (modal/; prod: zero)
   ├── ──────► parakeet (parakeet/)
   ├── ──────► modulate / soniox (managed API)
   ├── ──────► nllb-translation (nllb_translation/)
+  ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher

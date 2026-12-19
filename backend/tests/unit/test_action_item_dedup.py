@@ -4,7 +4,7 @@ during conversation extraction.
 
 Critical contract: the helper must (a) return [] when Pinecone isn't
 configured, (b) filter matches below the threshold, (c) swallow Pinecone
-exceptions and return [] (so a Pinecone outage degrades to "no dedup
+exceptions except an explicit query throttle and return [] (so a Pinecone outage degrades to "no dedup
 context" rather than failing the whole conversation pipeline), and
 (d) preserve match order from Pinecone (most-similar first).
 
@@ -22,6 +22,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock
 
+from pinecone import PineconeApiException
 import httpx
 import pytest
 
@@ -50,6 +51,7 @@ def vector_db():
     """
     pinecone_stub = ModuleType("pinecone")
     pinecone_stub.Pinecone = MagicMock
+    pinecone_stub.PineconeApiException = PineconeApiException
 
     firebase_auth_stub = ModuleType("firebase_admin.auth")
     firebase_auth_stub.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
@@ -190,6 +192,25 @@ class TestFindSimilarActionItems:
         result = vector_db.find_similar_action_items('uid-abc', 'buy milk')
 
         assert result == []
+
+    def test_query_429_signals_throttle_without_retry(self, monkeypatch, vector_db):
+        index, embeddings = _setup_mocks(monkeypatch, vector_db, query_raises=PineconeApiException(status=429))
+        with pytest.raises(vector_db.ActionItemQueryThrottled):
+            vector_db.find_similar_action_items('uid-abc', 'buy milk')
+        index.query.assert_called_once()
+        embeddings.embed_query.assert_called_once()
+
+    @pytest.mark.parametrize(
+        'error',
+        [
+            {'embed_raises': PineconeApiException(status=429)},
+            {'query_raises': PineconeApiException(status=503)},
+            {'query_raises': RuntimeError('429')},
+        ],
+    )
+    def test_only_a_query_throttle_signals_recovery(self, monkeypatch, vector_db, error):
+        _setup_mocks(monkeypatch, vector_db, **error)
+        assert vector_db.find_similar_action_items('uid-abc', 'buy milk') == []
 
     def test_embedding_exception_returns_empty(self, monkeypatch, vector_db):
         """An OpenAI embeddings outage must not fail the conversation pipeline."""

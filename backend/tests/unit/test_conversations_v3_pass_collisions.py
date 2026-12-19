@@ -207,6 +207,12 @@ def test_an_open_conversation_and_a_deleted_one_are_told_apart(scene, caplog):
     assert 'doc=missing writer=delete fields=?' in lines(caplog)[-1]
 
 
+def test_historical_batch_append_invalidates_an_ordinary_plan(scene):
+    another_writer(scene.client, R, processing_tier='historical', sync_content_revision=2)
+    with pytest.raises(Conflict, match='source_changed'):
+        scene.commit()
+
+
 def test_a_recording_row_that_only_got_more_speech_is_not_a_collision(scene, caplog):
     another_writer(scene.client, R, transcript_segments=[{'text': 'one'}, {'text': 'two'}])
     assert scene.commit() == {'r'}

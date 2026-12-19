@@ -577,9 +577,8 @@ def test_twitter_verification_only_links_the_callers_persona(monkeypatch, person
         'get_user',
         lambda uid: SimpleNamespace(provider_data=[SimpleNamespace(provider_id='google.com')]),
     )
-    monkeypatch.setattr(
-        apps_router, 'verify_latest_tweet', AsyncMock(return_value={'tweet': 'fixture', 'verified': True})
-    )
+    verify = AsyncMock(return_value={'tweet': 'fixture', 'verified': True})
+    monkeypatch.setattr(apps_router, 'verify_latest_tweet', verify)
     monkeypatch.setattr(apps_router, 'get_persona_by_id_db', lambda persona_id: persona)
     monkeypatch.setattr(apps_router, 'add_twitter_to_persona', add)
     api = FastAPI()
@@ -596,4 +595,5 @@ def test_twitter_verification_only_links_the_callers_persona(monkeypatch, person
         assert response.json()['persona_id'] == 'persona-1'
         add.assert_awaited_once_with('calendar', 'persona-1', 'owner')
     else:
+        verify.assert_not_awaited()
         add.assert_not_awaited()

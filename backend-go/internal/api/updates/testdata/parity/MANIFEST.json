@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "updates-releases-failed-refresh-no-lkg-serves-what-it-read",
+      "sha256": "98a8f3e7aea13a360c04630f7010171afd9390f9e383ab8df86bb903362d788f"
+    }
+  ],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/firmware.py": "d84bbc87419371b3197549866785938d8500cbfb85bf67f692ddd00d9e36612c",
+    "backend/utils/github_releases.py": "7fcd133ab3b6518518872a1e9d04c8535df43d3af6efb87ab668058a35715c1f"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "updates-releases"
+}

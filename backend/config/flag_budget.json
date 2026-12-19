@@ -24,8 +24,13 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 147,
+  "budget": 145,
   "names": {
+    "K_SERVICE": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -80,6 +85,16 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR C kill switch: lease-grant validity window (0, 15 or 60 s) for the GPU submit recheck; 0 or unset rechecks every submit, without an image roll."
+    },
+    "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR A ship-on kill switch: one shared read-only recheck fence per owner in authorize-compute; false restores the per-lease fence."
+    },
     "BATCH_ADMISSION_PARALLEL_CALLS": {
       "owner": "planscost",
       "review_by": "2026-12-06",
@@ -88,6 +103,11 @@
     "BATCH_ALLOWANCE_HOLD_RETRY_SECONDS": {
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-14"
+    },
+    "BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "SCA-5987 Track 1A: GPU admission moves to backend-integration and keeps a 2 h hold apart from its 24 h provider-STT hold."
     },
     "BATCH_ALLOWANCE_INTAKE_PARK_ENABLED": {
       "owner": "batch-pipeline",
@@ -114,6 +134,18 @@
       "review_by": "2026-12-18",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_ADMISSION_API_URL": {
+      "owner": "margin / SCA-5987 Track 1A",
+      "review_by": "2027-01-15"
+    },
+    "BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
+    "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"
     },
@@ -139,6 +171,10 @@
     "BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS": {
       "owner": "quality-12h/Q12-BB",
       "review_by": "2026-12-16"
+    },
+    "BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
     },
     "BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR": {
       "owner": "quality-12h/Q12-BB",
@@ -408,6 +444,11 @@
     "BATCH_PIPELINE_PUBLISH_CONCURRENCY": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-31",
+      "reason": "Restart-only switch that stops the local Python scheduler so GPU workers run only Go flights; Release activates it after Python intake and ready reach 0, then the switch retires with the Python scheduler."
+    },
     "BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED": {
       "owner": "provider-stt-drain",
       "review_by": "2026-12-14",
@@ -438,6 +479,16 @@
     },
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_SWEEP_LEADER_ONLY": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2027-01-15",
+      "reason": "SCA-7495: ship-on ops kill switch; the serving projection sweep runs on one lease holder instead of every instance"
+    },
+    "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-23",
+      "reason": "SCA-7495: reversible removal of the duplicate periodic quarantine scan"
     },
     "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
       "owner": "Goal: Pipeline",
@@ -471,6 +522,11 @@
     },
     "BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-01-18",
+      "reason": "SCA-7495: keeps Python batch artifact cleanup and the Go-only Record drain running on backend-integration after the CR-2 serving-off flip; retire with the Python batch pipeline."
     },
     "BATCH_PIPELINE_SERVING_ENABLED": {
       "seeded": "2026-10-25"
@@ -529,10 +585,20 @@
     "BATCH_PIPELINE_UNIT_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_PYTHON_INTAKE_REFUSE": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2026-12-20",
+      "reason": "Go cutover: stops the Python batch intake paths that have no Go route so BATCH_PIPELINE_SERVING_ENABLED can be turned off; retire with the Python batch pipeline."
+    },
     "BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED": {
       "owner": "margin / SCA-1800",
       "review_by": "2026-12-03",
       "reason": "SCA-1800: retain the rollback switch for upload coalescing on backend-integration and backend-sync. Margin to review Release's effective-setting and safe-drain evidence and identify a permanent budget slot by 2026-12-03."
+    },
+    "BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED": {
+      "owner": "Goal: Margin / SCA-5987",
+      "review_by": "2027-01-31",
+      "reason": "Ship-on kill switch for the dev-L4 Bench A kernel fast path (TDT graph reservation, WeSpeaker-only TF32, two-anchor single-speaker bypass); retire after the prod omi_batch_pipeline audio-h/L4-h readback"
     },
     "BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED": {
       "owner": "planscost / gpu efficiency sprint",
@@ -642,6 +708,11 @@
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
     },
+    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-14",
+      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
+    },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",
       "review_by": "2026-12-13"
@@ -670,6 +741,16 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve vendor policy tuning for prices, caps, GPU floor and language coverage pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "Kill switch for the 2026-12-14 multilingual batch split (SCA-4917): false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS; retire both with the next table change once the split reads clean"
+    },
+    "BATCH_VENDOR_ROUTE_TABLE_PREVIOUS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "The route table BATCH_VENDOR_ROUTE_TABLE replaced (soniox-unsupported-1127), served only when BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false (SCA-4917)"
     },
     "BATCH_VENDOR_ROUTING_ENABLED": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
@@ -769,6 +850,12 @@
     "FIRESTORE_EMULATOR_HOST": {
       "seeded": "2026-10-25"
     },
+    "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-24",
+      "reason": "SCA-9468 independent control for verified Record replay across engine pins",
+      "registry": "config/feature-flags.yaml"
+    },
     "HOME_EMPTY_OUTPUT_NOISE": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",
@@ -835,12 +922,6 @@
       "reason": "six-hour capture-recency window for live-ready queue metrics"
     },
     "MIN_EMBEDDING_AUDIO_DURATION": {
-      "seeded": "2026-10-25"
-    },
-    "MOBILE_STANDARD_BATCH_ENABLED": {
-      "seeded": "2026-10-25"
-    },
-    "MOBILE_STANDARD_BATCH_PERCENT": {
       "seeded": "2026-10-25"
     },
     "MODULATE_API_KEY": {
@@ -1374,6 +1455,16 @@
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
     },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_PORT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Chart-set port of the live /v2/embedding MPS client in batch L4 pods; unset serves none; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Required device cap of the live embedding MPS client (2560M per the dev L4 Bench B); SCA-5987"
+    },
     "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
       "owner": "batch-pipeline",
       "review_by": "2027-02-01",
@@ -1421,10 +1512,58 @@
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
       "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates, one for the whole pilot; empty runs nothing; delete with the switch"
+    },
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-31",
+      "reason": "Per-owner Parakeet GPU phrase boosting kill switch: default off until vocabularies flow (PR 2) and a canary qualifies it; delete the switch once it is on at 100%"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed owner tags/units or *; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed owner tags (sha256(uid)[:12]) or *; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed unit ids; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: bounded hourly unpark rate cap (default 200, clamped 1..2000, 0 disables); delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "MOBILE_STANDARD_BATCH_ENABLED": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
+    "MOBILE_STANDARD_BATCH_PERCENT": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
     "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
       "on": "2026-12-09",
       "replaced_by": null

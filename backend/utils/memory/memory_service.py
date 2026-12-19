@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from pydantic import ValidationError
 
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
+from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
 from utils.memory.index_window import (
@@ -90,6 +92,8 @@ from utils.other.list_budget import (
     ListReadBudgetExhausted,
     budgeted_document_get,
     budgeted_get_all,
+    budgeted_stream_list,
+    LIST_READ_MIN_RPC_SECONDS,
     canonical_scan_window_size,
     indexed_list_reads_enabled,
 )
@@ -137,6 +141,7 @@ from utils.memory.knowledge_ledger import (
     evidence_id_for_ledger_provenance,
     reopen_standalone_fact,
 )
+from utils.memory.legacy_backfill import legacy_backfill_memory_id
 from utils.memory.ledger_history_policy import is_ledger_history_item
 from utils.memory.category_reads import read_category_window
 from utils.memory.compatibility_reads import CompatibilityReadState, memory_sort_key, next_historical_scan_limit
@@ -167,6 +172,8 @@ from utils.metrics import (
     MEMORY_HISTORICAL_SUPPRESSION_TOTAL,
     MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL,
 )
+from utils.observability.fallback import record_fallback
+from utils.observability.reasons import FallbackReason, HistoricalKeywordSearchOutcome, ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +185,10 @@ MAX_LEDGER_HISTORY_PROVIDER_WINDOW = 500
 MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
 _LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
+
+# REST dispatches through the same registry as MCP tools. Keep its deadline
+# out of tool arguments and out of canonical read admission/retries.
+mcp_keyword_budget: ContextVar[Optional[ListReadBudget]] = ContextVar("mcp_keyword_budget", default=None)
 
 _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explicit_deletion", default=False)
 
@@ -823,6 +834,12 @@ class HistoricalMemoryRecord:
     hydrated: bool = True
 
 
+def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
+    words = {token.lower() for token in (query or "").replace(".", " ").replace(",", " ").split()}
+    tokens = {word for word in words if len(word) > 2} or words
+    return (lambda lower: any(token in lower for token in tokens)) if tokens else None
+
+
 class HistoricalMemoryAdapter:
     """Bounded, protected, read-only reader for historical memory documents.
 
@@ -1271,6 +1288,22 @@ class HistoricalMemoryAdapter:
             return None
         return self._adapt(uid, raw)
 
+    def searchable_record(
+        self, uid: str, raw: MemoryPayload, device_scope_request: Optional[DeviceScopeRequest], *, check_deleted: bool
+    ) -> Optional[HistoricalMemoryRecord]:
+        if check_deleted and (
+            any(raw.get(k) for k in ('deleted', 'is_deleted', 'deleted_at'))
+            or raw.get('status') in {'tombstoned', 'deleted', 'purged', 'superseded'}
+            or raw.get('source_state') in {'tombstoned', 'purged'}
+        ):
+            return None
+        record = self._adapt(uid, raw)
+        if record is None or not self.matches_device(record, device_scope_request):
+            return None
+        if record.memory.is_locked or record.memory.user_review is False or record.memory.invalid_at is not None:
+            return None
+        return record
+
     def search(
         self,
         uid: str,
@@ -1315,16 +1348,8 @@ class HistoricalMemoryAdapter:
             raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
         by_id: Dict[str, HistoricalMemoryRecord] = {}
         for raw in rows:
-            if budget is not None and (
-                any(raw.get(k) for k in ('deleted', 'is_deleted', 'deleted_at'))
-                or raw.get('status') in {'tombstoned', 'deleted', 'purged', 'superseded'}
-                or raw.get('source_state') in {'tombstoned', 'purged'}
-            ):
-                continue
-            record = self._adapt(uid, raw)
-            if record is None or not self.matches_device(record, device_scope_request):
-                continue
-            if record.memory.is_locked or record.memory.user_review is False or record.memory.invalid_at is not None:
+            record = self.searchable_record(uid, raw, device_scope_request, check_deleted=budget is not None)
+            if record is None:
                 continue
             by_id.setdefault(record.memory.id, record)
         return [
@@ -2052,6 +2077,16 @@ class MemoryService:
             return status
         raise HTTPException(status_code=503, detail="Canonical memory unavailable")
 
+    @staticmethod
+    def _is_deletion_receipt(snapshot: Any, uid: str, receipt_id: str) -> bool:
+        payload = snapshot.to_dict() if getattr(snapshot, "exists", False) is True else None
+        return (
+            isinstance(payload, dict)
+            and payload.get("schema_version") == "memory_deletion_receipt.v2"
+            and payload.get("uid") == uid
+            and payload.get("receipt_id") == receipt_id
+        )
+
     def _canonical_status(
         self, uid: str, memory_id: str, *, budget: Optional[ListReadBudget] = None, canonical_absent: bool = False
     ) -> Optional[MemoryItemStatus]:
@@ -2077,15 +2112,8 @@ class MemoryService:
             receipt = budgeted_document_get(
                 client.document(f"{MemoryCollections(uid=uid).memory_deletion_receipts}/{receipt_id}"), budget
             )
-            if getattr(receipt, "exists", False) is True:
-                receipt_payload = receipt.to_dict()
-                if (
-                    isinstance(receipt_payload, dict)
-                    and receipt_payload.get("schema_version") == "memory_deletion_receipt.v2"
-                    and receipt_payload.get("uid") == uid
-                    and receipt_payload.get("receipt_id") == receipt_id
-                ):
-                    return MemoryItemStatus.tombstoned
+            if self._is_deletion_receipt(receipt, uid, receipt_id):
+                return MemoryItemStatus.tombstoned
             override = budgeted_document_get(
                 client.document(f"{MemoryCollections(uid=uid).memory_historical_overrides}/{memory_id}"), budget
             )
@@ -2644,6 +2672,7 @@ class MemoryService:
         memory_ids: List[str],
         *,
         budget: Optional[ListReadBudget] = None,
+        search_receipts: bool = False,
     ) -> Dict[str, MemoryItemStatus]:
         """Amortize missing-document charges without retaining negative results.
 
@@ -2667,8 +2696,12 @@ class MemoryService:
                 refs = [client.document(f'{collection}/{memory_id}') for memory_id in missing_ids]
                 try:
                     query = client.collection(collection).where(filter=FieldFilter('__name__', 'in', refs))
-                    snapshots = projected_stream_list(query, budget, surface='status_pairs')
-                    if not snapshots and budget is not None:
+                    snapshots = (
+                        budgeted_stream_list(query, budget)
+                        if search_receipts
+                        else projected_stream_list(query, budget, surface='status_pairs')
+                    )
+                    if not snapshots and budget is not None and not (search_receipts and budget.strict_documents):
                         budget.charge(1)  # Empty-query billing floor.
                 except ListReadBudgetExhausted:
                     raise
@@ -2686,6 +2719,12 @@ class MemoryService:
                     else:
                         next_missing_ids.append(memory_id)
                 missing_ids = next_missing_ids
+            if search_receipts and missing_ids:
+                receipts = {privacy_deletion_receipt_id(uid, key): key for key in missing_ids}
+                refs = [client.document(f'{collections.memory_deletion_receipts}/{key}') for key in receipts]
+                for snapshot in budgeted_get_all(client, refs, budget):
+                    if self._is_deletion_receipt(snapshot, uid, snapshot.id):
+                        statuses[receipts[snapshot.id]] = MemoryItemStatus.tombstoned
         return statuses
 
     @staticmethod
@@ -2868,6 +2907,7 @@ class MemoryService:
         include_archive: bool = False,
         now: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
@@ -2884,6 +2924,8 @@ class MemoryService:
             as_of=as_of,
             authoritative=authoritative,
         )
+        if budget is not None and max_scan_rows is not None:
+            budget.enable_scan_cap(max_scan_rows)
         if reuse_compatibility_reads:
             # Allocated inside the resilience attempt: a whole-operation retry
             # gets fresh evidence and every call drops it on return.
@@ -2963,6 +3005,9 @@ class MemoryService:
             logger.warning("canonical list keyset unavailable; merging historical rows only")
             canonical_unavailable = exc
             canonical = []
+        if authoritative and budget is not None and budget.scan_cap_reached:
+            MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL.labels(origin="canonical").inc(len(canonical))
+            return canonical[bounded_offset : bounded_offset + bounded_limit]
         canonical_ids = {memory.id for memory in canonical}
         # Adaptive historical scan: a suppressed newest-first prefix must not
         # hide later visible historical rows that belong in this merged page.
@@ -2983,15 +3028,33 @@ class MemoryService:
         kept_stub_ids: Set[str] = set()
         try:
             while True:
-                historical = self.history.read(
-                    uid,
-                    limit=historical_limit,
-                    offset=0,
-                    device_scope_request=device_scope_request,
-                    hydrate=False,
-                    budget=budget,
-                    **({"index_state": read_state.index} if read_state is not None else {}),
-                )
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    remaining_scan_rows = budget.remaining_scan_rows or 0
+                    # The historical index has two ordered windows. Reserve
+                    # three reads per candidate for status (item + override)
+                    # and later hydration, then let the index spend the rest.
+                    # This keeps both windows complete for pages that fit
+                    # under the aggregate cap without a fixed stage fraction.
+                    candidate_capacity = min(bounded_limit, remaining_scan_rows // 5)
+                    index_allowance = min(remaining_scan_rows, candidate_capacity * 2)
+                    budget.reserve_scan_rows(remaining_scan_rows - index_allowance)
+                try:
+                    historical = self.history.read(
+                        uid,
+                        limit=historical_limit,
+                        offset=0,
+                        device_scope_request=device_scope_request,
+                        hydrate=False,
+                        budget=budget,
+                        **({"index_state": read_state.index} if read_state is not None else {}),
+                    )
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 if authoritative and budget is not None:
                     budget.check()
                 merged = list(canonical)
@@ -3004,12 +3067,32 @@ class MemoryService:
                     for record in historical
                     if record.memory.id and record.memory.id not in status_ids_read
                 ]
-                if unread_ids:
-                    statuses.update(self.canonical_statuses(uid, unread_ids, budget=budget))
-                    status_ids_read.update(unread_ids)
+                status_read_ids = unread_ids
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    # The supported get_all path checks each id in at most two
+                    # collections (canonical item, then override when missing).
+                    # Spend the actual post-index allowance on those checks;
+                    # hydration uses whatever remains after status verification.
+                    status_allowance = budget.available_scan_rows or 0
+                    status_read_ids = unread_ids[: status_allowance // 2]
+                    if len(status_read_ids) < len(unread_ids):
+                        budget.mark_scan_truncated()
+                try:
+                    if status_read_ids:
+                        statuses.update(self.canonical_statuses(uid, status_read_ids, budget=budget))
+                        status_ids_read.update(status_read_ids)
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 for record in historical:
                     if record.memory.id in canonical_ids:
                         identity_suppressed += 1
+                        continue
+                    if record.memory.id not in status_ids_read:
                         continue
                     if statuses.get(record.memory.id) in {
                         MemoryItemStatus.active,
@@ -3049,12 +3132,15 @@ class MemoryService:
                     historical_limit,
                     step=max(bounded_limit, window),
                 )
-        except ListReadBudgetExhausted:
-            if authoritative:
+        except ListReadBudgetExhausted as exc:
+            if authoritative and exc.reason != 'scan_cap':
                 raise
-            # The shared request budget ended this read mid-merge. ``merged``
-            # holds the last fully assembled round; keep the merged view from
-            # the last completed round so the page stays an honest prefix.
+            # Keep only rows whose authority was fully established. In an
+            # authoritative search, an exhausted scan cap may interrupt a
+            # status lookup, so legacy rows without a completed status check
+            # cannot join the page.
+            if authoritative:
+                merged = list(canonical)
             truncated = True
 
         if canonical_unavailable is not None and historical_kept == 0 and not canonical:
@@ -3591,15 +3677,10 @@ class MemoryService:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory search unavailable") from exc
-        if ledger_kinds is not None or (vector_only and not owner_summary):
-            # The default vector-only ledger surface is canonical-only. Legacy
-            # vector/storage search is a separate historical tool and must not
-            # be merged here: aside from leaking stamped compatibility rows,
-            # its provider outage would make current ledger search unavailable.
-            # Owner-summary search explicitly includes both stores after successful
-            # canonical checks (owner ruling 2026-11-15), never as an error fallback.
-            historical: List[MemorySearchMatch] = []
-        else:
+        vector_history = os.getenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "").strip().lower() == "on"
+        history_eligible = ledger_kinds is None and (not vector_only or owner_summary)
+        historical: List[MemorySearchMatch] = []
+        if history_eligible and vector_history:
             historical_options: Dict[str, Any] = {}
             if owner_summary and budget is not None:
                 historical_options.update(budget=budget, owner_summary=True)
@@ -3626,14 +3707,7 @@ class MemoryService:
                 continue
             by_id[match.memory.id] = match
 
-        def _result_allowed(memory: MemoryDB) -> bool:
-            if result_filter is not None and not result_filter(memory):
-                return False
-            # Search is an automated evidence consumer, including explicit
-            # dated recall. Owner history inspection uses list/history routes.
-            return True
-
-        results = [match for match in by_id.values() if _result_allowed(match.memory)]
+        results = [match for match in by_id.values() if result_filter is None or result_filter(match.memory)]
 
         def timestamp(match: MemorySearchMatch) -> float:
             value = getattr(match.memory, "updated_at", None) or getattr(match.memory, "created_at", None)
@@ -3644,7 +3718,70 @@ class MemoryService:
             return value.timestamp()
 
         results.sort(key=lambda match: (-float(match.score), -timestamp(match), match.memory.id))
-        return results[:capped]
+        results = results[:capped]
+        matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
+        budget = budget or mcp_keyword_budget.get()
+        if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
+            return results
+        budget = budget or ListReadBudget.for_request(None, route='historical-search')
+        outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
+        source_allowance = (
+            budget.remaining_documents if budget.strict_documents else memories_db.HISTORICAL_SEARCH_WINDOW
+        )
+        try:
+            rows = memory_store_read(
+                memories_db.recent_search_memories, uid, budget=budget, firestore_client=self.db_client
+            )
+            if len(rows) < source_allowance or source_allowance >= memories_db.HISTORICAL_SEARCH_WINDOW:
+                window = str(len(rows) == memories_db.HISTORICAL_SEARCH_WINDOW).lower()
+            candidates = []
+            phrase = query.strip().lower()
+            for raw in rows:
+                # archive_requires_explicit_query: owner summaries may search all tiers.
+                if not owner_summary and any(
+                    raw.get(key) == MemoryTier.archive for key in ('memory_tier', 'tier', 'layer')
+                ):
+                    continue
+                record = self.history.searchable_record(uid, raw, device_scope_request, check_deleted=True)
+                if record is None or record.memory.id in by_id or (result_filter and not result_filter(record.memory)):
+                    continue
+                content = record.memory.content.lower()
+                if matcher(content):
+                    candidates.append(MemorySearchMatch(record.memory, float(phrase in content)))
+            candidates = sorted(candidates, key=lambda match: -match.score)[:10]
+            ids = [match.memory.id for match in candidates]
+            pairs = {key: legacy_backfill_memory_id(uid=uid, legacy_memory_id=key) for key in ids}
+            statuses = self._canonical_statuses_by_query(
+                uid, list(dict.fromkeys((*pairs, *pairs.values()))), budget=budget, search_receipts=True
+            )
+            masked = set(statuses).union(by_id)
+            hits = [m for m in candidates if m.memory.id not in masked and pairs[m.memory.id] not in masked]
+            canonical_count = len(results)
+            if hits and hits[0].score and canonical_count == capped:
+                canonical_count -= 1
+            returned = hits[: capped - canonical_count]
+            outcome = (
+                HistoricalKeywordSearchOutcome.MATCH
+                if returned
+                else HistoricalKeywordSearchOutcome.NO_MATCH if rows else HistoricalKeywordSearchOutcome.EMPTY
+            )
+            return results[:canonical_count] + returned
+        except Exception:
+            # Keep the canonical page. A failed scan cannot authorize historical hits.
+            record_fallback(
+                component='firestore_read',
+                from_mode='historical_keyword_search',
+                to_mode='canonical_search',
+                reason=FallbackReason.UNAVAILABLE,
+                outcome='degraded',
+                log=logger,
+            )
+            return results
+        finally:
+            HISTORICAL_KEYWORD_SEARCHES.labels(
+                outcome=reason_label(ReasonFamily.HISTORICAL_KEYWORD_SEARCH, outcome, HistoricalKeywordSearchOutcome),
+                window_full=window,
+            ).inc()
 
     @staticmethod
     def _is_ledger_history_item(item: MemoryItem, row: MemoryDB) -> bool:
@@ -3845,6 +3982,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Return one default-memory product view across both physical origins.
 
@@ -3883,13 +4021,13 @@ class MemoryService:
         if budget is not None:
             budget.check()
             read_kwargs["budget"] = budget
+        if max_scan_rows is not None:
+            read_kwargs["max_scan_rows"] = max_scan_rows
         # Search keeps the authoritative collection read. List reads are the
         # path that must not stream ``memory_items``.
         rows = self.read(uid, authoritative=True, **read_kwargs)
 
-        query_words = {token.lower() for token in (query or "").replace(".", " ").replace(",", " ").split()}
-        # Words of two characters or fewer drop only beside a longer word; a non-blank query always filters.
-        query_tokens = {token for token in query_words if len(token) > 2} or query_words
+        matcher = _memory_word_matcher(query)
         items: List[Dict[str, Any]] = []
         for memory in rows:
             if budget is not None:
@@ -3903,8 +4041,7 @@ class MemoryService:
             if memory.invalid_at is not None or memory.user_review is False:
                 continue
             content = memory.content or ""
-            content_lower = content.lower()
-            if (query or "").strip() and not any(token in content_lower for token in query_tokens):
+            if (query or "").strip() and (matcher is None or not matcher(content.lower())):
                 continue
             tier = memory.memory_tier or MemoryTier.long_term
             source = memory.evidence[0].source_id if memory.evidence else None

@@ -246,10 +246,16 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     )
     assert ensured == ['plan_revenue_daily']
     assert res == {'plan_revenue_daily_trials': 1}
-    assert len(bq_calls) == 2
+    assert len(bq_calls) == 3
     assert bq_calls[0][0][0] == 'load'
     assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in bq_calls[1][1]
     assert 'SET standard_trialing_subs = s.standard_trialing_subs' in bq_calls[1][1]
+    # Fill-only: a settled day keeps the credit written beside its own mrr_usd (audit F1).
+    assert 'WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;' in bq_calls[1][1]
+    # Profit basis 2026-12-18.1 columns fill on their own NULL test and never touch the credit.
+    assert 'SET prepaid_revenue_usd_day = s.prepaid_revenue_usd_day' in bq_calls[2][1]
+    assert 't.trial_credit_organic_delta_usd_day IS NULL' in bq_calls[2][1]
+    assert 'trial_credit_usd_day =' not in bq_calls[2][1]
     assert removed  # temp stage table cleaned up
 
 
@@ -436,3 +442,264 @@ def test_trial_windows_hash_the_owner_and_keep_only_omi_plan_trials():
     assert by_hash[user_b]['ended_at'] == utc_ts('2026-11-03')
     text = json.dumps(art)
     assert 'user-' not in text and 'sub_' not in text  # no raw uid or subscription id on disk
+
+
+def test_trial_converting_between_day_and_snapshot_is_never_in_both_mrr_and_trial_credit():
+    """Astra FinOps audit 2026-12-17: day D's mrr_usd comes from the book pulled about D+2, while
+    trial credit is rebuilt as-of the end of D. A trial converting between the two must land in
+    exactly one of them: the book's MRR once it pays, the trial credit while it still trials."""
+    ps = load('pull_stripe')
+    # Cohort: one 14d monthly trial ended 2026-11-03 and paid -> 100% monthly conversion.
+    cohort = make_sub('cohort', created='2026-10-20', trial_start='2026-10-20', trial_end='2026-11-03', status='active')
+    invoices = [make_invoice('cohort', '2026-11-04')]
+    # Trialing at the end of 2026-12-13; converts 2026-12-15, before the pull that snapshots the book.
+    converted = make_sub(
+        'converted', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-15', status='active'
+    )
+    # Same dates, still trialing when the book is pulled.
+    still_trialing = make_sub(
+        'still', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-16', status='trialing'
+    )
+    subs = [cohort, converted, still_trialing]
+    for i, s in enumerate(subs):
+        s['customer'] = f'cus_{i}'
+        s['items']['data'][0]['price']['id'] = 'price_neo_month'
+
+    day = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    book = ps.summarize_book(subs, {'price_neo_month': 'neo'})
+    neo = next(r for r in book['by_plan'] if r['plan'] == 'neo')
+
+    assert day['date'] == '2026-12-13'
+    assert day['conversion_rate_month'] == 1.0
+    # Only the subscription still trialing in the book is credited: $19.99 × 100% ÷ 30.44.
+    assert day['standard_trialing_subs'] == 1
+    assert day['trial_credit_usd_day'] == round(19.99 / ps.TRIAL_DAYS_PER_MONTH, 4)
+    # The converted one is in the book's MRR (with the cohort payer), the still-trialing one is not.
+    assert neo['mrr_usd'] == round(2 * 19.99, 2)
+    assert neo['trialing_subs'] == 1
+    # Together: each subscription's $19.99 counted once.
+    assert neo['mrr_usd'] + day['trial_credit_usd_day'] * ps.TRIAL_DAYS_PER_MONTH == pytest.approx(3 * 19.99, abs=0.01)
+
+    # Snapshot taken before the conversion: the same subscription is a trial, not MRR.
+    converted['status'] = 'trialing'
+    day = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    neo = next(r for r in ps.summarize_book(subs, {'price_neo_month': 'neo'})['by_plan'] if r['plan'] == 'neo')
+    assert day['standard_trialing_subs'] == 2
+    assert neo['mrr_usd'] == round(19.99, 2)
+
+
+def test_spend_only_backfill_keeps_trial_credit_for_a_sub_that_converted_after_the_day():
+    """Astra FinOps audit F1/F2: a spend-only backfill writes no mrr_usd, so excluding today's
+    payers would drop a trial that converted after day D from both legs of D."""
+    ps = load('pull_stripe')
+    cohort = make_sub('cohort', created='2026-10-20', trial_start='2026-10-20', trial_end='2026-11-03', status='active')
+    invoices = [make_invoice('cohort', '2026-11-04')]
+    converted = make_sub(
+        'converted', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-15', status='active'
+    )
+    for i, s in enumerate((cohort, converted)):
+        s['customer'] = f'cus_{i}'
+        s['items']['data'][0]['price']['id'] = 'price_neo_month'
+    subs = [cohort, converted]
+
+    full = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    assert full['standard_trialing_subs'] == 0  # counted once, in the same run's mrr_usd
+
+    rows = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13', exclude_paying_book=False)
+    backfill = rows[0]
+    assert backfill['standard_trialing_subs'] == 1
+    assert backfill['trial_credit_usd_day'] == round(19.99 / ps.TRIAL_DAYS_PER_MONTH, 4)
+
+
+# --- Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic conversion ---
+
+YEAR_DAY = 269.91 / 12 / 30.44
+
+
+def _year_code(start: str, end: str) -> dict:
+    return {
+        'coupon': {'id': 'omi_shopify_pro_year_20261102', 'percent_off': 100},
+        'start': utc_ts(start),
+        'end': utc_ts(end),
+    }
+
+
+def test_prepaid_term_amortizes_list_price_and_stops_on_ended_at_not_canceled_at():
+    ps = load('pull_stripe')
+    sub = make_sub(
+        'p1', created='2026-11-01', trial_start='2026-11-01', trial_end='2027-11-08', interval='year', unit_amount=26991
+    )
+    sub['metadata'] = {'prepaid_days': '365', 'prepaid_code_redemption': '1'}
+    sub['canceled_at'] = utc_ts('2026-11-01')  # scheduled no-card grant: never a stop
+    sub['cancel_at'] = sub['trial_end']
+    term = ps.prepaid_term(sub)
+    assert term['end'] - term['start'] == 365 * 86400
+    assert term['usd_day'] == pytest.approx(YEAR_DAY)
+    day_end = utc_ts('2026-12-15', hour=23)
+    assert ps.prepaid_revenue_day([term], day_end) == pytest.approx(YEAR_DAY)
+    sub['ended_at'] = utc_ts('2026-12-10')
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], day_end) == 0.0
+
+
+def test_prepaid_code_without_a_trial_runs_to_cancel_at_while_the_book_carries_zero():
+    ps = load('pull_stripe')
+    # prepaid_code_redemption.py: a 100%-off promotion code and cancel_at, no trial.
+    sub = make_sub(
+        'pc',
+        created='2026-12-01',
+        trial_start='2026-12-01',
+        trial_end='2026-12-01',
+        interval='year',
+        unit_amount=26991,
+        status='active',
+        percent_off=100,
+    )
+    sub['trial_start'] = sub['trial_end'] = None
+    sub['metadata'] = {'prepaid_code_redemption': '1'}
+    sub['start_date'] = utc_ts('2026-12-01')
+    sub['cancel_at'] = utc_ts('2027-03-01')
+    term = ps.prepaid_term(sub)
+    assert ps.prepaid_revenue_day([term], utc_ts('2026-12-15', hour=23)) == pytest.approx(YEAR_DAY)
+    assert ps.prepaid_revenue_day([term], utc_ts('2027-03-02', hour=23)) == 0.0
+    # Without the 100%-off discount the book counts it at full price: never recognized twice.
+    del sub['discount']
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], utc_ts('2026-12-15', hour=23)) == 0.0
+
+
+def test_a_trial_window_the_same_snapshot_books_as_paying_is_not_recognized():
+    ps = load('pull_stripe')
+    sub = make_sub(
+        'pp',
+        created='2026-12-10',
+        trial_start='2026-12-10',
+        trial_end='2026-12-14',
+        interval='year',
+        unit_amount=26991,
+        status='active',
+    )
+    sub['metadata'] = {'shopify_order': '1002'}
+    cohort = make_sub('co', created='2026-11-01', trial_start='2026-11-01', trial_end='2026-11-08', status='canceled')
+    day = '2026-12-12'
+    (live,) = ps.compute_trial_conversion_daily([sub, cohort], [], day, day)
+    (backfill,) = ps.compute_trial_conversion_daily([sub, cohort], [], day, day, exclude_paying_book=False)
+    assert live['prepaid_revenue_usd_day'] == 0.0  # in this snapshot's mrr_usd already
+    assert backfill['prepaid_revenue_usd_day'] == pytest.approx(YEAR_DAY, abs=1e-3)
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub, book_paying=True)], utc_ts(day, hour=23)) == 0.0
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], utc_ts(day, hour=23)) == pytest.approx(YEAR_DAY)
+
+
+def test_year_code_the_book_already_carries_is_not_recognized_twice():
+    ps = load('pull_stripe')
+    sub = make_sub(
+        'y1',
+        created='2026-11-10',
+        trial_start='2026-11-10',
+        trial_end='2026-11-17',
+        interval='year',
+        unit_amount=26991,
+        status='active',
+    )
+    sub['discounts'] = [_year_code('2026-11-10', '2027-11-10')]
+    day_end = utc_ts('2026-12-15', hour=23)
+    # No singular discount: apply_coupon books it at full price in mrr_usd, so no prepaid revenue.
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], day_end) == 0.0
+    sub['discount'] = _year_code('2026-11-10', '2027-11-10')
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], day_end) == pytest.approx(YEAR_DAY)
+
+
+def test_organic_cohort_and_credit_exclude_prepaid_and_full_coupons():
+    ps = load('pull_stripe')
+    subs, invoices = [], []
+    for i in range(4):
+        subs.append(
+            make_sub(
+                f'o{i}',
+                created='2026-11-01',
+                trial_start='2026-11-01',
+                trial_end='2026-11-08',
+                interval='year',
+                unit_amount=26991,
+                status='active' if i < 2 else 'canceled',
+            )
+        )
+    invoices += [make_invoice('o0', '2026-11-09', 26991), make_invoice('o1', '2026-11-10', 26991)]
+    for i in range(4):
+        shop = make_sub(
+            f's{i}',
+            created='2026-11-01',
+            trial_start='2026-11-01',
+            trial_end='2026-11-08',
+            interval='year',
+            unit_amount=26991,
+            status='active',
+        )
+        shop['discount'] = _year_code('2026-11-01', '2027-11-01')
+        subs.append(shop)
+    creators = make_sub(
+        'cr',
+        created='2026-11-01',
+        trial_start='2026-11-01',
+        trial_end='2026-11-08',
+        interval='year',
+        unit_amount=26991,
+        percent_off=100,
+    )
+    subs.append(creators)
+    # A current 7-day organic trial and a current Shopify prepaid 7-day trial.
+    subs.append(
+        make_sub(
+            't_org',
+            created='2026-12-12',
+            trial_start='2026-12-12',
+            trial_end='2026-12-19',
+            interval='year',
+            unit_amount=26991,
+        )
+    )
+    prepaid = make_sub(
+        't_pre',
+        created='2026-12-12',
+        trial_start='2026-12-12',
+        trial_end='2026-12-19',
+        interval='year',
+        unit_amount=26991,
+    )
+    prepaid['metadata'] = {'shopify_order': '1001'}
+    subs.append(prepaid)
+    rows = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-15', '2026-12-15', exclude_paying_book=False)
+    (row,) = rows
+    assert row['cohort_trials'] == 9
+    assert row['trial_conversion_rate'] == pytest.approx(2 / 9)
+    assert row['trial_conversion_rate_organic'] == pytest.approx(0.5)
+    # Published credit: both current trials at the headline rate. Organic: only t_org, at 50%.
+    credit = 2 * (269.91 / 12) * (2 / 9) / 30.44
+    organic = (269.91 / 12) * 0.5 / 30.44
+    assert row['trial_credit_usd_day'] == pytest.approx(credit, abs=1e-4)
+    assert row['trial_credit_organic_delta_usd_day'] == pytest.approx(organic - credit, abs=1e-4)
+    # The prepaid trial is revenue (in trial, so the book carries $0) and never also credit.
+    assert row['prepaid_revenue_usd_day'] == pytest.approx(YEAR_DAY + 4 * YEAR_DAY, abs=1e-3)
+
+
+def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
+    loader = load('load_bigquery')
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT,
+        ds=loader.DATASET,
+        v=loader.MARGIN_BASIS_VERSION,
+        dpm=loader.MARGIN_DAYS_PER_MONTH,
+        switch=loader.PROFIT_BASIS_SWITCH,
+        new_basis=loader.PROFIT_BASIS_VERSION,
+    )
+    assert 'AS prepaid_basis_monthly_software_profit_usd_7d' in ddl
+    assert 'AS prepaid_basis_gross_margin_pct_7d' in ddl
+    # The headline switches only on rows whose new-basis 7-day figures exist.
+    assert (
+        "IF(CURRENT_DATE() >= DATE '2026-12-25' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
+    )
+    # The 2026-11-28.1 headline columns are unchanged.
+    assert 'AS monthly_software_profit_usd_7d' in ddl
+    # The cohort delta applies to the published credit and never drives it below zero.
+    assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl
+    cols = dict(loader.SCHEMAS['plan_revenue_daily'])
+    for col in loader.PREPAID_BASIS_COLUMNS:
+        assert cols[col] == 'FLOAT64'

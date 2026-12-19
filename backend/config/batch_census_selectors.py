@@ -68,8 +68,9 @@ class SelectorException:
     body_digest: str
 
 
+# Renewed under the per-selector review in SCA-9212.
 def _legacy(reason, max_rows, cadence, removal, body_digest, *, owner='batch owner-state / lead2'):
-    return SelectorException(owner, reason, max_rows, cadence, date(2026, 12, 18), removal, body_digest)
+    return SelectorException(owner, reason, max_rows, cadence, date(2027, 1, 31), removal, body_digest)
 
 
 # Exceptions pin the executable builder and its response bound. A cursor in
@@ -109,7 +110,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        '7e18550445c6c42890ed44b7e003407c8fc922002ad471a4a395ee8bd8b3e3d1',
+        '6e3f0ba3083cd2b13eeba440b2592bb7eafd516e34a0f1d9877aa049efc11bd9',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -117,14 +118,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'operator-paced one-off page',
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
-    ),
-    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
-        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
-        100,
-        'operator-paced one-off owner walk',
-        'Delete the legacy release tool after the 2026-12 pass completes',
-        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
-        owner='omi-pipeline',
     ),
     'database.batch_pipeline_admission_view.read_held_units': SelectorException(
         'batch-pipeline',
@@ -193,9 +186,30 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'their previous query state',
         64,
         'paced recovery windows and failed-hold parking on the recovery leader',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
         '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked empty_asr holds have no due clock. Bounded to <= 4 projected pages of <= 64 rows '
+        'only while the parked empty_asr switch and an owner scope are set, with a durable walk cursor; '
+        'unparking moves matching rows out of the parked state',
+        64,
+        'at most 4 projected pages per recovery sweep on the recovery leader, bounded by hourly unpark cap',
+        date(2027, 2, 1),
+        'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
+        '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_language_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked language holds have no due clock. The page is read only while the parked language '
+        'switch and an owner scope are set, and unparking moves a row out of the parked state',
+        64,
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept in the control store across leaders',
+        date(2027, 2, 1),
+        'Delete with the parked language pass once the parked language stock is recovered or past day 59',
+        '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -335,9 +349,9 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
         160,
         'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
-        '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
+        '5694697108e33d4186c0c7c4ef881365489dab913dae4cc9376767606115c242',
     ),
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',

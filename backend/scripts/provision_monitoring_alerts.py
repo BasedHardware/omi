@@ -30,6 +30,7 @@ if __package__ in (None, ''):
 from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
     CONTACT_POINTS_PATH,
+    CENSUS_INFO_UID,
     POLICIES_PATH,
     REDIS_PAGER_UID,
     REDIS_CONTACT_UID,
@@ -39,6 +40,7 @@ from scripts.redis_pager_route import (  # noqa: E402
     QUEUE_PUBLISH_PATH,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
+    census_info_contact_error,
     queue_contact_error,
     TELEGRAM_RECEIVER as RECEIVER,
     redis_contact_error,
@@ -553,6 +555,28 @@ def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) ->
     return snapshot
 
 
+def validate_device_signal_routes(desired: dict[str, dict], live: dict[str, dict]) -> None:
+    # A full-definition PUT must never overwrite independent edits or
+    # create a missing alert. The reviewed export sets the direction, including
+    # rollback. Both live and desired must be one of the two exact routes.
+    if set(desired) != set(monitoring_scope.DEVICE_SIGNAL_SHADOWS):
+        raise ValueError('device-signals requires exactly the two reviewed shadows')
+    for uid, rule in desired.items():
+        target = comparable(rule)
+        if target.get('isPaused') is not False or not target.get('labels') or not target.get('notification_settings'):
+            raise ValueError(f'{uid}: expected an active shadow with routing')
+        page = copy.deepcopy(target)
+        page['labels'].update(tier='page', audience='human')
+        page['notification_settings'].pop('mute_time_intervals', None)
+        silent = copy.deepcopy(target)
+        silent['labels'].update(tier='agent', audience='agent')
+        silent['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+        if target not in (page, silent):
+            raise ValueError(f'{uid}: unapproved shadow route')
+        if uid not in live or comparable(live[uid]) not in (page, silent):
+            raise ValueError(f'{uid}: missing shadow or drift outside the approved routing change')
+
+
 def reconcile(
     api: Grafana,
     desired: dict[str, dict],
@@ -568,6 +592,8 @@ def reconcile(
         raise ValueError('Soniox writes require prepare, artifact upload, and single-rule apply steps')
     scoped = scope is not None
     live = api.rules()
+    if scope == 'device-signals' and backup is not None:
+        validate_device_signal_routes(desired, live)
     # The Redis phone cutover has its own approval and readback scope.
     bulk_desired = {uid: rule for uid, rule in desired.items() if uid != REDIS_PAGER_UID}
     retired = census_age_retirement.inspect_rules(live, comparable) if scope == 'census' else {}
@@ -605,10 +631,18 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
+    if CENSUS_INFO_UID in bulk_desired:
+        if error := census_info_contact_error(contacts):
+            raise ValueError(error)
     queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
+    desired_phone_uids = {
+        uid
+        for uid in queue_uids
+        if (bulk_desired[uid].get('notification_settings') or {}).get('receiver') == QUEUE_PAGE_RECEIVER
+    }
     deferred = set()
     if (
-        queue_uids
+        desired_phone_uids
         and not scoped
         and not any(
             isinstance(point, dict)
@@ -621,20 +655,24 @@ def reconcile(
             del bulk_desired[uid]
             print(f'DEFERRED {uid}: queue contact not installed')
     elif queue_uids:
-        # Same reviewed Cloud Run origin as the live Redis pilot; the queue
-        # publisher has its own contact, endpoint, and signing secret.
-        publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
-        if not publisher_url:
-            redis_urls = [
-                (point.get('settings') or {}).get('url')
-                for point in contacts
-                if isinstance(point, dict) and point.get('uid') == REDIS_CONTACT_UID
-            ]
-            if len(redis_urls) != 1 or not isinstance(redis_urls[0], str):
-                raise ValueError('queue publisher requires a reviewed PAGER_QUEUE_PUBLISHER_URL')
-            validate_publisher_url(redis_urls[0])
-            publisher_url = redis_urls[0].removesuffix(PUBLISHER_PATH) + QUEUE_PUBLISH_PATH
-        if error := queue_contact_error(contacts, live, api.request(POLICIES_PATH), publisher_url):
+        publisher_url = None
+        if desired_phone_uids:
+            # Same reviewed Cloud Run origin as the live Redis pilot; the queue
+            # publisher has its own contact, endpoint, and signing secret.
+            publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
+            if not publisher_url:
+                redis_urls = [
+                    (point.get('settings') or {}).get('url')
+                    for point in contacts
+                    if isinstance(point, dict) and point.get('uid') == REDIS_CONTACT_UID
+                ]
+                if len(redis_urls) != 1 or not isinstance(redis_urls[0], str):
+                    raise ValueError('queue publisher requires a reviewed PAGER_QUEUE_PUBLISHER_URL')
+                validate_publisher_url(redis_urls[0])
+                publisher_url = redis_urls[0].removesuffix(PUBLISHER_PATH) + QUEUE_PUBLISH_PATH
+        if error := queue_contact_error(
+            contacts, live, api.request(POLICIES_PATH), publisher_url, desired_rules=bulk_desired
+        ):
             raise ValueError(error)
     for folder in sorted({rule['folderUID'] for rule in bulk_desired.values()}):
         api.request('/api/folders/' + urllib.parse.quote(folder, safe=''))

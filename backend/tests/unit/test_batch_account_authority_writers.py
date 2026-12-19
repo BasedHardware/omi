@@ -49,6 +49,16 @@ KNOWN_RAW = {
         1,
         'Exists-only update of selected calendar account preference fields.',
     ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'update'): (
+        1,
+        'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
+        'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
+        1,
+        'Shopify prepaid grant claim for a signed-in user with no profile yet: merge-set of subscription_promo '
+        'only, in the same read-first claim transaction; writes no privacy, deletion or Stripe field.',
+    ),
     ('database/play_subscriptions.py', 'set_user_fields', 'users', 'update'): (
         1,
         'Exists-only update of the Google Play purchase pointer, pending token and customer flag.',
@@ -140,7 +150,7 @@ KNOWN_RAW = {
         1,
         'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
-    ('database/users.py', '_s4_get_user_subscription_uncached._provision_default', 'users', 'set'): (
+    ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
         'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
@@ -151,6 +161,10 @@ KNOWN_RAW = {
     ('database/users.py', 'set_default_task_integration', 'users', 'set'): (
         1,
         'Integration preference can provision a profile and remains observed.',
+    ),
+    ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
+        1,
+        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
     ),
     ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
         1,
@@ -163,10 +177,6 @@ KNOWN_RAW = {
     ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
         'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
-    ),
-    ('utils/email/lifecycle.py', 'set_lifecycle_opted_out', 'users', 'set'): (
-        1,
-        'Email lifecycle opt-out may provision a root. Keep the existing opt-out path.',
     ),
     ('scripts/canonical_apply_control_retry_emulator_test.py', '_cleanup', 'account_deletions', 'delete'): (
         1,

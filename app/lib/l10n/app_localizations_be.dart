@@ -971,10 +971,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get showShortConversationsDesc => 'Паказаць размовы, карацейшыя за парог';
 
   @override
-  String get showDiscardedConversations => 'Паказаць адхіленыя размовы';
+  String get showDiscardedConversations => 'Паказаць адфільтраваныя размовы';
 
   @override
-  String get showDiscardedConversationsDesc => 'Ўключыць размовы, адзначаныя як адхіленыя';
+  String get showDiscardedConversationsDesc =>
+      'Уключыць адфільтраваныя размовы і размовы з фонавым шумам на галоўным экране';
 
   @override
   String get shortConversationThreshold => 'Парог коротка размоў';
@@ -12605,7 +12606,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Запускаў пакуль няма';
 
   @override
-  String get dreamReportEmptyBody => 'Dream правярае змены ў вашым акаўнце прыблізна раз на гадзіну.';
+  String get dreamReportEmptyBody =>
+      'Dream запускае праход у фонавым рэжыме, калі назбіраецца новая актыўнасць, або ўсякі раз, калі націснеце \"Запусціць зараз\".';
 
   @override
   String get dreamReportScheduled => 'Па раскладзе';
@@ -14130,16 +14132,6 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Вы дасягнулі ліміту гэтага месяца. Вашы запісы захаваны і будуць расшыфраваны пасля скіду ліміту $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новыя запісы будуць расшыфраваны на гэтым тэлефоне. Запісы ў чаканні будуць расшыфраваны пасля скіду ліміту $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Запіс, $time';
   }
@@ -14161,18 +14153,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Расшыфроўка пасля скіду ліміту $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration у чаканні';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Расшыфроўваецца пасля скіду ліміту $date';
   }
 
   @override
@@ -15467,6 +15449,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Загрузкі, якія чакаюць на серверы';
 
   @override
+  String get syncSectionUploaded => 'Запампавана';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне';
 
   @override
@@ -15741,19 +15726,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Перазагрузіце Omi, каб абнавіць паказанне';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Будуць апрацаваны $date, калі абновяцца вашыя хвіліны';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Або апрацуйце іх адразу з абнаўленнем плана';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Будуць апрацаваны $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.';
@@ -16543,21 +16515,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля $date, або абнавіце план, каб апрацаваць зараз';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Спампоўваць толькі падчас зарадкі';
@@ -17528,4 +17485,116 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Праект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чакае загрузкі';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Толькі на прыладзе';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream наводзіць парадак у вашым акаўнце ў фонавым рэжыме. Ён выпраўляе памылкі друку і памылкова пачутыя імёны ў размовах, аб\'ядноўвае дублікаты і ператварае тое, пра што вы размаўляеце, ва ўспаміны і прапанаваныя задачы.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Кожны запуск — гэта адзін праход: адна праверка таго, што змянілася ў акаўнце з апошняга разу. Любое змяненне, якое робіць Dream, можна скасаваць у Апошніх змяненнях.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Вашы задачы сінхранізуюцца з вашым акаўнтам Google Tasks. Google Tasks захоўвае дату выканання, але не час, таму ўласныя напаміны Omi ўсё роўна нагадаюць вам у зададзены час.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Запісы на прыладзе';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Выберыце запісы для расшыфроўкі ў воблаку. Нічога не будзе адпраўлена, пакуль вы не пацвердзіце.';
+
+  @override
+  String get phoneRecordingsSearch => 'Пошук па дні або часу';
+
+  @override
+  String get phoneRecordingFromOmi => 'З Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Выбрана $count запісаў',
+      one: 'Выбраны 1 запіс',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Адправіць $duration у воблака';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Адправіць $count запісаў у воблака?',
+      one: 'Адправіць 1 запіс у воблака?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Захаваныя рэзервовыя копіі размоў';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Вашы размовы ўжо захаваны. Выдаленне гэтых копій з тэлефона вызваліць месца, але кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо не атрымаецца аднавіць.';
+
+  @override
+  String get storageDeleteBackups => 'Выдаліць рэзервовыя копіі з гэтага тэлефона';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Выдаліць $duration рэзервовых копій размоў?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Вашы захаваныя размовы застануцца. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, пасля ўжо нельга будзе аднавіць з гэтых копій. Падчас выдалення сінхранізацыя прыпыняецца.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Таксама выдаляе $duration рэзервовых копій захаваных размоў. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо нельга будзе аднавіць.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Гісторыя падключэння недаступная';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Актыўнага плана не знойдзена. Ці ўключае ваша пакупка Pro? Знайдзіце спасылку або код у лісце аб замове.';
+
+  @override
+  String get restoreEnterCode => 'Увесці код';
+
+  @override
+  String get shopifyClaimUsed => 'Гэта прапанова ўжо выкарыстана.';
+
+  @override
+  String get shopifyClaimHasPlan => 'У вас ужо ёсць актыўны план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Гэтая прапанова больш недаступная.';
+
+  @override
+  String get shopifyClaimInvalid => 'Гэта спасылка недзейная. Знайдзіце арыгінальную спасылку ў лісце аб замове.';
+
+  @override
+  String get shopifyClaimFailed => 'Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro дзейнічае да $date.';
+  }
 }

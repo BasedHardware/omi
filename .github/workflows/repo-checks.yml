@@ -190,6 +190,13 @@ jobs:
         with:
           node-version: '22.22.0'
 
+      # Match listend's executable post-renderer contract. Helm 4 expects a plugin.
+      - &listend_helm
+        name: Set up Helm for listend render tests
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+
       - name: Run main-push deterministic check manifest
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -285,6 +292,25 @@ jobs:
             scripts/changed-files "${{ needs.changes.outputs.diff_base }}"...HEAD > /tmp/changed-files.txt
           fi
           cat /tmp/changed-files.txt
+
+      - name: Guard production levers, activation pins and batch admission
+        if: github.event_name == 'pull_request'
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: |
+          if grep -Eq \
+            -e '^backend/deploy/runtime_env/(_base|prod\.overlay)\.yaml$' \
+            -e '^backend/charts/.*/prod_.*_values\.yaml$' \
+            -e '^backend/utils/(batch_pipeline/|backfill_hours_cap\.py$)' \
+            -e '^scripts/(test_)?(check_(firestore_lever_fanout|prod_activation_pin|admission_local_state)|prod_guard_diff)\.py$' \
+            /tmp/changed-files.txt; then
+            base=$(git merge-base "$DIFF_BASE" HEAD)
+            python scripts/check_firestore_lever_fanout.py --base "$base" --head HEAD
+            python scripts/check_prod_activation_pin.py --base "$base" --head HEAD
+            python scripts/check_admission_local_state.py
+          fi
+
+      - *listend_helm
 
       - name: Run shared PR contract preflight
         if: github.event_name == 'pull_request'

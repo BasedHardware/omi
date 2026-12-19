@@ -15,6 +15,67 @@ def jobs(text):
     return dict(zip(chunks[1::2], chunks[2::2]))
 
 
+def steps(job_text):
+    body = job_text.split("\n    steps:\n", 1)[1]
+    chunks = re.split(r"(?m)^      - ", body)
+    return chunks[1:]
+
+
+RECOVERY_DEADLINE_SECONDS = 480
+
+
+def shallow_checkout_recovery_gaps(text):
+    """Reasons a shallow Web Checks checkout can red a clean commit during an outage."""
+    gaps = []
+    for job_name, job_text in jobs(text).items():
+        job_steps = steps(job_text)
+        shallow = any(
+            "uses: actions/checkout@" in step and "filter: blob:none" not in step
+            for step in job_steps
+        )
+        if not shallow:
+            continue
+        ceiling = re.search(r"(?m)^    timeout-minutes: (\d+)$", job_text)
+        if not ceiling or int(ceiling.group(1)) < 30:
+            gaps.append(f"{job_name} job ceiling cannot admit checkout, recovery and work")
+        for index, step in enumerate(job_steps):
+            if "uses: actions/checkout@" not in step:
+                continue
+            where = f"{job_name} checkout"
+            if "id: checkout" not in step:
+                gaps.append(f"{where} has no id for the recovery to test")
+            if "continue-on-error: true" not in step:
+                gaps.append(f"{where} aborts the job before the recovery can run")
+            if "timeout-minutes: 10" not in step:
+                gaps.append(f"{where} lacks the bounded checkout ceiling")
+            ref = re.search(r"(?m)^          ref: (.+)$", step)
+            recovery = job_steps[index + 1] if index + 1 < len(job_steps) else ""
+            if not recovery.startswith("name: Recover checkout after a truncated fetch\n"):
+                gaps.append(f"{where} is not followed by a recovery step")
+                continue
+            if "if: steps.checkout.outcome == 'failure'" not in recovery:
+                gaps.append(f"{where} recovery is not gated on the failed checkout")
+            if "timeout-minutes: 10" not in recovery:
+                gaps.append(f"{where} recovery lacks its bounded step ceiling")
+            target = re.search(r"(?m)^          TARGET_SHA: (.+)$", recovery)
+            if not ref or not target or target.group(1) != ref.group(1):
+                gaps.append(f"{where} recovery fetches a different ref than the checkout")
+            for needed, reason in (
+                (f"retry_deadline=$(( SECONDS + {RECOVERY_DEADLINE_SECONDS} ))", "has no wall-clock retry deadline"),
+                ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline in its loop"),
+                ("--depth=1", "does not re-fetch at the shallow checkout's own depth"),
+                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+                ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
+            ):
+                if needed not in recovery:
+                    gaps.append(f"{where} recovery {reason}")
+            if "--filter=blob:none" in recovery:
+                gaps.append(f"{where} shallow recovery uses the blobless filter")
+            if not recovery.rstrip().endswith("exit 1"):
+                gaps.append(f"{where} recovery does not fail the job when exhausted")
+    return gaps
+
+
 def permissions(text, indentation):
     """Return a permissions mapping, or None when the block is absent."""
     header = " " * indentation + "permissions:"
@@ -58,7 +119,11 @@ REMOVED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
 }
-ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
+ADDED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"main-push-manifest"},
+    # SCA-9202: the proof job became a scope job, three shards and a slim gate.
+    "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
@@ -89,6 +154,13 @@ INTENTIONAL_BUDGET_CHANGES = {
     # that as superseded work, not a failure).
     ("mobile-app-checks.yml", "changes", "timeout-minutes"): "30",
     ("web-checks.yml", "changes", "timeout-minutes"): "30",
+    # SCA-9851 (FC-shallow-checkout-fetch-outage-terminal): the shallow Web
+    # Checks jobs now carry a 10-minute checkout ceiling and a 10-minute fetch
+    # recovery under the same wall-clock retry window, so their ceilings must
+    # admit both plus the lint/build work rather than cancelling a recovering
+    # job at 15 minutes.
+    ("web-checks.yml", "frontend-lint", "timeout-minutes"): "30",
+    ("web-checks.yml", "build", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -189,7 +261,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    # Mobile merge-group lanes use their own scope resolution after checkout.
+    # Mobile merge-group lanes use their own scope resolution after checkout,
+    # and start only when one slim merge-group-scope runner selected them or
+    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
+    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
+    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
@@ -277,7 +353,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('--provision-missing', text)
 
     def test_nightly_does_not_implement_tests_or_inherit_secrets(self):
-        self.assertIn("cron: '7 3 * * *'", self.nightly)
+        self.assertIn("cron: '7 11 * * *'", self.nightly)
         self.assertIn("  workflow_dispatch:", self.nightly)
         self.assertIn("  cancel-in-progress: true", self.nightly)
         self.assertNotIn("secrets:", self.nightly)
@@ -384,6 +460,49 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual([f"    {field}: {pinned}"], after_values, (filename, name, field))
                         continue
                     self.assertEqual(re.findall(pattern, before.get(name, "")), after_values, (filename, name, field))
+
+    def test_web_checks_shallow_checkouts_retry_through_a_github_outage(self):
+        """SCA-9851: a brief github.com outage must not red a clean Web Checks commit.
+
+        Build job 155418041289 in run 50375384007 attempt 1 died inside its
+        shallow fetch-depth: 1 checkout with `RPC failed; curl 56 GnuTLS recv
+        error (-110)` / `protocol error: bad pack header` and two
+        `Failed to connect to github.com` retries; attempt 2 of the same commit
+        passed. The blobless changes checkout already had a bounded recovery,
+        but the shallow frontend-lint and build checkouts had none and
+        actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "web-checks.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["frontend-lint", "build"])
+
+    def test_adversarial_web_checks_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "web-checks.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+        # The sweep keys on actions/checkout@, not the step's display name.
+        renamed = text.replace("name: Checkout code", "name: Fetch source")
+        self.assertEqual(shallow_checkout_recovery_gaps(renamed), [])
 
 
 if __name__ == "__main__":

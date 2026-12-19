@@ -178,8 +178,30 @@ void main() {
     return usage;
   }
 
-  ConversationDetailProvider heldDetailProvider() {
-    final held = ServerConversation.fromJson({...heldListRowJson(), 'transcription_admission': 'allowance_held'});
+  UsageProvider minutesSpent() => UsageProvider(subscriptionRequest: () async => null)
+    ..debugSetSubscription(UserSubscriptionResponse(
+      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+      transcriptionSecondsUsed: 19200,
+      transcriptionSecondsLimit: 18000,
+      wordsTranscribedUsed: 0,
+      insightsGainedUsed: 0,
+      transcriptionAllowance: const TranscriptionAllowanceSnapshot(
+          mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0),
+    ));
+
+  // Captured in the last minute of a month and read in the first minute of the next one.
+  final lastMinute = DateTime.utc(2026, 12, 31, 23, 59);
+  final nextMonth = DateTime.utc(2027, 1, 1, 0, 1);
+
+  ConversationDetailProvider heldDetailProvider({DateTime? capturedAt}) {
+    final held = ServerConversation.fromJson({
+      ...heldListRowJson(),
+      'transcription_admission': 'allowance_held',
+      if (capturedAt != null) ...{
+        'created_at': capturedAt.toIso8601String(),
+        'started_at': capturedAt.toIso8601String(),
+      },
+    });
     return ConversationDetailProvider(fetchConversation: (_) async => held)
       ..selectedDate = conversationLocalDayKey(held.createdAt)
       ..setCachedConversation(held);
@@ -210,20 +232,64 @@ void main() {
     expect(find.text(l10n.heldProcessStarted('10m')), findsOneWidget);
   });
 
-  testWidgets('once its capture month has closed a held conversation is processing free, with nothing to buy',
+  testWidgets('after its capture month closes a held conversation still waits, with Upgrade to process now',
       (tester) async {
-    final detail = heldDetailProvider();
+    final detail = heldDetailProvider(capturedAt: lastMinute);
     addTearDown(detail.dispose);
-    final usage = minutesLeft([]);
+    final usage = minutesSpent();
     addTearDown(usage.dispose);
-    await withClock(Clock.fixed(DateTime.utc(2026, 12, 3)), () async {
+    await withClock(Clock.fixed(nextMonth), () async {
       await tester.pumpWidget(_app(detail, _summary, usage: usage));
     });
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-    expect(find.text(l10n.cloudHeldAudioProcessing), findsOneWidget);
+    expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingTitle), findsOneWidget);
+    expect(find.text(l10n.heldAudioKeptNotice), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioProcessing), findsNothing);
+    expect(find.text(l10n.heldAudioUpgradeToProcess), findsOneWidget);
     expect(find.text(l10n.processNow), findsNothing);
-    expect(find.text(l10n.upgrade), findsNothing);
-    expect(find.text(l10n.heldAudioUpgradeToProcess), findsNothing);
+  });
+
+  testWidgets('after its capture month closes a held conversation still offers Process Now and Upgrade',
+      (tester) async {
+    final detail = heldDetailProvider(capturedAt: lastMinute);
+    addTearDown(detail.dispose);
+    final processed = <String?>[];
+    final usage = minutesLeft(processed);
+    addTearDown(usage.dispose);
+    await withClock(Clock.fixed(nextMonth), () async {
+      await tester.pumpWidget(_app(detail, _summary, usage: usage));
+    });
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    expect(find.text(l10n.heldAudioWaitingTitle), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioProcessing), findsNothing);
+    expect(find.text(l10n.processNow), findsOneWidget);
+    expect(find.text(l10n.upgrade), findsOneWidget);
+    await tester.tap(find.text(l10n.processNow));
+    await tester.pump();
+    await tester.pump();
+    expect(processed, [heldConversationId]);
+  });
+
+  testWidgets('after its capture month closes, server processing still shows as processing', (tester) async {
+    final processing = ServerConversation.fromJson({
+      ...heldDetailJson(),
+      'status': 'processing',
+      'transcription_admission': 'processing',
+      'created_at': lastMinute.toIso8601String(),
+      'started_at': lastMinute.toIso8601String(),
+    });
+    final detail = ConversationDetailProvider()
+      ..selectedDate = conversationLocalDayKey(processing.createdAt)
+      ..setCachedConversation(processing);
+    addTearDown(detail.dispose);
+    await withClock(Clock.fixed(nextMonth), () async {
+      await tester.pumpWidget(_app(detail, _summary));
+    });
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    expect(find.byKey(const Key('conversation_detail_held_recording')), findsNothing);
+    expect(find.text(l10n.processingConversationProgress), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingTitle), findsNothing);
   });
 
   testWidgets('a confirmed hold becomes processing and then shows its transcript and summary', (tester) async {

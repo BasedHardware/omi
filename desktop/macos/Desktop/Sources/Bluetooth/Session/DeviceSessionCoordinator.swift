@@ -133,11 +133,17 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
   private let scheduler: any DeviceSessionScheduling
   private let reconnectDelay: Duration
   private let autoReconnectEnabled: Bool
+  private let stabilityWindow: Duration
+  private let now: () -> ContinuousClock.Instant
+
+  /// Rapid-flap backoff is `reconnectDelay * attempt`, capped at this multiple.
+  private static let maxReconnectBackoffMultiplier = 4
 
   private(set) var snapshot: DeviceSessionSnapshot
   private(set) var activeConnection: DeviceConnection?
 
   private var reconnectAttempt = 0
+  private var readySince: ContinuousClock.Instant?
   private var scheduledReconnect: (any DeviceSessionScheduledAction)?
 
   var onSnapshotChanged: ((DeviceSessionSnapshot) -> Void)?
@@ -151,13 +157,17 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
     connectionFactory: @escaping ConnectionFactory,
     scheduler: any DeviceSessionScheduling,
     reconnectDelay: Duration = .seconds(15),
-    autoReconnectEnabled: Bool = true
+    autoReconnectEnabled: Bool = true,
+    stabilityWindow: Duration = .seconds(10),
+    now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
     self.snapshot = .initial(pairedDevice: pairedDevice)
     self.connectionFactory = connectionFactory
     self.scheduler = scheduler
     self.reconnectDelay = reconnectDelay
     self.autoReconnectEnabled = autoReconnectEnabled
+    self.stabilityWindow = stabilityWindow
+    self.now = now
   }
 
   func connect(to device: BtDevice) async throws -> DeviceConnection {
@@ -228,7 +238,9 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
       throw DeviceSessionCoordinatorError.superseded
     }
 
-    reconnectAttempt = 0
+    // Keep `reconnectAttempt` until the session survives `stabilityWindow`;
+    // resetting here let an edge-of-range flap reconnect at zero delay forever.
+    readySince = now()
     snapshot.phase = .ready
     snapshot.pairedDevice = connection.device
     snapshot.connectedDevice = connection.device
@@ -239,6 +251,8 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
 
   func disconnect(reconnectAfter delay: Duration? = .zero) async {
     cancelScheduledReconnect()
+    reconnectAttempt = 0
+    readySince = nil
     guard let connection = activeConnection else {
       if let delay {
         scheduleReconnectIfNeeded(after: delay)
@@ -272,6 +286,8 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
 
   func unpair() async {
     cancelScheduledReconnect()
+    reconnectAttempt = 0
+    readySince = nil
     let teardownGeneration = nextGeneration()
     let connection = activeConnection
     activeConnection = nil
@@ -322,13 +338,26 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
     guard isCurrent(connection) else { return }
 
     activeConnection = nil
+    let wasStable = readySince.map { now() - $0 >= stabilityWindow } ?? false
+    readySince = nil
+    if wasStable {
+      reconnectAttempt = 0
+    }
     _ = nextGeneration()
     snapshot.phase = .idle
     snapshot.connectedDevice = nil
     snapshot.failureMessage = "Device disconnected unexpectedly"
     publishSnapshot()
     onSessionEnded?()
-    scheduleReconnectIfNeeded(after: .zero)
+    scheduleReconnectIfNeeded(after: reconnectDelayAfterUnexpectedDisconnect())
+  }
+
+  /// The first drop reconnects immediately through the cached peripheral.
+  /// Consecutive drops that never survived `stabilityWindow` back off
+  /// linearly, capped, so an edge-of-range pendant cannot spin the radio.
+  private func reconnectDelayAfterUnexpectedDisconnect() -> Duration {
+    guard reconnectAttempt > 0 else { return .zero }
+    return reconnectDelay * min(reconnectAttempt, Self.maxReconnectBackoffMultiplier)
   }
 
   func deviceConnection(

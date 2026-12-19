@@ -10,11 +10,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
@@ -34,6 +34,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
@@ -85,16 +86,10 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
-  double _dimRatio = 100.0;
-  bool _isDimRatioLoaded = false;
-  bool? _hasDimmingFeature;
+  double? _dimRatio;
+  double? _micGain;
+  Timer? _preview;
 
-  double _micGain = 5.0;
-  bool _isMicGainLoaded = false;
-  bool? _hasMicGainFeature;
-
-  Timer? _debounce;
-  Timer? _micGainDebounce;
   bool _isFindingDevice = false;
 
   bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
@@ -123,8 +118,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   @override
   void dispose() {
     _captureProvider?.removeMetricsListener();
-    _debounce?.cancel();
-    _micGainDebounce?.cancel();
+    _preview?.cancel();
     super.dispose();
   }
 
@@ -137,75 +131,80 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
     if (connection == null) return;
     final features = await connection.getFeatures();
-    final hasDimming = (features & OmiFeatures.ledDimming) != 0;
-    final hasMicGain = (features & OmiFeatures.micGain) != 0;
+    final ratio = (features & OmiFeatures.ledDimming) != 0 ? await connection.getLedDimRatio() : null;
+    final gain = (features & OmiFeatures.micGain) != 0 ? await connection.getMicGain() : null;
     if (!mounted) return;
     setState(() {
-      _hasDimmingFeature = hasDimming;
-      _hasMicGainFeature = hasMicGain;
-    });
-
-    final ratio = hasDimming ? await connection.getLedDimRatio() : null;
-    if (!mounted) return;
-    setState(() {
-      if (ratio != null) _dimRatio = ratio.toDouble();
-      _isDimRatioLoaded = true; // Loaded; without a value the default stays.
-    });
-
-    final gain = hasMicGain ? await connection.getMicGain() : null;
-    if (!mounted) return;
-    setState(() {
-      if (gain != null) _micGain = gain.toDouble();
-      _isMicGainLoaded = true;
+      _dimRatio = ratio?.toDouble();
+      _micGain = gain?.toDouble();
     });
   }
 
-  Future<void> _updateDimRatio(double value) async {
-    final deviceProvider = context.read<DeviceProvider>();
-    if (deviceProvider.pairedDevice == null) return;
-    final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
-    await connection?.setLedDimRatio(value.toInt());
+  Future<double?> _writeLevel(double value, {required bool brightness, bool preview = false}) async {
+    final deviceId = context.read<DeviceProvider>().pairedDevice?.id;
+    var attemptedWrite = false;
+    var reportedError = false;
+    int? actual;
+    try {
+      final connection = deviceId == null ? null : await ServiceManager.instance().device.ensureConnection(deviceId);
+      if (connection != null) {
+        attemptedWrite = true;
+        if (brightness) {
+          await connection.setLedDimRatio(value.round());
+          if (!preview) actual = await connection.getLedDimRatio() ?? await connection.getLedDimRatio();
+        } else {
+          await connection.setMicGain(value.round());
+          if (!preview) actual = await connection.getMicGain() ?? await connection.getMicGain();
+        }
+      }
+    } catch (_) {
+      if (!preview && mounted) {
+        reportedError = true;
+        OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+      }
+    }
+    if (preview || !mounted) return null;
+    if (!reportedError && actual != value.round()) {
+      OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+    }
+    if (actual != null) {
+      setState(() {
+        if (brightness) {
+          _dimRatio = actual!.toDouble();
+        } else {
+          _micGain = actual!.toDouble();
+        }
+      });
+      return actual.toDouble();
+    }
+    if (attemptedWrite) {
+      // The write may have landed before the link dropped; clear the stale reading instead of restoring it.
+      setState(() {
+        if (brightness) {
+          _dimRatio = null;
+        } else {
+          _micGain = null;
+        }
+      });
+      return null;
+    }
+    return brightness ? _dimRatio : _micGain;
   }
 
-  Future<void> _updateMicGain(double value) async {
-    final deviceProvider = context.read<DeviceProvider>();
-    if (deviceProvider.pairedDevice == null) return;
-    final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
-    await connection?.setMicGain(value.toInt());
-  }
-
-  void _showBrightnessSheet() {
-    showLedBrightnessSheet(
+  void _showLevelSheet({required bool brightness}) {
+    final show = brightness ? showLedBrightnessSheet : showMicGainSheet;
+    show(
       context,
-      initial: _dimRatio,
+      initial: (brightness ? _dimRatio : _micGain)!,
       onChanged: (value) {
-        setState(() => _dimRatio = value);
-        if (!(_debounce?.isActive ?? false)) {
-          _debounce = Timer(const Duration(milliseconds: 300), () => _updateDimRatio(value));
+        if (!(_preview?.isActive ?? false)) {
+          _preview =
+              Timer(const Duration(milliseconds: 300), () => _writeLevel(value, brightness: brightness, preview: true));
         }
       },
       onChangeEnd: (value) {
-        _debounce?.cancel();
-        setState(() => _dimRatio = value);
-        _updateDimRatio(value);
-      },
-    );
-  }
-
-  void _showMicGainSheet() {
-    showMicGainSheet(
-      context,
-      initial: _micGain,
-      onChanged: (value) {
-        setState(() => _micGain = value);
-        if (!(_micGainDebounce?.isActive ?? false)) {
-          _micGainDebounce = Timer(const Duration(milliseconds: 300), () => _updateMicGain(value));
-        }
-      },
-      onChangeEnd: (value) {
-        _micGainDebounce?.cancel();
-        setState(() => _micGain = value);
-        _updateMicGain(value);
+        _preview?.cancel();
+        return _writeLevel(value, brightness: brightness);
       },
     );
   }
@@ -350,10 +349,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final provider = context.read<DeviceProvider>();
     if (!provider.isConnected) return;
     setState(() {
-      _hasDimmingFeature = null;
-      _hasMicGainFeature = null;
-      _isDimRatioLoaded = false;
-      _isMicGainLoaded = false;
+      _dimRatio = null;
+      _micGain = null;
     });
     await provider.getDeviceInfo(forceRefresh: true);
     if (!mounted) return;
@@ -397,10 +394,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
-      await ServiceManager.instance().device.forgetDevice(deviceId);
+      // forgetDevice also unmanages the native link. Bounded and caught: a native side that fails
+      // or never answers must not strand Forget Device before the local cleanup below.
       try {
-        BleHostApi().unmanageDevice(deviceId);
-      } catch (_) {}
+        await ServiceManager.instance().device.forgetDevice(deviceId).timeout(const Duration(seconds: 10));
+      } catch (error) {
+        Logger.debug('Forget device teardown failed: ${error.runtimeType}');
+      }
     }
     provider.setIsConnected(false);
     await provider.setConnectedDevice(null);
@@ -485,20 +485,20 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           if (_omiButtonActionsEnabled) doubleTapRow,
         ] else
           doubleTapRow,
-        if (_isDimRatioLoaded && _hasDimmingFeature == true)
+        if (_dimRatio != null)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.lightbulb),
             title: l10n.ledBrightness,
-            value: '${_dimRatio.round()}%',
-            onTap: _showBrightnessSheet,
+            value: '${_dimRatio!.round()}%',
+            onTap: () => _showLevelSheet(brightness: true),
             showChevron: true,
           ),
-        if (_isMicGainLoaded && _hasMicGainFeature == true)
+        if (_micGain != null)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.microphone),
             title: l10n.micGain,
-            value: micGainLevelLabel(context, _micGain.round()),
-            onTap: _showMicGainSheet,
+            value: micGainLevelLabel(context, _micGain!.round()),
+            onTap: () => _showLevelSheet(brightness: false),
             showChevron: true,
           ),
       ],
@@ -547,12 +547,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
                     : null,
             onTap: connected != null ? () => _openProductUpdate(provider) : null,
           ),
-        // Roll back only when the current firmware differs from the latest stable.
+        // Roll back only to a stable release that differs from the current firmware and can install over it.
         if (!isRayBan &&
             firmwarePolicy.allowsOmiFirmwareUpdate &&
             connected != null &&
-            provider.latestStableFirmwareVersion.isNotEmpty &&
-            paired?.firmwareRevision != provider.latestStableFirmwareVersion)
+            provider.offersStableFirmwareRollback)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.rotateLeft),
             title: l10n.rollbackToStableFirmware,
@@ -567,7 +566,9 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           onTap: () {
             // Saved phone audio remains accessible even with a separate wearable backlog.
             final sync = context.read<SyncProvider?>();
-            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+            // Older history in wal_index.sqlite is saved phone audio too.
+            if (sync != null &&
+                (sync.allWals.any((w) => w.storage == WalStorage.disk) || sync.syncedHistory?.hasRows == true)) {
               openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
             } else {
               openDeviceOfflineSync(context, provider);
@@ -647,13 +648,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             title: l10n.disconnectDevice,
             showChevron: false,
             onTap: () => _disconnectDevice(provider),
-          )
-        else
-          OmiSettingsRow(
-            key: const Key('connect_device_button'),
-            leading: const FaIcon(FontAwesomeIcons.bluetooth),
-            title: l10n.connectDevice,
-            onTap: _openConnect,
           ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
@@ -725,7 +719,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           if (provider.isConnected)
             _customizationGroup(paired ?? connected, provider)
           else
-            const DeviceDisconnectedCard(),
+            OmiSettingsGroup(
+              children: [
+                const DeviceDisconnectedMessage(),
+                OmiSettingsRow(
+                  key: const Key('connect_device_button'),
+                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                  title: context.l10n.connectDevice,
+                  onTap: _openConnect,
+                ),
+              ],
+            ),
           gap,
           _deviceGroup(provider),
           gap,
@@ -775,13 +779,18 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
       // One inventory pass feeds both the tile amounts and the pipeline status.
       final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
-        final rows = s?.derivedWals.pendingWork ?? const <Wal>[];
+        final rows = s?.derivedWals.pendingMembers ?? const <Wal>[];
         return (
           deviceCatchUpLocal(rows, alreadyCollapsed: true),
           s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,
         );
       });
       final serverProcessing = context.select<SyncProvider?, bool>((s) => s?.syncState.isProcessing ?? false);
+      // A server cooldown reads as Offline Sync reads it; the limiter's expiry notify clears it.
+      final uploadsPausedTitle = context.select<SyncProvider?, String?>((s) =>
+          s != null && s.isRateLimited && s.rateLimitReason != RateLimitReason.edgeThrottle
+              ? syncCooldownTitle(s.rateLimitReason, l10n)
+              : null);
       // The status line reads sync state only; whether server jobs exist comes
       // from the memoized snapshot, so a progress tick never rescans the inventory.
       final syncStatus = context.select<SyncProvider?, String>((s) => s == null
@@ -819,6 +828,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
                           pipeline: pipeline,
+                          uploadsPausedTitle: uploadsPausedTitle,
                           onOpenCatchUp:
                               hasWork ? () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)) : null,
                         )),

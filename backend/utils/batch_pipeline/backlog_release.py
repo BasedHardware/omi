@@ -10,8 +10,8 @@ from typing import TypeGuard, cast
 from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, Gauge
 
-from config.batch_pipeline import provider_backlog_release_closed
-from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, valid_owner_keys
+from config.batch_pipeline import Priority, provider_backlog_release_closed
+from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, pause_on_fresh, valid_owner_keys
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ class Gate:
         return self.tokens_used if self.window == self.hour() else 0
 
 
-def read(tx, job: dict, now: Callable[[], float], source: str) -> tuple[Gate | None, str | None]:
+def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tuple[Gate | None, str | None]:
     """Return the open gate, or a bounded refusal. Never refresh the operator heartbeat."""
     if provider_backlog_release_closed():
         return None, 'closed'
@@ -148,6 +148,23 @@ def read(tx, job: dict, now: Callable[[], float], source: str) -> tuple[Gate | N
     reason = gate.refusal(job, observed_at)
     if reason:
         return None, reason
+    if pause_on_fresh():
+        # Never cache a quiet sample across commits or transaction retries.
+        # Check even when the debit comes from a prepaid token document.
+        try:
+            waiting = store.ready_for_capacity(int(Priority.FRESH), observed_at, cap=1)
+        except Aborted:
+            raise
+        except Exception as error:
+            logger.warning('event=batch_merge outcome=fresh_count_unavailable exception_type=%s', type(error).__name__)
+            return None, 'error'
+        if type(waiting) is not int or waiting < 0:
+            return None, 'error'
+        if waiting:
+            return None, 'fresh'
+        reason = gate.refusal(job, now())
+        if reason:
+            return None, reason
     return gate, None
 
 

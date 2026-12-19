@@ -54,10 +54,9 @@ def transitions(name):
     return backlog_metrics.TERMINAL_TRANSITIONS.labels(name)._value.get()
 
 
-# Defaults by the lead2 rule (64b2fa): ON only where a class just cuts wasted
-# work or retries; OFF where it changes custody, settle or expiry semantics.
+# The class 1 default changed on 2026-12-16. Held re-drive resets remain opt-in.
 EXPECTED_DEFAULTS = {
-    sm.RETRY_CAP_SWITCH: False,
+    sm.RETRY_CAP_SWITCH: True,
     sm.HELD_REDRIVE_COUNTER_SWITCH: True,
     sm.HELD_REDRIVE_BUDGET_SWITCH: False,
 }
@@ -73,7 +72,8 @@ def test_switch_default_and_both_explicit_states(monkeypatch, name):
     from config.policy.kill_switches import KILL_SWITCHES
 
     assert set(SWITCHES) == set(EXPECTED_DEFAULTS) == set(READERS)
-    assert KILL_SWITCHES[name] is EXPECTED_DEFAULTS[name]
+    if name != sm.RETRY_CAP_SWITCH:  # Batch supplies its own default to the shared parser.
+        assert KILL_SWITCHES[name] is EXPECTED_DEFAULTS[name]
     assert READERS[name]() is EXPECTED_DEFAULTS[name]
     # The capture-coverage serve mode never changes a backlog switch default.
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
@@ -84,10 +84,10 @@ def test_switch_default_and_both_explicit_states(monkeypatch, name):
     assert READERS[name]() is False
 
 
-# 1. Retry cap enforcement (CAPTURE_RETRY_CAP_ENFORCED, default OFF) ---------------
+# 1. Retry cap enforcement (CAPTURE_RETRY_CAP_ENFORCED, default ON) ---------------
 
 
-@pytest.mark.parametrize('switch,expected', [('true', 'quarantined'), (None, 'retry'), ('false', 'retry')])
+@pytest.mark.parametrize('switch,expected', [('true', 'quarantined'), (None, 'quarantined'), ('false', 'retry')])
 def test_retry_cap_enforced_by_default_on_lease_expiry(monkeypatch, switch, expected):
     if switch is not None:
         monkeypatch.setenv(sm.RETRY_CAP_SWITCH, switch)
@@ -111,7 +111,7 @@ def test_retry_cap_enforced_by_default_on_lease_expiry(monkeypatch, switch, expe
         assert job['merge_pending']
 
 
-@pytest.mark.parametrize('switch,serving', [('true', True), (None, False), ('false', False)])
+@pytest.mark.parametrize('switch,serving', [('true', True), (None, True), ('false', False)])
 def test_retry_cap_serves_without_capture_coverage_cohort(monkeypatch, switch, serving):
     from utils.capture.retry_cap import retry_cap
 
@@ -123,27 +123,6 @@ def test_retry_cap_serves_without_capture_coverage_cohort(monkeypatch, switch, s
     decision = retry_cap(uuid4().hex, 5, 5, enforce=True)
     # Coverage mode off no longer disables the cap; only the cap's own switch does.
     assert (decision is not None) is serving
-
-
-@pytest.mark.parametrize('switch', ['true', None, 'false'])
-@pytest.mark.parametrize('coverage', ['off', 'shadow'])
-def test_class_1_never_changes_the_sync_dispatch_cap(monkeypatch, switch, coverage):
-    """Class 2 and the sync budget-deferral chain are not in core: main's sync cap is unchanged.
-
-    The sync dispatch cap keeps the CAPTURE_COVERAGE_MODE cohort decision with
-    class 1 on or off: never served outside the cohort, never on with coverage off.
-    """
-    from utils.sync import retry_hygiene
-
-    if switch is not None:
-        monkeypatch.setenv(sm.RETRY_CAP_SWITCH, switch)
-    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', coverage)
-    monkeypatch.setenv('SYNC_TASKS_MAX_ATTEMPTS', '2')
-    decision = retry_hygiene.dispatch_cap(uuid4().hex, {'dispatch_attempt': 5})
-    if coverage == 'off':
-        assert decision is None
-    else:
-        assert decision.reached and not decision.serving
 
 
 # 6. Held re-drive counter (BATCH_HELD_REDRIVE_COUNTER_ENABLED, default ON) ----------
@@ -776,10 +755,10 @@ def test_backlog_switches_accept_trimmed_case_insensitive_true_fail_closed(monke
 @pytest.mark.parametrize(
     'class1,coverage,reset',
     [
-        (None, None, False),  # class 1 off (default), owner outside any served cohort: main's behavior
+        (None, None, True),  # class 1 enforces even outside the served cohort by default
         ('false', 'shadow', False),  # explicit off, shadow cohort: still not enforced for this owner
         ('true', None, True),  # control: class 1 enforces for every owner
-        (None, 'serve', True),  # control: the owner is in the served CAPTURE_COVERAGE_MODE cohort
+        ('false', 'serve', True),  # control: the owner is in the served CAPTURE_COVERAGE_MODE cohort
     ],
 )
 def test_class_3_reset_only_where_the_retry_cap_enforces_for_the_owner(monkeypatch, class1, coverage, reset):

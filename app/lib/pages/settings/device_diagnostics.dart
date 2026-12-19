@@ -25,6 +25,7 @@ import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/wals/ring_custody_export.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -50,8 +51,31 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   bool _batteryDayView = true;
 
   BleDeviceDiagnostics? _diagnostics;
+  late final DeviceProvider _device;
+  late bool _connected;
+  int _generation = 0;
+  Timer? _rssiExpiry;
   bool _isLoading = true;
   bool _isSending = false;
+  static const _nativeReadTimeout = Duration(seconds: 10);
+
+  bool get _isConnected =>
+      _device.isConnected && (_device.connectedDevice == null || _device.connectedDevice!.id == widget.deviceId);
+
+  bool get _hasHistory => AnalyticsManager.deviceHealthRecordingEnabled && _diagnostics != null;
+
+  void _connectionChanged() {
+    if (_connected == _isConnected) return;
+    _rssiExpiry?.cancel();
+    setState(() {
+      _connected = _isConnected;
+      _rssiPoints.clear();
+      _diagnostics = null;
+      _countersSinceMs = null;
+    });
+    if (_connected) _startRssiStreaming();
+    _loadAll();
+  }
 
   /// When native started counting reconnections / failed connects. Null while
   /// extended diagnostics are unavailable; the page then shows lifetime counts.
@@ -63,34 +87,40 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   void initState() {
     super.initState();
     PlatformManager.instance.analytics.track('Diagnostics Opened');
+    // omi-perf-allow: unselected-provider-listener -- _connectionChanged returns immediately when _connected == _isConnected
+    _device = context.read<DeviceProvider>()..addListener(_connectionChanged);
+    _connected = _isConnected;
     _loadAll();
-    _startRssiStreaming();
+    if (_connected) _startRssiStreaming();
     ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
   void dispose() {
+    _device.removeListener(_connectionChanged);
+    _rssiExpiry?.cancel();
     _stopRssiStreaming();
     super.dispose();
   }
 
   Future<void> _loadAll() async {
-    await Future.wait([_loadDiagnostics(), _loadBatteryHistory(), _loadCountersSince()]);
-    if (mounted) {
+    final generation = ++_generation;
+    await Future.wait([_loadDiagnostics(generation), _loadBatteryHistory(), _loadCountersSince(generation)]);
+    if (mounted && generation == _generation) {
       setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _loadDiagnostics() async {
+  Future<void> _loadDiagnostics(int generation) async {
     try {
       final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() => _diagnostics = diagnostics);
       }
     } catch (_) {}
   }
 
-  Future<void> _loadCountersSince() async {
+  Future<void> _loadCountersSince(int generation) async {
     num? since;
     try {
       final extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId));
@@ -98,7 +128,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     } catch (_) {
       // Extended diagnostics are best-effort; the page still uses the retained seven-day history.
     }
-    if (mounted) {
+    if (mounted && generation == _generation) {
       setState(() => _countersSinceMs = since?.toInt());
     }
   }
@@ -117,10 +147,18 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
         sinceMs: _countersSinceMs == null ? null : _recentWindowStart(_countersSinceMs!),
       );
 
+  void _selectBatteryWindow(bool day) {
+    if (_batteryDayView == day) return;
+    setState(() => _batteryDayView = day);
+    _loadBatteryHistory();
+  }
+
   Future<void> _loadBatteryHistory() async {
+    final generation = _generation;
+    final day = _batteryDayView;
     try {
       final history = await _bleHostApi.getBatteryHistory(widget.deviceId);
-      if (mounted) {
+      if (mounted && generation == _generation && day == _batteryDayView) {
         setState(() => _batteryHistory = history);
       }
     } catch (e) {
@@ -150,10 +188,12 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId);
+    // Native reads have no deadline of their own; a silent BLE stack must end in the failure path.
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout))
+          as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
@@ -161,7 +201,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final nowMs = clock.now().millisecondsSinceEpoch;
     final windowStart =
         max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
-    final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
+    final freshFirmware =
+        await deviceProvider.readFirmwareForDiagnostics(deviceId).timeout(_nativeReadTimeout, onTimeout: () => null);
     final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
         ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
             normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
@@ -281,8 +322,22 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     );
   }
 
+  /// Busy from the tap: building the bundle reads the device and can take seconds, so the button is
+  /// disabled (no second build) until the whole send, review dialog included, has finished.
   Future<void> _sendToSupport() async {
     if (_isSending) return;
+    setState(() => _isSending = true);
+    try {
+      await _buildReviewAndSend();
+    } catch (e) {
+      Logger.debug('Failed to send diagnostics to support: ${e.runtimeType}');
+      if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _buildReviewAndSend() async {
     Map<String, dynamic> bundle;
     String json;
     try {
@@ -301,16 +356,18 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.sendToSupport,
-        content: SizedBox(
-          width: 520,
-          height: 400,
-          child: Column(
-            children: [
-              Text(context.l10n.deviceDiagnosticsUploadDescription),
-              const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
-            ],
-          ),
+        // No fixed size: the iOS alert is 270 pt wide and scrolls its own content. Only the bundle
+        // preview is height-bounded, so the wrapped description never squeezes it into an overflow.
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.l10n.deviceDiagnosticsUploadDescription),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json))),
+            ),
+          ],
         ),
         actions: [
           OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(context, false)),
@@ -323,7 +380,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       return;
     }
     if (!mounted) return;
-    setState(() => _isSending = true);
     String ticket;
     try {
       final response = await makeApiCall(
@@ -354,8 +410,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       _trackSendFailed(DiagnosticsSendFailedFailureStage.upload, json, bundle);
       if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
       return;
-    } finally {
-      if (mounted) setState(() => _isSending = false);
     }
     _trackSent(json, bundle);
     if (!mounted) return;
@@ -370,7 +424,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   }
 
   void _onRssiUpdate(int rssi) {
-    if (!mounted) return;
+    if (!mounted || !_connected) return;
+    _rssiExpiry?.cancel();
+    _rssiExpiry = Timer(const Duration(seconds: _rssiWindowSecs), () => setState(_rssiPoints.clear));
     setState(() {
       _rssiPoints.add(_RssiPoint(clock.now(), rssi));
       if (_rssiPoints.length > _maxRssiPoints) {
@@ -382,7 +438,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   String _formatUptime(int connectedAtMs) {
     if (connectedAtMs == 0) return '--';
     final connected = DateTime.fromMillisecondsSinceEpoch(connectedAtMs);
-    return OmiDuration.compact(DateTime.now().difference(connected).inSeconds, context.l10n);
+    return OmiDuration.compact(clock.now().difference(connected).inSeconds, context.l10n);
   }
 
   Color _rssiColor(int rssi) => diagnosticsSignalColor(rssi);
@@ -427,13 +483,19 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
                 children: [
                   _buildRightNow(),
                   const SizedBox(height: OmiSpacing.xl),
-                  _buildWeek(),
+                  if (_hasHistory)
+                    _buildWeek()
+                  else
+                    OmiErrorState(
+                      message: context.l10n.diagnosticsHistoryUnavailable,
+                      onRetry: AnalyticsManager.deviceHealthRecordingEnabled ? _loadAll : null,
+                    ),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildRssiChart(),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildBatteryChart(),
                   const SizedBox(height: OmiSpacing.xl),
-                  _buildDisconnectHistory(),
+                  if (_hasHistory) _buildDisconnectHistory(),
                   const SizedBox(height: OmiSpacing.xxl),
                 ],
               ),
@@ -446,7 +508,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     // batteryLevel keeps the last value seen after the link drops (only isCharging is reset), so a
     // disconnected pendant has no "right now" reading; the support bundle nulls it the same way.
     final device = context.watch<DeviceProvider>();
-    final battery = device.isConnected ? device.batteryLevel : -1;
+    final battery = _connected ? device.batteryLevel : -1;
     final latestRssi = _rssiPoints.isNotEmpty ? _rssiPoints.last.rssi : null;
     return OmiSettingsGroup(
       header: l10n.diagnosticsRightNow,
@@ -454,7 +516,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.clock),
           title: l10n.diagnosticsConnectedFor,
-          value: _formatUptime(_diagnostics?.connectedAt ?? 0),
+          value: _connected ? _formatUptime(_diagnostics?.connectedAt ?? 0) : '--',
         ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.batteryThreeQuarters),
@@ -552,6 +614,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   Widget _buildRssiChart() {
     final l10n = context.l10n;
+    final now = clock.now();
+    final cutoff = now.subtract(const Duration(seconds: _rssiWindowSecs));
+    final points = _rssiPoints.where((p) => !p.time.isBefore(cutoff)).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -566,29 +631,26 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           height: 140,
           padding: const EdgeInsets.all(OmiSpacing.md),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: _rssiPoints.length < 2
+          child: points.length < 2
               ? Center(
                   child: Text(
-                    _rssiPoints.isEmpty ? l10n.noRssiDataYet : l10n.collectingData,
+                    points.isEmpty ? l10n.noRssiDataYet : l10n.collectingData,
                     style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
                   ),
                 )
-              : LineChart(_buildLineChartData(), duration: Duration.zero),
+              : LineChart(_buildLineChartData(points, now), duration: Duration.zero),
         ),
       ],
     );
   }
 
-  /// Fixed −100…−40 dBm over the last [_rssiWindowSecs], newest sample at the right edge, with the
-  /// axis labels on the left level with their grid lines.
-  LineChartData _buildLineChartData() {
-    final latest = _rssiPoints.last.time;
+  /// The plot is clipped to −100…−40 dBm. The tooltip keeps the original measurement.
+  LineChartData _buildLineChartData(List<_RssiPoint> points, DateTime now) {
     final spots = [
-      for (final p in _rssiPoints)
-        if (latest.difference(p.time).inMilliseconds <= _rssiWindowSecs * 1000)
-          FlSpot(-latest.difference(p.time).inMilliseconds / 1000.0, p.rssi.toDouble().clamp(_rssiMin, _rssiMax)),
+      for (final p in points)
+        FlSpot(-now.difference(p.time).inMilliseconds / 1000.0, p.rssi.toDouble().clamp(_rssiMin, _rssiMax)),
     ];
-    final color = _rssiColor(_rssiPoints.last.rssi);
+    final color = _rssiColor(points.last.rssi);
 
     return LineChartData(
       gridData: FlGridData(
@@ -623,8 +685,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           getTooltipItems: (touchedSpots) {
             return touchedSpots.map((spot) {
               return LineTooltipItem(
-                '${spot.y.toInt()} dBm',
-                OmiType.footnote.copyWith(color: _rssiColor(spot.y.toInt()), fontWeight: FontWeight.w600),
+                '${points[spot.spotIndex].rssi} dBm',
+                OmiType.footnote.copyWith(color: _rssiColor(points[spot.spotIndex].rssi), fontWeight: FontWeight.w600),
               );
             }).toList();
           },
@@ -657,10 +719,10 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   Color _batteryColor(int level) => diagnosticsBatteryColor(level);
 
   Widget _buildBatteryChart() {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     final windowMs = _batteryDayView ? 24 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
     final cutoff = now - windowMs;
-    final points = _batteryHistory.where((p) => p.timestamp >= cutoff).toList();
+    final points = _batteryHistory.where((p) => p.timestamp >= cutoff && p.timestamp <= now).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,8 +734,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
             child: Row(
               children: [
-                _segmentButton(context.l10n.day, _batteryDayView, () => setState(() => _batteryDayView = true)),
-                _segmentButton(context.l10n.week, !_batteryDayView, () => setState(() => _batteryDayView = false)),
+                _segmentButton(context.l10n.day, _batteryDayView, () => _selectBatteryWindow(true)),
+                _segmentButton(context.l10n.week, !_batteryDayView, () => _selectBatteryWindow(false)),
               ],
             ),
           ),
@@ -682,14 +744,14 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           height: 104,
           padding: const EdgeInsets.only(top: OmiSpacing.sm, right: OmiSpacing.md, bottom: OmiSpacing.xxs),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: points.length < 2
+          child: points.isEmpty
               ? Center(
                   child: Text(
                     context.l10n.noBatteryDataYet,
                     style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
                   ),
                 )
-              : LineChart(_buildBatteryLineChartData(points)),
+              : LineChart(_buildBatteryLineChartData(points, now)),
         ),
       ],
     );
@@ -724,15 +786,12 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     );
   }
 
-  LineChartData _buildBatteryLineChartData(List<BleBatteryPoint> points) {
-    final now = DateTime.now().millisecondsSinceEpoch;
+  LineChartData _buildBatteryLineChartData(List<BleBatteryPoint> points, int now) {
     final spots = points.map((p) {
       final hoursAgo = (now - p.timestamp) / 3600000.0;
       return FlSpot(-hoursAgo, p.level.toDouble());
     }).toList();
 
-    final minX = spots.first.x;
-    final maxX = spots.last.x;
     final lastLevel = points.last.level.toInt();
 
     return LineChartData(
@@ -775,8 +834,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       borderData: FlBorderData(show: false),
       minY: 0,
       maxY: 100,
-      minX: minX,
-      maxX: maxX,
+      minX: _batteryDayView ? -24 : -168,
+      maxX: 0,
       lineTouchData: LineTouchData(
         touchTooltipData: LineTouchTooltipData(
           getTooltipColor: (_) => OmiColors.surface2,
@@ -801,7 +860,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           color: _batteryColor(lastLevel),
           barWidth: 2.5,
           isStrokeCapRound: true,
-          dotData: const FlDotData(show: false),
+          dotData: FlDotData(show: spots.length == 1),
           belowBarData: BarAreaData(
             show: true,
             gradient: LinearGradient(

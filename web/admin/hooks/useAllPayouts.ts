@@ -5,6 +5,7 @@ import useSWR from "swr";
 import type {
   AppPayoutPage,
   PayoutWithAppInfo,
+  SkippedPayoutAccount,
 } from "@/lib/services/omi-api/types";
 import { authenticatedFetcher, useAuthToken } from "@/hooks/useAuthToken";
 
@@ -12,6 +13,7 @@ interface History {
   token: string;
   cursor: string;
   rows: PayoutWithAppInfo[];
+  skippedAccounts: SkippedPayoutAccount[];
 }
 
 export function useAllPayouts() {
@@ -35,7 +37,6 @@ export function useAllPayouts() {
   const denied =
     error?.status === 401 || error?.status === 403 || (!token && !authLoading);
   const changed = error?.status === 409 || error?.status === 400;
-  const partial = !error && !!data?.partial;
   const loading =
     !denied && (!token || isValidating || (data === undefined && !error));
   const invalid =
@@ -51,30 +52,41 @@ export function useAllPayouts() {
           !data.nextCursor ||
           data.nextCursor === previous?.cursor ||
           !data.payouts.length)));
-  const failed = !!error || !!invalid || partial || denied;
+  const failed =
+    !!error ||
+    !!invalid ||
+    denied ||
+    (data?.partial === true && !data.skippedAccounts?.length);
   const rows = new Map<string, PayoutWithAppInfo>();
+  const skipped = new Map<string, SkippedPayoutAccount>();
   // Do not reveal older pages under a new token until a successful scoped read.
   const authorized = previous?.token === token || (!loading && !failed);
   if (!denied && !changed && authorized) {
     for (const entry of previous?.rows ?? []) rows.set(entry.payout.id, entry);
-    if (!loading && !failed)
+    for (const entry of previous?.skippedAccounts ?? [])
+      skipped.set(entry.account, entry);
+    if (!loading && !failed) {
       for (const entry of data?.payouts ?? []) rows.set(entry.payout.id, entry);
+      // A recovered source can have payouts before the current cursor.
+      // Keep its warning until Refresh starts a new traversal.
+      for (const entry of data?.skippedAccounts ?? [])
+        skipped.set(entry.account, entry);
+    }
   }
   const payouts = Array.from(rows.values());
+  const skippedAccounts = Array.from(skipped.values());
   const nextCursor = !loading && !failed ? data?.nextCursor : null;
 
   return {
     payouts,
     loading,
-    partial,
+    skippedAccounts,
     error: denied
       ? "Payout access is unavailable for this account."
       : changed
       ? "Payout sources changed. Refresh to start again."
       : loading
       ? null
-      : partial
-      ? "Some payout sources are unavailable. Retry to load this page without skipping payouts."
       : failed
       ? "Could not load this page of payouts."
       : null,
@@ -83,7 +95,12 @@ export function useAllPayouts() {
     hasMore: !!nextCursor,
     loadMorePayouts: () => {
       if (token && nextCursor)
-        setHistory({ token, cursor: nextCursor, rows: payouts });
+        setHistory({
+          token,
+          cursor: nextCursor,
+          rows: payouts,
+          skippedAccounts,
+        });
     },
   };
 }

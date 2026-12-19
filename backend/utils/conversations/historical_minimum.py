@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any, NamedTuple
 
-from config import historical_tier
+from config import held_backlog, historical_tier
 from models.conversation import Conversation
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -26,12 +26,19 @@ BLOCKED_REASON = 'historical_on_open'
 SUMMARY_TRIGGERS = frozenset(
     {
         ProcessingTrigger.HISTORICAL_OPEN,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
         ProcessingTrigger.USER_REPROCESS,
         ProcessingTrigger.MERGE,
         ProcessingTrigger.BACKLOG_CHOICE,
     }
 )
+
+
+def held_summary(conversation: Any, trigger: ProcessingTrigger) -> bool:
+    """A charged held-backlog attempt: summary-only like this tier, refused before any model call past its bound."""
+    if trigger is not ProcessingTrigger.HELD_BACKLOG_SUMMARY:
+        return False
+    held_backlog.check_transcript(conversation)
+    return True
 
 
 def short_circuits(conversation: Any, trigger: ProcessingTrigger) -> bool:

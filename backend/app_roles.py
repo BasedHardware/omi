@@ -72,7 +72,9 @@ from routers import (
     monthly_switch,
     paywall_tests,
     play_billing,
+    superwall,
     redeem_code,
+    shopify_prepaid,
     storefront,
     integration,
     conversations,
@@ -271,7 +273,9 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(paywall_tests),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
+    Mount(superwall),  # the app's transaction id and the Cloud Task of a held first report
     Mount(redeem_code),
+    Mount(shopify_prepaid),
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),

@@ -2,6 +2,15 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Empty recording retention log
+
+After the empty conversation transaction commits, photo cleanup still runs.
+The [retention log](changes/2026-12-18-record-read-cost.md) reports
+`retained_raw_objects=unmeasured` without listing object versions.
+`RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
+Neither mode deletes audio.
+
+
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
@@ -1228,6 +1237,22 @@ before deploying.
 Caller deploy order, route requirements and independent rollback are documented
 in [the Gateway caller runbook](../internal-gateway-callers.md).
 
+### Memory call reuse
+
+`MEMORY_MODEL_CALL_REUSE_ENABLED` defaults on. Set it to false to restore the
+[three omitted calls](changes/2026-12-18-memory-call-reuse.md). The
+[first-day speech floor](changes/2026-12-14-first-day-memory-floor.md) and
+[owner grounding and memory hygiene](changes/2026-12-08-conversations-v3-owner-grounding-memory-hygiene.md)
+still govern which observations qualify.
+
+An L1 replay may match the same successful checkpoint from before display translations
+arrived. The rendered prompt, segment identities, timing, owner evidence, rejection
+examples and every other input must match. The profile writer can omit a merge with
+an identical unedited predecessor. Observation intake can reuse a fully validated half
+of a failed batch during its existing split retry. The switch changes no stored keys,
+publication deadlines or service tiers. Track `omi_memory_model_calls_skipped_total{lane,reason}`
+alongside gateway usage.
+
 ### Fresh enrichment queue capacity
 
 When `ENRICHMENT_FRESH_TASKS_QUEUE` is configured, new/reopened bindings,
@@ -1415,3 +1440,5 @@ The authenticated live conversation row may include `v3_recording_ids`. The phon
 Opening Summary requests the first eligible recap. Each subsequent five-minute interval of uninterrupted viewing can update the recap when there is new speech. Switching tabs, covering the detail or backgrounding the app resets the interval. An unchanged transcript reuses the displayed result.
 
 A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests a recap of the current projected speech. The server checks the exact live conversation, the caller's compute policy and the summary lease. The detail response may include `live_summary.structured` and `live_summary.summary_covers_through`. The timestamp identifies the last speech included in that recap. A strictly later append preserves the earlier preview. Correcting covered speech invalidates it. Final processing uses its own summary and coverage fields.
+
+Live flushes on a v3 recording row skip the search-index sync: [change note](changes/2026-12-17-recording-flush-skips-search-sync.md).

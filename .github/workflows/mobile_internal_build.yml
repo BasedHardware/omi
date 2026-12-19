@@ -61,6 +61,9 @@ jobs:
         env:
           ANDROID_INTERNAL_BUILD_DIRECT_GHA: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA || 'false' }}
           GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true' && github.token || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
           MOBILE_INSTANT_BUILD_ACTORS: ${{ vars.MOBILE_INSTANT_BUILD_ACTORS || 'mdmohsin7' }}

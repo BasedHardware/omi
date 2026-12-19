@@ -49,7 +49,7 @@ if render "${erase[@]}" --set-string firestoreDatabaseId= >/dev/null 2>&1 ||
 fi
 
 # Batch intake is prod-only, private, and can coexist with erase.
-[[ "$disabled" != *INTAKE_PORT* && "$disabled" != *GO_BATCH_SESSION_EDGE_KEY* && "$disabled" != *'-intake'* ]]
+[[ "$disabled" != *REDIS_DB_HOST* && "$disabled" != *INTAKE_PORT* && "$disabled" != *GO_BATCH_SESSION_EDGE_KEY* && "$disabled" != *'-intake'* ]]
 intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.90
   --set-string intake.tlsSecret=prod-omi-workerd-intake-tls --set-string intake.edgeSecret=prod-omi-workerd-batch-edge
   --set-string intake.bucket=based-hardware-batch-pipeline-staging --set-string intake.namespace=batch_pipeline_prod
@@ -62,6 +62,8 @@ intake_render="$(render "${erase[@]}" "${intake[@]}")"
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
+    'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
     'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
@@ -80,10 +82,65 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
   exit 1
 fi
 
+# SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
+for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+  [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
+done
+quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
+[[ "$quiet" != *GO_BATCH_SESSION_NATIVE_RECORD* && "$quiet" != *GO_BATCH_ROUTE_METRICS_ENABLED* ]] ||
+  { echo 'empty nativeRecord/routeMetrics still rendered their env' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
+  echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# The workerd-install "Admit isolated claims" preflight must let these two toggles change on a
+# running worker, and still refuse any other env change.
+workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
+claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
+[[ "$claims_jq" == *'(claims == ($target[0] | claims))'* ]] || { echo 'could not extract the claims preflight' >&2; exit 1; }
+pod() {
+  jq -n --argjson extra "$1" '{spec:{replicas:2,template:{spec:{serviceAccountName:"prod-omi-workerd",containers:[{
+    name:"workerd", image:"gcr.io/based-hardware/workerd@sha256:0", env:([
+      {name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}},
+      {name:"WORKERS",value:"4"},{name:"INTAKE_PORT",value:"10443"}] + $extra)}]}}}}'
+}
+claims_ok() {
+  jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
+    --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
+}
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the native Record toggles' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the native Record toggles' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"3"}]' ||
+  { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
+  { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }
+
 transition="$chart/check-intake-transition.sh"
 off='{}'
-on='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"123456"}}'
-changed='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"654321"}}'
+# Release values supply the listener fields. Helm get values --all also includes chart defaults.
+on='{"intake":{
+  "enabled":true, "loadBalancerIP":"172.16.160.90",
+  "tlsSecret":"prod-omi-workerd-intake-tls", "edgeSecret":"prod-omi-workerd-batch-edge",
+  "bucket":"based-hardware-batch-pipeline-staging", "namespace":"batch_pipeline_prod",
+  "computeAudience":"https://workerd-intake.internal.omi.me", "computeSubject":"123456", "privacySubject":"654321",
+  "summaryQueue":"projects/based-hardware/locations/us-central1/queues/enrichment",
+  "summaryHandler":"https://fixture.run.app/v2/enrichment/run", "summaryInvoker":"fixture@based-hardware.iam.gserviceaccount.com"
+}}'
+live="$(jq '.intake.vendorConcurrency = ""' <<<"$on")"
+bash "$transition" install "" "$live" "$on"
+bash "$transition" rollback "" "$live" "$on"
+bash "$transition" restore "" "$on" "$live"
+for field in $(jq -r '.intake | keys[]' <<<"$on"); do
+  changed="$(jq --arg field "$field" '.intake[$field] |= if $field == "enabled" then false else . + "-changed" end' <<<"$on")"
+  if bash "$transition" install "" "$live" "$changed" >/dev/null 2>&1 ||
+     bash "$transition" rollback "" "$live" "$changed" >/dev/null 2>&1; then
+    echo "intake transition allowed a change to $field" >&2
+    exit 1
+  fi
+done
+changed="$(jq '.intake.computeSubject = "789012"' <<<"$on")"
 bash "$transition" install "" "$off" "$on"
 bash "$transition" install "" "$on" "$on"
 bash "$transition" rollback "" "$on" "$on"
@@ -91,13 +148,20 @@ bash "$transition" rollback true "$on" "$off"
 bash "$transition" restore "" "$on" "$on"
 bash "$transition" restore "" "$on" "$off"
 if bash "$transition" install "" "$on" "$off" >/dev/null 2>&1 ||
-   bash "$transition" install "" "$on" "$changed" >/dev/null 2>&1 ||
    bash "$transition" rollback "" "$on" "$off" >/dev/null 2>&1 ||
    bash "$transition" rollback true "$off" "$on" >/dev/null 2>&1 ||
    bash "$transition" restore "" "$on" "$changed" >/dev/null 2>&1; then
   echo 'intake transition allowed unsafe enable, removal or change' >&2
   exit 1
 fi
+
+# SCA-9488: the deploy workflow reads the Job through `kubectl create --dry-run=client` without -n,
+# which fills a missing namespace with "default" and then fails `kubectl -n prod-omi-backend create`.
+# kubectl keeps a namespace the manifest sets, so the Job must carry the release namespace itself.
+# (kubectl is not run here: client dry-run still needs API discovery from a live cluster.)
+migration="$(render --set migration.enabled=true --show-only templates/migration.yaml)"
+grep -qE '^  namespace: prod-omi-backend$' <<<"$migration" ||
+  { echo 'migration Job does not set metadata.namespace to the release namespace' >&2; exit 1; }
 
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
