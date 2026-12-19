@@ -4,10 +4,13 @@ import importlib.util
 from pathlib import Path
 import socket
 import sys
+import time
 from unittest.mock import patch
 
 import pytest
+import yaml
 
+from tests.unit.test_batch_pipeline_chart import by_name, render_prod
 from utils.batch_pipeline import record_producer_proof as proof_module
 from utils.batch_pipeline import record_seal_sweeper as sweeper_module
 
@@ -73,6 +76,32 @@ def test_probe_matches_expected_table_on_current_tree():
     assert admission.compare(result) == []
     assert result['contract'] == proof_module.PRODUCER_PROOF_CONTRACT == 2
     assert result['findings'] == [] and result['errors'] == {}
+
+
+@pytest.mark.parametrize('rollback', [False, True])
+def test_production_seal_jobs_query_the_configured_populations(tmp_path, rollback):
+    overrides = ['--set-string', 'recordProducerProof.coverage=pusher'] if rollback else []
+    result = render_prod(*overrides)
+    assert result.returncode == 0, result.stderr
+    jobs = by_name(yaml.safe_load_all(result.stdout), 'CronJob')
+    started = time.time() - 600
+    items = [probe._pod('pusher-live', 'pusher', started)]
+    if not rollback:
+        items.append(probe._pod('pushd-live', 'pushd', started))
+    selector = 'app.kubernetes.io/name=pusher' if rollback else 'app.kubernetes.io/name in (pusher,pushd)'
+    for role in ('repair', 'sweeper'):
+        spec = jobs[f'record-seal-{role}']['spec']['jobTemplate']['spec']['template']['spec']
+        env = next(c['env'] for c in spec['containers'] if c['name'] == role)
+        [coverage] = [e['value'] for e in env if e['name'] == 'RECORD_PRODUCER_PROOF_COVERAGE']
+        assert coverage == ('pusher' if rollback else 'pusher,pushd')
+        reader = probe.Harness(proof_module, sweeper_module, tmp_path)
+        proof = reader.read(items, coverage=coverage)
+        assert [probe._selector(url) for url in reader.urls] == [('/api/v1/namespaces/prod-omi-backend/pods', selector)]
+        assert set(proof['pods']) == {item['metadata']['name'] for item in items}
+        assert proof['pushd_pods'] == (0 if rollback else 1)
+        assert not reader.dead({'p': probe._token('pusher-live', started, engine='pusher')}, proof)
+        assert not reader.dead({'d': probe._token('pushd-live', started)}, proof)
+        assert reader.dead({'d': probe._token('pushd-gone', started)}, proof) == (not rollback)
 
 
 def test_probe_fails_always_held_fixture(monkeypatch):

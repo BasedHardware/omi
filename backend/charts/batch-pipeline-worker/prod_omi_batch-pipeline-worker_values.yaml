@@ -236,6 +236,10 @@ worker:
   headPriorityEnabled: true
   workerSilenceDispositionEnabled: true
   correctnessMetricsEnabled: true
+# SCA-9924. Release enables this on a worker train after contract 2 is enforced.
+# Repair and sweeper share one selector. Pushd live custody has a separate gate.
+recordProducerProof:
+  coverage: "pusher,pushd"
 # Seal repair runs in prod (lead2 2026-11-04 3b814c; omi-b3 c089a2). Committed here so a CI worker roll
 # keeps it on: the chart default (suspend: true, empty serverFlags) re-suspended repair on every roll.
 # serverFlags is the complete serving-role policy env (empty or invalid refuses IO). UID allowlists stay out of
