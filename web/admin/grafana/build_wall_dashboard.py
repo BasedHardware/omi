@@ -84,6 +84,8 @@ COST_DETAIL = [("vertexPaygo", "Vertex/Gemini pay-go"), ("openai", "OpenAI"), ("
 # `gcpOneTimeMemo` is null until the ledger writes a gcp_one_time line.
 COST_MEMO = [("memoTotal", "Memo (not in totals)"), ("ptMemo", "Vertex PT (memo)"), ("devMemo", "Dev GCP (memo)"),
              ("modulateModelled", "Modulate model (cross-check)"), ("codingPlansMemo", "Coding plans (memo)"),
+             ("replicateMemo", "Replicate (memo)"), ("xaiMemo", "xAI (memo)"),
+             ("anthropicSeatsMemo", "Anthropic seats (memo)"),
              ("engineeringTooling", "Engineering tooling (memo)"), ("gcpOneTimeMemo", "One-time GCP (memo)")]
 GOOD_MARK, BAD_MARK = "​", "⁠"  # tone markers set by the series API
 # Cohort curve: one neutral ramp, oldest dimmest → newest brightest and thickest
@@ -654,13 +656,14 @@ def margin_source_line():
     return panel
 
 
-def cost_tooltip_detail(name):
+def cost_tooltip_detail(name, *, cents=False):
     """Keep provider values hoverable without stacking them a second time.
 
     Grafana removes viz-hidden fields from its tooltip. An invisible unstacked
     line retains the field, on the same dollar scale, with no visible marks.
     """
-    return prop(name, ("custom.drawStyle", "line"), ("custom.lineWidth", 0),
+    return prop(name, *([("decimals", 2)] if cents else []),
+                ("custom.drawStyle", "line"), ("custom.lineWidth", 0),
                 ("custom.fillOpacity", 0), ("custom.showPoints", "never"),
                 ("custom.stacking", {"mode": "none", "group": "A"}),
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
@@ -733,7 +736,8 @@ COST_ORDER = ["date", "GCP", "LLM", "STT", "STT actual", "STT est/model", "Fees 
               "Stripe fees (subs)", "Pinecone", "STT measured", "STT cash (Mercury)", "Modulate modelled",
               "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Trial-adj. revenue", "Cash revenue", "Revenue",
               "Memo (not in totals)",
-              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Engineering tooling (memo)",
+              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Replicate (memo)",
+              "xAI (memo)", "Anthropic seats (memo)", "Engineering tooling (memo)",
               "One-time GCP (memo)", "Modulate model (cross-check)", "One-time excluded", "Real prod COGS",
               "All-in total"]
 # Infinity's backend JSONata (Grafana 13.1.3, Infinity 4.1.1) reports an empty
@@ -755,6 +759,7 @@ _LEDGER_FIELDS = (
     '"vertexPaygo": vertexPaygo, "openai": openai, "anthropic": anthropic, "soniox": soniox, '
     '"modulate": modulate, "stripeSubscription": stripeSubscription, "pinecone": pinecone, '
     '"memoTotal": memoTotal, "ptMemo": ptMemo, "devMemo": devMemo, "modulateModelled": modulateModelled, '
+    '"replicateMemo": replicateMemo, "xaiMemo": xaiMemo, "anthropicSeatsMemo": anthropicSeatsMemo, '
     '"codingPlansMemo": codingPlansMemo, "engineeringTooling": engineeringTooling, '
     '"gcpOneTimeMemo": gcpOneTimeMemo, "realProdCogs": realProdCogs, "total": total}'
 )
@@ -802,7 +807,8 @@ LEDGER_COST = ("Bars: Real Prod COGS of each settled ledger day, stacked as GCP 
                "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = "
                "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit. The gap between that line and the stack is "
                "the daily software profit behind Sw profit/mo. Cash revenue, vendor detail, the memo lines (PT, dev "
-               "GCP, coding plans, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. "
+               "GCP, coding plans, Replicate, xAI, Anthropic seats, engineering tooling, one-time GCP) "
+               "and the cross-check are in the tooltip only. "
                "An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its "
                "window is missing). This is the same usable-day rule as the Software profit tile, so the chart and "
                "the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, "
@@ -830,7 +836,8 @@ def cost_vs_revenue():
     ] + [
         o for o in [variable_line(), line("Trial-adj. revenue", REVENUE, 3),
                     cost_tooltip_detail("Cash revenue"), hidden("Real prod COGS"),
-                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL + COST_MEMO]]
+                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL],
+                    *[cost_tooltip_detail(n, cents=True) for _, n in COST_MEMO]]
         if o["matcher"]["options"] not in legacy_names]
     # Organize does not order fields across two frames; merging first leaves
     # one frame (the inactive target has no fields), and the legacy render is
