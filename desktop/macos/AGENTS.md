@@ -66,10 +66,6 @@ library targets with enforced dependency edges:
 `Rewind/Core/` remains in the executable target for now — it still references main-app
 types (`TaskActionItem`, `PowerMonitor`, etc.) and needs a shared-models carve-out first.
 
-**Do not add new `.swift` files directly under `Desktop/Sources/`.** Place new
-code in a feature directory (`Onboarding/`, `MainWindow/`, `Chat/`, etc.). CI
-enforces this via `scripts/check-sources-root-layout.py`.
-
 When carving out additional leaf modules, prefer bottom-up order (models and
 storage before UI) and wire `import` + `public` on the extracted target's API.
 
@@ -100,37 +96,14 @@ temporary copy at the checkout — never hand-edit its paths. Detail and manual 
   effect callback and an observer/snapshot callback, assert callback depth stays
   one, and assert the resulting event order.
 
-### Collection safety
+### Collection safety and Swift test quality
 
-- Never use `Dictionary(uniqueKeysWithValues:)` for API responses, decoded
-  persistence, runtime projections, or any other data whose key uniqueness is
-  not enforced by the Swift type system. A duplicate key traps and terminates
-  the process.
 - Use `Dictionary(lastWriteWins:)` from `OmiSupport` when the newest record in
-  input order is authoritative. Use another explicit non-trapping merge policy
-  when the domain requires different semantics.
-- A raw trapping initializer is allowed only for a statically proven uniqueness
-  contract, with a local reason:
-  `// omi-collection-safety: static-unique-keys -- <why the type guarantees uniqueness>`.
-  Runtime validation, backend expectations, and “should be unique” are not
-  static contracts.
-- Run `python3 scripts/check_desktop_test_quality.py` after changing Swift
-  collection construction.
-
-### Swift test quality
-
-- Behavior fixes require tests that call the production API and assert outcomes.
-  Reading a production `.swift` file and asserting that it contains a function
-  name or implementation string is not behavioral coverage. Source inspection is
-  reserved for narrow forbidden-pattern or static wiring tripwires that
-  supplement — never replace — behavioral coverage, each with a local reason:
-  `// omi-test-quality: source-inspection -- static contract: <what cannot be expressed behaviorally>`.
-- Do not add wall-clock sleeps to unit tests. Inject a `Clock`/sleeper, drive a
-  callback/continuation, or await a deterministic state signal. An unavoidable
-  real-scheduler integration wait needs
-  `// omi-test-quality: wall-clock-wait -- <why injection cannot test this boundary>`.
-- `python3 scripts/check_desktop_test_quality.py` ratchets both categories.
-  Shared fixtures and the ratchet: [test isolation guide](../../.github/agent-docs/desktop-test-isolation.md).
+  input order is authoritative; otherwise pick another explicit non-trapping
+  merge policy the domain requires.
+- `scripts/check_desktop_test_quality.py` enforces trapping initializers,
+  production-source inspection and wall-clock waits, and prints each escape
+  template. Shared fixtures and the ratchet: [test isolation guide](../../.github/agent-docs/desktop-test-isolation.md).
 
 ## Key Architecture Notes
 
