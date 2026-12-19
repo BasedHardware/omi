@@ -883,6 +883,7 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
+    REALTIME_AUDIO_CONSUMER = 'realtime_audio_consumer'
     POLICY_ERROR = 'policy_error'
 
 

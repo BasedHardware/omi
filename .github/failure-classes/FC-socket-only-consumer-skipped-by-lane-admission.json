@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-socket-only-consumer-skipped-by-lane-admission",
+  "family": "duplicated-implementation",
+  "violated_contract": "An admission that moves capture audio off the listen socket must keep the audio live for every consumer that can only read socket audio. The ordinary mobile Standard batch admission kept live delivery for the audio-bytes developer webhook and audio-bytes apps, but the local-preview grant set mobile_standard_batch without that check, so the phone journaled pendant audio and the audio-bytes webhook received zero POSTs while batch-arrival delivery kept transcript webhooks working (#28788).",
+  "canonical_prevention": "Decide every lane admission that takes audio off the socket against the same inventory of socket-only consumers (audio-bytes webhook and audio-bytes apps), loaded before the admission is pinned, with an unreadable inventory keeping audio live. Give a consumer a batch-arrival delivery path before letting a lane skip it.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_local_preview_lane.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/listen/local_preview.py",
+    "backend/routers/listen/runtime.py"
+  ],
+  "status": "open"
+}

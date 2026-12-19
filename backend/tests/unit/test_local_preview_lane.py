@@ -16,6 +16,7 @@ from routers.listen.local_preview import (
     OMI_LISTEN_LOCAL_PREVIEW_ENGINE_UNAVAILABLE_TOTAL,
     REASONS,
     admit_local_preview,
+    load_realtime_audio_consumer,
     local_preview_reason,
     note_deferred_stream_closed,
     renew_local_preview,
@@ -88,6 +89,7 @@ def test_kill_switch_is_on_unless_set_off(raw, enabled):
         ({'source': 'phone_call'}, 'phone_call'),
         ({'private_cloud_sync_enabled': False}, 'private_sync_off'),
         ({'uid': 'stream-owner'}, 'not_batch_lane'),
+        ({'realtime_audio_consumer': True}, 'realtime_audio_consumer'),
     ],
 )
 def test_admission_reasons(overrides, reason):
@@ -166,6 +168,83 @@ def test_first_run_old_build_is_not_moved_to_the_phone_file_lane():
     host = make_host(first_run_live_words=True)
     assert admit_local_preview(host) is False
     assert ListenSessionRuntime.refresh_mobile_batch_admission(host) is False
+
+
+def _inventory(*, audio_seconds=None, audio_apps=False, error=None):
+    def call(fn, *args):
+        if error is not None:
+            raise error
+        return {
+            local_preview_module.get_audio_bytes_webhook_seconds: audio_seconds,
+            local_preview_module.is_audio_bytes_app_enabled: audio_apps,
+            runtime_module.user_db.get_user_private_cloud_sync_enabled: True,
+            runtime_module.get_enabled_apps: [],
+            runtime_module.user_webhook_status_db: False,
+        }[fn]
+
+    return SimpleNamespace(call=AsyncMock(side_effect=call))
+
+
+@pytest.mark.parametrize(
+    ('inventory', 'consumer'),
+    [
+        ({'audio_seconds': 10}, True),
+        ({'audio_apps': True}, True),
+        ({}, False),
+        ({'error': RuntimeError('redis')}, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_realtime_audio_consumer_inventory(inventory, consumer):
+    host = make_host(persistence=_inventory(**inventory))
+    assert await load_realtime_audio_consumer(host) is consumer
+    # Sockets that cannot be granted pay no inventory reads.
+    for skipped in (make_host(local_preview=False), make_host(private_cloud_sync_enabled=False)):
+        skipped.persistence = SimpleNamespace(call=AsyncMock(side_effect=AssertionError('inventory read')))
+        assert await load_realtime_audio_consumer(skipped) is False
+
+
+@pytest.mark.asyncio
+async def test_audio_bytes_webhook_keeps_pendant_audio_on_the_socket(monkeypatch):
+    # #28788: a granted local preview tells the phone to journal pendant audio, so the
+    # audio-bytes webhook (fed only by socket audio) received nothing while batch-arrival
+    # delivery kept the transcript webhook working.
+    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
+    monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', '100')
+    monkeypatch.setattr(runtime_module, 'warm_rollout_cohorts', AsyncMock())
+    runtime = object.__new__(ListenSessionRuntime)
+    runtime.request = ListenRequest(websocket=None, uid='batch-owner', local_preview=True)
+    runtime.receiver = make_receiver(runtime)
+    runtime.use_custom_stt = False
+    runtime.is_multi_channel = False
+    runtime.first_run_live_words = False
+    runtime.private_cloud_sync_enabled = True
+    runtime.client_device_context = SimpleNamespace(platform='ios')
+    runtime.persistence = _inventory(audio_seconds=10)
+    runtime.realtime_audio_consumer = await load_realtime_audio_consumer(runtime)
+
+    before = counter(OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL, outcome='realtime_audio_consumer', client_platform='ios')
+    assert admit_local_preview(runtime) is False
+    assert (
+        counter(OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL, outcome='realtime_audio_consumer', client_platform='ios')
+        == before + 1
+    )
+    await runtime.refresh_mobile_batch_admission()
+    assert runtime.mobile_standard_batch is False
+
+    # Without a consumer the same socket keeps today's grant.
+    granted = object.__new__(ListenSessionRuntime)
+    granted.request = runtime.request
+    granted.receiver = make_receiver(granted)
+    granted.use_custom_stt = False
+    granted.is_multi_channel = False
+    granted.private_cloud_sync_enabled = True
+    granted.client_device_context = runtime.client_device_context
+    granted.persistence = _inventory()
+    granted.realtime_audio_consumer = await load_realtime_audio_consumer(granted)
+    assert admit_local_preview(granted) is True
+    await granted.refresh_mobile_batch_admission()
+    assert granted.mobile_standard_batch is True
 
 
 def make_receiver(host):
