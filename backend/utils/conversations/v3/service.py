@@ -35,6 +35,7 @@ from utils.conversations.v3 import unopened
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
+from utils.conversations.summary_delivery import present
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -2753,7 +2754,7 @@ def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
     words = sum(map(text_word_count, texts))
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
-    notes = False
+    notes = transcript_only = False
     result, stored_at = None, []
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
@@ -2774,7 +2775,10 @@ def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
             persisted.append(current)
             if current and not stored_at:
                 stored_at.append(datetime.now(timezone.utc))
-            if current and (publisher or reliability_experiments.enabled('fast_end_feedback', uid)):
+            show_early = bool(current and publisher)
+            if current and reliability_experiments.enabled('fast_end_feedback', uid):
+                show_early = True
+            if show_early:
                 try:
                     if writers.show_summary_stored(uid, row['id'], token):
                         logger.info('event=v3_summary_shown_early outcome=shown')
@@ -2864,9 +2868,12 @@ def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
             return
         if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
             raise RuntimeError('v3_processing_not_completed')
-        metrics.safe_metric(
-            lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-        )
+        # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open for on-open notes.
+        notes = not (transcript_only := bool(row.get('uses_custom_stt')) and not present(result.structured))
+        if not transcript_only:
+            metrics.safe_metric(
+                lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
+            )
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     # Every account, no experiment: the End request that ended this conversation, for the End request
     # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.
@@ -2883,7 +2890,7 @@ def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
         row['id'],
         token,
         row.get('sync_content_revision'),
-        row['finished_at'],
+        None if transcript_only else row['finished_at'],
         notes=notes,
         content_hash=writers.processing_hash(row),
         word_floor_outcomes=word_floor_outcomes,
