@@ -119,7 +119,7 @@ def test_pusher_workflow_script_references_are_admission_controls():
                 # The shared Helm step has a separate branch for llm-gateway.
                 if step.get('id') == 'deploy-gke' and path.name == 'gcp_backend_pusher.yml':
                     commands = re.sub(
-                        r'^if \[\[ "\$\{\{ env\.SERVICE \}\}" == "llm-gateway" \]\]; then\n.*?^else\n',
+                        r'^if \[\[ "\$SERVICE" == "llm-gateway" \]\]; then\n.*?^else\n',
                         '',
                         commands,
                         count=1,

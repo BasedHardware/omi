@@ -1093,7 +1093,12 @@ _add(
     )
 )
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
-_add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
+_add(
+    DriverEntry(
+        'database.apps.get_unapproved_public_apps_db',
+        neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
 _add(DriverEntry('database.apps.list_api_keys_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.migrate_app_owner_id_db', base={'new_id': 'new-1', 'old_id': 'old-1'}))
@@ -1689,6 +1694,13 @@ _add(DriverEntry('database.conversations.count_conversations_with_geolocation', 
 _add(DriverEntry('database.conversations.delete_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
 _add(
     DriverEntry(
+        'database.conversations.delete_imported_limitless_conversations',
+        base={'uid': UID},
+        neutrals={'batch_size': (200, 'Firestore WriteBatch commit size; same query and index')},
+    )
+)
+_add(
+    DriverEntry(
         'database.conversations.get_closest_conversation_to_timestamps',
         base={'uid': UID, 'start_timestamp': 1767225600, 'end_timestamp': 1767312000},
         neutrals={
@@ -1939,6 +1951,12 @@ _add(
     )
 )
 _add(DriverEntry('database.daily_summaries.get_daily_summary_by_date', base={'uid': UID, 'date': '2026-01-01'}))
+_add(
+    DriverEntry(
+        'database.daily_summaries._count_quarantined_day_recordings',
+        base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
+    )
+)
 _add(DriverEntry('database.daily_summaries.get_day_recording_count', base={'uid': UID, 'start': T0, 'end': T1}))
 _add(
     DriverEntry(
@@ -1961,6 +1979,24 @@ _add(
 )
 _add(DriverEntry('database.daily_summaries.get_desktop_daily_usage', base={'uid': UID, 'date': '2026-01-01'}))
 _add(DriverEntry('database.daily_summaries.get_summaries_count', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.device_pairing_state._has_prior_non_untrusted_conversation',
+        base={'user_ref': ref_document(f'users/{UID}')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.device_pairing_state.get_or_update_device_pairing_state',
+        base={'uid': UID, 'device_key': '00:11:22:33:44:55'},
+        domains={'mark_paired': [False, True]},
+        neutrals={
+            'firmware_version': (None, 'device metadata written inside pendant entry; no query effect'),
+            'now': (T0, 'timestamp for pairing metadata only; no query effect'),
+            'firestore_client': (None, 'default global firestore client used by driver harness'),
+        },
+    )
+)
 
 _add(
     DriverEntry(
@@ -2414,6 +2450,7 @@ _add(
 )
 
 _add(DriverEntry('database.import_jobs.get_import_jobs', base={'uid': UID}, neutrals={'limit': _LIMIT}))
+_add(DriverEntry('database.import_jobs.list_active_import_jobs', neutrals={'limit': _LIMIT}))
 
 _add(
     CoveredByEntry(

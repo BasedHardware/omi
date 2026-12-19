@@ -121,8 +121,14 @@ jobs:
             # (errors) both retry rather than reading as complete.
             git diff --quiet HEAD --
           }
-          for attempt in 1 2 3; do
-            echo "::notice::checkout hydration attempt ${attempt}/3"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
             # A failed checkout can leave its index lock behind; no git process
             # holds it once the checkout step has ended.
             rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
@@ -135,11 +141,27 @@ jobs:
                && hydrate; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 20
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
             fi
           done
-          echo "::error::checkout still fails after three attempts; see the git error above"
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
       # Stage 1 of the PR funnel, before the proof shards. The gate job fails
@@ -240,8 +262,14 @@ jobs:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
           SPARSE_PATTERNS: .github backend contracts scripts
         run: |
-          for attempt in 1 2 3; do
-            echo "::notice::checkout attempt ${attempt}/3"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
             rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
             read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
             if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
@@ -251,11 +279,27 @@ jobs:
                && git diff --quiet HEAD --; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 20
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
             fi
           done
-          echo "::error::checkout still fails after three attempts; see the git error above"
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
       - name: Set up Python

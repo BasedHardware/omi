@@ -61,6 +61,13 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
         "reason": "SCA-9157 Parakeet phrase-boosting switch and its owner-cohort rule (ramp due 2027-01-31) behind stale rows",
         "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost",
     },
+    # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
+    # stale Goal: Margin rows separately.
+    "goal: margin": {
+        "expires": "2026-12-26",
+        "reason": "David GO event:ev-2e80166a56f033ca6228 (CR-1 #28956)",
+        "keys": "GO_BATCH_SESSION_RECEIPT_LOOKUP",
+    },
 }
 
 REGISTRY_PATH = "config/feature-flags.yaml"

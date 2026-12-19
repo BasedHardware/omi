@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 from prometheus_client import CollectorRegistry
 
+from config.batch_pipeline import scheduler_control_key
 from database import batch_pipeline_detach, batch_pipeline_recovery as recovery
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.pipeline_sim.store import CustomerData, SimStore
@@ -25,15 +26,16 @@ OWNER = 'sim-owner-a'
 QUEUE = f'{int(Priority.FRESH)}_{owner_key(OWNER)}'
 
 
-def _item(segment, capture, conversation=None):
+def _item(segment, capture, conversation=None, *, owner=OWNER, duration=30.0, capture_source=None):
     return WorkItem(
         segment,
-        OWNER,
+        owner,
         capture,
         f'sim://audio/{segment}',
-        30.0,
+        duration,
         Priority.FRESH,
         conversation_id=conversation,
+        capture_source_conversation_id=capture_source,
         privacy_generation=0,
     )
 
@@ -330,3 +332,136 @@ def test_firestore_retirement_writes_nothing_unless_every_precondition_holds(
     assert recovery.retire_deleted_conversation_head(client, 'batch_pipeline_dev', 'dead', 5.0) is None
     detach.assert_not_called()
     client.tx.update.assert_not_called()
+
+
+def _same_shard_owner(target_owner: str) -> str:
+    shard = scheduler_control_key(owner_key(target_owner))
+    for index in range(10_000):
+        candidate = f'sim-owner-sibling-{index}'
+        if candidate != target_owner and scheduler_control_key(owner_key(candidate)) == shard:
+            return candidate
+    raise AssertionError('no sibling owner found for shard')
+
+
+def test_capture_source_deleted_receipt_unit_never_aborts_multi_lease_shard_pull(monkeypatch):
+    """Regression (2026-12-18): a deleted capture_source_conversation_id on a receipt-backed follower
+    bypassed probe_queue_head and tripped authorize_buffered_writes at commit flush, rolling back
+    every owner in the same shard on every 30 s pull-claim cycle.
+    """
+    monkeypatch.setenv('BATCH_PIPELINE_PULL_MULTI_LEASE', 'on')
+    sibling = _same_shard_owner(OWNER)
+    customer = CustomerData()
+    customer.add_user(OWNER)
+    customer.add_user(sibling)
+    customer.add_conversation(OWNER, 'live-a')
+    customer.add_conversation(OWNER, 'source-gone')
+    customer.add_conversation(sibling, 'live-b')
+    store = SimStore(customer)
+    registry = CollectorRegistry()
+    queue = Scheduler(store, metrics=QueueMetrics(registry))
+
+    queue.enqueue(_item('a-clean', 1.0, 'live-a', duration=10.0), 10.0)
+    queue.enqueue(_item('a-receipt-dead', 2.0, 'receipt-abc', duration=10.0, capture_source='source-gone'), 10.0)
+    queue.enqueue(_item('a-after', 3.0, 'live-a', duration=10.0), 10.0)
+    queue.enqueue(_item('b-live', 1.0, 'live-b', owner=sibling, duration=10.0), 10.0)
+
+    customer.delete_conversation(OWNER, 'source-gone')
+
+    # Multi-lease pull takes a-clean, lands on a-receipt-dead in the same commit, parks & notes it
+    # instead of raising BatchPrivacyBlocked at flush, leases sibling owner B, retires a-receipt-dead
+    # after commit, and drains a-after on the next round of pull(limit=4).
+    leased = [lease.item.segment_id for lease in queue.pull(11.0, 4)]
+    assert leased == ['a-clean', 'b-live', 'a-after']
+    assert _purged(registry) == 1
+    dead = store.rows['jobs', 'a-receipt-dead']
+    assert dead['state'] == 'privacy_blocked' and dead['privacy_blocked_reason'] == 'conversation_deleted'
+    assert dead['merge_pending'] is False and dead['next'] == ''
+    assert store.rows['queues', QUEUE]['head'] == ''
+
+
+@pytest.mark.parametrize('poison_role', ['previous', 'head'])
+def test_prefer_merge_head_skips_deleted_capture_source_predecessor_and_head(monkeypatch, poison_role):
+    """_prefer_merge_head must not stage a write to a predecessor or promoted head whose
+    capture_source_conversation_id is deleted (authorize_buffered_writes would abort the shard pull).
+    """
+    monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY', 'on')
+    customer = CustomerData()
+    customer.add_user(OWNER)
+    customer.add_conversation(OWNER, 'live')
+    customer.add_conversation(OWNER, 'source-gone')
+    store = SimStore(customer)
+    queue = Scheduler(store)
+
+    queue.enqueue(_item('fifo-head', 30.0, 'live', duration=10.0), 10.0)
+    queue.enqueue(
+        _item(
+            'middle',
+            20.0,
+            'receipt-mid' if poison_role == 'previous' else 'live',
+            duration=10.0,
+            capture_source='source-gone' if poison_role == 'previous' else None,
+        ),
+        10.0,
+    )
+    queue.enqueue(
+        _item(
+            'oldest',
+            10.0,
+            'receipt-old' if poison_role == 'head' else 'live',
+            duration=10.0,
+            capture_source='source-gone' if poison_role == 'head' else None,
+        ),
+        10.0,
+    )
+
+    customer.delete_conversation(OWNER, 'source-gone')
+
+    # Must skip promotion cleanly and lease the valid FIFO head without tripping commit flush.
+    assert [lease.item.segment_id for lease in queue.pull(11.0, 1)] == ['fifo-head']
+
+
+def test_quarantine_fenced_and_privacy_defers_check_capture_source_conversation_id():
+    customer = CustomerData()
+    customer.add_user(OWNER)
+    customer.add_conversation(OWNER, 'source-gone')
+    store = SimStore(customer)
+    queue = Scheduler(store)
+
+    queue.enqueue(_item('leased-receipt', 1.0, 'receipt-1', duration=10.0, capture_source='source-gone'), 10.0)
+    assert [lease.item.segment_id for lease in queue.pull(11.0, 1)] == ['leased-receipt']
+
+    queue.enqueue(_item('overflow-receipt', 2.0, 'receipt-2', duration=10.0, capture_source='source-gone'), 10.0)
+    store.rows['jobs', 'overflow-receipt']['overflow_due_at'] = 10.0
+
+    store.rows['jobs', 'record-receipt'] = {
+        'segment_id': 'record-receipt',
+        'owner_id': OWNER,
+        'owner_key': owner_key(OWNER),
+        'state': 'record_pending',
+        'available_at': 10.0,
+        'conversation_id': 'receipt-3',
+        'capture_source_conversation_id': 'source-gone',
+        'privacy_generation': 0,
+    }
+
+    customer.delete_conversation(OWNER, 'source-gone')
+
+    assert store.quarantine_fenced('leased-receipt', 20.0) is True
+    assert store.rows['jobs', 'leased-receipt']['state'] == 'privacy_blocked'
+    assert store.defer_privacy_blocked_overflow('overflow-receipt', 120.0, 20.0) is True
+    assert store.rows['jobs', 'overflow-receipt']['overflow_due_at'] == 120.0
+    assert store.defer_privacy_blocked_record('record-receipt', 120.0, 20.0) is True
+    assert store.rows['jobs', 'record-receipt']['available_at'] == 120.0
+
+
+def test_firestore_retirement_passes_capture_source_conversation_id(firestore_world, monkeypatch):
+    job, detach = firestore_world
+    check = Mock(side_effect=BatchPrivacyBlocked('conversation_deleted'))
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', check)
+    receipt_job = {**job, 'conversation_id': 'receipt-1', 'capture_source_conversation_id': 'source-gone'}
+    client = _Client(receipt_job, {'head': 'dead'}, {'private_cloud_sync_enabled': True})
+    assert (
+        recovery.retire_deleted_conversation_head(client, 'batch_pipeline_dev', 'dead', 5.0) == 'conversation_deleted'
+    )
+    assert check.call_args.kwargs['conversation_ids'] == ('receipt-1', 'source-gone')
+    detach.assert_called_once_with(client, 'batch_pipeline_dev', 'dead', receipt_job, client.tx)
