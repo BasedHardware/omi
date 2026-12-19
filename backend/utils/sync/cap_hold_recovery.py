@@ -531,14 +531,28 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     if current.get('state') != 'batch_admitted' or not job_id:
         return False
     try:
-        projected = await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id)
+        if job_id.startswith('bp_go_'):
+            from utils.batch_pipeline.go_backfill import terminal_hold
+
+            content = cap_hold_admission.held_content_id(uid, snapshot.id)
+            receipt = await run_blocking(storage_executor, terminal_hold, uid, content, job_id)
+            if not receipt:
+                return False
+            if receipt.get('failed') is True:
+                await run_blocking(db_executor, cap_hold_reservations.release_failed, uid, snapshot.id, job_id)
+                return False
+            if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
+                return False
+            if receipt['projected'] is False:
+                return False  # Terminal retained audio, reservation already released.
+        else:
+            if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
+                return False
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         return False
-    if not projected:
-        return False
-    # Release before erasure so a failed write leaves the hand-off discoverable for retry.
-    await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
+    if not job_id.startswith('bp_go_'):
+        await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
     await run_blocking(storage_executor, _erase, uid, snapshot, current)
     return True
 

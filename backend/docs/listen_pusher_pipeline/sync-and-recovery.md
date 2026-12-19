@@ -1482,12 +1482,11 @@ and cards containing that speech retain the tier. Existing notes remain readable
 request missing notes through the capped historical summary endpoint. Disable the switch only after
 closing release. It stops new stamping and leaves stored tiers intact.
 
-A builder can load an ordinary recording just before a historical append. Each paid v3 outline
-attempt checks the current tier inside its existing lease transaction, before debiting an attempt.
-This costs one masked read per distinct source in that group per attempted route. A missing or
-historical source invalidates the pass. A pass already authorized before the append can finish
-only on its earlier speech. The projection commit rejects a changed tier. A known historical
-group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Server-held backfill custody
+
+Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the external cohort. Existing Go pins still route holds. Keep [receipt settlement](changes/2026-12-18-go-backfill-receipts.md) active after rollback so projected speech is debited once and reservations are released.
 
 ### One-shot phone WAL sample
 

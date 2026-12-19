@@ -259,6 +259,14 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	if unfundedBackfill(plan, details.Lane, chunks) {
+		return out, queue.ErrState
+	}
+	return insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+}
+
+func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
@@ -422,9 +430,11 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
+        CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
+             ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 
@@ -450,11 +460,11 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND
+		WHERE uid=$1 AND empty_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
          OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind)
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
 	if err != nil {
 		return err
 	}
@@ -483,13 +493,13 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind)
-		VALUES ($1,$2,$3,$4,$5,$6)
+	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

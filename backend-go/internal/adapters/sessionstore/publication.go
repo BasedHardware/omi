@@ -40,7 +40,7 @@ type InitRecovery interface {
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
 dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
-kind,record_ranges,finish,finished_at,` + noActiveChunks
+kind,record_ranges,finish,finished_at,journal_generation,` + noActiveChunks
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
@@ -53,7 +53,7 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
 		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty,
-		&row.Kind, &ranges, &finish, &finished, &row.Drained)
+		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Drained)
 	if err == nil && (json.Unmarshal(ranges, &row.RecordRanges) != nil ||
 		(finish != nil && json.Unmarshal(finish, &row.Finish) != nil)) {
 		err = session.ErrInvalid

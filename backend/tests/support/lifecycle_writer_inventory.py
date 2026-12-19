@@ -103,7 +103,7 @@ FIELD_SITES = {
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (
-            'admit_session_upload',
+            'queued_response',
             'status',
             "'queued'",
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),

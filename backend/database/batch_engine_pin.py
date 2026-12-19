@@ -157,6 +157,10 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
 
     @firestore.transactional
     def begin(tx):
+        # A journal-specific store must still own its lease when the first pin commits.
+        verify_claim = getattr(store, 'verify_claim', None)
+        if verify_claim is not None:
+            verify_claim(tx)
         owner = owner_ref.get(transaction=tx).to_dict() or {}
         pin = read_pin(owner)
         if content_id is not None:

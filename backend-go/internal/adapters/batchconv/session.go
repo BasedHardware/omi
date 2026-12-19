@@ -20,6 +20,7 @@ const sessionBinding = "sync_batch_session_id"
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
+	CheckJournal       func(*docstore.Tx, string, int64) error
 	Docs               *docstore.Store
 	Codec              crypt.Codec
 	Clock              clock.Clock
@@ -95,6 +96,9 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	var target session.Conversation
 	const path = "initialize"
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
+		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
+			return fenceErr
+		}
 		live, fields, lookupErr := s.findSessionLive(tx, user, row)
 		if lookupErr != nil {
 			return lookupErr
@@ -237,6 +241,9 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	}
 	var target session.Conversation
 	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
+		if fenceErr := s.journal(tx, row, "initialize_recover"); fenceErr != nil {
+			return fenceErr
+		}
 		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
 			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
 		rows, queryErr := s.scan(tx, "initialize_recover", user, query)
@@ -279,16 +286,16 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		return s.observeFlush(chunks, added, updateErr)
 	}
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
+		if fenceErr := s.journal(tx, row, "flush"); fenceErr != nil {
+			return fenceErr
+		}
 		clear(added)
 		var stored map[string]any
 		found, readErr := s.read(tx, "flush", ref, &stored)
 		if readErr != nil {
 			return readErr
 		}
-		if !found || truthy(stored["deleted"]) {
-			return session.ErrDeleted
-		}
-		if value[string](stored, sessionBinding) != row.ID {
+		if !found || truthy(stored["deleted"]) || value[string](stored, sessionBinding) != row.ID {
 			return session.ErrDeleted
 		}
 		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
@@ -326,7 +333,7 @@ func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]boo
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
+	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first
