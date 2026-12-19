@@ -51,6 +51,7 @@ from utils.sync import processing_hold
 from config.record_latency import record_notes_eager_enabled
 from database import record_notes_hold
 from database._client import get_firestore_client
+from database.guarded_scan import SATURATED as SCAN_SATURATED
 from database.conversation_effect_fence import ConversationEffectFenced
 from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION as COLLECTION, key as key
 from database.enrichment_outbox_schema import summary_receipt_fields
@@ -1486,21 +1487,66 @@ def sweep(
     return counts
 
 
-def due_rows(*, now: float, limit: int, client: Any = None) -> list[tuple[str, Row]]:
-    """Pull mode: up to ``limit`` due, unleased, awake rows as ``(document_id, row)`` (single-field index)."""
+PULL_LOOP_NAME = 'enrichment_outbox_pull'
+PULL_MAX_PAGES = 10
+PULL_DEADLINE_SECONDS = 10.0
+SCAN_SATURATED.labels(loop=PULL_LOOP_NAME)
+
+
+def _record_pull_saturated(*, pages: int, read: int, reason: str) -> None:
+    try:
+        SCAN_SATURATED.labels(loop=PULL_LOOP_NAME).inc()
+    except Exception:
+        pass
+    logger.info(
+        'event=scan_loop_pass loop=%s mode=guarded read=%d pages=%d complete=false reason=%s',
+        PULL_LOOP_NAME,
+        read,
+        pages,
+        reason,
+    )
+
+
+def due_rows(*, now: float, limit: int = 100, client: Any = None) -> Iterator[tuple[str, Row]]:
+    """Pull mode: due, unleased, awake rows as ``(document_id, row)``, paged by ``(due_at, __name__)``.
+
+    Bounded per pull by ``PULL_MAX_PAGES`` and ``PULL_DEADLINE_SECONDS`` (mirroring ``sweep()``).
+    Ending a pull with unread due rows increments ``omi_scan_loop_saturated_passes_total{loop='enrichment_outbox_pull'}``.
+    """
+    page_size = max(1, min(100, limit))
+    max_pages = max(1, PULL_MAX_PAGES)
     query = (
         (client or get_firestore_client())
         .collection(COLLECTION)
         .where('due_at', '<=', now)
         .order_by('due_at')
-        .limit(max(1, min(100, limit)))
+        .order_by('__name__')
+        .limit(page_size)
     )
-    rows = []
-    for snapshot in query.stream():
-        row = snapshot.to_dict() or {}
-        if not row.get('dormant') and row.get('lease_until', 0) <= now and row.get('task_token'):
-            rows.append((snapshot.id, row))
-    return rows
+    page_query = query
+    started = monotonic()
+    pages = 0
+    read = 0
+    while True:
+        page = list(page_query.stream())
+        pages += 1
+        read += len(page)
+        for snapshot in page:
+            if monotonic() - started >= PULL_DEADLINE_SECONDS:
+                _record_pull_saturated(pages=pages, read=read, reason='deadline')
+                return
+            row = snapshot.to_dict() or {}
+            if not row.get('dormant') and row.get('lease_until', 0) <= now and row.get('task_token'):
+                yield snapshot.id, row
+        if len(page) < page_size:
+            return
+        if pages >= max_pages:
+            _record_pull_saturated(pages=pages, read=read, reason='max_pages')
+            return
+        if monotonic() - started >= PULL_DEADLINE_SECONDS:
+            _record_pull_saturated(pages=pages, read=read, reason='deadline')
+            return
+        page_query = query.start_after(page[-1])
 
 
 def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bool = False) -> None:
