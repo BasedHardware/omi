@@ -199,6 +199,26 @@ func truthy(value any) bool {
 	}
 }
 
+// CheckRetention checks a cached registration or buffered window without
+// extending a lease or changing the producer token. Storage still fences
+// conversation deletion and legal holds independently.
+func (s Store) CheckRetention(ctx context.Context, uid, cid string) error {
+	ref, err := docstore.Doc("users", uid, "conversations", cid)
+	if err != nil {
+		return err
+	}
+	return s.Docs.FencedRead(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
+		var fields row
+		if _, err := tx.Get(ref, &fields); err != nil {
+			return err
+		}
+		if _, marked := fields["retained_without_transcription_at"]; marked {
+			return ErrRetained
+		}
+		return nil
+	})
+}
+
 // Begin persists custody before any linked frame can be buffered.
 func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, late bool, err error) {
 	if err = s.tokenValid(token); err != nil {

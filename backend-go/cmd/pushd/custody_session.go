@@ -12,7 +12,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
@@ -136,8 +135,16 @@ func (c *custodySession) audio(ctx context.Context, run pushd.CustodyRun) error 
 		return nil
 	}
 	if cid := run.ConversationID; cid != "" {
+		cached := c.checked[cid] || c.failed[cid]
 		c.begin(ctx, cid)
-		c.renew(ctx, cid)
+		if !c.blocked[cid] && (cached || c.failed[cid]) {
+			if err := c.checkRetention(ctx, cid); err != nil {
+				return err
+			}
+		}
+		if !c.blocked[cid] {
+			c.renew(ctx, cid)
+		}
 		if c.blocked[cid] {
 			return nil
 		}
@@ -287,6 +294,15 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 // outcome: latched, never rerun, its token held.
 func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) error {
 	w := sealed.Window()
+	if cid := w.ConversationID; cid != "" {
+		if err := c.checkRetention(ctx, cid); err != nil {
+			return err
+		}
+		if c.blocked[cid] {
+			c.retained = c.retained[1:]
+			return nil
+		}
+	}
 	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, sealed)
 	switch {
 	case err == nil:
@@ -333,6 +349,9 @@ func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt p
 		if c.fenced {
 			return errCustodyFenced
 		}
+		if c.blocked[cid] {
+			return nil
+		}
 		if c.owed[cid] {
 			c.requestClose(cid)
 			return errCustodyAck
@@ -361,7 +380,7 @@ func (c *custodySession) markDebt(ctx context.Context) {
 	}
 	cids := slices.Sorted(maps.Keys(c.owed))
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
-	err := c.debt.Mark(call, c.uid, cids)
+	retained, err := c.debt.Mark(call, c.uid, cids)
 	cancel()
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		// The owner is being deleted: like a fenced commit, nothing more is written and the
@@ -376,27 +395,11 @@ func (c *custodySession) markDebt(ctx context.Context) {
 		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))
 		return
 	}
-	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids)))
+	for _, cid := range retained {
+		c.blockRetention(cid)
+	}
+	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids) - len(retained)))
 	clear(c.owed)
-}
-
-// stopRetained retires only local obligations. The stored token belongs to
-// the retained capture and must not be cleared, failed or abandoned.
-func (c *custodySession) stopRetained(cid string, err error) bool {
-	if !errors.Is(err, pushdrecord.ErrRetained) {
-		return false
-	}
-	c.blocked[cid] = true
-	delete(c.owed, cid)
-	delete(c.minted, cid)
-	for ref := range c.pendingClears {
-		if ref.cid == cid {
-			delete(c.pendingClears, ref)
-		}
-	}
-	c.forgetLease(cid)
-	c.retire(cid)
-	return true
 }
 
 // begin is begin_recording: the exact candidate is kept before dispatch, so a lost response

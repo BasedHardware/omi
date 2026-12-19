@@ -57,6 +57,9 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 	}
 	if c.owed[cid] {
 		c.markDebt(ctx)
+		if c.blocked[cid] {
+			return true
+		}
 		if c.owed[cid] {
 			return c.retry(cid)
 		}

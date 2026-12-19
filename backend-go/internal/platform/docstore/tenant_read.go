@@ -173,6 +173,12 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 	return decodeSnapshots(ordered, len(ids))
 }
 
+// GetTenantMany reads tenant documents in this write transaction, in input order.
+// As with Get, all reads must precede the first write.
+func (t *Tx) GetTenantMany(collection string, ids []string) ([]Snapshot, error) {
+	return (TenantReadTx{tx: t}).GetMany(collection, ids)
+}
+
 // BatchAdmission is the projection used to distinguish a plan hold from active work.
 type BatchAdmission struct {
 	Conversation string  `firestore:"conversation_id"`

@@ -72,7 +72,7 @@ func TestMarkRefusesOutOfBoundsBeforeIO(t *testing.T) {
 		}
 	}
 	for _, c := range cases {
-		if err := (Debt{}).Mark(t.Context(), c.uid, c.cids); !errors.Is(err, ErrBounds) {
+		if _, err := (Debt{}).Mark(t.Context(), c.uid, c.cids); !errors.Is(err, ErrBounds) {
 			t.Errorf("Mark(%q, %d cids) = %v, want ErrBounds", c.uid, len(c.cids), err)
 		}
 	}
@@ -96,7 +96,7 @@ func TestMarkSetsOneMarkerPerDistinctConversation(t *testing.T) {
 	for i := range 300 {
 		cids = append(cids, fmt.Sprint("c", i%maxMarkers))
 	}
-	if err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: first}}).Mark(t.Context(), "owner", cids); err != nil {
+	if _, err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: first}}).Mark(t.Context(), "owner", cids); err != nil {
 		t.Fatal(err)
 	}
 	docs, err := bench.Raw.Collection(collection).Documents(t.Context()).GetAll()
@@ -116,7 +116,7 @@ func TestMarkSetsOneMarkerPerDistinctConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := first.Add(time.Second)
-	if err = (Debt{Docs: bench.Store, Clock: clock.Fixed{T: later}}).Mark(t.Context(), "owner", []string{"c7"}); err != nil {
+	if _, err = (Debt{Docs: bench.Store, Clock: clock.Fixed{T: later}}).Mark(t.Context(), "owner", []string{"c7"}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := bench.Raw.Doc(markerPath("owner", "c7")).Get(t.Context())
@@ -131,7 +131,7 @@ func TestMarkSetsOneMarkerPerDistinctConversation(t *testing.T) {
 func TestMarkRefusesAnOwnerBeingDeleted(t *testing.T) {
 	bench := docstoretest.Open(t)
 	bench.Mark(t, "owner", map[string]any{"status": "pending"})
-	err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: time.Unix(1, 0)}}).Mark(t.Context(), "owner", []string{"capture"})
+	_, err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: time.Unix(1, 0)}}).Mark(t.Context(), "owner", []string{"capture"})
 	if !errors.Is(err, docstore.ErrOwnerDeleting) || bench.Exists(t, markerPath("owner", "capture")) {
 		t.Fatalf("Mark = %v, marker exists %t", err, bench.Exists(t, markerPath("owner", "capture")))
 	}
@@ -164,7 +164,7 @@ func TestPythonAndGoDebt(t *testing.T) {
 	}
 	mark := func(cid string, at time.Time) {
 		t.Helper()
-		if err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: at}}).Mark(t.Context(), uid, []string{cid}); err != nil {
+		if _, err := (Debt{Docs: bench.Store, Clock: clock.Fixed{T: at}}).Mark(t.Context(), uid, []string{cid}); err != nil {
 			t.Fatal(err)
 		}
 	}

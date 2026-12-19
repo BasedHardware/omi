@@ -17,6 +17,7 @@ func (nopPort) Bytes() int                                            { return 0
 func (nopPort) Commit(context.Context, string, bool, pushd.SealedWindow) (pushd.Receipt, error) {
 	return pushd.Receipt{}, nil
 }
+func (nopPort) CheckRetention(context.Context, string, string) error { return nil }
 func (nopPort) Begin(context.Context, string, string, string) (bool, bool, error) {
 	return false, false, nil
 }
@@ -25,7 +26,7 @@ func (nopPort) Clear(context.Context, string, string, string) error           { 
 func (nopPort) Seal(context.Context, string, string) (sealOutcome, error)     { return "", nil }
 func (nopPort) MarkFailed(context.Context, string, string) error              { return nil }
 func (nopPort) Abandon(context.Context, string, string, string) (bool, error) { return false, nil }
-func (nopPort) Mark(context.Context, string, []string) error                  { return nil }
+func (nopPort) Mark(context.Context, string, []string) ([]string, error)      { return nil, nil }
 func (nopPort) Lease(string) tokenLease                                       { return tokenLease{} }
 
 // A binary builds a custody session only when every lane's port is present: any one missing

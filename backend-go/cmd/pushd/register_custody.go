@@ -64,10 +64,11 @@ type tokenLease struct {
 	Duration time.Duration
 }
 
-// recordTokens is tokenTransitions plus the token lease for uid: pushdrecord.Store through
+// recordTokens is tokenTransitions plus retention and lease checks: pushdrecord.Store through
 // record_binding.go's recordStore.
 type recordTokens interface {
 	tokenTransitions
+	CheckRetention(ctx context.Context, uid, cid string) error
 	Lease(uid string) tokenLease
 }
 
@@ -100,11 +101,11 @@ type tokenTransitions interface {
 // in-process playback coordinator: record_projection_rebuild.mark_many(uid, cids) after a
 // committed window. One idempotent marker per (uid, cid) at
 // record_projection_rebuild_jobs/{sha256(json([uid, cid]))}, at most 256 cids per call; the
-// rebuild CronJob projects audio_files from the raw custody objects. Mark always rewrites
-// the marker (a set, so its update_time advances): a rebuild retires only the version it
+// rebuild CronJob projects audio_files from the raw custody objects. Mark skips retained IDs and rewrites
+// each eligible marker (a set, so its update_time advances): a rebuild retires only the version it
 // observed (retire_observed), so debt marked during a rebuild survives it.
 type projectionDebt interface {
-	Mark(ctx context.Context, uid string, cids []string) error
+	Mark(ctx context.Context, uid string, cids []string) (retained []string, err error)
 }
 
 // custodyPorts are what live custody needs. A nil port means its lane has not landed: such

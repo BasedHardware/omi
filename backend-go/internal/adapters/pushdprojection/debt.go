@@ -43,27 +43,37 @@ func (owner) Err() error       { return nil }
 // all with one clock timestamp, in one commit. A set always replaces the marker, so its
 // update_time advances and a rebuild that observed the older version cannot retire it
 // (retire_observed, retire_stale). The commit runs in one fenced transaction attempt: one
-// read of the owner's deletion marker, then the sets. An ABORTED commit is not retried, as
+// owner deletion read and one conversation read per distinct ID. Retained
+// conversations are returned to the caller and never receive a marker. An ABORTED commit is not retried, as
 // mark_many's batch.commit(retry=None) is one RPC (record_projection_rebuild.py:100).
-func (d Debt) Mark(ctx context.Context, uid string, cids []string) error {
+func (d Debt) Mark(ctx context.Context, uid string, cids []string) ([]string, error) {
 	owners := distinct(cids)
 	if !bounded(uid) || len(owners) == 0 || len(owners) > maxMarkers {
-		return ErrBounds
+		return nil, ErrBounds
 	}
 	refs := make([]docstore.Ref, len(owners))
 	for i, cid := range owners {
 		if !bounded(cid) {
-			return ErrBounds
+			return nil, ErrBounds
 		}
 		ref, err := docstore.Doc(collection, markerID(uid, cid))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		refs[i] = ref
 	}
+	var retained []string
 	requestedAt := d.Clock.Now().UTC()
 	_, err := d.Docs.FencedLimited(ctx, owner(uid), uid, 1, func(tx *docstore.Tx) error {
+		rows, err := tx.GetTenantMany("conversations", owners)
+		if err != nil {
+			return err
+		}
 		for i, ref := range refs {
+			if _, marked := rows[i].Fields["retained_without_transcription_at"]; marked {
+				retained = append(retained, owners[i])
+				continue
+			}
 			err := tx.Set(ref, map[string]any{
 				"kind": kind, "owner_id": uid, "conversation_id": owners[i], "requested_at": requestedAt,
 			})
@@ -73,7 +83,7 @@ func (d Debt) Mark(ctx context.Context, uid string, cids []string) error {
 		}
 		return nil
 	})
-	return err
+	return retained, err
 }
 
 func distinct(cids []string) []string {

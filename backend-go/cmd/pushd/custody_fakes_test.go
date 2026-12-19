@@ -173,6 +173,10 @@ func (f *fakeTokens) call(op, cid, token string, apply func()) error {
 	return nil
 }
 
+func (f *fakeTokens) CheckRetention(_ context.Context, _, cid string) error {
+	return f.call("retention", cid, "", func() {})
+}
+
 func (f *fakeTokens) Begin(_ context.Context, _, cid, token string) (bool, bool, error) {
 	err := f.call("begin", cid, token, func() { f.live[cid] = token })
 	return err == nil, false, err
@@ -300,21 +304,21 @@ type fakeDebt struct {
 	err error
 }
 
-func (f *fakeDebt) Mark(_ context.Context, _ string, cids []string) error {
+func (f *fakeDebt) Mark(_ context.Context, _ string, cids []string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return f.err
+		return nil, f.err
 	}
 	if f.fail > 0 {
 		f.fail--
 		f.j.add("mark_error")
-		return errFakeToken
+		return nil, errFakeToken
 	}
 	for _, cid := range cids {
 		f.j.add("mark", cid)
 	}
-	return nil
+	return nil, nil
 }
 
 // custodyFixture is one set of custody ports sharing a journal.
