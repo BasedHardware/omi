@@ -2451,6 +2451,9 @@ environments:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
+            BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -3199,7 +3202,7 @@ environments:
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
           BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
@@ -3454,6 +3457,7 @@ environments:
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT:
@@ -3532,6 +3536,9 @@ environments:
               name: prod-omi-backend-config
               key: BATCH_FINAL_PASS_ENABLED
             category: ops_kill
+          BATCH_VENDOR_VAD_SLICING_ENABLED:
+            value: '0'
+            category: ops_kill
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
@@ -3559,7 +3566,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
@@ -3775,7 +3782,7 @@ environments:
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
           BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
@@ -3826,6 +3833,7 @@ environments:
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3881,6 +3889,9 @@ environments:
               name: prod-omi-backend-config
               key: BATCH_FINAL_PASS_ENABLED
             category: ops_kill
+          BATCH_VENDOR_VAD_SLICING_ENABLED:
+            value: '0'
+            category: ops_kill
           PUSHER_MAX_CLOSED_RECORD_DRAINS: {value: '64', category: rollout}
           PUSHER_ABANDON_EVICTED_TOKENS:
             value: 'on'
@@ -3898,7 +3909,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           HOSTED_DIARIZATION_API_URL:
@@ -4166,6 +4177,9 @@ environments:
           value: desktop-backend
         PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
+        OMI_ASYNC_JOB_FLEX:
+          value: 'off'
+          category: ops_kill
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -4265,6 +4279,12 @@ environments:
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
+            SHOPIFY_WEBHOOK_SECRET:
+              secret: SHOPIFY_WEBHOOK_SECRET
+              version: latest
+            SHOPIFY_GRANT_RESEND_API_KEY:
+              secret: RESEND_API_KEY
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -4664,6 +4684,9 @@ environments:
               category: reliability
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -4690,6 +4713,7 @@ environments:
               category: service_discovery
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -4709,6 +4733,7 @@ environments:
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+            OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4822,6 +4847,9 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_VENDOR_VAD_SLICING_ENABLED:
+              value: '0'
+              category: ops_kill
             STT_GPU_FLEET_OFF:
               value: 'true'
               category: ops_kill
@@ -4869,7 +4897,7 @@ environments:
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -4984,6 +5012,7 @@ environments:
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+            SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID
@@ -5002,6 +5031,9 @@ environments:
               env_var: SYNC_TASKS_HANDLER_URL
               default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
               category: reliability
+            OMI_MEMORY_SEARCH_MAX_SCAN_ROWS:
+              value: '1000'
+              category: config
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
@@ -5395,6 +5427,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -5423,6 +5458,7 @@ environments:
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -5501,7 +5537,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
@@ -5531,6 +5567,9 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_VENDOR_VAD_SLICING_ENABLED:
+              value: '0'
+              category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"cjk-soniox-1214","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ja","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
@@ -5547,6 +5586,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -5612,7 +5654,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5727,6 +5769,10 @@ environments:
             SYNC_TASKS_QUEUE:
               value: sync-jobs-fresh
               category: reliability
+            PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+            PUSHD_APP_INTEGRATIONS_INVOKER_SA:
+              value: ''
+              category: service_auth
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
@@ -6099,6 +6145,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6133,6 +6182,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             PROVIDER_STT_TASKS_QUEUE: {value: provider-stt, category: rollout}
             PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
             PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -6248,6 +6298,9 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_VENDOR_VAD_SLICING_ENABLED:
+              value: '0'
+              category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"cjk-soniox-1214","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ja","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
@@ -6261,6 +6314,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6303,7 +6359,7 @@ environments:
               category: service_auth
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -6612,6 +6668,9 @@ environments:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
+            BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6780,6 +6839,10 @@ environments:
             ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6859,6 +6922,9 @@ environments:
             BATCH_PIPELINE_SERVING_PROJECTION_SWEEP:
               value: 'true'
               category: ops_kill
+            BATCH_PIPELINE_SWEEP_LEADER_ONLY:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6892,7 +6958,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
@@ -6943,6 +7009,9 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_VENDOR_VAD_SLICING_ENABLED:
+              value: '0'
+              category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"cjk-soniox-1214","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ja","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
@@ -6956,6 +7025,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
@@ -7051,7 +7123,7 @@ environments:
               category: ops_kill
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
@@ -7112,7 +7184,7 @@ environments:
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
             BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'
@@ -7225,6 +7297,9 @@ environments:
             DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS:
               value: '64800'
               category: config
+            OMI_ASYNC_JOB_FLEX:
+              value: 'off'
+              category: ops_kill
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

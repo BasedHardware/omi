@@ -120,7 +120,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     current, apply = reserve(store.client().transaction())
     if not apply:
         return parse_payload_strict(ReviewChange, current['change'], document_path=ref.path)
-    source = parse_payload_strict(MemoryItem, current['source'], document_path=ref.path + '/source')
+    source = parse_payload_strict(MemoryItem, current['source'], document_path=f'{ref.path}/source')
     operation_id = str(uuid5(NAMESPACE_URL, f"{uid}:{change_id}:{current['revision']}:{desired}"))
     content = current['before']['content'] if undone else current['memory_edit']['content']
     try:
@@ -152,7 +152,10 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
         latest = store.require_doc(uid, ref.get(transaction=tx).to_dict())
         if latest['revision'] != current['revision'] or latest['phase'] not in {desired, 'applied'}:
             raise store.ReviewConflict('Memory change is in progress')
+        if latest['phase'] == 'applied':
+            return latest['change']
         tx.update(ref, store.encode_doc(uid, {'phase': 'applied', 'active_memory_id': memory_id, 'change': change}))
+        return change
 
-    finish(store.client().transaction())
-    return parse_payload_strict(ReviewChange, change, document_path=ref.path)
+    result = finish(store.client().transaction())
+    return parse_payload_strict(ReviewChange, result, document_path=ref.path)

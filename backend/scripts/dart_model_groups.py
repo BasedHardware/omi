@@ -560,6 +560,7 @@ SCHEMA_GROUPS = {
             'UserSubscriptionResponse',
             'PlayPurchaseResponse',
             'RedeemPrepaidCodeResponse',
+            'ShopifyGrantClaimResponse',
             'UsageStats',
             'UsageHistoryPoint',
             'UserUsageResponse',

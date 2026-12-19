@@ -2,6 +2,7 @@ from copy import deepcopy
 import unittest
 
 from scripts.listen_canary_routes import (
+    BACKEND_ROOT,
     DISPLAY_PATHS,
     HOST,
     INCUMBENT,
@@ -110,3 +111,54 @@ class TestListenCanaryRoutes(unittest.TestCase):
         live['pathMatchers'][0]['pathRules'][0]['paths'].append('/other')
         with self.assertRaisesRegex(ValueError, 'declared Listen paths'):
             plan(live, INCUMBENT, 0, 10)
+
+    def test_active_backend_only_excludes_listend_when_explicitly_allowed(self):
+        listend = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
+        for slot in (INCUMBENT, SECOND_SLOT):
+            live = {
+                'name': URL_MAP,
+                'fingerprint': 'route-rules-live',
+                'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+                'pathMatchers': [
+                    {
+                        'name': 'api',
+                        'routeRules': [
+                            {
+                                'priority': idx,
+                                'matchRules': [{'fullPathMatch': path}],
+                                'service': listend if path == '/v4/listen' else slot,
+                            }
+                            for idx, path in enumerate(sorted(RULE_PATHS), start=10)
+                        ],
+                    }
+                ],
+            }
+            with self.assertRaisesRegex(ValueError, 'not routed alike'):
+                active_backend(live)
+            self.assertEqual(active_backend(live, allow_listend=True), slot)
+
+        # A mismatch on another Listen path still fails closed even with allow_listend=True.
+        drifted = {
+            'name': URL_MAP,
+            'fingerprint': 'route-rules-drifted',
+            'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+            'pathMatchers': [
+                {
+                    'name': 'api',
+                    'routeRules': [
+                        {
+                            'priority': idx,
+                            'matchRules': [{'fullPathMatch': path}],
+                            'service': (
+                                listend
+                                if path == '/v4/listen'
+                                else (SECOND_SLOT if path == '/v3/listen' else INCUMBENT)
+                            ),
+                        }
+                        for idx, path in enumerate(sorted(RULE_PATHS), start=10)
+                    ],
+                }
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, 'not routed alike'):
+            active_backend(drifted, allow_listend=True)

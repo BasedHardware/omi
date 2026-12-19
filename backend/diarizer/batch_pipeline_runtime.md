@@ -136,6 +136,25 @@ MPS clients with `worker.mpsClientMemoryLimit` (for example `7G`): on the dev
 L4 they peaked at 24.0 GiB host on units up to 3600 s, including the bench's
 in-memory corpus copies, and 16.5 GB device with the cap (SCA-5987).
 
+### Live embedding client (SCA-5987)
+
+With `BATCH_PIPELINE_LIVE_EMBEDDING_PORT` set (chart `liveEmbedding.enabled`,
+primary and CPU-canary pods only), the supervisor also starts
+`diarizer.live_embedding_app`: the T4 diarizer's `/v2/embedding` route and
+WeSpeaker v2 revision, nothing else, as one more MPS client. It needs the MPS
+daemon (the supervisor refuses to start without one, and a one-process pod
+refuses the port) and `BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT` (e.g.
+`2560M`), applied as the client's `CUDA_MPS_PINNED_DEVICE_MEM_LIMIT` and as the
+torch allocator cap. It is a child like the pumps: its exit replaces the pod,
+and the pod's `/health`, `/ready` and `/metrics` (`omi_diarizer_request*`,
+`worker_process` = the process count) include it, so the pod enters the
+`<release>-live-embedding` Service only after the model loads. On SIGTERM it
+keeps serving for 10 s before its own graceful stop, while endpoint removal
+propagates. The dev L4 bench (Bench B, 2026-12-17) measured batch throughput
+-0.90% and embedding p95 125-128 ms at 6 req/s beside two stock pumps. The
+diarizer release's `liveEmbeddingL4.percent` moves callers. Rollback is that
+percent to 0, then `liveEmbedding.enabled: false`.
+
 ## Encrypted staging and results
 
 `utils.batch_pipeline.artifact_policy.create_artifact_store(store, storage_client,

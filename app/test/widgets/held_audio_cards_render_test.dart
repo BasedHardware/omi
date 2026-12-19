@@ -407,7 +407,7 @@ void main() {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
         _heldUpload(DateTime(2026, 12, 1, 15, 10), 2 * 3600),
-        // Captured in a month that has closed: it already waits in the free idle lane (contract v5).
+        // Captured in a month that has closed: it still waits, like this month's upload.
         _heldUpload(DateTime(2026, 11, 28, 9, 30), 3600),
       ]);
       final usage = _usage(_subscription(held: _held));
@@ -423,8 +423,8 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Waiting to process'), findsOneWidget);
-      expect(find.text('Processing'), findsOneWidget);
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      expect(find.text('Processing'), findsNothing);
       expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });

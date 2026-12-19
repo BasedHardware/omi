@@ -26,6 +26,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -1303,7 +1304,13 @@ class SharedPreferencesUtil {
     );
   }
 
-  bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
+  /// In-memory confirmations are cleared by [init]; the owner's persisted evictions are what keep a
+  /// confirmed delete hidden across a restart, so both are read (as [_excludeConfirmedConversationDeletes] does).
+  bool isConversationDeleteConfirmed(String id) {
+    if (_confirmedConversationDeletes.contains(id)) return true;
+    final ownerUid = uid;
+    return ownerUid.isNotEmpty && getStringList(_conversationCacheEvictionKey(ownerUid)).contains(id);
+  }
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
   Future<void> recordConfirmedConversationDelete(String id) async {
@@ -1885,6 +1892,7 @@ class SharedPreferencesUtil {
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
     await _deleteSecureAuthToken();
+    await WalCoverageFileStore.purgeAllActiveOrDisk();
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;

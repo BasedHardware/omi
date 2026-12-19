@@ -28,6 +28,7 @@ from utils.daily_summary_validation import require_daily_summary
 from utils.executors import db_executor, open_loops_executor, postprocess_executor, run_blocking
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
+from utils.llm.background_flex import daily_recap_flex
 from config.refactor_modes import serving_for
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
 from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
@@ -1208,9 +1209,10 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
     since_last = recap_window.since_last_enabled()
-    summary_data, created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
-    )
+    with daily_recap_flex():  # cron only; on-demand recaps stay Standard
+        summary_data, created, declined = _generate_and_store_daily_summary(
+            uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
+        )
     # Count current-day generation only, never the backfill walk. A generated
     # recap can also fail delivery; these are distinct recipient outcomes.
     if created:

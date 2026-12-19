@@ -1009,6 +1009,7 @@ def test_inflight_old_hash_extraction_is_fenced_with_new_hash(env, monkeypatch):
         {'terminal_no_derived_effects': True},
         {'v3_process_failed': True},
         {'v3_process_pending': True},
+        {'v3_unopened': True},
         {'v3_unlocked': True},
         {'v3_end_record': True},
         {'kind': 'media'},

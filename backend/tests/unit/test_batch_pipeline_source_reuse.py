@@ -746,7 +746,9 @@ async def test_missing_input_repair_preserves_accepted_file_boundaries_after_off
     snapshots = {job['segment_id']: job for job in jobs}
     protocol = SimpleNamespace(restore_reupload=Mock(return_value='job'))
     monkeypatch.setattr(repair, '_repair_plan', lambda *a: (protocol, (binding, jobs, snapshots)))
-    monkeypatch.setattr(repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}))
+    monkeypatch.setattr(
+        repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}, None)
+    )
     monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', 'false')
     artifacts = SimpleNamespace(stage_audio=Mock(return_value='gs://synthetic/repaired#1'))
     assert (
@@ -1318,3 +1320,27 @@ def test_erasure_discovers_fallback_provenance_and_retains_suspended_ordering(mo
     assert not erased.get('result') and not store.ref('jobs', COPY).get().exists
     with pytest.raises(ProjectionBlocked):
         project_alias(store, item, binding, NOW + 1, policy=ProjectionPolicy())
+
+
+@pytest.mark.parametrize('retirement', [False, True])
+def test_alias_fanout_reuses_existing_receipt_reads(retirement):
+    from prometheus_client import REGISTRY
+
+    def attempts():
+        return tuple(
+            REGISTRY.get_sample_value(f'omi_batch_pipeline_result_reservation_{metric}_total', {'stage': 'attach'})
+            for metric in ('candidates', 'reads')
+        )
+
+    before = attempts()
+    store, original = setup_store()
+    tx = FirestoreTransaction(store.client, NS, store.client.transaction())
+    for sid in ('one', 'two', 'three'):
+        alias = replace(original, segment_id=sid, audio_uri=f'gs://synthetic/{sid}/audio#1')
+        result = f'gs://synthetic/{sid}/result#1'
+        store.ref('jobs', sid).create({'source_conversation_ids': []})
+        for uri in (alias.audio_uri, result):
+            store.ref('artifacts', artifact_id(sid, uri)).create({'owner_id': UID, 'privacy_generation': 0})
+        reuse.attach_alias_artifacts(tx, alias, {'result_uri': result}, retirement=retirement)
+    assert sum(table == 'artifacts' for table, _ in tx.cache) == 6
+    assert attempts() == before

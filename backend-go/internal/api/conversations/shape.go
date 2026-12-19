@@ -14,7 +14,8 @@ const (
 	// for a uid cohort Go does not compute, so every list request stays on Python.
 	ReasonCursorPartial = "cursor_lever_partial"
 	// ReasonCompactRows is X-Omi-Home-List-Transcript: 1 while OMI_INDEXED_LIST_READS_ENABLED
-	// is on: compact Home rows are not ported.
+	// is on, on any list but the capture poll's: a certified owner's completed rows carry
+	// home_list_transcript_evidence, which is not ported.
 	ReasonCompactRows = "compact_rows"
 )
 
@@ -48,10 +49,24 @@ func ListRefusal(f Filter, levers ShapeLevers) string {
 		return f.Unsupported
 	case levers.CursorPartial:
 		return ReasonCursorPartial
-	case f.Compact && levers.IndexedListReads:
+	case Compacted(f, levers) && !CapturePoll(f):
 		return ReasonCompactRows
 	}
 	return ""
+}
+
+// Compacted is get_conversations' preserve_unknown: the request sent
+// X-Omi-Home-List-Transcript: 1 and OMI_INDEXED_LIST_READS_ENABLED is on, so Python writes the
+// page as ConversationListRow dumps.
+func Compacted(f Filter, levers ShapeLevers) bool {
+	return f.Compact && levers.IndexedListReads
+}
+
+// CapturePoll is status_filter == ['in_progress']. home_list_transcript_evidence needs a
+// completed row, so Python's certified-owner read re-reads every row of this list in full and
+// attaches none: only the wire differs from the plain list.
+func CapturePoll(f Filter) bool {
+	return len(f.Statuses) == 1 && f.Statuses[0] == "in_progress"
 }
 
 // ShapeReason is why apid may answer a GET of path with a 503 instead of Python's answer,
