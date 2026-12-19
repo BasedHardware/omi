@@ -107,6 +107,51 @@ void main() {
       expect(secondary.sent, [controlMessage]);
     });
 
+    for (final provider in [
+      SttProvider.deepgramLive.name,
+      SttProvider.geminiLive.name,
+      SttProvider.openai.name,
+      SttProvider.custom.name,
+      null,
+    ]) {
+      test('routes Omi text only to the Omi socket for the $provider primary', () async {
+        final primary = _FakeSocket();
+        final secondary = _FakeSocket();
+        final socket = CompositeTranscriptionSocket(
+          primarySocket: primary,
+          secondarySocket: secondary,
+          sttProvider: provider,
+        );
+        addTearDown(socket.stop);
+
+        expect(await socket.connect(), isTrue);
+        final controlMessage = jsonEncode({'type': 'speaker_assigned', 'speaker_id': 1});
+        final audio = Uint8List.fromList([1, 2, 3]);
+        socket.send(controlMessage);
+        socket.send(audio);
+
+        expect(primary.sent, [same(audio)]);
+        expect(secondary.sent, [controlMessage, same(audio)]);
+      });
+    }
+
+    test('keeps the periodic client state off a Deepgram Live primary', () async {
+      final primary = _FakeSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        sttProvider: SttProvider.deepgramLive.name,
+      );
+      addTearDown(socket.stop);
+      TranscriptSegmentSocketService.withSocket(16000, BleAudioCodec.opus, 'en', socket);
+
+      expect(await socket.connect(), isTrue);
+
+      expect(secondary.sent, isNotEmpty, reason: 'connect sends the client state to Omi');
+      expect(primary.sent, isEmpty);
+    });
+
     for (final shareRawAudio in [false, true]) {
       test('Custom Live direct send follows Omi raw-audio consent ($shareRawAudio)', () async {
         final primary = _FakeSocket();

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Stops Omi's control messages from reaching custom STT provider sockets, which already dropped them; transcripts, audio and settings are unchanged, so only the diagnostic Custom STT log gets quieter."
+}
