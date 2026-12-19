@@ -13,7 +13,9 @@ cd "$ROOT"
 # shellcheck source=_resolve_python.sh
 source "$(dirname "$0")/_resolve_python.sh"
 
-FLUTTER_PIN="3.44.5"
+# The pinned toolchain is declared in app/.fvmrc (read by fvm); keep in sync
+# with codemagic.yaml and the CI flutter-version values.
+FLUTTER_PIN="$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/app/.fvmrc" | head -1)"
 CHEAP_PACKAGES="$ROOT/scripts/dev-harness/cheap-gate-python-packages.txt"
 HERMETIC_CHECK="$ROOT/app/scripts/check_hermetic_test_env.sh"
 
@@ -25,16 +27,34 @@ echo "lane-bootstrap: worktree $ROOT"
 echo "lane-bootstrap: PUB_CACHE=$PUB_CACHE (shared; this command never relocates it into the worktree)"
 echo "lane-bootstrap: UV_CACHE_DIR=$UV_CACHE_DIR"
 
-if ! command -v flutter >/dev/null 2>&1; then
-  echo "FAIL: flutter is not on PATH. Install Flutter $FLUTTER_PIN (mise/repo pin, not latest)." >&2
+if [[ -z "$FLUTTER_PIN" ]]; then
+  echo "FAIL: could not read the Flutter pin from app/.fvmrc." >&2
   exit 1
 fi
-flutter_ver="$(flutter --version 2>/dev/null | head -n 1 || true)"
+
+# Prefer the fvm-resolved SDK so a bare `flutter` is not required on PATH:
+# `fvm use` links app/.fvm/flutter_sdk, and the default fvm cache holds the
+# pinned release. PATH flutter remains the fallback.
+FLUTTER=""
+for candidate in "$ROOT/app/.fvm/flutter_sdk/bin/flutter" "$HOME/fvm/versions/$FLUTTER_PIN/bin/flutter"; do
+  if [[ -x "$candidate" ]]; then
+    FLUTTER="$candidate"
+    break
+  fi
+done
+if [[ -z "$FLUTTER" ]]; then
+  FLUTTER="$(command -v flutter 2>/dev/null || true)"
+fi
+if [[ -z "$FLUTTER" ]]; then
+  echo "FAIL: no Flutter SDK found. Install Flutter $FLUTTER_PIN (app/.fvmrc pin, not latest) with 'fvm install $FLUTTER_PIN && (cd app && fvm use)'." >&2
+  exit 1
+fi
+flutter_ver="$("$FLUTTER" --version 2>/dev/null | head -n 1 || true)"
 if [[ "$flutter_ver" != *" $FLUTTER_PIN "* && "$flutter_ver" != Flutter\ $FLUTTER_PIN* ]]; then
-  echo "FAIL: $flutter_ver — expected Flutter $FLUTTER_PIN on PATH." >&2
+  echo "FAIL: $flutter_ver — expected Flutter $FLUTTER_PIN (app/.fvmrc)." >&2
   exit 1
 fi
-echo "lane-bootstrap: $flutter_ver"
+echo "lane-bootstrap: $flutter_ver ($FLUTTER)"
 
 if ! command -v uv >/dev/null 2>&1; then
   echo "FAIL: uv is required to create the Python 3.11 backend/.venv. Install: https://docs.astral.sh/uv/" >&2
@@ -109,9 +129,9 @@ fi
 
 (
   cd app
-  flutter pub get
+  "$FLUTTER" pub get
 )
-bash scripts/dev-harness/generate-app-env.sh
+FLUTTER_BIN="$FLUTTER" bash scripts/dev-harness/generate-app-env.sh
 
 elapsed=$((SECONDS - STARTED))
 echo "lane-bootstrap: done in ${elapsed}s"
