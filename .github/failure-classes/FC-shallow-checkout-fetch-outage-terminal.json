@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-shallow-checkout-fetch-outage-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A PR-gate job whose checkout fetches only the worktree must not report a brief github.com egress outage from the runner as a red check on a clean commit. actions/checkout's three built-in ref-fetch attempts span only about 40 s and a shallow checkout has no recovery step afterwards, so when github.com is unreachable for a multi-minute window the job fails before any check runs. Web Checks run 50375384007 attempt 1 (Build job 155418041289, PR 29170) failed its fetch with `error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated` / `fatal: protocol error: bad pack header` and then two `Failed to connect to github.com port 443` retries, while attempt 2 of the same commit passed with the same tree.",
+  "canonical_prevention": "Every shallow checkout in the workflow runs with continue-on-error under a bounded checkout ceiling and is immediately followed by a recovery step gated on its failure: the recovery loops until a wall-clock deadline (480 s inside a 10-minute ceiling) with bounded exponential backoff from 10 s to a 60 s cap, re-fetches the target commit at --depth=1, checks out with --force, and requires `git diff --quiet HEAD --` before succeeding; only an outage that outlasts the whole window or a genuine tree mismatch fails the job. Each hosting job's ceiling admits the checkout, the recovery and its existing work budget. A workflow wiring test pins the recovery pair, its depth, deadline and ceiling slack, so a new shallow checkout cannot ship without them and dropping any half fails the guard.",
+  "canonical_prevention_artifact": [
+    ".github/workflows/web-checks.yml",
+    "scripts/ci/test_nightly_main_workflow.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/web-checks.yml",
+    "scripts/ci/test_nightly_main_workflow.py"
+  ],
+  "status": "open"
+}
