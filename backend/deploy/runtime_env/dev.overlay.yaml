@@ -394,6 +394,7 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PREPAID_CODE_REDEEM: {value: 'off', category: rollout}
