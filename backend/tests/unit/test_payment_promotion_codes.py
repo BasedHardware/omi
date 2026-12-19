@@ -96,13 +96,12 @@ def test_upgrade_uses_promotion_code_id_not_coupon():
     assert "{'coupon':" not in upgrade_section
 
 
-def test_upgrade_refuses_promo_on_scheduled_interval_change():
-    """A same-plan interval change is scheduled for later, so a code on it is refused before any Stripe write."""
+def test_upgrade_applies_promo_to_schedule_phases():
+    """Same-plan interval changes must apply promo discount to the target phase (SCA-9621)."""
     source = _read_source(PAYMENT_SOURCE)
     upgrade_section = source[source.index("def upgrade_subscription_endpoint") :]
-    refusal_pos = upgrade_section.index("if resolved_promo_id and scheduled_switch:")
-    assert refusal_pos < upgrade_section.index("_release_attached_schedules(stripe_sub)")
-    assert refusal_pos < upgrade_section.index("SubscriptionSchedule.create")
+    after_create = upgrade_section[upgrade_section.index("SubscriptionSchedule.create") :]
+    assert "resolved_promo_id=resolved_promo_id" in after_create
 
 
 def test_checkout_helper_uses_discounts_when_promo_provided():

@@ -316,10 +316,8 @@ def _redeem_on_subscription(uid: str, code: str, subscription_id: str) -> dict:
     updated: dict = subscription
     try:
         if schedule_target is not None:
-            # Accepted risk (David, 2026-12-18, PR #28561): two codes redeemed at the same instant onto one schedule
-            # can each write its phase snapshot, so the later coupon replaces the earlier one. Omi is never
-            # undercharged; the user can lose one of their own codes, which support restores. Closing it would
-            # need a per-subscription lock.
+            # Two codes redeemed at the same instant cannot both write a phase snapshot: redeem_promotion_code
+            # holds subscription_mutation.exclusive(subscription_id) around this whole read-modify-write.
             schedule_id, schedule_status, active_phases, target_index = schedule_target
             serialized_phases = [
                 schedule_discounts.serialize_schedule_phase(

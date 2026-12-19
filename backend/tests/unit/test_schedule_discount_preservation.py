@@ -687,8 +687,8 @@ def test_new_promotion_code_without_existing_discount_is_applied(monkeypatch):
     assert env.sub_modify.call_args.kwargs['discounts'] == [{'promotion_code': 'promo_extra_10'}]
 
 
-def test_new_promotion_code_on_scheduled_interval_switch_is_refused(monkeypatch):
-    # A code goes only onto a started phase (David, 2026-12-18): never park it on the scheduled annual phase.
+def test_new_promotion_code_on_scheduled_interval_switch_lands_on_upcoming_phase(monkeypatch):
+    # SCA-9621 rule kept (David, 2026-12-19): a code sent with a same-plan interval switch goes on the upcoming phase.
     env = _build_env(monkeypatch, promos={'EXTRA10': 'promo_extra_10'})
 
     response = env.client.post(
@@ -696,9 +696,11 @@ def test_new_promotion_code_on_scheduled_interval_switch_is_refused(monkeypatch)
         json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
     )
 
-    assert response.status_code == 409, response.text
-    assert response.json()['detail'] == 'Apply your code after your plan change starts.'
-    _assert_no_stripe_writes(env)
+    assert response.status_code == 200, response.text
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    assert 'discounts' not in phases[0]
+    assert phases[1]['discounts'] == [{'promotion_code': 'promo_extra_10'}]
+    env.sub_modify.assert_not_called()
 
 
 def test_scheduled_interval_switch_without_code_is_unchanged(monkeypatch):

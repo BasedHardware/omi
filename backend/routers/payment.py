@@ -1391,10 +1391,6 @@ def _change_plan(
             stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
         ):
             raise HTTPException(status_code=400, detail="trial_unavailable")
-        # A code goes only onto a started phase, as on redeem-code; never onto a scheduled interval change.
-        scheduled_switch = current_plan == target_plan and not request.switch_now and not (trialing and trial_end)
-        if resolved_promo_id and scheduled_switch:
-            raise HTTPException(status_code=409, detail="Apply your code after your plan change starts.")
 
         # A previously-scheduled change (e.g. monthly→annual) leaves a schedule attached to the subscription.
         ctx = schedule_discounts.prepare_released_schedule_context(
