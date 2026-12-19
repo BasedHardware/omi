@@ -12,6 +12,7 @@ import base64
 import http.client
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -54,8 +55,8 @@ RAMP_NAMES = frozenset(
 )
 
 
-# The roster is a coarse import-family mapping: any reader under config/ or utils/
-# pulls in every backend-image and worker runtime. A key may name runtimes that
+# Import reachability overestimates which services evaluate a given key.
+# A key may name runtimes that
 # provably never evaluate it and whose serving builds handle everything it writes.
 # Each exclusion needs reviewed call-path evidence and is bound to the reviewed set
 # of reading files: a reader added or removed voids it, restoring the full roster
@@ -155,8 +156,83 @@ def read_json(request: urllib.request.Request, *, timeout: float = 60) -> dict:
         return json.load(response)
 
 
-def runtime_roster(reading_sites: list[str], inventory: dict) -> list[dict]:
-    """Section 2 containment mapping, independent of Git, credentials and runtime IO."""
+def runtime_roster(
+    reading_sites: list[str], inventory: dict, *, legacy: bool = False, image_paths: bool = False
+) -> list[dict]:
+    """Map flag readers (or a merge's image inputs) to installed consumers.
+
+    Flow loads just this function and image_family from the merge. Keep the
+    matcher pure and self-contained, including support for older inventories.
+    """
+    services = dict(inventory['services'])
+    parent = 'batch-pipeline-worker'
+    child = 'record-seal-worker'
+    scoped = 'derived_services' in inventory or any(
+        'source_paths' in spec or 'deploy_policy' in spec for spec in services.values()
+    )
+    if scoped and (parent not in services or child in services or set(inventory['derived_services']) != {child}):
+        raise ValueError('missing or ambiguous record-seal owner')
+    if parent in services and child not in services:
+        seal = dict(services[parent])
+        seal.pop('deployed_as', None)
+        if scoped:
+            derived = inventory['derived_services'][child]
+            if (
+                set(derived) != {'parent', 'deploy_policy', 'installed', 'source_paths'}
+                or derived['parent'] != parent
+                or derived['deploy_policy'] != seal['deploy_policy']
+            ):
+                raise ValueError('invalid record-seal parent')
+            seal.update(derived)
+        services[child] = seal
+
+    if scoped and not legacy:
+        readers = set()
+        for name, spec in services.items():
+            prefixes = spec['source_paths']
+            if (
+                not isinstance(prefixes, list)
+                or not prefixes
+                or any(not isinstance(p, str) or {'', '.', '..'}.intersection(p.split('/')) for p in prefixes)
+                or not isinstance(spec.get('installed', True), bool)
+                or not spec['deploy_policy']
+                or spec['deploy_policy'] != spec['current_image']
+            ):
+                raise ValueError(f'invalid runtime scope for {name}')
+        for site in reading_sites:
+            if site.startswith(('backend/tests/', 'backend/scripts/rollout/')):
+                continue
+            if not image_paths and not site.endswith('.py'):
+                continue
+            matches = {
+                name
+                for name, spec in services.items()
+                if any(site == p or site.startswith(p + '/') for p in spec['source_paths'])
+            }
+            # Only exact, reviewed tooling paths may skip fallback. A new import
+            # of one still wins because the closure check requires a positive match.
+            if not matches and site in inventory.get('non_runtime_files', []):
+                continue
+            # An unknown input (including a deletion no longer in the closure)
+            # cannot establish that any sibling is unaffected.
+            if not matches and site.startswith('backend/'):
+                families = {
+                    image['name']
+                    for image in inventory.get('images', [])
+                    if image.get('source_root') and site.startswith(image['source_root'] + '/')
+                }
+                matches = {
+                    name for name, spec in services.items() if {spec.get('image'), spec['current_image']} & families
+                } or set(services)
+            readers.update(matches)
+        return [
+            {'name': name, **spec}
+            for name, spec in sorted(services.items())
+            if name in readers
+            and spec.get('installed', True)
+            and 'No pilot is installed' not in spec.get('image_built_elsewhere', '')
+        ]
+
     families: set[str] = set()
     for site in reading_sites:
         path = site.removeprefix('backend/')
@@ -172,15 +248,6 @@ def runtime_roster(reading_sites: list[str], inventory: dict) -> list[dict]:
                 families.add('pusher')
             elif path.startswith('scripts/record_seal') or path == 'omi_logging.py':
                 families.add('batch-pipeline-worker')
-    services = dict(inventory['services'])
-    # runtime_images.services also drives direct deploy admission. Record-seal
-    # is a child in charts/batch-pipeline-worker/templates/record-seal-worker.yaml,
-    # not a standalone deploy target: derive its identical image from the parent
-    # rather than changing that registry's admission semantics.
-    if 'batch-pipeline-worker' in services and 'record-seal-worker' not in services:
-        seal = dict(services['batch-pipeline-worker'])
-        seal.pop('deployed_as', None)
-        services['record-seal-worker'] = seal
     return [
         {'name': name, **spec}
         for name, spec in sorted(services.items())
@@ -719,7 +786,8 @@ class Prover:
         sites = self.git('grep', '-l', '-w', '-F', needle, self.ref, '--', 'backend/', empty_ok=True)
         paths = [line.split(':', 1)[1] for line in sites.splitlines()]
         inventory = self.source('backend/runtime_images.json')
-        roster = narrow_roster(key, runtime_roster(paths, inventory), paths)
+        legacy = os.environ.get('SHIP_SCOPE_MODE') == 'legacy'
+        roster = narrow_roster(key, runtime_roster(paths, inventory, legacy=legacy), paths)
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
