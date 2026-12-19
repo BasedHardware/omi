@@ -1873,11 +1873,11 @@ def test_recording_erasure_retires_queued_and_leased_audio(
 
     update_privacy(plane.uid, {'private_cloud_sync_enabled': False}, firestore_client=plane.client)
     [intent] = plane.client.collection(late_intents.COLLECTION).stream()
+    _assert_commit_proof(intent)
     if restore:
         update_privacy(plane.uid, {'private_cloud_sync_enabled': True}, firestore_client=plane.client)
-    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client) == {'scope_verified': 1}
 
-    clock = [intent.get('changed_at') + late_intents.DELAY + timedelta(seconds=10)]
+    clock = [intent.get('execute_at') + timedelta(seconds=10)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     ref = plane.client.collection(f'{namespace}_jobs').document(segment)
     original_delete = late_sweeps.delete_batch_object
