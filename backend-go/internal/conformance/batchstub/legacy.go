@@ -4,33 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-const (
-	retryCause queue.Cause = "replay_provider_retry"
-	gateCause  queue.Cause = "replay_gate_timeout"
-)
-
-func OpenLegacy(ctx context.Context, url string) (*queue.Store, error) {
-	store, err := queue.Open(ctx, url, queue.Config{
-		Lease: time.Second, Backoff: 20 * time.Millisecond, GateTimeout: time.Hour,
-		GateAbandoned: gateCause, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3, Workers: 1,
-	}, []queue.Kind{batchunit.Declaration(retryCause)}, nil, clock.System{})
-	if err != nil {
-		return nil, err
-	}
-	if err := store.Migrate(ctx); err != nil {
-		store.Close()
-		return nil, err
-	}
-	return store, nil
-}
+const retryCause queue.Cause = "replay_provider_retry"
 
 type legacyPorts struct {
 	replay   *Replay

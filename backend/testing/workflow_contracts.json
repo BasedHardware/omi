@@ -557,7 +557,7 @@
         "no_large_tuple_results"
       ],
       "invariants": [
-        "capture\u2192consolidate\u2192promote\u2192read with archive excluded from default reads",
+        "capture→consolidate→promote→read with archive excluded from default reads",
         "canonical fail-closed without legacy bleed"
       ]
     },
@@ -644,8 +644,6 @@
       ],
       "tests": [
         "tests/unit/test_listen_pipeline.py",
-        "tests/unit/test_pusher_heartbeat.py",
-        "tests/unit/test_pusher_conversation_retry.py",
         "tests/unit/test_pusher_static_capability_admission.py",
         "tests/unit/test_conversation_finalizer_failure_logging.py",
         "tests/unit/test_finalization_failure_observability.py",
@@ -1247,6 +1245,24 @@
       ]
     },
     {
+      "id": "deploy_workflow_input_hardening",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_pusher.yml",
+        ".github/workflows/gcp_x_connector_sync_job.yml",
+        ".github/workflows/gcp_notifications_job.yml",
+        ".github/workflows/gcp_finops_unit_cost_job.yml"
+      ],
+      "tests": [
+        "tests/unit/test_deploy_workflow_input_hardening.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "production deploy jobs check out only the dispatching main workflow commit or an exact SHA proven to be an ancestor of main",
+        "free-form dispatch inputs reach privileged deploy run blocks only as quoted environment variables"
+      ]
+    },
+    {
       "id": "finops_deploy_contracts",
       "risk": "medium",
       "sources": [
@@ -1327,6 +1343,23 @@
       "checks": [],
       "invariants": [
         "a Windows desktop REST call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
+    },
+    {
+      "id": "ci_checks_manifest_readers",
+      "risk": "high",
+      "sources": [
+        ".github/checks-manifest.yaml"
+      ],
+      "tests": [
+        "tests/unit/test_firestore_cost_budget_alerts.py",
+        "tests/unit/test_go_runtime_contract.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a checks-manifest edit selects every backend unit test that reads the manifest, in PR and merge-group selection alike"
       ]
     }
   ]

@@ -108,7 +108,9 @@ func summaryDebt(row document) rules.SummaryDebt {
 		Deleted:   field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[string](row, "sync_merged_into") != "",
 		Discarded: field[bool](row, "discarded"), Protected: restricted(row),
 		LocalOnly: field[bool](row, "deferred") || field[bool](row, "is_locked") || field[string](row, "processing_state") == "local_pending" ||
-			field[bool](row, "terminal_no_derived_effects") || field[bool](row, "client_processing"),
+			field[bool](row, "terminal_no_derived_effects") || field[bool](row, "pre_pairing_quarantined") ||
+			field[string](row, "home_hidden_reason") == "pre_account_untrusted_capture" ||
+			field[bool](row, "client_processing"),
 		Manual: row["user_title"] != nil || row["user_overview"] != nil, Historical: field[string](row, "processing_tier") == "historical",
 		IntentionalShort: intentionalShort(row, structured),
 		HasSummary:       row["summary_completed_at"] != nil || field[bool](row, "summary_output_present") || rules.HasSummary(field[string](structured, "overview"), bodies),

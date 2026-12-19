@@ -205,6 +205,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
+    String? actionLabel;
+    Widget pill(String label, Color color, VoidCallback onTap) {
+      actionLabel = label;
+      return statusActionPill(label, color, onTap);
+    }
+
     SyncStep? barStep;
     double? barFraction;
 
@@ -235,18 +241,18 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       }
       // Live-capture uploads run before the device drain: the bar stays on the device step, unfilled.
       if (barStep != step.step) barFraction = 0;
-      action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (ringDownloading && (paused || !isActive || s.phase == SyncPhase.idle)) {
       title = l.syncCardDownloadingTitle;
       barStep = SyncStep.download;
-      action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (paused) {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
       subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
-      action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (isActive || (uploaded > 0 && !heldOnly)) {
       // Uploads finished; the server is turning them into conversations.
       if (heldOnly) {
@@ -261,7 +267,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barStep = SyncStep.transcribe;
         barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       }
-      if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (_pending.attentionCount > 0) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
@@ -269,7 +275,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       if (p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
-          child: statusActionPill(l.retry, OmiColors.accent, () async {
+          child: pill(l.retry, OmiColors.accent, () async {
             if (await confirmSyncForCustomStt(context) && context.mounted) p.retryNeedsAttentionWals();
           }),
         );
@@ -278,7 +284,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      action = statusActionPill(l.sync, OmiColors.accent, startSync);
+      action = pill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
@@ -287,7 +293,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = statusActionPill(l.sync, OmiColors.accent, startSync);
+      action = pill(l.sync, OmiColors.accent, startSync);
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
@@ -306,6 +312,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     // still leave jobs processing or a recording that needs the user.
     final created = p.syncCompleted ? p.syncedConversationsPointers.length : 0;
 
+    final titleStyle = TextStyle(color: titleColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 15, 16, 4),
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
@@ -313,35 +320,59 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // The step bar is the indicator when it shows; the spinner covers the steps without one.
-              if (showSpinner && barStep == null) ...[
-                const OmiSpinner(size: OmiSpinnerSize.small),
-                const SizedBox(width: 12),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(color: titleColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25),
-                    ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        style: TextStyle(color: OmiColors.textTertiary, fontSize: 13, fontWeight: FontWeight.w400),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final spinner = showSpinner && barStep == null;
+              final titleWidth = constraints.maxWidth - (spinner ? 32 : 0) - 10;
+              final stacked =
+                  actionLabel != null && !_fitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // The step bar is the indicator when it shows; the spinner covers the steps without one.
+                      if (spinner && !stacked) ...[
+                        const OmiSpinner(size: OmiSpinnerSize.small),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(title, style: titleStyle),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle,
+                                style:
+                                    TextStyle(color: OmiColors.textTertiary, fontSize: 13, fontWeight: FontWeight.w400),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
+                      if (action != null && !stacked) ...[const SizedBox(width: 10), action],
                     ],
+                  ),
+                  if (action != null && stacked) ...[
+                    const SizedBox(height: OmiSpacing.xs),
+                    Row(
+                      children: [
+                        if (spinner) ...[
+                          const OmiSpinner(size: OmiSpinnerSize.small),
+                          const SizedBox(width: 12),
+                        ],
+                        Flexible(child: action),
+                      ],
+                    ),
                   ],
-                ),
-              ),
-              if (action != null) ...[const SizedBox(width: 10), action],
-            ],
+                ],
+              );
+            },
           ),
           if (barStep != null) ...[
             const SizedBox(height: 14),
@@ -360,6 +391,27 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         ],
       ),
     );
+  }
+
+  /// Whether [title] keeps its words whole next to the action. Otherwise the action goes under it,
+  /// as it always does at the accessibility text sizes.
+  bool _fitsBesideAction(BuildContext context, String title, TextStyle titleStyle, String actionLabel, double width) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    if (textScaler.scale(1) > 1.6) return false;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: DefaultTextStyle.of(context)
+            .style
+            .merge(titleStyle)
+            .copyWith(fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: textScaler,
+    )..layout();
+    final longestWord = painter.minIntrinsicWidth;
+    painter.dispose();
+    return longestWord + statusActionPillWidth(context, actionLabel) <= width;
   }
 
   Widget _cardLink(String label, VoidCallback onTap) {

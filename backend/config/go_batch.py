@@ -25,6 +25,11 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def session_receipt_lookup_enabled() -> bool:
+    """Enable only after workerd serves the authenticated receipt endpoint."""
+    return os.getenv('GO_BATCH_SESSION_RECEIPT_LOOKUP') == 'on'
+
+
 def production_session_cohort() -> bool:
     return os.getenv('OMI_ENV_STAGE') == 'prod'
 
@@ -107,9 +112,20 @@ def native_record_owner_listed(uid: str) -> bool:
     return uid in owners
 
 
-def native_record_cohort_contains(uid: str) -> bool:
-    """New native recordings route to the Go session log only for listed owners with the route on."""
+def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
+
+
+def external_native_record_enabled(uid: str) -> bool:
+    return (
+        os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
+        and not step0_session_cohort_contains(uid)
+        and external_session_cohort_contains(uid)
+    )
+
+
+def native_record_cohort_contains(uid: str) -> bool:
+    return protected_native_record_enabled(uid) or external_native_record_enabled(uid)
 
 
 def session_log_configured() -> bool:
@@ -136,3 +152,7 @@ def compute_endpoint() -> tuple[str, str] | None:
         logger.warning('Go batch compute disabled: URL and OIDC audience are required')
         return None
     return url, audience
+
+
+def record_wal_route_enabled() -> bool:
+    return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'

@@ -25,6 +25,19 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.observability import batch_rollout
 from utils.sync import capture_receipt_telemetry
 
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
+
 POLICY = BatchUnitPolicy(batch_enabled=True)
 NAMESPACE = 'batch_pipeline_test_edge'
 OWNER = 'synthetic'
@@ -686,7 +699,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     owner = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
     store.rows['owners', KEY] = owner.copy()
     before = batch_rollout.go_admission_required._value.get()
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     item = staged_work()[1]
     binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
     outbox = MagicMock()
@@ -704,7 +717,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     )
     assert outcome == EnginePin(engine, 4)
     assert batch_rollout.go_admission_required._value.get() == before + failures
-    assert batch_rollout.python_intake_error._value.get() == errors  # redirect can still recover
+    assert python_intake_errors() == errors  # redirect can still recover
     assert store.rows == {('owners', KEY): owner}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
@@ -944,3 +957,54 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
         f'event=go_session_admission status=410 reason={detail}',
         *([] if fenced else ['event=go_session_submit outcome=error reason=gone']),
     ]
+
+
+def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    content = 'a' * 64
+    receipt = {
+        'job_id': 'bp_go_' + 'f' * 64,
+        'status': 'queued',
+        'total_files': 1,
+        'total_segments': 1,
+        'poll_after_ms': 3000,
+        'lane': 'backfill',
+    }
+
+    def lookup(method, path, uid, body):
+        assert (method, path, uid) == ('POST', '/internal/batch/session-receipt', OWNER)
+        assert json.loads(body) == {'epoch': 2, 'content_id': content}
+        return {'version': 1, **json.loads(body), 'receipt': receipt}
+
+    monkeypatch.setattr(go_session, '_call', lookup)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['audio_pcm16_16000_1800000700.bin'],
+            lambda _: pytest.fail('decoded an accepted upload'),
+            EnginePin('go', 2),
+            SimpleNamespace(generation=0),
+            replace(staged_work()[0], conversation_id=None),
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            record_owned=False,
+            user={},
+            content_id=content,
+        )
+    )
+    assert response.status_code == 202 and json.loads(response.body) == receipt
+    monkeypatch.setattr(go_session, '_call', lambda *_: None)
+    with pytest.raises(go_session.GoAdmissionUnavailable):
+        go_session.committed_receipt(OWNER, 2, content)

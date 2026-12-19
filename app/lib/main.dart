@@ -118,6 +118,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -646,6 +647,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     NotificationUtil.initializeNotificationsEventListeners();
     NotificationUtil.initializeIsolateReceivePort();
     WidgetsBinding.instance.addObserver(this);
+    // From launch on, before any listen socket opens: Home may never mount on a background launch.
+    ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
       _appSessionTelemetry.recordColdStart();
       if (_patchesEnabled) {
@@ -727,6 +730,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    ListenClientState.instance.onLifecycle(state);
 
     if (state == AppLifecycleState.resumed) {
       _patchUpdates?.resume();

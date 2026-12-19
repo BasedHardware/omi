@@ -1196,7 +1196,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if skip_goal_call(conversation) or not goals_background_llm_enabled():
+    if is_pre_pairing_quarantined(conversation) or skip_goal_call(conversation) or not goals_background_llm_enabled():
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -2960,6 +2960,12 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
+    if is_pre_pairing_quarantined(conversation):
+        if persistence_observer is not None:
+            persistence_observer(False)
+        if derived_effects_disposition_observer is not None:
+            derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return cast(Conversation, conversation)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
@@ -3140,11 +3146,9 @@ def _process_conversation_steps(
     # Paid unlimited plans and LLM BYOK stay allowed — this is not the
     # #10962 blanket skip that removed summaries for every custom-STT user.
     #
-    # Funded budget denial already returned above, preserving raw capture and
-    # any display projection. Regular conversations
-    # never consult this gate — they are already bounded by STT credits at
-    # listen connect. Keep that contract at the call site so a stubbed/truthy
-    # helper cannot abort memory/task/goal fan-out.
+    # Funded budget denial already returned above. Regular conversations never consult this gate (STT credits bound
+    # them at listen connect); keep that contract at the call site so a stubbed/truthy helper cannot abort fan-out.
+    # A denied custom-STT row is stored completed and transcript-only, so an admitted `processing` row never strands.
     custom_stt = bool(getattr(conversation, 'uses_custom_stt', False))
     source_token = getattr(getattr(conversation, 'source', None), 'value', getattr(conversation, 'source', None))
     if custom_stt and should_skip_omi_paid_postprocessing(
@@ -3157,13 +3161,15 @@ def _process_conversation_steps(
             uid,
             getattr(conversation, 'id', '?'),
         )
-        if isinstance(conversation, Conversation):
-            try:
-                conversation.status = ConversationStatus.completed
-            except Exception:
-                pass
-        report_persistence(False)
-        return cast(Conversation, conversation)
+        conversation = cast(Conversation, conversation)
+        conversation.status = ConversationStatus.completed
+        if not (conversation.structured.title or '').strip():
+            conversation.structured = build_deferred_structured(conversation)
+        payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+        payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+        persisted = persist_with_fences(payload)
+        report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return conversation
 
     yield
     require_request_budget()
@@ -3448,10 +3454,11 @@ def _process_conversation_steps(
                             user_folders=user_folders,
                             category_folder_id=folders_db.resolve_category_folder_id(cat, user_folders),
                         )
-                    if folder_id:
+                    if folder_id and conversations_db.update_conversation(
+                        uid, conversation.id, {'folder_id': folder_id}, only_if_folder_unassigned=True
+                    ):
                         conversation.folder_id = folder_id
                         assigned_folder_id = folder_id
-                        conversations_db.update_conversation(uid, conversation.id, {'folder_id': folder_id})
                         logger.info(
                             f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f}): {reasoning}"
                         )

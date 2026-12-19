@@ -741,6 +741,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         payload,
         flags=re.DOTALL,
     )
+    # SCA-7495: the serving-off residual loops switch is pinned on backend-integration only.
+    payload = re.sub(
+        r'("backend-integration":\s*\{.*?"env":\s*\[)',
+        r'\1\n        {"name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF", "value": "true"},',
+        payload,
+        count=1,
+        flags=re.DOTALL,
+    )
     # These gateway/secret fixtures still need the dedicated public v2 binding.
     token_match = re.search(
         r'apiKey = "(phc_[^"]+)"',
@@ -775,6 +783,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         entries = ',\n'.join(
             '        ' + json.dumps({'name': name, 'value': bindings[name]['value']})
             for name in (
+                *(('STRIPE_DUNNING_GRACE_ENABLED',) if service == 'backend' else ()),
                 'HOSTED_LID_API_URL',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',

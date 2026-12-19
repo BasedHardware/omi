@@ -104,11 +104,10 @@ func (s *server) beginDrain() {
 // sharedSecretHeader carries PUSHER_SHARED_SECRET from the listen connector.
 const sharedSecretHeader = "X-Pusher-Secret"
 
-// authorized reports whether r may open a trigger stream. With no configured secret every
-// caller is accepted; otherwise the header must match in constant time.
+// authorized reports whether r may open a trigger stream.
 func (s *server) authorized(r *http.Request) bool {
 	if len(s.cfg.sharedSecret) == 0 {
-		return true
+		return !s.cfg.sharedSecretRequired
 	}
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) == 1
 }

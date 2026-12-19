@@ -331,4 +331,31 @@ void main() {
     provider.setSendingMessage(false);
     expect(provider.canSwitchChat, isTrue);
   });
+
+  test('a throwing switch read releases the switch fence and loading state', () async {
+    // Regression: refreshMessages had no try/finally, so a history decode error left
+    // isSwitchingChatApp/isLoadingMessages latched and Send blocked until app kill.
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw TypeError();
+    addTearDown(provider.dispose);
+    provider.messages = [message('previous-app')];
+    provider.markPendingAppSwitch();
+    provider.notifySwitchingChatApp();
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.isSwitchingChatApp, isFalse);
+    expect(provider.isLoadingMessages, isFalse);
+    expect(provider.historyProblem?.kind, ApiProblemKind.decode);
+    expect(provider.messages, isEmpty, reason: 'Send must never append to the previous app transcript');
+
+    // The explicit-session branch must release the same way.
+    final api = FakeSessions();
+    final sessionProvider = MessageProvider(sessionsApi: api);
+    addTearDown(sessionProvider.dispose);
+    expect(await sessionProvider.openChatSession(session('past')), isTrue);
+    api.readResult = (_, __) async => throw const FormatException('bad row');
+    await sessionProvider.refreshMessages();
+    expect(sessionProvider.isLoadingMessages, isFalse);
+    expect(sessionProvider.historyProblem?.kind, ApiProblemKind.decode);
+    expect(sessionProvider.messages.single.id, 'past', reason: 'a failed refresh keeps the visible transcript');
+  });
 }

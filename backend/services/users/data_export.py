@@ -19,9 +19,11 @@ from services.users.data_export_iterators import (
     SpooledExportIterator,
 )
 from utils.conversations.pre_pairing_quarantine import (
+    QUARANTINE_REASON,
     is_pre_pairing_quarantined,
     resolve_pairing_anchor,
     should_quarantine_derived,
+    should_quarantine_untrusted_conversation,
 )
 from utils.memory.memory_service import MemoryService
 from utils.other.portability_read import (
@@ -303,6 +305,28 @@ def _export_photo_manifest(
     return result
 
 
+def _is_hidden_export_record(row: Mapping[str, Any] | None) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    if is_pre_pairing_quarantined(row) or row.get("hidden") is True or row.get("suppressed") is True:
+        return True
+    promotion = row.get("promotion")
+    if isinstance(promotion, Mapping) and (
+        is_pre_pairing_quarantined(promotion)
+        or promotion.get("home_hidden_reason") == QUARANTINE_REASON
+        or promotion.get("hidden") is True
+        or promotion.get("suppressed") is True
+    ):
+        return True
+    return False
+
+
+def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
+    for row in rows:
+        if not _is_hidden_export_record(row):
+            yield row
+
+
 def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) -> Iterator[str]:
     yield "{\n"
 
@@ -315,21 +339,31 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
     )
     claim_status_cache: dict[str, str] = {}
-    anchor_loaded = False
-    anchor_value: datetime | None = None
+    anchor_by_device: dict[str, datetime | None] = {}
+    quarantined_conv_ids: set[str] = set()
+
+    def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
+        raw_device = row.get("client_device_id") or row.get("device_key")
+        device_key = raw_device.strip() if isinstance(raw_device, str) and raw_device.strip() else ""
+        if device_key not in anchor_by_device:
+            anchor_by_device[device_key] = resolve_pairing_anchor(uid, recordings=[row], device_key=device_key or None)
+        return anchor_by_device[device_key]
 
     def _recording_predates_anchor(rec: Mapping[str, Any]) -> bool:
-        nonlocal anchor_loaded, anchor_value
-        if not anchor_loaded:
-            anchor_value = resolve_pairing_anchor(uid, recordings=[rec])
-            anchor_loaded = True
-        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], anchor_value)
+        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], _anchor_for_row(rec))
+
+    def _untrusted_conv_predates_anchor(conv_row: Mapping[str, Any]) -> bool:
+        return should_quarantine_untrusted_conversation(conv_row, _anchor_for_row(conv_row))
 
     try:
         for conv in raw_conversations:
-            if conv is None or is_pre_pairing_quarantined(conv):
+            if conv is None:
                 continue
             conv_id = conv.get('id')
+            if is_pre_pairing_quarantined(conv):
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+                continue
             if conv.get('recording'):
                 if conv.get('capture_time_trust') == 'untrusted':
                     claims = [
@@ -353,9 +387,17 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                         if not has_active and (
                             all(s == 'quarantined' for s in statuses) or _recording_predates_anchor(conv)
                         ):
+                            if isinstance(conv_id, str) and conv_id:
+                                quarantined_conv_ids.add(conv_id)
                             continue
                     elif _recording_predates_anchor(conv):
+                        if isinstance(conv_id, str) and conv_id:
+                            quarantined_conv_ids.add(conv_id)
                         continue
+            elif conv.get('capture_time_trust') == 'untrusted' and _untrusted_conv_predates_anchor(conv):
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+                continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
             if not first:
@@ -397,14 +439,14 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     yield '  "memory_review_data": {\n'
     for index, collection_name in enumerate(MEMORY_REVIEW_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_iter_user_subcollection(uid, collection_name))
+        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
         yield ",\n" if index < len(MEMORY_REVIEW_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
     yield '  "memory_ledger_data": {\n'
     for index, collection_name in enumerate(MEMORY_LEDGER_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_iter_user_subcollection(uid, collection_name))
+        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
         yield ",\n" if index < len(MEMORY_LEDGER_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
@@ -432,17 +474,18 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield '  "task_data": {\n'
     task_export_sections = [
-        (collection_name, _iter_user_subcollection(uid, collection_name)) for collection_name in TASK_EXPORT_COLLECTIONS
+        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        for collection_name in TASK_EXPORT_COLLECTIONS
     ]
     task_export_sections.extend(
         (
             export_name,
-            _iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name),
+            _filter_export_records(_iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name)),
         )
         for export_name, parent_collection_name, child_collection_name in TASK_NESTED_EXPORT_COLLECTIONS
     )
     task_export_sections.extend(
-        (collection_name, _iter_user_subcollection(uid, collection_name))
+        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
         for collection_name in MEMORY_SWEEP_EXPORT_COLLECTIONS
     )
     for index, (collection_name, records) in enumerate(task_export_sections):
@@ -470,6 +513,8 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
             for conversation_id, photo in photo_source
             if isinstance(photo, Mapping)
+            and str(conversation_id) not in quarantined_conv_ids
+            and not _is_hidden_export_record(photo)
         )
         try:
             first_photo = next(photo_rows, None)
@@ -489,7 +534,11 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         try:
             for conversation_id, photo in photo_source:
-                if not isinstance(photo, Mapping):
+                if (
+                    not isinstance(photo, Mapping)
+                    or str(conversation_id) in quarantined_conv_ids
+                    or _is_hidden_export_record(photo)
+                ):
                     continue
                 if photo_count:
                     photo_spool.write(",\n")
@@ -518,7 +567,11 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         rows = _iter_user_subcollection(uid, "frame_requests")
         try:
             for row in rows:
-                if not isinstance(row.get("state"), str):
+                if (
+                    not isinstance(row.get("state"), str)
+                    or _is_hidden_export_record(row)
+                    or str(row.get("conversation_id") or "") in quarantined_conv_ids
+                ):
                     continue
                 request = dict(row)
                 storage_id = request.get("storage_id")
