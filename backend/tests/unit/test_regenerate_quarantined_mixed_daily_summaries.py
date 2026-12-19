@@ -58,12 +58,26 @@ class _FakeCollection:
     def select(self, fields):
         return self
 
+    def order_by(self, field, direction=None):
+        nxt = _FakeCollection(self._store)
+        nxt._filters = list(self._filters)
+        nxt._order_field = field
+        nxt._order_desc = direction == 'DESCENDING' or str(direction).endswith('DESCENDING')
+        return nxt
+
     def limit(self, n):
         return self
 
     def stream(self):
         out = []
-        for doc_id, data in self._store.items():
+        items = list(self._store.items())
+        order_field = getattr(self, '_order_field', None)
+        if order_field:
+            items.sort(
+                key=lambda kv: str(kv[1].get(order_field) or ''),
+                reverse=bool(getattr(self, '_order_desc', False)),
+            )
+        for doc_id, data in items:
             ok = True
             for flt in self._filters:
                 val = data.get(flt.field_path)
@@ -166,6 +180,26 @@ def test_get_summaries_count_excludes_hidden_and_quarantined(monkeypatch):
     assert daily_summaries_db.get_summaries_count('user-a') == 1
 
 
+def test_get_daily_summaries_applies_limit_and_offset_after_hidden_filter(monkeypatch):
+    summaries = {
+        'ds-5': {'id': 'ds-5', 'date': '2026-12-19', QUARANTINE_FIELD: True, 'hidden': True},
+        'ds-4': {'id': 'ds-4', 'date': '2026-12-18', 'hidden': True},
+        'ds-3': {'id': 'ds-3', 'date': '2026-12-17'},
+        'ds-2': {'id': 'ds-2', 'date': '2026-12-16', QUARANTINE_FIELD: True},
+        'ds-1': {'id': 'ds-1', 'date': '2026-12-15'},
+    }
+    client = _FakeClient({'user-a': {'subs': {'daily_summaries': summaries}}})
+    monkeypatch.setattr(daily_summaries_db, 'db', client)
+
+    page1 = daily_summaries_db.get_daily_summaries('user-a', limit=2, offset=0)
+    assert [r['id'] for r in page1] == ['ds-3', 'ds-1']
+
+    page2 = daily_summaries_db.get_daily_summaries('user-a', limit=1, offset=1)
+    assert [r['id'] for r in page2] == ['ds-1']
+
+    assert daily_summaries_db.get_daily_summaries('user-a', limit=0, offset=0) == []
+
+
 def _sample_buyer_conv(cid: str, ts: datetime) -> Conversation:
     return Conversation(
         id=cid,
@@ -215,7 +249,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
                         'id': 'sum-empty',
                         'date': '2026-12-18',
                         'created_at': orig_created,
-                        'visibility': 'shared',
+                        'visibility': 'private',
                         'notification_delivery_completed': True,
                         'window_start': ws.isoformat(),
                         'window_end': we.isoformat(),
@@ -223,6 +257,26 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
                         'carry_conversation_ids': ['bss_only'],
                         'covers_until': we.isoformat(),
                         'headline': 'Only factory audio',
+                    }
+                }
+            },
+        },
+        'user-shared': {
+            'doc': {},
+            'subs': {
+                'daily_summaries': {
+                    'sum-shared': {
+                        'id': 'sum-shared',
+                        'date': '2026-12-18',
+                        'created_at': orig_created,
+                        'visibility': 'shared',
+                        'notification_delivery_completed': True,
+                        'window_start': ws.isoformat(),
+                        'window_end': we.isoformat(),
+                        'window_basis': 'since_previous_recap',
+                        'carry_conversation_ids': ['bss_quar', 'buyer-1'],
+                        'covers_until': we.isoformat(),
+                        'headline': 'Shared summary untouched',
                     }
                 }
             },
@@ -253,8 +307,6 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
         lambda uid, ids: [quar_row] if 'bss_quar' in ids else [],
     )
     monkeypatch.setattr(regen, 'memories_learned_payload', lambda *a, **k: [])
-    monkeypatch.setattr(regen, 'exclude_from_derived', lambda *a, **k: False)
-    monkeypatch.setattr(regen.notifications_util, 'bound_daily_summary_conversations', lambda uid, d, convs: convs)
     monkeypatch.setattr(regen, 'require_daily_summary', lambda data, **k: data)
 
     updated_docs = {}
@@ -282,6 +334,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     targets = [
         {'uid': 'user-regen', 'summary_id': 'sum-1', 'date': '2026-12-18'},
         {'uid': 'user-empty', 'summary_id': 'sum-empty', 'date': '2026-12-18'},
+        {'uid': 'user-shared', 'summary_id': 'sum-shared', 'date': '2026-12-18'},
         {'uid': 'user-held', 'summary_id': 'sum-held', 'date': '2026-12-18'},
     ]
 
@@ -294,7 +347,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     assert dry['archived_count'] == 0
     assert updated_docs == {}
 
-    # Apply archives verbatim first, regenerates user-regen with preserved metadata, hides user-empty, skips user-held
+    # Apply archives verbatim first, regenerates user-regen with preserved metadata, hides user-empty, skips shared & held
     applied = regen.regenerate_mixed_daily_summaries(
         targets, client=client, apply=True, now=now, generator=fake_generator
     )
@@ -302,6 +355,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     assert applied['regenerated_count'] == 1
     assert applied['hidden_fallback_count'] == 1
     assert applied['legal_hold_skipped'] == 1
+    assert applied['visibility_shared_count'] == 1
     assert applied['archived_count'] == 2
     assert quota_calls == []  # Quota check bypassed!
 
@@ -318,7 +372,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     assert upd['notification_delivery_completed'] is True
     assert upd['carry_conversation_ids'] == ['buyer-1']
 
-    # Zero-remaining fallback non-destructively stamped instead of deleted
+    # Zero-remaining private fallback non-destructively stamped instead of deleted
     empty_doc = users_state['user-empty']['subs']['daily_summaries']['sum-empty']
     assert empty_doc[QUARANTINE_FIELD] is True
     assert empty_doc[QUARANTINE_HOLD_FIELD] is True
@@ -326,5 +380,51 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     assert empty_doc['home_hidden_reason'] == QUARANTINE_REASON
     assert 'sum-empty' in users_state['user-empty']['subs'][regen.ARCHIVE_SUBCOLLECTION]
 
+    # Shared summary is flagged and left completely untouched (zero mutation, zero archive)
+    shared_doc = users_state['user-shared']['subs']['daily_summaries']['sum-shared']
+    assert shared_doc['headline'] == 'Shared summary untouched'
+    assert QUARANTINE_FIELD not in shared_doc
+    assert ('user-shared', 'sum-shared') not in updated_docs
+    assert regen.ARCHIVE_SUBCOLLECTION not in users_state['user-shared']['subs']
+    shared_items = [it for it in applied['items'] if it.get('summary') == 'sum-shared']
+    assert shared_items and shared_items[0]['outcome'] == 'skipped_shared'
+
     # Legal-held account completely untouched
     assert regen.ARCHIVE_SUBCOLLECTION not in users_state['user-held']['subs']
+
+
+def test_calendar_day_fallback_uses_paged_read_window_conversations(monkeypatch):
+    ws = datetime(2026, 12, 18, 0, 0, tzinfo=timezone.utc)
+    we = datetime(2026, 12, 18, 23, 59, 59, tzinfo=timezone.utc)
+    buyer_row = _sample_buyer_conv('buyer-cal', ws + timedelta(hours=3)).model_dump()
+    called = []
+
+    monkeypatch.setattr(regen, '_day_window_utc', lambda uid, d: (ws, we))
+
+    def fake_read_window(uid, start, end, carry_ids):
+        called.append((uid, start, end, carry_ids))
+        return [buyer_row], []
+
+    monkeypatch.setattr(regen.recap_window, 'read_window_conversations', fake_read_window)
+
+    start_u, end_u, window_kept, eligible = regen._eligible_buyer_conversations(
+        'user-cal', {'id': 'sum-cal', 'date': '2026-12-18'}, '2026-12-18'
+    )
+    assert window_kept is None
+    assert (start_u, end_u) == (ws, we)
+    assert called == [('user-cal', ws, we, [])]
+    assert [c.id for c in eligible] == ['buyer-cal']
+
+
+def test_load_targets_supports_gcs_manifest(monkeypatch):
+    monkeypatch.setattr(
+        regen,
+        '_read_gcs_text',
+        lambda uri: (
+            '{"items": [{"uid": "u1", "ds_id": "s1", "date": "2026-12-18"}]}'
+            if uri == 'gs://private-bucket/tmp/manifest.json'
+            else ''
+        ),
+    )
+    targets = regen._load_targets(None, None, 'gs://private-bucket/tmp/manifest.json')
+    assert targets == [{'uid': 'u1', 'ds_id': 's1', 'date': '2026-12-18'}]

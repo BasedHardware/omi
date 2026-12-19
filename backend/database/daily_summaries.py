@@ -205,6 +205,9 @@ def get_daily_summaries(
     Returns:
         List of summary data dicts
     """
+    if limit <= 0:
+        return []
+    offset = max(0, offset)
     user_ref = db.collection('users').document(uid)
     query = user_ref.collection(DAILY_SUMMARIES_COLLECTION)
 
@@ -214,8 +217,6 @@ def get_daily_summaries(
         query = query.where(filter=FieldFilter('date', '<=', end_date))
 
     query = query.order_by('date', direction=firestore.Query.DESCENDING)
-    if record_filter is None:
-        query = query.limit(limit).offset(offset)
 
     summaries: List[Dict[str, Any]] = []
     stream = budgeted_stream_iter(query, read_budget)
@@ -228,17 +229,16 @@ def get_daily_summaries(
             row = cast(Dict[str, Any], raw)
             if _is_hidden_daily_summary(row):
                 continue
-            if record_filter is not None:
-                if not record_filter(row):
-                    continue
-                if skipped < offset:
-                    skipped += 1
-                    continue
+            if record_filter is not None and not record_filter(row):
+                continue
+            if skipped < offset:
+                skipped += 1
+                continue
             summaries.append(row)
             if len(summaries) >= limit:
                 break
     finally:
-        # The filtered projection stops its one ordered stream as soon as the page is full;
+        # Stop the ordered stream as soon as the requested visible page is full;
         # it does not reissue growing offset queries or retain skipped documents in memory.
         close = getattr(stream, 'close', None)
         if close is not None:

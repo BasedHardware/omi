@@ -11,6 +11,7 @@ Dry-run by default; pass ``--apply`` to write. Prints only aggregate counts and
 hashed non-PII prefixes (never raw UIDs or summary content).
 
     python scripts/regenerate_quarantined_mixed_daily_summaries.py --manifest-path /path/to/manifest.json
+    python scripts/regenerate_quarantined_mixed_daily_summaries.py --manifest-gcs gs://bucket/path.json --apply
     python scripts/regenerate_quarantined_mixed_daily_summaries.py --manifest-env REGEN_MANIFEST_JSON --apply
 """
 
@@ -164,10 +165,7 @@ def _eligible_buyer_conversations(
         start_utc, end_utc, raw_rows = recap_window.regenerate_inputs(uid, dict(summary))
     else:
         start_utc, end_utc = _day_window_utc(uid, date_str)
-        raw_rows = (
-            conversations_db.get_conversations(uid, start_date=start_utc, end_date=end_utc, date_field='started_at')
-            or []
-        )
+        raw_rows, _carry = recap_window.read_window_conversations(uid, start_utc, end_utc, [])
 
     filtered_raw = [
         row
@@ -249,11 +247,21 @@ def regenerate_mixed_daily_summaries(
             receipt['items'].append({'acct': acct_hash, 'summary': summary_prefix, 'outcome': 'skipped_already_hidden'})
             continue
 
+        date_str = str(original.get('date') or target.get('date') or '').strip()
         is_shared = original.get('visibility') == 'shared'
         if is_shared:
             receipt['visibility_shared_count'] += 1
+            receipt['items'].append(
+                {
+                    'acct': acct_hash,
+                    'summary': summary_prefix,
+                    'date': date_str,
+                    'visibility_shared': True,
+                    'outcome': 'skipped_shared',
+                }
+            )
+            continue
 
-        date_str = str(original.get('date') or target.get('date') or '').strip()
         try:
             start_utc, end_utc, window_kept, eligible = _eligible_buyer_conversations(uid, original, date_str)
             cleaned_window = _clean_window_kept(uid, window_kept)
@@ -360,14 +368,34 @@ def regenerate_mixed_daily_summaries(
     return receipt
 
 
-def _load_targets(manifest_path: Optional[str], manifest_env: Optional[str]) -> List[Dict[str, Any]]:
+def _read_gcs_text(gcs_uri: str) -> str:
+    if not gcs_uri.startswith('gs://'):
+        raise ValueError(f'Expected gs:// URI, got {gcs_uri!r}')
+    bucket_name, sep, blob_name = gcs_uri[len('gs://') :].partition('/')
+    if not sep or not bucket_name or not blob_name:
+        raise ValueError(f'Invalid GCS URI: {gcs_uri!r}')
+    from google.cloud import storage
+
+    client = storage.Client()
+    return client.bucket(bucket_name).blob(blob_name).download_as_text(encoding='utf-8')
+
+
+def _load_targets(
+    manifest_path: Optional[str],
+    manifest_env: Optional[str],
+    manifest_gcs: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     raw_text: Optional[str] = None
     if manifest_path:
         raw_text = Path(manifest_path).read_text(encoding='utf-8')
+    elif manifest_gcs:
+        raw_text = _read_gcs_text(manifest_gcs)
     elif manifest_env:
         raw_text = os.getenv(manifest_env)
     if not raw_text:
-        raise ValueError('Provide --manifest-path or --manifest-env pointing to a JSON target manifest')
+        raise ValueError(
+            'Provide --manifest-path, --manifest-gcs, or --manifest-env pointing to a JSON target manifest'
+        )
     parsed = json.loads(raw_text)
     if isinstance(parsed, dict) and isinstance(parsed.get('items'), list):
         return list(parsed['items'])
@@ -379,11 +407,12 @@ def _load_targets(manifest_path: Optional[str], manifest_env: Optional[str]) -> 
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = argparse.ArgumentParser(description='Archive and silently regenerate mixed daily summaries.')
     parser.add_argument('--manifest-path', help='Path to JSON manifest of {uid, summary_id, date} targets.')
+    parser.add_argument('--manifest-gcs', help='gs://bucket/path URI to JSON manifest of targets.')
     parser.add_argument('--manifest-env', help='Env var containing JSON manifest of targets.')
     parser.add_argument('--apply', action='store_true', help='Apply archive + regeneration writes (default dry-run).')
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    targets = _load_targets(args.manifest_path, args.manifest_env)
+    targets = _load_targets(args.manifest_path, args.manifest_env, args.manifest_gcs)
     receipt = regenerate_mixed_daily_summaries(targets, apply=args.apply)
     print(json.dumps(receipt, indent=2))
     return 1 if receipt['errors_count'] > 0 else 0
