@@ -5,7 +5,14 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from database.desktop_update_channels import get_channel_release, normalize_release_manifest
-from database.redis_db import get_generic_cache, publish_beta_pointer_cache, set_generic_cache
+from database.desktop_update_cache import (
+    LIVE_TTL_SECONDS,
+    LKG_TTL_SECONDS,
+    live_cache_key,
+    lkg_cache_key,
+    publish_beta_pointer_release,
+)
+from database.redis_db import get_generic_cache, set_generic_cache
 from utils.metrics import (
     DESKTOP_UPDATE_FEED_VALID,
     DESKTOP_UPDATE_LKG_AGE_SECONDS,
@@ -16,30 +23,9 @@ from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
-LIVE_TTL_SECONDS = 300
-LKG_TTL_SECONDS = 30 * 24 * 60 * 60
-
 
 def _fallback_reason(reason: str) -> str:
     return 'config_incomplete' if reason == 'pointer_missing' else 'other'
-
-
-def live_cache_key(platform: str, channel: str) -> str:
-    return f"desktop_update_pointer:{platform}:{channel}"
-
-
-def lkg_cache_key(platform: str, channel: str) -> str:
-    return f"{live_cache_key(platform, channel)}:lkg"
-
-
-def publish_beta_pointer_release(release: dict[str, Any]) -> dict[str, Any] | None:
-    return publish_beta_pointer_cache(
-        live_cache_key("macos", "beta"),
-        lkg_cache_key("macos", "beta"),
-        {**release, "cached_at": datetime.now(timezone.utc).isoformat()},
-        live_ttl=LIVE_TTL_SECONDS,
-        lkg_ttl=LKG_TTL_SECONDS,
-    )
 
 
 def _timestamp_age_seconds(value: Any) -> float | None:
@@ -102,13 +88,17 @@ def resolve_pointer_release(platform: str, channel: str) -> tuple[dict[str, Any]
         _record_success(platform, channel, "pointer_cache", release)
         return release, "pointer_cache", None
 
+    beta = (platform, channel) == ("macos", "beta")
     reason = "pointer_missing"
     try:
         release = get_channel_release(platform, channel)
         if release is not None:
-            if (platform, channel) == ("macos", "beta"):
+            if beta:
                 published = publish_beta_pointer_release(release)
-                if published is not None and published["pointer"]["generation"] != release["pointer"]["generation"]:
+                if published is None or published.get("pending"):
+                    DESKTOP_UPDATE_FEED_VALID.labels(platform=platform, channel=channel).set(0)
+                    return None, "none", "publication_pending"
+                if published["pointer"]["generation"] != release["pointer"]["generation"]:
                     newer = _validate_cached_release(published, platform, channel)
                     if newer is not None:
                         _record_success(platform, channel, "pointer_cache", newer)
@@ -149,4 +139,6 @@ def resolve_pointer_release(platform: str, channel: str) -> tuple[dict[str, Any]
         return release, "pointer_lkg", reason
 
     DESKTOP_UPDATE_FEED_VALID.labels(platform=platform, channel=channel).set(0)
+    if beta and any(isinstance(item, dict) and item.get("pending") for item in (cached, lkg)):
+        reason = "publication_pending"
     return None, "none", reason

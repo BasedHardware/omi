@@ -191,7 +191,7 @@ for _, key in ipairs(KEYS) do
         local ok, item = pcall(cjson.decode, raw)
         if ok and type(item) == 'table' and type(item.pointer) == 'table' then
             local current = tonumber(item.pointer.generation)
-            if current and current > generation then
+            if current and (current > generation or (current == generation and cjson.decode(ARGV[2]).pending)) then
                 generation = current
                 newer = raw
             end

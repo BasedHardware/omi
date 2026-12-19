@@ -4,6 +4,10 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from fakeredis import FakeRedis
+from database import redis_db
+from database.desktop_update_cache import BetaCacheUnavailable, fence_beta_pointer
+from utils import desktop_update_resolver as resolver
 from google.api_core.exceptions import AlreadyExists
 
 from database.desktop_update_channels import (
@@ -766,6 +770,58 @@ class TestServingBackendsProvenance:
 
 
 class TestBetaBreakglass:
+    @pytest.fixture(autouse=True)
+    def cache(self, monkeypatch):
+        cache = FakeRedis()
+        monkeypatch.setattr(redis_db, "request_deadline_redis_client", lambda: cache)
+        return cache
+
+    @pytest.mark.parametrize("expire_live", [False, True])
+    def test_rollback_publication_recovery(self, cache, monkeypatch, expire_live):
+        broken, target = self._stored(12084), self._stored(12073)
+        current = {
+            "platform": "macos",
+            "channel": "beta",
+            "release_id": broken["release_id"],
+            "build_number": broken["build_number"],
+            "generation": 4,
+        }
+        client = StrictFirestore(
+            {
+                (BETA_ADMISSION_COLLECTION, BETA_ADMISSION_DOCUMENT): _control(),
+                ("desktop_release_manifests", target["release_id"]): target,
+                ("desktop_update_channels", "macos-beta"): current,
+            }
+        )
+        request = self._request(broken["release_id"], target["release_id"], 4, operation="rollback")
+        previous = {"pointer": current, "manifest": broken}
+        assert resolver.publish_beta_pointer_release(previous)
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
+            with pytest.raises(BetaCacheUnavailable):
+                rollback_beta(request, firestore_client=client)
+            assert not client.transactions[-1].has_written
+
+        receipt = rollback_beta(request, firestore_client=client)
+        restored = {"pointer": receipt["pointer"], "manifest": receipt["manifest"]}
+        with monkeypatch.context() as failed:
+            failed.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
+            assert resolver.publish_beta_pointer_release(restored) is None
+
+        if expire_live:
+            cache.delete(redis_db._generic_cache_key(resolver.live_cache_key("macos", "beta")))
+        monkeypatch.setattr(resolver, "get_channel_release", MagicMock(side_effect=ConnectionError))
+        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
+        monkeypatch.setattr(resolver, "get_channel_release", lambda *_: previous)
+        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
+
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert not client.transactions[-1].has_written
+        assert resolver.publish_beta_pointer_release(restored)
+        fence_beta_pointer(receipt["pointer"]["generation"])
+        for key in (resolver.live_cache_key, resolver.lkg_cache_key):
+            assert redis_db.get_generic_cache(key("macos", "beta"))["manifest"] == target
+
     def _stored(self, build: int, *, qualified: bool = True, qualification_tier: str | None = None):
         tag = f"v0.12.{build - 12000}+{build}-macos"
         tier = qualification_tier if qualification_tier is not None else ("T2" if qualified else "emergency")

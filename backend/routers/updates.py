@@ -30,6 +30,7 @@ from database.desktop_update_policy import default_desktop_update_policy, get_de
 from utils.admin_key import has_valid_admin_key
 from utils.maintenance_notice import overlay_desktop_policy
 from database.redis_db import delete_generic_cache
+from database.desktop_update_cache import BetaCacheUnavailable
 from utils.desktop_update_resolver import live_cache_key, publish_beta_pointer_release, resolve_pointer_release
 from utils.executors import db_executor, run_blocking
 from utils.github_releases import get_omi_github_releases, extract_key_value_pairs
@@ -634,7 +635,10 @@ async def _get_live_desktop_releases(platform: str) -> List[Dict]:
     for channel in ("stable", "beta"):
         release, source, reason = await run_blocking(db_executor, resolve_pointer_release, platform, channel)
         if release is None:
-            missing[channel] = reason or "pointer_missing"
+            # A Redis outage can hide a pending rollback. Only an authoritative
+            # miss permits legacy macOS Beta when no validated cache remains.
+            if (platform, channel) != ("macos", "beta") or reason == "pointer_missing":
+                missing[channel] = reason or "pointer_missing"
             continue
         pointer_entries.append(_pointer_release_to_entry(release, channel, source))
 
@@ -1284,6 +1288,8 @@ async def mutate_broken_beta(
                 )
             manifest = await build_emergency_beta_manifest(request.target_release_id)
             receipt = await run_blocking(db_executor, emergency_rollout_beta, request.model_dump(), manifest)
+    except BetaCacheUnavailable:
+        raise HTTPException(status_code=503, detail="Beta cache unavailable. Retry the same request.") from None
     except BetaCandidateAdmissionError:
         logger.info("beta_breakglass operation=rollout result=evidence_rejected")
         raise HTTPException(status_code=422, detail="Emergency Beta candidate rejected") from None
