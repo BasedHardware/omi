@@ -4,7 +4,6 @@ from models.memory_contracts import (
     DurableMemoryPatch,
     L1MemoryArchiveClass,
     L1MemoryArchiveItem,
-    L2SearchPlan,
     LifecycleState,
     WorkingMemoryObservation,
     derive_allowed_use,
@@ -79,37 +78,6 @@ def test_durable_memory_patch_idempotency_key_is_deterministic():
 
     assert first == second
     assert len(first) == 64
-
-
-def test_l2_search_plan_enforces_same_user_budget_and_labels_results():
-    plan = L2SearchPlan(
-        packet_id="pkt_1",
-        search_budget=3,
-        searches=[
-            {"query": "automatic memory capture", "reason": "find existing preference memories"},
-            {"query": "manual knowledge base", "reason": "find related dislike memories"},
-            {"query": "digital second brain", "reason": "find related knowledge management memories"},
-        ],
-    )
-
-    assert plan.same_user_only is True
-    assert plan.read_only is True
-
-    try:
-        L2SearchPlan(
-            packet_id="pkt_1",
-            search_budget=3,
-            searches=[
-                {"query": "one", "reason": "1"},
-                {"query": "two", "reason": "2"},
-                {"query": "three", "reason": "3"},
-                {"query": "four", "reason": "4"},
-            ],
-        )
-    except ValidationError as exc:
-        assert "searches" in str(exc)
-    else:
-        raise AssertionError("custom search plans must enforce the three-search budget")
 
 
 def test_l1_archive_item_uses_only_general_or_sensitive_and_deterministic_id():

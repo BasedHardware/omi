@@ -10,6 +10,7 @@ from uuid import UUID
 import typesense
 
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.share_links import accepted_share_hosts, share_base_url
 
@@ -331,6 +332,8 @@ def browse_conversations_by_speaker(
             rows = list(islice(iterator, request_size))
             scanned += len(rows)
             for row in rows:
+                if is_pre_pairing_quarantined(row):
+                    continue
                 if row.get('discarded') and not include_discarded:
                     continue
                 if not conversation_matches_speaker(row, speaker_id):
@@ -430,6 +433,8 @@ def search_conversations(
         hits = results.get('hits', [])
         for item in hits:
             doc: Dict[str, Any] = item.get('document', {})
+            if is_pre_pairing_quarantined(doc):
+                continue
             # Exclude locked conversations entirely to prevent inference leaks
             if doc.get('is_locked', False) and not include_locked:
                 continue

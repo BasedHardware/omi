@@ -148,6 +148,8 @@ class DevicePairingStateTracker {
           firstPairedAt: result.firstPairedAt,
           firstDevicePairedAt: result.firstDevicePairedAt,
           accountCreatedAt: result.accountCreatedAt,
+          isFirstTimeBuyer: result.isFirstTimeBuyer,
+          firstPairingSeenAt: result.firstPairingSeenAt,
         );
       }
       return result;

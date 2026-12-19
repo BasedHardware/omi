@@ -97,6 +97,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 import '../../helpers/sfpro_font_fixtures.dart';
@@ -306,6 +307,9 @@ class _LiveCapture extends CaptureProvider {
 
   @override
   bool get isPaused => paused ?? super.isPaused;
+
+  @override
+  RecordingState get recordingState => paused == true ? RecordingState.pause : super.recordingState;
 
   @override
   bool get pendantCaptureVerified => verified ?? super.pendantCaptureVerified;
@@ -2431,6 +2435,19 @@ void main() {
       await tester.tap(pause);
       await tester.pump(const Duration(milliseconds: 300));
       expect(home.capture.pauseCalls, 1);
+      home.capture
+        ..paused = true
+        ..ping();
+      await tester.pump();
+      expect(find.descendant(of: tag, matching: find.text('Paused')), findsOneWidget);
+      expect(find.descendant(of: title, matching: find.text('Listening')), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.descendant(of: tag, matching: find.text('Paused')), findsOneWidget);
+      home.capture
+        ..paused = false
+        ..ping();
+      await tester.pump();
+      expect(find.descendant(of: tag, matching: find.textContaining('Live')), findsOneWidget);
       await tester.tap(finishButton);
       await settleDetailTab(tester);
       await tester.pump(const Duration(milliseconds: 500));

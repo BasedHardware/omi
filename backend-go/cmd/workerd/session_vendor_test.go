@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -201,6 +202,20 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 				if err != nil || calls != 1 || seconds != .75 || revision != 1 {
 					t.Fatalf("usage %d %v, revision %d: %v", calls, seconds, revision, err)
 				}
+				// Real settlement writes the first chunk before marking its session dirty.
+				var beforeDirty bool
+				err = pool.QueryRow(ctx, `SELECT c.settled_at < s.dirty_since FROM session_chunks c
+					JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`, c.UID, c.Key).Scan(&beforeDirty)
+				if err != nil || !beforeDirty {
+					t.Fatalf("first settlement before dirty marker = %t, err = %v", beforeDirty, err)
+				}
+				if err = privacy.Apply(ctx, sessionprivacy.Notice{UID: c.UID, Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}); err != nil {
+					return err
+				}
+				row, err = store.Lookup(ctx, a, c.Key)
+				if err != nil || row.Result != nil {
+					t.Fatalf("first settled chunk retains result = %t, err = %v", row.Result != nil, err)
+				}
 				return nil
 			})
 			if err != nil {
@@ -244,6 +259,14 @@ func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSonioxStagingOutlivesTheVendorPass keeps the sweep from deleting a copy
+// a live pass may still release or read.
+func TestSonioxStagingOutlivesTheVendorPass(t *testing.T) {
+	if sessionstore.SonioxStagingGrace <= vendorLease {
+		t.Fatalf("staging grace %v must exceed the vendor lease %v", sessionstore.SonioxStagingGrace, vendorLease)
 	}
 }
 

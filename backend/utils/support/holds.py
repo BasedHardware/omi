@@ -134,6 +134,12 @@ def _held_deferred_deletes(client: Any, uid: str) -> dict[str, Any]:
     }
 
 
+def held_deferred_deletes(client: Any, uid: str) -> dict[str, Any]:
+    """Public wrapper around ``_held_deferred_deletes`` for support-tool callers."""
+
+    return _held_deferred_deletes(client, uid)
+
+
 def _state(client: Any, uid: str) -> dict[str, Any]:
     return {
         "hold": legal_holds.read_legal_hold(uid, firestore_client=client),

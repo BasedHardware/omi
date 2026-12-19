@@ -215,8 +215,8 @@ def test_worker_metrics_are_scraped_into_the_hpa_prometheus():
         'service_name': ['__meta_kubernetes_pod_label_service_name'],
     }
     assert 'metric_relabel_configs' not in scrape
-    # Freshness cutoff is 60s; 15s keeps two samples in window and matches the
-    # chart's GMP PodMonitoring cadence.
+    # Freshness cutoff is 60s; 15s keeps two samples in window for the HPA.
+    # The prod GMP PodMonitoring scrapes at 60s (SCA-3881); nothing reads it for HPA.
     assert scrape['scrape_interval'] == '15s'
     assert scrape['kubernetes_sd_configs'][0]['namespaces']['names'] == ['prod-omi-backend']
     inventory = yaml.safe_load((monitoring / 'expected-targets.prod.yaml').read_text())['scrape_jobs']
@@ -513,7 +513,7 @@ def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     monitors = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'PodMonitoring')
     for name in ('synthetic-worker', 'synthetic-worker-t4', 'synthetic-worker-borrow'):
         (endpoint,) = monitors[name]['spec']['endpoints']
-        assert endpoint['interval'] == '15s'
+        assert endpoint['interval'] == '60s'
         (rule,) = endpoint['metricRelabeling']
         assert rule['action'] == 'drop' and rule['sourceLabels'] == ['__name__']
         drops = re.compile(rule['regex']).fullmatch
