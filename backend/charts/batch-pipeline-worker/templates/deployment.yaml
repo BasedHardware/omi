@@ -292,6 +292,7 @@ spec:
             {{- end }}
             - {name: BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED, value: {{ .Values.worker.workerSilenceDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_VALIDATION_DISPOSITION_ENABLED, value: {{ .Values.worker.workerValidationDispositionEnabled | quote }}}
+            - {name: BATCH_WORKER_SPLIT_LOGGING_ENABLED, value: {{ .Values.worker.splitLoggingEnabled | quote }}}
             - {name: BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED, value: {{ .Values.worker.diarizeSpeechOnlyEnabled | quote }}}
             - {name: BATCH_HELD_DEAD_LETTER_ENABLED, value: {{ .Values.worker.heldDeadLetterEnabled | quote }}}
             {{- if not (has "RECORD_SEAL_REPAIR_FRESH_ENABLED" $preserveLiveEnv) }}

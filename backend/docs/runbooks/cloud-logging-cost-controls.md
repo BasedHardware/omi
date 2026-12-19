@@ -59,7 +59,7 @@ From 10:36Z Dec 18 to 10:36Z Dec 19, `byte_count` put four such sources at 17.2 
 | Source | Was | Cut | Rollback |
 | --- | ---: | --- | --- |
 | apid `stderr` INFO, `msg=request` | 7.07 GiB | `apix.Config.QuietSuccess`: no line for a request below 400 without a panic or undeclared reason. `omi_api_requests_total` and the latency histogram still count every request. | `APID_LOG_SUCCESS_REQUESTS=on` |
-| batch-pipeline-worker `stderr` ERROR | 6.09 GiB | `configure_worker_logging` uses `omi_logging.configure_logging(..., default_format='text')`. INFO goes to stdout, where `app-stdout-info-sample90` applies, and WARNING and above stay on stderr. httpx, httpcore and urllib3 log at WARNING. The textPayload is unchanged apart from the `LEVEL name:` prefix. | `BATCH_WORKER_SPLIT_LOGGING_ENABLED=false` |
+| batch-pipeline-worker `stderr` ERROR | 6.09 GiB | `configure_worker_logging` uses `omi_logging.configure_logging(..., default_format='text')`. INFO goes to stdout, where `app-stdout-info-sample90` applies, and WARNING and above stay on stderr. httpx, httpcore and urllib3 log at WARNING. The textPayload is unchanged apart from the `LEVEL name:` prefix. | Helm `worker.splitLoggingEnabled=false` (`BATCH_WORKER_SPLIT_LOGGING_ENABLED`) |
 | Loki gateway nginx `stderr` ERROR | 2.41 GiB | `gateway.verboseLogging: false` (in Git since 2026-10-26, never applied): no 2xx/3xx access lines. Loki's own info lines go too (`loki.server.log_level: warn`). | Helm values, then the README's Loki upgrade |
 | backend-listen `stderr` | 1.62 GiB | `mcp_daily_rollup.sweep_forever` stands down without `POSTHOG_EVENTS_API_KEY`. Listen has no MCP capture key, so its sweep only re-queued the shared dirty set and logged two warnings per entry. | Set the key on listen |
 
