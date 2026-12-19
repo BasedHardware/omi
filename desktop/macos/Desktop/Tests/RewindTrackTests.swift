@@ -351,6 +351,37 @@ final class RewindTrackTests: XCTestCase {
     XCTAssertEqual(RewindTimelineNavigation.sameFrameIndex(old: 10, new: 10, current: 9, found: 9), 9)
   }
 
+  func testFrameSourceTokenSurvivesALiveAppendWhileScrubbedBack() {
+    // A scrubbed-back frame keeps its index and identity when live capture appends; the in-flight
+    // decode for it must still count as current, or the image is dropped and the spinner sticks.
+    let before = (1...10).map {
+      Screenshot(id: Int64($0), timestamp: Date(timeIntervalSince1970: Double($0)), appName: "A")
+    }
+    let after = before + [Screenshot(id: 11, timestamp: Date(timeIntervalSince1970: 11), appName: "A")]
+    let current = RewindTimelineNavigation.sameFrameIndex(old: before.count, new: after.count, current: 4, found: 4)
+    XCTAssertEqual(current, 4)
+    XCTAssertEqual(
+      RewindTimelineNavigation.frameSourceToken(
+        mode: "timeline", query: "", groupIndex: 0, screenshots: before, index: 4),
+      RewindTimelineNavigation.frameSourceToken(
+        mode: "timeline", query: "", groupIndex: 0, screenshots: after, index: current))
+    // A different target frame, group or query is still a different source.
+    let token = RewindTimelineNavigation.frameSourceToken(
+      mode: "timeline", query: "", groupIndex: 0, screenshots: after, index: 4)
+    XCTAssertNotEqual(
+      token,
+      RewindTimelineNavigation.frameSourceToken(
+        mode: "timeline", query: "", groupIndex: 0, screenshots: after, index: 5))
+    XCTAssertNotEqual(
+      token,
+      RewindTimelineNavigation.frameSourceToken(
+        mode: "timeline", query: "", groupIndex: 1, screenshots: after, index: 4))
+    XCTAssertNotEqual(
+      token,
+      RewindTimelineNavigation.frameSourceToken(
+        mode: "timeline", query: "x", groupIndex: 0, screenshots: after, index: 4))
+  }
+
   func testNewCaptureExtendsTheRetainedHistoryUpperBound() {
     XCTAssertEqual(
       RewindTrackWindow.extending(nil, toInclude: Date(timeIntervalSince1970: 250)),
