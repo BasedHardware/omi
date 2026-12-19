@@ -525,3 +525,51 @@ def test_checkpoint_decrements_the_held_summary_once_on_batch_admitted(monkeypat
     assert client.rows[summary] == {'version': 2, 'seconds': 0.0, 'count': 0}
     assert cap_hold.checkpoint(UID, ref, token, handoff)  # a retried save never double-decrements
     assert client.rows[summary] == {'version': 2, 'seconds': 0.0, 'count': 0}
+
+
+@pytest.mark.asyncio
+async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_after_rollback(held, monkeypatch):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'b' * 64
+    content = adapter.held_content_id(UID, held.snapshot.id)
+    held.answer['response'] = JSONResponse(status_code=202, content={'job_id': handle})
+    assert await adapter.admit_held(UID, held.snapshot, {'state': 'held'}) == adapter.HeldAdmission('admitted', handle)
+    monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2)
+    calls = []
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: calls.append('debit') or True
+    )
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: calls.append('erase'))
+    for reply in (
+        None,
+        {},
+        dict(receipt, projected=False),
+        dict(receipt, content_id='a' * 64),
+        dict(receipt, job_id='bp_go_' + '1' * 64),
+        dict(receipt, seconds=-1),
+    ):
+        monkeypatch.setattr(go_session, '_call', lambda *args: reply)
+        assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+        assert calls == []
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    assert calls == ['debit', 'erase']
+
+
+@pytest.mark.asyncio
+async def test_go_all_failed_releases_capacity_but_keeps_original(held, monkeypatch):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'd' * 64
+    content = adapter.held_content_id(UID, held.snapshot.id)
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=False, failed=True, seconds=0)
+    released = []
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_failed', lambda *args: released.append(args))
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('erased failed hold'))
+    assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    assert released == [(UID, held.snapshot.id, handle)]

@@ -44,6 +44,13 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
 			return nil, err
 		}
+		checkErr := s.checkJournalLease(ctx, held, meta)
+		if errors.Is(checkErr, session.ErrDeleted) {
+			continue
+		}
+		if checkErr != nil {
+			return nil, checkErr
+		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
 		}
@@ -211,6 +218,16 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if err != nil {
 		return err
 	}
+	var meta session.Metadata
+	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
+		return session.ErrInvalid
+	}
+	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
+		if errors.Is(err, session.ErrDeleted) {
+			return s.fail(ctx, a, key, token, true, receipt)
+		}
+		return err
+	}
 	wire := report.Result
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
@@ -285,4 +302,20 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
+}
+
+func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lease, meta session.Metadata) error {
+	if meta.JournalGeneration == nil {
+		return nil
+	}
+	return s.queue.Tenant(ctx, held.Chunk.UID, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
+		if errors.Is(err, session.ErrDeleted) {
+			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
+				return failErr
+			}
+		}
+		return err
+	})
 }

@@ -1085,9 +1085,6 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Modulate | 16 | 64 |
 | `max_in_flight`, Soniox | 6 | 20 |
 
-The production values are set on backend-sync, backend-sync-backfill and backend-integration
-and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
-Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
-keeps it. See the
-[change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
-See the [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
+Production values on backend-sync, backend-sync-backfill and backend-integration are pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Existing units keep the due time calculated at admission from the enter seconds. See the [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+The [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full) covers saturation.

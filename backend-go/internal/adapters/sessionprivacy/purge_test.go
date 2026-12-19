@@ -113,3 +113,37 @@ func assertPurgeRows(t *testing.T, s Store, want int) {
 		t.Fatalf("rows = sessions %d, chunks %d, error %v", sessions, chunks, err)
 	}
 }
+
+func TestPurgePreservesOnlyFlushedBackfillUsage(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	_, setupErr := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,dirty_since)
+ VALUES ('owner','s','conv',0,10,2,1,now());
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,metadata,speech_seconds,result,upload_ids,backfill_revision)
+ SELECT 'owner',lane||rev,'s',0,10,'complete',jsonb_build_object(lane||'_content',repeat(left(lane,1),64)),3.25,'{}',ARRAY['handle'],rev
+ FROM unnest(ARRAY['journal','hold']) lane CROSS JOIN generate_series(0,2) rev;
+ INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys)
+ SELECT 'owner',repeat(left(lane,1),64),1,'handle',true,ARRAY[lane||0,lane||1,lane||2]
+ FROM unnest(ARRAY['journal','hold']) lane;`)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(context.Context, string, string) error { return nil }
+	for range 2 {
+		if worked, err := s.Purge(ctx, remove, nil); !worked || err != nil {
+			t.Fatalf("purge %t %v", worked, err)
+		}
+	}
+	var count int
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM session_external_receipts WHERE cancelled AND purged_count=3 AND purged_unprojected
+ AND purged_journal_seconds=CASE WHEN left(content_id,1)='j' THEN 3.25 ELSE 0 END
+ AND purged_hold_seconds=CASE WHEN left(content_id,1)='h' THEN 3.25 ELSE 0 END`).Scan(&count)
+	if err != nil || count != 2 {
+		t.Fatalf("receipts %d %v", count, err)
+	}
+}

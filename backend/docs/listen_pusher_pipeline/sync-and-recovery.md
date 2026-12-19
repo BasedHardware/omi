@@ -1488,3 +1488,11 @@ This costs one masked read per distinct source in that group per attempted route
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
 group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Server-held backfill custody
+
+Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the dark external cohort. Step 0 has no journal. Existing Go pins still route holds. Install migrations 014 and 015 and upgrade workerd first. Verify `journal_bucket`, `journal_claim` and per-chunk `journal_generation`. Recheck generation at dispatch and publication.
+
+Owner-authenticated `GET /internal/batch/session-backfill/{content}` looks up a work ID or hold hash. Only inserting `journal_content` owns `journal_seconds`. After all chunks project or fail, commit hourly and monthly usage once, retry fair-use by work ID, then clear dispatch. Purge saves projected seconds before chunk removal. Cancelled receipts report `purge_terminal` when remaining chunks finish. Settle only projected speech against matching `hold_content`, `hold_period` and optional `hold_release` (trial or conversion). Release capacity atomically with debit. Erase fully projected audio and retain incomplete audio without resubmission.
+
+Off stops enrollment and journal submissions. Keep [receipt settlement](changes/2026-12-18-go-backfill-receipts.md) active. Account deletion removes receipts and fences usage.

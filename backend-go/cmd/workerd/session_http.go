@@ -30,6 +30,7 @@ const (
 )
 
 type sessionHTTP struct {
+	journalBucket  string
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -56,12 +57,14 @@ type sessionAudioWire struct {
 }
 
 type sessionAdmissionWire struct {
-	Version   int                      `json:"version"`
-	Files     int                      `json:"total_files"`
-	Lane      string                   `json:"lane"`
-	ContentID string                   `json:"content_id,omitempty"`
-	Keys      []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks    []sessionAudioWire       `json:"chunks"`
+	JournalClaim  string                   `json:"journal_claim,omitempty"`
+	JournalBucket string                   `json:"journal_bucket,omitempty"`
+	Version       int                      `json:"version"`
+	Files         int                      `json:"total_files"`
+	Lane          string                   `json:"lane"`
+	ContentID     string                   `json:"content_id,omitempty"`
+	Keys          []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks        []sessionAudioWire       `json:"chunks"`
 	sessionRecordWire
 }
 
@@ -116,6 +119,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
 	// An ordinary session-ready response does not prove Record admission is enabled.
@@ -193,7 +197,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") {
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
 		rejectSession(w, r, http.StatusUnprocessableEntity, "envelope")
 		return
 	}
@@ -218,6 +222,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	defer cancel()
 	var receipt session.UploadReceipt
 	upload := func() error {
+		if err := s.checkClaim(ctx, wire, proof); err != nil {
+			return err
+		}
 		var err error
 		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
