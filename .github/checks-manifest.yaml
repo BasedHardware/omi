@@ -1341,6 +1341,16 @@ checks:
     triggers: [".github/scripts/check_public_build_contract.py", ".github/scripts/preflight_public_build_config.py", ".github/scripts/preflight_public_build_runtime.py", ".github/scripts/smoke_public_build_browser.py", ".github/scripts/public_build_acceptance_route.py", ".github/scripts/test_check_public_build_contract.py", ".github/scripts/test_public_build_runtime_env_input.py", "web/personas-open-source/src/app/api/social-profile/route.ts"]
     lanes: ["local", "ci"]
     reason: "public-build contract and GitHub variable scope fixtures must remain executable"
+  - id: web-contracts
+    command: ["python3", "scripts/check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "retired routes, kernel imports, admin auth boundaries, rollback guesses and DST arithmetic are mechanical contracts"
+  - id: web-contracts-fixtures
+    command: ["python3", "scripts/test_check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "verbatim regressions from #22380, #22968 and #22490 plus positive and negative boundary fixtures"
   - id: web-app-checks
     command: ["bash", "web/app/test.sh"]
     triggers: ["web/app/src/**", "web/packages/note-shared/**", "web/app/package.json", "web/app/bun.lock", "web/app/tsconfig.json", "web/app/vitest.config.mts", "web/app/vitest.setup.ts", "web/app/scripts/moonshine-smoke.test.ts", "web/app/test.sh", ".github/checks-manifest.yaml"]
