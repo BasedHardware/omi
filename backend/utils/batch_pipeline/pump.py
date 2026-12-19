@@ -439,9 +439,7 @@ class Pump:
             try:
                 if owner_id:
                     await self.drain_owner(owner_id)
-                await self._run_blocking(
-                    'maintenance', db_executor, self.merge.release_hold, key, force=not owner_id
-                )
+                await self._run_blocking('maintenance', db_executor, self.merge.release_hold, key, force=not owner_id)
             except Exception as error:
                 self._log_held_retry('marker', error)
 
