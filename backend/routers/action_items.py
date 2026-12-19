@@ -345,6 +345,20 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
+            if data.get('completed') is True:
+                # The committed write alone proves the reminder must not fire:
+                # cancel it without the follow-up read (best-effort). A completed
+                # row reconciles to the cancel message, so reuse the shared path.
+                try:
+                    sync_action_item_reminder(
+                        user_id=uid,
+                        action_item_id=update['id'],
+                        description='',
+                        completed=True,
+                        due_at=None,
+                    )
+                except Exception:
+                    logger.warning('action_item_reminder_cancel_failed action_item_id=%s', update['id'])
             continue
         if not stored:
             continue

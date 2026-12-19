@@ -1465,18 +1465,21 @@ async def sync_local_files_v2(
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
         )
         owner = record_snapshot.get('record_lane_owner')
+        # Repair was bound to an original Python job before archive. Recheck it in intake.
+        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
         if (
             session_pin
             and owner
+            and not wal_route
             and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
-        if repair_identity is not None or (session_pin and not owner):
+        if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
             record_response = RecordUploadRoute.BATCH
         elif ledger and ledger.get('engine') == 'go':
             # An ordinary rollback may have restored this exact upload. Never append it again.
             try:
-                record_response = await go_session_intake.prior_go_response(uid, ledger)
+                record_response = await go_session_intake.prior_go_response(uid, ledger, conversation_id)
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
@@ -1585,6 +1588,7 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
+                    **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {
@@ -2596,6 +2600,25 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
                     strict_sources=demand,
                     **({'conversation': conversation} if conversation.get('recording_pieces') is not None else {}),
                 )
+            captured_duration = round(sum(s['len'] for s in spans), 3)
+            wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
+            await run_blocking(
+                db_executor,
+                conversations_db.update_conversation,
+                uid,
+                conversation_id,
+                {
+                    'conversation_audio_artifact_fingerprint': artifact_fingerprint,
+                    'conversation_audio': {
+                        'audio_files_fingerprint': artifact_fingerprint,
+                        'duration': wall_duration,
+                        'captured_duration': captured_duration,
+                        'spans': spans,
+                        'content_type': 'audio/mpeg',
+                        'built_at': datetime.now(timezone.utc),
+                    },
+                },
+            )
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload, fingerprint=fingerprint)
         except V3PieceNotReady:
@@ -2704,25 +2727,6 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             )
             return JSONResponse(status_code=500, content={'status': 'retry'})
 
-        captured_duration = round(sum(s['len'] for s in spans), 3)
-        wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
-        await run_blocking(
-            db_executor,
-            conversations_db.update_conversation,
-            uid,
-            conversation_id,
-            {
-                'conversation_audio_artifact_fingerprint': artifact_fingerprint,
-                'conversation_audio': {
-                    'audio_files_fingerprint': artifact_fingerprint,
-                    'duration': wall_duration,
-                    'captured_duration': captured_duration,
-                    'spans': spans,
-                    'content_type': 'audio/mpeg',
-                    'built_at': datetime.now(timezone.utc),
-                },
-            },
-        )
         if demand:
             record_playback_ready(payload, 'conversation')
         logger.info(

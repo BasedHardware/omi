@@ -107,6 +107,26 @@ class AuthenticationProvider extends BaseProvider {
     return result;
   }
 
+  /// The email and given name to cache for [uid]. Firebase often has no display name (Sign in with Apple
+  /// shares it only once) or email, so a missing value keeps what the same account already saved; a
+  /// different account never inherits the previous one's values.
+  @visibleForTesting
+  static ({String email, String givenName}) resolveCachedProfile({
+    required String previousUid,
+    required String uid,
+    required String savedEmail,
+    required String savedGivenName,
+    String? firebaseEmail,
+    String? firebaseDisplayName,
+  }) {
+    final sameAccount = previousUid.isNotEmpty && previousUid == uid;
+    final displayName = firebaseDisplayName?.trim() ?? '';
+    return (
+      email: (firebaseEmail?.isNotEmpty ?? false) ? firebaseEmail! : (sameAccount ? savedEmail : ''),
+      givenName: displayName.isNotEmpty ? displayName.split(' ')[0] : (sameAccount ? savedGivenName : ''),
+    );
+  }
+
   void _initializeAuthListeners() {
     _startupUid = SharedPreferencesUtil().uid;
     // DEBUG: Log initial state
@@ -129,9 +149,18 @@ class AuthenticationProvider extends BaseProvider {
         // Only update SharedPreferences if Firebase has a user
         // Don't clear cached credentials - allows fallback for dev builds
         if (user != null) {
-          SharedPreferencesUtil().uid = user.uid;
-          SharedPreferencesUtil().email = user.email ?? '';
-          SharedPreferencesUtil().givenName = user.displayName?.split(' ')[0] ?? '';
+          final prefs = SharedPreferencesUtil();
+          final profile = resolveCachedProfile(
+            previousUid: prefs.uid,
+            uid: user.uid,
+            savedEmail: prefs.email,
+            savedGivenName: prefs.givenName,
+            firebaseEmail: user.email,
+            firebaseDisplayName: user.displayName,
+          );
+          prefs.uid = user.uid;
+          prefs.email = profile.email;
+          prefs.givenName = profile.givenName;
         }
         final cutoverOwner = (user != null && !user.isAnonymous) ? user.uid : null;
         unawaited(AccountCutoverRuntime.instance.bindAuthenticatedOwner(cutoverOwner));
