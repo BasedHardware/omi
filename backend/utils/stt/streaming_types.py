@@ -89,23 +89,6 @@ def deepgram_rejection_status(error: BaseException) -> Optional[int]:
     return None
 
 
-class ProviderAccountRejection(RuntimeError):
-    """A provider refused this session for account-level reasons, not per-connect health.
-
-    HTTP 402 (payment required / balance exhausted) is deterministic for the whole
-    credential: no amount of connect retries can converge, so an account cooldown
-    (default 30m, vs the 30s connect cooldown) must hold the provider out of
-    selection instead of re-dialing a rejected account every session (#11695
-    recurrence 2026-09-14..18: a spent managed Deepgram key burned ~90k ERROR
-    lines/hour for 4 days).
-    """
-
-    def __init__(self, provider: str, status: str) -> None:
-        self.provider = provider
-        self.status = status
-        super().__init__(f'{provider} rejected the session at account level: {status}')
-
-
 deepgram_nova3_multi_languages = {
     "multi",
     "en",
