@@ -16,9 +16,9 @@ from prometheus_client import Gauge
 MAXIMUM = {'modulate': 64, 'soniox': 20}
 DAY_MICROS = 100_000_000
 PREFIX = 'vh:v1:paid:'
-CAP = Gauge('omi_batch_vendor_effective_slots', 'Effective paid slot limit', ['provider'])
-DEMAND = Gauge('omi_batch_vendor_capture_rate', 'Captured audio seconds per second')
-CEILING = Gauge('omi_batch_vendor_ceiling_slots', 'Upper slot limit', ['provider', 'bound'])
+CAP = Gauge('omi_batch_pipeline_vendor_effective_slots', 'Effective paid slot limit', ['provider'])
+DEMAND = Gauge('omi_batch_pipeline_vendor_capture_rate', 'Captured audio seconds per second')
+CEILING = Gauge('omi_batch_pipeline_vendor_ceiling_slots', 'Upper slot limit', ['provider', 'bound'])
 
 
 def epoch():
