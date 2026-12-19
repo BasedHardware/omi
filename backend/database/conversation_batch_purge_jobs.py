@@ -30,6 +30,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
+from google.api_core.exceptions import TooManyRequests
 from google.cloud import firestore
 
 from config.conversation_purge_switches import gate_peer_busy_enabled
@@ -218,9 +219,24 @@ def segment_ref(client: Any, job: str, namespace: str, segment_id: str) -> Any:
 
 
 def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """Whether a run owns this obligation row right now (renewals move ``lease_until``, never ``due_at``)."""
+    """Whether a run or a committed throttle cooldown bars another claim."""
     lease_until = row.get('lease_until')
     return lease_until is not None and lease_until > (now or _now())
+
+
+def next_purge_generation(snapshot: Any, row: dict[str, Any]) -> int:
+    # A completed obligation can be recreated at the same path while Tasks still
+    # reserves its name. Use the server version, including for sealed followers.
+    elapsed = snapshot.update_time - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return max(int(row.get('generation') or 0) + 1, elapsed // timedelta(microseconds=1))
+
+
+def throttle_seconds(attempts: int) -> int:
+    return (60, 120, 240, 300)[max(0, min(attempts - 1, 3))]
+
+
+def _redrive_delay(attempts: int) -> timedelta:
+    return timedelta(seconds=min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS))
 
 
 def claim_dispatch(
@@ -248,15 +264,16 @@ def claim_dispatch(
         lease_until = row.get('lease_until')
         if due is None or due > current or (lease_until is not None and lease_until > current):
             return None
-        generation = int(row.get('generation') or 0) + 1
+        generation = (
+            next_purge_generation(snapshot, row) if collection == COLLECTION else int(row.get('generation') or 0) + 1
+        )
         attempts = int(row.get('attempts') or 0) + 1
-        delay = min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS)
         transaction.update(
             ref,
             {
                 'generation': generation,
                 'attempts': attempts,
-                **_schedule(row, current + timedelta(seconds=delay)),
+                **_schedule(row, current + _redrive_delay(attempts)),
                 'dispatched_at': current,
             },
         )
@@ -273,10 +290,12 @@ def defer(
     firestore_client: Any = None,
     collection: str = COLLECTION,
     generation: int | None = None,
+    observed: dict[str, Any] | None = None,
 ) -> None:
     """Make an obligation due after ``seconds`` (e.g. its dispatch could not be enqueued).
 
-    With ``generation``, only while that is still the obligation's generation.
+    A queue response can race a re-arm, a lease or even a finished delivery.
+    Only replace the schedule seen before probing or written by our claim.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection(collection).document(job)
@@ -288,6 +307,14 @@ def defer(
         row = snapshot.to_dict() or {}
         if generation is not None and int(row.get('generation') or 0) != generation:
             return
+        if observed is not None:
+            if _arm(row) != _arm(observed) or lease_held(row, now=now):
+                return
+            expected = _scheduled_at(observed)
+            if generation != observed.get('generation'):
+                expected = row['dispatched_at'] + _redrive_delay(row['attempts'])
+            if _scheduled_at(row) != expected or row.get('last_outcome') != observed.get('last_outcome'):
+                return
         transaction.update(ref, _schedule(row, (now or _now()) + timedelta(seconds=seconds)))
 
     _in_transaction(client, body)
@@ -359,8 +386,8 @@ def finish_run(
     collection: str = COLLECTION,
     erased_audio_source_ids: list[str] | None = None,
 ) -> bool:
-    """Record the owning run's outcome; only ``completed`` removes the obligation. False if not owner."""
-    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+    """True for an owned completion or throttle handoff. Only completion removes the obligation."""
+    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending', 'throttled'}:
         raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
     current = now or _now()
@@ -413,6 +440,11 @@ def finish_run(
             return False
         if not row.get('post_window'):
             stage_queue_rows(transaction, queue, 'noop')
+        if outcome == 'throttled':
+            # A duplicate delivery bypasses due_at. Even rollback workers check lease_until.
+            due = current + timedelta(seconds=throttle_seconds(row.get('attempts', 0)))
+            transaction.update(ref, {**release, **_schedule(row, due), 'lease_until': due})
+            return True
         if outcome in {'busy', 'artifact_pending'}:
             wait = BUSY_RETRY_SECONDS if outcome == 'busy' else ARTIFACT_RETRY_SECONDS
             transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait)), 'attempts': 0})
@@ -453,7 +485,7 @@ class RunProgress:
     def _ref(self) -> Any:
         return self.client.collection(COLLECTION).document(self.job)
 
-    def _owned(self, transaction: Any) -> None:
+    def _owned(self, transaction: Any) -> dict[str, Any]:
         self._require_execution()
         snapshot = self._ref().get(transaction=transaction)
         row = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -461,6 +493,7 @@ class RunProgress:
             raise RunSuperseded()
         if row.get('progress_arm') != _arm(row):
             raise RunSuperseded()
+        return row
 
     def _require_execution(self) -> None:
         if self._post_window and not lever_enabled('bpp_late_erasure_execute'):
@@ -601,20 +634,21 @@ def run_job(
 
         try:
             tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
-            if not tombstone.get().exists:
+            has_tombstone = tombstone.get().exists
+            if not has_tombstone:
                 # Account wipe removed the subtree after erasing every batch row it owned.
                 _drop_segment_records(client, job)
-                return 'no_tombstone' if finish('completed') else 'superseded'
-            # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
-            assert_account_deletion_permitted(uid)
-            if post_window:
-                purge_conversation(uid, conversation_id, progress, clock=clock, post_window=True)
             else:
-                purge_conversation(uid, conversation_id, progress, clock=clock)
-            if _owes_segments(client, job):
-                raise RuntimeError('batch purge finished with segment erasure still recorded')
-            if not push_conversation_deletion(uid, conversation_id):
-                raise RuntimeError('Go session purge notice unavailable')
+                # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
+                assert_account_deletion_permitted(uid)
+                if post_window:
+                    purge_conversation(uid, conversation_id, progress, clock=clock, post_window=True)
+                else:
+                    purge_conversation(uid, conversation_id, progress, clock=clock)
+                if _owes_segments(client, job):
+                    raise RuntimeError('batch purge finished with segment erasure still recorded')
+                if not push_conversation_deletion(uid, conversation_id):
+                    raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'
@@ -627,6 +661,8 @@ def run_job(
         except PurgeCheckpointed:
             finish('checkpointed')
             return 'checkpointed'
+        except TooManyRequests:
+            return 'throttled' if finish('throttled') else 'superseded'
         except Exception as error:
             # Units acquire before erasing, so a unit that lost its gate wait erased nothing; progress is saved.
             if lost_gate_to_peer(error, uid):
@@ -640,6 +676,8 @@ def run_job(
             raise
         if not finish('completed'):
             return 'superseded'
+        if not has_tombstone:
+            return 'no_tombstone'
         if post_window:
             POST_WINDOW_SWEEPS.labels('conversation_deleted').inc()
         else:
