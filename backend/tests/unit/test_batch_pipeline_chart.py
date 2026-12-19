@@ -1056,6 +1056,17 @@ def test_worker_dispatch_scope_can_be_bound_without_changing_other_admission():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
 
 
+def test_fresh_production_render_arms_phrase_boosting_only_on_primary():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    key = 'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'
+    assert {name: env[key] for name, env in worker_envs(result).items()} == {
+        'synthetic-worker': 'true',
+        'synthetic-worker-t4': '',
+        'synthetic-worker-borrow': '',
+    }
+
+
 def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
     result = render(
         *enabled_arguments(),
