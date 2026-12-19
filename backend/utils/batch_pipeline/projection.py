@@ -741,9 +741,10 @@ class Projector:
             binding,
             policy=policy,
             silence=entry.get('result', {}).get('outcome') == 'silence',
+            **({'handback': True} if job.get('record_go_handback') else {}),
         )
 
-    def complete_content(self, segment_id, binding, *, policy=None, silence=False):
+    def complete_content(self, segment_id, binding, *, policy=None, silence=False, handback=False):
         policy = policy or self.store.policy(segment_id)
         entries = None
         eligible = silence and not binding.record_origin and not binding.native_record
@@ -788,9 +789,11 @@ class Projector:
             result = self.store.complete(segment_id, binding, self.clock(), accounting, policy=policy)
         if result is not None:
             record_silent_completion_reads(outcome)
-        return self.publish_completion(binding, result, policy=policy, segment_id=segment_id)
+        return self.publish_completion(
+            binding, result, policy=policy, segment_id=segment_id, **({'handback': True} if handback else {})
+        )
 
-    def publish_completion(self, binding, result, *, policy, segment_id=None):
+    def publish_completion(self, binding, result, *, policy, segment_id=None, handback=False):
         if result is not None:
             # complete() aggregated every part before setting this disposition.
             # Never call the publisher, even with empty IDs, for a deleted job.
@@ -805,9 +808,16 @@ class Projector:
                     continue
                 count_this_ack = sibling == binding.segment_ids[0]
                 with projection_phase('retention', policy, unit_key=sibling):
-                    if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
-                        raise ProjectionBlocked('completion retention receipt unavailable')
-                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    if handback:
+                        # The rollback route has already paid for two drain leases.
+                        # Commit expiry and delivery under the same live privacy fence.
+                        acknowledged = self.store.acknowledge(
+                            sibling, binding, self.clock(), policy=policy, expire=True
+                        )
+                    else:
+                        if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
+                            raise ProjectionBlocked('completion retention receipt unavailable')
+                        acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
                 if acknowledged and count_this_ack:
                     # The binding order is stable across attempts. Only its first sibling can claim the
                     # unit sample, so a retry that applies a later sibling after this ack committed

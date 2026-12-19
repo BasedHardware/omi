@@ -421,6 +421,8 @@ def admit(
                 job['record_lane_owner'] = record_lane_owner
             if created and packing_observations and item.segment_id in packing_observations:
                 job['packing_observation'] = packing_observations[item.segment_id]
+            if created and record_handback is not None:
+                job['record_go_handback'] = True
             if created and binding.native_record:
                 # Admission commits after staging. Reuse the pending-job and
                 # conversation snapshots already read in this transaction.

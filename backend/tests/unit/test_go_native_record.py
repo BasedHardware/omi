@@ -2235,3 +2235,44 @@ def test_lookup_claim_privacy_revoked_before_send(external_record, monkeypatch):
             )
         )
     assert FENCE not in store.rows
+
+
+@pytest.mark.parametrize('age', [1800, 1801, 3601])
+@pytest.mark.parametrize('blocker', ['pin', 'switch'])
+def test_unsubmitted_billed_revision_recovers_after_rollback(declared_drains, monkeypatch, age, blocker):
+    run = declared_drains
+    store = run.store
+    store.rows[TARGET]['record_upload_revision'] = 4
+    if blocker == 'pin':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    else:
+        monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    run.drain()
+    original = store.rows[FENCE].copy()
+    assert original['upload_revision'] == 3
+    assert original['usage_committed_seconds'] == 1.1
+    pointer = store.rows[JOB]['native_record_reseal'].copy()
+    assert pointer['upload_revision'] == 4
+    assert pointer['claim_token'] == original['claim_token']
+    assert 'native_record_handbacks' not in store.rows[JOB]
+    assert len(run.posts) == len(run.hourly) == 1
+    # A repeated hold must not reset the pointer or duplicate the first debit.
+    store.rows[JOB]['available_at'] = run.now
+    run.drain()
+    assert store.rows[JOB]['native_record_reseal'] == pointer
+    assert store.rows[FENCE] == original
+    store.rows[PIN]['batch_engine'] = 'go'
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    run.now = SEALED.timestamp() + age - 1
+    store.rows[JOB]['available_at'] = run.now
+    run.drain()
+    assert run.now == SEALED.timestamp() + age
+    assert len(run.posts) == 2
+    assert store.rows[FENCE]['upload_revision'] == 4
+    assert store.rows[FENCE]['usage_committed_at'] == original['usage_committed_at']
+    assert 'native_record_reseal' not in store.rows[JOB]
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    run.drain()
+    assert len(run.posts) == 2
+    assert len(run.hourly) == len(run.monthly) == 1

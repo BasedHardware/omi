@@ -28,7 +28,7 @@ from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
 from utils.other.raw_audio import WAL_FORMAT
 from utils.other.gcs_read_reuse import ReadMemo, admission_reuse_enabled, avoided
-from config.policy import resolve_batch_policy
+from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
 from config.record_audio import (
@@ -960,7 +960,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         for i, (start, duration, _) in enumerate(units)
     ]
     _admission_stage.set('policy')
-    _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
+    if handback and pending.get('policy') is not None:
+        # Registration policy is immutable. Admission rechecks it on the reservation.
+        policy = BatchUnitPolicy.from_dict(pending['policy'])
+    else:
+        _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     binding = ProjectionBinding(
         uid,
         'bp_' + content,
@@ -1015,6 +1019,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             MAGIC + json.dumps(manifest, separators=(',', ':')).encode(),
             record_origin=True,
             record_lane_owner=OWNER,
+            **({'handback': True} if handback else {}),
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
     _admission_stage.set('attestation')
@@ -1070,6 +1075,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             artifacts.key_for_owner(uid),
             privacy_generation=pending['privacy_generation'],
         )
+    if handback and _admitted_these_units(admitted, binding.job_id):
+        return {**admitted, 'record_handback_committed': True}
     return admitted
 
 
@@ -1179,6 +1186,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 result = await admit_recording(
                     store, pending, provider_outbox_factory=provider_outbox_factory, **refuse
                 )
+            if isinstance(result, dict) and result.get('record_handback_committed'):
+                # Atomic transfer consumed this lease. A later seal owns its own wake.
+                admitted += 1
+                return 'advanced', 'none'
             if lookup and (result or {}).get('outcome') in ('go', 'go_pending'):
                 # The original lease already schedules a retry. Do not overwrite a seal wake.
                 return 'deferred', 'none'

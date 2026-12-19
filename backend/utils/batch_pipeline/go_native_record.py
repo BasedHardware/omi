@@ -438,16 +438,52 @@ def _hold(store, segment, handle, now):
     store.run(body)
 
 
-def _admission_time(fence, revision, now):
-    # A scheduled retry can outlive the fresh window. Only the same billed
-    # seal keeps its original priority. _claim also verifies the audio handle.
-    if (
-        fence.get('submit_state') == 'retry'
-        and fence.get('usage_committed_at') is not None
-        and fence.get('upload_revision') == revision
-    ):
-        return fence['routed_at']
+def _admission_time(fence, revision, now, finished_at):
+    # A paid reservation is a continuation even if rollback delayed the next
+    # seal. Preserve its admitted priority, never the earlier authority checks.
+    if fence.get('usage_committed_at') is not None:
+        prior = fence.get('upload_revision')
+        if fence.get('submit_state') == 'retry' and prior == revision:
+            return fence['routed_at']
+        routed = _epoch_seconds(fence.get('routed_at'))
+        finish = _epoch_seconds(finished_at)
+        if (
+            fence.get('server_batch_only') is True
+            and type(prior) is int
+            and type(revision) is int
+            and revision > prior
+            and routed
+            and finish
+            and max(routed, finish) <= now
+        ):
+            return max(routed, finish)
     return now
+
+
+def _remember_reseal(store, uid, content, segment, fence, revision, now):
+    """Index an unsubmitted seal on the pending job, separate from failed SQL chunks."""
+
+    def body(tx):
+        latest = tx.get('jobs', segment)
+        marker = latest.get(MARKER) or {}
+        if latest.get('state') != 'record_pending' or not _same_fence(
+            fence, marker.get('handle'), marker.get('claim_token')
+        ):
+            return
+        ledger = tx.get('content', _fence_key(uid, content))
+        if not _same_fence(ledger, fence['job_id'], fence['claim_token']) or ledger.get('usage_committed_at') is None:
+            return
+        target = tx.get('conversations', f"{uid}/{latest['conversation_id']}")
+        if target.get('record_upload_revision') != revision:
+            return
+        pointer = {'upload_revision': revision, 'claim_token': fence['claim_token']}
+        existing = latest.get('native_record_reseal') or {}
+        if all(existing.get(key) == value for key, value in pointer.items()):
+            return
+        latest['native_record_reseal'] = {**pointer, 'created_at': now}
+        tx.put('jobs', segment, latest)
+
+    store.run(body)
 
 
 def wants_lookup(job):
@@ -545,7 +581,6 @@ def _claim(
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
             return 'live'
-        admission_time = _admission_time(fence, marker['upload_revision'], now)
         if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
             if marker['handle'] != fence.get('job_id'):
                 return 'stale'
@@ -586,6 +621,7 @@ def _claim(
         row = snapshots.get('conversations', {}).get(cid)
         if row is None:
             row = tx.get('conversations', f'{uid}/{cid}')
+        admission_time = _admission_time(fence, marker['upload_revision'], now, row.get('finished_at'))
         barrier = require_record_audio_barrier(row)
         if (
             barrier['record_upload_revision'] != marker['upload_revision']
@@ -676,6 +712,7 @@ def _claim(
             },
         )
         if not lookup:
+            latest.pop('native_record_reseal', None)
             latest[MARKER] = marker
             latest['available_at'] = now + POLL_SECONDS
             tx.put('jobs', segment, latest)
@@ -735,6 +772,11 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
             if observed == 'failed':
                 _record_handback(latest, marker, now)
             else:
+                latest['native_record_reseal'] = {
+                    'upload_revision': fence['upload_revision'],
+                    'claim_token': token,
+                    'created_at': now,
+                }
                 fence['submit_state'] = 'retry'
                 tx.put('content', _fence_key(uid, content), fence)
             latest['available_at'] = max(latest.get('available_at', 0), now + POLL_SECONDS)
@@ -1032,6 +1074,18 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
                     result = await _settle(store, uid, content, segment, fence, now, prior_status=prior)
                     if not result or result['outcome'] != REROUTE:
                         return result
+                if declared and not fence.get('byok'):
+                    await run_blocking(
+                        db_executor,
+                        _remember_reseal,
+                        store,
+                        uid,
+                        content,
+                        segment,
+                        fence,
+                        current.get('record_upload_revision'),
+                        now,
+                    )
                 if can_route:
                     return {
                         'outcome': REROUTE,
@@ -1105,7 +1159,7 @@ async def route(
 
     byok = pending.get('record_validated_byok') is True
     external_evidence = None
-    admission_time = _admission_time(fence, current.get('record_upload_revision'), now)
+    admission_time = _admission_time(fence, current.get('record_upload_revision'), now, current.get('finished_at'))
     if (
         external_native_record_enabled(uid)
         and not provider_finish
