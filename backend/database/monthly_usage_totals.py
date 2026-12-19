@@ -250,6 +250,22 @@ def ready_candidate(uid, date, start_date, client, epoch):
     return _stats_since(data, date, start_date), getattr(snapshot, 'read_time', None)
 
 
+@read_origin('job:usage_month_total_read')
+def funded_month(uid, date, launch, client):
+    if not lever_enabled('usage_month_total', uid):
+        return None
+    try:
+        epoch = usage_month_epoch()
+        result = ready_candidate(uid, date, launch, client, epoch)
+        if result is not None:
+            stats, read_time = result
+            observe_monthly_usage('funded_total', uid, date, launch, stats, client, read_time, epoch)
+            return stats
+    except Exception:
+        pass  # A projection failure must leave the authoritative hourly reader available.
+    return None
+
+
 def _observe_total(uid, date, start_date, stats, client, read_time, epoch, metadata):
     if metadata is not None and isinstance(read_time, datetime):
         metadata.update(read_time=read_time, epoch=epoch)

@@ -313,3 +313,21 @@ Compare matched 24-hour windows at similar traffic and month depth. Count net
 reads across both original callers, replacement document reads, rebuilds and
 shadow traffic, without double-counting origin and caller counters. Restore
 the previous settings if savings fall below 25M reads/day or drift exceeds 1%.
+
+### Serving change after shadow qualification
+
+This follow-up extends the existing `usage_month_total` cohort to funded
+legacy sessions. It takes effect on deployment wherever that lever is already
+on. Do not ship the reader change before the shadow and writer checks above.
+On the funded path a single ready point read replaces the cold scan and the
+warm current-hour read. This path never seeds a missing total. It rejects the
+default v1 epoch, invalid or negative counters, and inconsistent daily sums.
+It clears local hourly state on a hit so fallback or rollback refreshes the
+entire month. Monitor `funded_total` for ongoing parity and `funded_cold`
+for remaining scans.
+
+Listen stats already use the monthly reader when qualified and enabled.
+They retain the existing fenced cold rebuild and hourly fallback. Expand
+Listen separately under its existing reader approval. For a funded-only
+rollback revert the reader follow-up. Emergency rollback to zero for
+`usage_month_total` also disables the other readers on that service.

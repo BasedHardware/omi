@@ -260,6 +260,47 @@ def _funded_reader(monkeypatch, store):
     return funded_usage_session.LegacyUsageSession()
 
 
+@pytest.mark.parametrize('launch', [NOW.replace(month=9), NOW.replace(day=17)])
+def test_funded_one_read_after_opt_in_and_fresh_hourly_rollback(monkeypatch, launch):
+    store = seeded_month()
+    reader = _funded_reader(monkeypatch, store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    hourly = reader.read('u', launch, firestore_client=store)
+    assert store.reads == (744 if launch.month == 9 else 360)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    store.reads = 0
+    assert reader.read('u', launch, firestore_client=store) == hourly
+    assert store.reads == 1
+    # A closed-hour edit must be visible immediately when the reader is killed.
+    store.docs['users/u/hourly_usage/2026-10-18-10']['speech_seconds'] += 41
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":0}')
+    assert reader.read('u', launch, firestore_client=store)['speech_seconds'] == hourly['speech_seconds'] + 41
+    assert store.writes == 0
+
+
+@pytest.mark.parametrize('reason', ['absent', 'unready', 'epoch', 'negative', 'partial', 'inconsistent'])
+def test_unverified_funded_month_never_seeds_or_authorizes_zero(monkeypatch, reason):
+    store = seeded_month()
+    reader = _funded_reader(monkeypatch, store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    path = 'users/u/monthly_usage_totals/2026-10'
+    data = store.docs[path]
+    if reason == 'absent':
+        del store.docs[path]
+    elif reason == 'unready':
+        data['ready'] = False
+    elif reason == 'epoch':
+        data['epoch'] = 'stale'
+    elif reason == 'negative':
+        data['days']['02']['speech_seconds'] = -1
+    elif reason == 'partial':
+        del data['totals']['transcription_seconds']
+    else:
+        data['totals']['transcription_seconds'] += 50
+    assert reader.read('u', NOW.replace(month=9), firestore_client=store)['transcription_seconds'] == sum(range(744))
+    assert store.reads == 745 and store.writes == 0
+
+
 @pytest.mark.parametrize('path', ['funded_cold', 'stats_since_fallback'])
 @pytest.mark.parametrize('outcome', ['match', 'mismatch', 'skipped', 'error'])
 def test_hourly_authority_shadows_at_candidate_snapshot(monkeypatch, path, outcome):
