@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-paused.png",
+      "platform": "mobile-ios",
+      "description": "Japanese iOS simulator fixture with the Home row, conversation header and pause control. Left to right: paused before the fix, paused after, resumed after. Synthetic capture.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
