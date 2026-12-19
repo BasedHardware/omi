@@ -260,16 +260,21 @@ SPEND_SOURCES = {
 }
 
 
-# The one settled margin definition (SCA-5490, basis 2026-11-28.1). Every surface (TV
+# The one settled ledger (SCA-5490, line membership basis 2026-11-28.1). Every surface (TV
 # chart and tile, KB daily series, hourly meter carry) reads this view or the ledger
 # rows under it; none re-derives membership. Variable = in_margin_basis, all-in =
-# in_all_in, memo = neither. Revenue = reported cash MRR / 30.44 (ruling h).
+# in_all_in, memo = neither. Cash revenue = reported cash MRR / 30.44 (ruling h).
+# Margin 50 (David Zhang 2026-12-19, ANX goal-margin) is one number: the trial-adjusted gross margin
+# on profit basis 2026-12-18.1 = (cash MRR + organic trial credit + recognized prepaid terms - Real Prod
+# COGS) / that revenue, Real Prod COGS = in_all_in + saas_product_runtime + saas_posthog, trailing 7
+# settled days, target >= 50%. Variable and all-in margins are labelled diagnostics.
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
-# Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, shown
-# beside basis 2026-11-28.1 and the headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.py).
+# Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, the
+# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH), with 2026-11-28.1 beside
+# it as the labelled old basis. David Zhang 2026-12-19 moved the switch from 2026-12-25; rollback: set it back.
 PROFIT_BASIS_VERSION = "2026-12-18.1"
-PROFIT_BASIS_SWITCH = "2026-12-25"
+PROFIT_BASIS_SWITCH = "2026-12-19"
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
 # version string, except Redis (`saas_product_runtime`) and PostHog (`saas_posthog`),
 # which David 2026-12-16 moved into real prod COGS (in_all_in, not variable). A remaining
@@ -291,7 +296,7 @@ MARGIN_CURRENT_BASIS = (
 _REAL_PROD_COGS = "SUM(IF(in_all_in OR line IN ('saas_product_runtime', 'saas_posthog'), usd, 0))"
 MARGIN_DAILY_VIEW = """
 CREATE OR REPLACE VIEW `{p}.{ds}.margin_daily`
-OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06; monthly software profit David 2026-12-16): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, real_prod_cogs = in_all_in plus saas_product_runtime and saas_posthog, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08). Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
+OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06; monthly software profit David 2026-12-16): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, real_prod_cogs = in_all_in plus saas_product_runtime and saas_posthog, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08); headline profit basis {new_basis} from {switch} (prepaid_basis_* columns: + organic trial credit + recognized prepaid terms; Margin 50 = its 7-day gross margin, target 50%), variable and all-in margins are diagnostics. Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
 AS
 WITH spend AS (
   SELECT * FROM `{p}.{ds}.spend_daily`
@@ -416,8 +421,8 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
            )
          )
        ) AS trial_adjusted_gross_margin_median_pct_7d,
-       -- Profit basis 2026-12-18.1 (David Zhang 2026-12-18), beside 2026-11-28.1 until it becomes the
-       -- headline on {switch}; profit_headline_basis_version names the headline for readers.
+       -- Profit basis 2026-12-18.1 (David Zhang 2026-12-18), the headline from {switch} (David Zhang
+       -- 2026-12-19); profit_headline_basis_version names the headline for readers.
        prepaid_revenue_usd_day, trial_credit_organic_delta_usd_day, trial_conversion_rate_organic,
        IF(prepaid_basis_usable, prepaid_basis_revenue_day_usd, NULL) AS prepaid_basis_revenue_day_usd,
        IF(prepaid_basis_usable_7d = 7, prepaid_revenue_sum_7d / 7, NULL) AS prepaid_revenue_usd_day_7d,

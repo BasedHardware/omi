@@ -694,7 +694,7 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     assert 'AS prepaid_basis_gross_margin_pct_7d' in ddl
     # The headline switches only on rows whose new-basis 7-day figures exist.
     assert (
-        "IF(CURRENT_DATE() >= DATE '2026-12-25' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
+        "IF(CURRENT_DATE() >= DATE '2026-12-19' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
     )
     # The 2026-11-28.1 headline columns are unchanged.
     assert 'AS monthly_software_profit_usd_7d' in ddl
