@@ -724,6 +724,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         default=str,
     )
     parsed = []
+    retry_reason = 'capacity'
     if len(payload.encode()) > 64_000:
         log = logging.getLogger(__name__)
         oversized = len(items) == 1
@@ -759,6 +760,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         parsed, parse_error = _parse_observation_intake(response.content, items)
         if parse_error is None:
             return decisions + parsed
+        retry_reason = parse_error if memory_model_call_reuse_enabled() else 'disabled'
         log = logging.getLogger(__name__)
         singleton = len(items) == 1
         record_fallback(
@@ -791,9 +793,10 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
     by_id = {decision.source_memory_id: decision for decision in parsed}
     for half in (items[:middle], items[middle:]):
         if all(item.memory_id in by_id for item in half):
-            memory_call_reuse.SKIPPED.labels('memory-l2', 'validated_partition').inc()
+            memory_call_reuse.record('memory-l2', 'reused')
             decisions.extend(by_id[item.memory_id] for item in half)
         else:
+            memory_call_reuse.record('memory-l2', retry_reason)
             decisions.extend(plan_observation_intake(half, llm=llm))
     return decisions
 
