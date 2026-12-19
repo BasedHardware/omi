@@ -29,7 +29,15 @@ from utils.batch_pipeline.source_audio import MAGIC
 from utils.observability import batch_rollout
 
 
-async def _sync_upload(monkeypatch, uid, store, owner, *, lookup, receipt_result='miss'):
+async def _sync_upload(monkeypatch, uid, store, owner):
+    sync_content, posts, response, _ = await _sync_upload_response(monkeypatch, uid, store, owner, lookup='on')
+    assert response.status_code == 202
+    handle = json.loads(response.body)['job_id']
+    assert posts == [handle]
+    return sync_content, posts, handle
+
+
+async def _sync_upload_response(monkeypatch, uid, store, owner, *, lookup, receipt_result='miss'):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     if lookup is None:
         monkeypatch.delenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', raising=False)
@@ -120,7 +128,7 @@ async def test_targetless_upload_receipt_lookup(monkeypatch, lookup, receipt_res
     store.namespace = 'batch_pipeline_test_live'
     owner = ('owners', owner_key(uid))
     store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
-    _, posts, response, events = await _sync_upload(
+    _, posts, response, events = await _sync_upload_response(
         monkeypatch, uid, store, owner, lookup=lookup, receipt_result=receipt_result
     )
     assert response.status_code == status
@@ -203,10 +211,7 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     store.rows[owner] = dict(pin)
     failures = (batch_rollout.go_admission_required, batch_rollout.custody_conflict)
     before = [counter._value.get() for counter in failures]
-    sync_content, posts, response, _ = await _sync_upload(monkeypatch, uid, store, owner, lookup='on')
-    assert response.status_code == 202
-    handle = json.loads(response.body)['job_id']
-    assert posts == [handle]
+    sync_content, posts, handle = await _sync_upload(monkeypatch, uid, store, owner)
     if rollback != 'open':
         # No further sync upload to finish handback.
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
