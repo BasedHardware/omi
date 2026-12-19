@@ -637,6 +637,7 @@ class SharedPreferencesUtil {
     final paired = _preferences?.get('pairedDeviceIds:$account');
     if (paired is! List || !_isStoredStringList(paired)) return null;
     try {
+      // omi-perf-allow: history-json-on-ui -- one saved device record, never history
       final json = jsonDecode(saved);
       // An unknown type decodes as an Omi, so the stored one is checked: its name, or its old index.
       if (json is! Map<String, dynamic> || (json['type'] != 'omi' && json['type'] != 0)) return null;
