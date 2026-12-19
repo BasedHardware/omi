@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
+import 'package:omi/services/wals/legacy_ring_receipts.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/batch_recording.dart';
 

@@ -1,6 +1,7 @@
 // Content-fingerprinted dedup receipts for CV1 3.0.20/3.0.21 ring reads: a
 // record the phone already stored is skipped only while the WAL that holds it
 // validates, and a reset ring is detected by content.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -97,6 +98,29 @@ void main() {
   });
 
   group('LegacyRingReceipts', () {
+    test('truncated receipts are quarantined before rebuilding with no skip authority', () async {
+      final dir = await Directory('${tempDir.path}/pendant_ring_custody').create();
+      final file = File('${dir.path}/legacy_receipts_cv1.json');
+      const torn = '{"version":1,"device":"cv1","owner":"owner-1","receipts":[';
+      await file.writeAsString(torn);
+      final receipts = store();
+      await receipts.open('cv1');
+      expect(receipts.receipts, isEmpty);
+      expect(jsonDecode(await file.readAsString()), {
+        'version': 1,
+        'device': 'cv1',
+        'owner': 'owner-1',
+        'receipts': [],
+      });
+      final backup = await Directory('${dir.path}.quarantine').list().single;
+      expect(await (backup as File).readAsString(), torn);
+      final wal = await seedWal(0, 20);
+      await receiptFor(receipts, wal, 0, 20);
+      final reopened = store();
+      await reopened.open('cv1');
+      expect(reopened.receipts.single.count, 20);
+    });
+
     test('round trip through an atomic per-device file', () async {
       final receipts = store();
       await receipts.open('cv1');

@@ -47,6 +47,37 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('CV1 legacy receipts are readable and protect audio, malformed receipts block orphan cleanup', () async {
+    final ring = await Directory('${dir.path}/pendant_ring_custody').create();
+    const device = '00000000-0000-0000-0000-000000000001';
+    final receipts = <Object>[];
+    final body = {'version': 1, 'device': device, 'owner': 'a' * 28, 'receipts': receipts};
+    final target = File('${ring.path}/legacy_receipts_$device.json');
+    Future<RecordingOrphanCensus> scan() async {
+      await target.writeAsString(jsonEncode(body));
+      return captureRecordingCensus(documents: dir.path, phoneSeconds: now, memoryBuckets: {'active': []});
+    }
+
+    expect((await scan()).complete, isTrue);
+    expect(await target.length(), 114);
+    await file('audio_private-held.bin', [1, 2, 3]);
+    receipts.add({
+      'file': 'audio_private-held.bin',
+      'bytes': 3,
+      'frames': 1,
+      'sha256': 'a' * 64,
+      'created': 1,
+      'start': 0,
+      'count': 1,
+      'fps': base64Encode(List.filled(16, 0)),
+    });
+    final census = await scan();
+    expect(census.complete, isTrue);
+    expect(census.orphans, isEmpty);
+    receipts.add({'file': 'unknown.bin'});
+    expect((await scan()).complete, isFalse);
+  });
+
   test('census finds orphan, missing row, retired bucket and journals without modifying files', () async {
     await file('audio_private-active.bin', [1, 2, 3]);
     await file('audio_private-retired.bin', [1, 2, 3, 4]);

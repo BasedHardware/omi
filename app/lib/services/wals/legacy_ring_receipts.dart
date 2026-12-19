@@ -19,6 +19,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/custody_index.dart';
+import 'package:omi/services/wals/ring_metadata.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
@@ -176,7 +177,10 @@ class LegacyRingReceipts {
     if (!await file.exists()) return;
     var changed = false;
     try {
-      final json = jsonDecode(await file.readAsString());
+      final json = await readRingMetadata(
+        file,
+        () => {'version': fileVersion, 'device': deviceId, 'owner': _owner, 'receipts': []},
+      );
       if (json is Map &&
           json['version'] == fileVersion &&
           json['device'] == deviceId &&
@@ -196,7 +200,7 @@ class LegacyRingReceipts {
       }
     } catch (error) {
       Logger.debug('LegacyRingReceipts: unreadable receipts: $error');
-      changed = true;
+      return;
     }
     if (changed) await _persist();
   }
