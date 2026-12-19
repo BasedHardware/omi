@@ -644,6 +644,7 @@ final class APIClientRoutingTests: XCTestCase {
     let session = URLSession(configuration: config)
     let client = APIClient(session: session)
     await client.setTestAuthHeader("Bearer test-token")
+    await client.setTestDeviceIdHash("20195001")
     return client
   }
 
@@ -1222,5 +1223,9 @@ final class APIClientRoutingTests: XCTestCase {
 extension APIClient {
   func setTestAuthHeader(_ header: String) async {
     self.testAuthHeader = header
+  }
+
+  func setTestDeviceIdHash(_ hash: String) async {
+    transport.testDeviceIdHash = hash
   }
 }
