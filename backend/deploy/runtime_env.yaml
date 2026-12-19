@@ -25,7 +25,7 @@ environments:
             value: '1'
             category: ops_kill
           LIVE_PRIVACY_LEASE:
-            value: shadow
+            value: 'off'
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
@@ -516,7 +516,7 @@ environments:
             value: '512'
             category: ops_kill
           LIVE_PRIVACY_LEASE:
-            value: shadow
+            value: 'off'
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
@@ -3066,7 +3066,7 @@ environments:
             value: '1'
             category: ops_kill
           LIVE_PRIVACY_LEASE:
-            value: shadow
+            value: 'off'
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
@@ -3702,7 +3702,7 @@ environments:
             value: '0'
             category: ops_kill
           LIVE_PRIVACY_LEASE:
-            value: shadow
+            value: 'off'
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}

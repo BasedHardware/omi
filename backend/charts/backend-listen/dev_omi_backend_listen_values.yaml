@@ -169,7 +169,7 @@ env:
   - name: BATCH_READY_COUNT_CAP_ENABLED
     value: "true"
   - name: LIVE_PRIVACY_LEASE
-    value: "shadow"
+    value: "off"
   - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
     value: "0"
   - name: LIVE_PRIVACY_LEASE_TOMBSTONES

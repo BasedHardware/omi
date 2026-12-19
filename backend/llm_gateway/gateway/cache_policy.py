@@ -121,13 +121,21 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
     from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 
     policy = lane_cache_policy(lane, provider=provider)
-    if lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled():
+    outline_disabled = lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled()
+    if outline_disabled:
         policy = 'implicit'
     seed = lane in {'omi:auto:dream-reasoning', 'omi:auto:chat-agent'} or 'session' in lane
     messages = request.get('messages', [])
     prefix, _ = split_prefix(messages, seed=seed)
     estimate = estimated_prefix_tokens(prefix, request.get('tools')) if prefix else 0
     request[INTERNAL_POLICY] = {'lane': lane, 'mode': policy, 'prefix_tokens': estimate, 'seed': seed}
+    if outline_disabled and provider == 'openai':
+        # Strip caller-supplied explicit options, routing keys, and part breakpoints so
+        # LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off genuinely stops explicit cache writes.
+        request.pop('prompt_cache_options', None)
+        request.pop('prompt_cache_key', None)
+        _strip_breakpoints(messages)
+        return
     if provider != 'openai' or not uses_explicit_cache_and_chat_sanitizer(model):
         return
     # Preserve deliberate caller opt-outs and markings; lane defaults fill only
@@ -135,11 +143,7 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
     if policy == 'off':
         request['prompt_cache_options'] = dict(EXPLICIT_CACHE_OPTIONS)
         request.pop('prompt_cache_key', None)
-        for message in messages:
-            if isinstance(message, dict) and isinstance(message.get('content'), list):
-                for part in message['content']:
-                    if isinstance(part, dict):
-                        part.pop('prompt_cache_breakpoint', None)
+        _strip_breakpoints(messages)
         return
     if request.get('prompt_cache_options') is not None or request.get('prompt_cache_key') is not None:
         return
@@ -160,6 +164,14 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
                 'gateway-'
                 + hashlib.sha256(json.dumps([prefix, request.get('tools')], sort_keys=True).encode()).hexdigest()
             )
+
+
+def _strip_breakpoints(messages: list[Any]) -> None:
+    for message in messages:
+        if isinstance(message, dict) and isinstance(message.get('content'), list):
+            for part in message['content']:
+                if isinstance(part, dict):
+                    part.pop('prompt_cache_breakpoint', None)
 
 
 def provider_cache_request(request: Mapping[str, Any], *, owner: str | None) -> dict[str, Any]:

@@ -545,8 +545,8 @@ def test_revocation_inside_the_reuse_window_is_caught_by_deleting_the_exact_gene
 
 
 PINNED_UNTIL_ACTIVATION = {
-    # Live decides until the 24 h shadow gate passes and someone flips LIVE_PRIVACY_LEASE=on.
-    'LIVE_PRIVACY_LEASE': 'shadow',
+    # K-064 (David STOP 2026-12-18 / SCA-9888): shadow disabled on GKE backend-listen & pusher to stop zombie Firestore reads.
+    'LIVE_PRIVACY_LEASE': 'off',
     'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
     # Tombstone reuse stays off until SCA-6041 (Go token rotation) serves in every Go writer.
     'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',

@@ -214,19 +214,19 @@ SHIPPED_SCA3508 = {
     'backend-sync': {'DELETION_MARKER_FOUND_CACHE': 'false'},
     'backend-listen': {
         'DELETION_MARKER_FOUND_CACHE': 'false',
-        'LIVE_PRIVACY_LEASE': 'shadow',
+        'LIVE_PRIVACY_LEASE': 'off',
         'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
         'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
     'pusher': {
-        'LIVE_PRIVACY_LEASE': 'shadow',
+        'LIVE_PRIVACY_LEASE': 'off',
         'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
         'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
     'pusher:dev': {
         'BATCH_READY_COUNT_CAP_ENABLED': 'true',
         'DELETION_MARKER_FOUND_CACHE': 'false',
-        'LIVE_PRIVACY_LEASE': 'shadow',
+        'LIVE_PRIVACY_LEASE': 'off',
         'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
         'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
@@ -260,4 +260,4 @@ def test_real_runtime_env_load_carries_shipped_privacy_switches(selector):
         if selector.startswith('pusher'):
             assert ready_count_cap_enabled() is (selector == 'pusher:dev')
         if 'LIVE_PRIVACY_LEASE' in expected:
-            assert lease_mode() == 'shadow' and tombstones_serve() is False
+            assert lease_mode() == 'off' and tombstones_serve() is False

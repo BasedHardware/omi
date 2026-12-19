@@ -101,6 +101,63 @@ def test_outline_explicit_cache_kill_switch(monkeypatch, switch, mode):
     assert ('prompt_cache_key' in request) is (mode == 'explicit')
 
 
+@pytest.mark.parametrize('compact', [False, True])
+def test_outline_explicit_cache_off_strips_caller_explicit_cache_headers(monkeypatch, compact):
+    """Negative-effect test (SCA-9967): off produces zero explicit cache writes even when caller premarks."""
+    from langchain_core.messages import convert_to_messages
+    from langchain_openai.chat_models.base import _convert_message_to_dict
+
+    from utils.conversations.v3 import models, outline
+
+    monkeypatch.setenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', 'off')
+    monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'on' if compact else 'off')
+
+    transcript = 'Transcript:\n' + '1. Synthetic conversation line.\n' * 120
+    raw_messages = [
+        ('system', outline.outline_cache_prefix()),
+        ('system', 'prior outline boundary'),
+        ('human', transcript),
+    ]
+    marked_messages, cache_options = models._outline_cache_request('synthetic-owner', raw_messages)
+    extra_body = cache_options['extra_body']
+    # Confirm the real caller did attach explicit cache headers and at least one breakpoint.
+    assert extra_body['prompt_cache_options']['mode'] == 'explicit'
+    assert extra_body['prompt_cache_key']
+
+    wire_messages = [_convert_message_to_dict(m) for m in convert_to_messages(marked_messages)]
+    request = {
+        'model': 'gpt-6-luna',
+        'messages': copy.deepcopy(wire_messages),
+        'prompt_cache_options': copy.deepcopy(extra_body['prompt_cache_options']),
+        'prompt_cache_key': extra_body['prompt_cache_key'],
+    }
+    apply_lane_cache_policy(
+        request,
+        lane='omi:auto:conversation-v3-outline',
+        provider='openai',
+        model='gpt-6-luna',
+    )
+    body = provider_cache_request(request, owner='synthetic-owner')
+
+    assert request['_gateway_cache_policy']['mode'] == 'implicit'
+    assert 'prompt_cache_options' not in request
+    assert 'prompt_cache_key' not in request
+    assert 'prompt_cache_options' not in body
+    assert 'prompt_cache_key' not in body
+    for message in body['messages']:
+        content = message.get('content')
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    assert 'prompt_cache_breakpoint' not in part
+    # Message text and order remain intact.
+    assert [m['role'] for m in body['messages']] == [m['role'] for m in wire_messages]
+    assert body['messages'][0]['content'][0]['text'] == outline.outline_cache_prefix()
+    last_content = body['messages'][-1]['content']
+    last_text = ''.join(part['text'] for part in last_content) if isinstance(last_content, list) else last_content
+    assert transcript in last_text
+
+
 def test_marked_part_boundary_preserves_all_text():
     messages = [
         {
