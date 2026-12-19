@@ -1,0 +1,1 @@
+{"change": "Custom live transcription no longer drops a new connection when the previous one finishes closing, and normal stops no longer show as warnings in the transcription log"}
