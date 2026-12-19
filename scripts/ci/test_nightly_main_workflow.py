@@ -30,9 +30,7 @@ def shallow_checkout_recovery_gaps(text):
     for job_name, job_text in jobs(text).items():
         job_steps = steps(job_text)
         shallow = any(
-            step.startswith("name: Checkout code\n")
-            and "uses: actions/checkout@" in step
-            and "filter: blob:none" not in step
+            "uses: actions/checkout@" in step and "filter: blob:none" not in step
             for step in job_steps
         )
         if not shallow:
@@ -41,7 +39,7 @@ def shallow_checkout_recovery_gaps(text):
         if not ceiling or int(ceiling.group(1)) < 30:
             gaps.append(f"{job_name} job ceiling cannot admit checkout, recovery and work")
         for index, step in enumerate(job_steps):
-            if not step.startswith("name: Checkout code\n") or "uses: actions/checkout@" not in step:
+            if "uses: actions/checkout@" not in step:
                 continue
             where = f"{job_name} checkout"
             if "id: checkout" not in step:
@@ -479,9 +477,7 @@ class WorkflowTests(unittest.TestCase):
         shallow_jobs = [
             name for name, job_text in jobs(text).items()
             if any(
-                step.startswith("name: Checkout code\n")
-                and "uses: actions/checkout@" in step
-                and "filter: blob:none" not in step
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
                 for step in steps(job_text)
             )
         ]
@@ -504,6 +500,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(tamper, text)
             mutated = text.replace(tamper, replacement)
             self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+        # The sweep keys on actions/checkout@, not the step's display name.
+        renamed = text.replace("name: Checkout code", "name: Fetch source")
+        self.assertEqual(shallow_checkout_recovery_gaps(renamed), [])
 
 
 if __name__ == "__main__":
