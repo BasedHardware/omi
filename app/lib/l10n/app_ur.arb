@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "یہ آفر اب دستیاب نہیں ہے۔",
     "shopifyClaimInvalid": "یہ لنک درست نہیں ہے۔ اصل لنک کے لیے اپنا آرڈر ای میل دیکھیں۔",
     "shopifyClaimFailed": "Omi Pro حاصل نہیں ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔",
-    "shopifyClaimSuccess": "Omi Pro {date} تک فعال ہے۔"
+    "shopifyClaimSuccess": "Omi Pro {date} تک فعال ہے۔",
+    "savedRecordingsToCustomStt": "محفوظ ریکارڈنگز میرے STT سرور پر بھیجیں",
+    "savedRecordingsToCustomSttDescription": "فون سے دور رہتے ہوئے کی گئی ریکارڈنگز خودکار طور پر ہم آہنگ ہوتی ہیں اور Omi کے بجائے آپ کے اپنے ٹرانسکرپشن سرور پر جاتی ہیں۔ خودکار مطابقت درکار ہے۔",
+    "savedRecordingsTranscriptsToOmi": "ان کی تحریریں بھی Omi کو بھیجیں",
+    "savedRecordingsTranscriptsToOmiDescription": "بند: ان ریکارڈنگز کے بارے میں کچھ بھی Omi تک نہیں پہنچتا۔ چالو: تحریر (آڈیو نہیں) آپ کی Omi گفتگو میں شامل کی جاتی ہے۔"
 }

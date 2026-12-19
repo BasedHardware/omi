@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Αυτή η προσφορά δεν είναι πλέον διαθέσιμη.",
     "shopifyClaimInvalid": "Αυτός ο σύνδεσμος δεν είναι έγκυρος. Ελέγξτε το email της παραγγελίας για τον αρχικό σύνδεσμο.",
     "shopifyClaimFailed": "Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.",
-    "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}."
+    "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}.",
+    "savedRecordingsToCustomStt": "Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου",
+    "savedRecordingsToCustomSttDescription": "Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.",
+    "savedRecordingsTranscriptsToOmi": "Αποστολή και των απομαγνητοφωνήσεών τους στο Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi."
 }

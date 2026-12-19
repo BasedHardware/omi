@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Dette tilbudet er ikke lenger tilgjengelig.",
     "shopifyClaimInvalid": "Denne lenken er ugyldig. Sjekk e-posten med ordren din for den opprinnelige lenken.",
     "shopifyClaimFailed": "Kunne ikke innløse Omi Pro. Prøv igjen.",
-    "shopifyClaimSuccess": "Omi Pro er aktiv til {date}."
+    "shopifyClaimSuccess": "Omi Pro er aktiv til {date}.",
+    "savedRecordingsToCustomStt": "Send lagrede opptak til min STT-server",
+    "savedRecordingsToCustomSttDescription": "Opptak gjort borte fra telefonen synkroniseres automatisk og sendes til din egen transkripsjonsserver i stedet for Omi. Krever automatisk synkronisering.",
+    "savedRecordingsTranscriptsToOmi": "Send også transkripsjonene deres til Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Av: ingenting om disse opptakene når Omi. På: transkripsjonen (ikke lyden) legges til i Omi-samtalene dine."
 }

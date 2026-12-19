@@ -17541,4 +17541,18 @@ class AppLocalizationsHi extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date तक सक्रिय है।';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'सहेजी गई रिकॉर्डिंग मेरे STT सर्वर पर भेजें';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'फ़ोन से दूर बनी रिकॉर्डिंग अपने आप सिंक होती हैं और Omi के बजाय आपके अपने प्रतिलेखन सर्वर पर जाती हैं। स्वतः सिंक ज़रूरी है।';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'उनके प्रतिलेख Omi को भी भेजें';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'बंद: इन रिकॉर्डिंग की कोई भी जानकारी Omi तक नहीं पहुँचती। चालू: प्रतिलेख (ऑडियो नहीं) आपकी Omi बातचीत में जोड़ा जाता है।';
 }

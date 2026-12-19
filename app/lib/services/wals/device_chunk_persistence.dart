@@ -21,7 +21,9 @@ abstract final class DrainedAudioCustody {
   static bool phoneOnlyAtPersist() {
     final prefs = SharedPreferencesUtil();
     final approval = _approval;
-    return prefs.onDeviceSttSelected &&
+    // On-device STT, or saved recordings to the user's own STT server: both keep drained audio off
+    // Omi's cloud. A confirmed manual cloud Sync still wins for its window.
+    return (prefs.onDeviceSttSelected || prefs.customSttBacklogActive) &&
         (approval == null ||
             approval.owner != prefs.uid ||
             approval.revision != prefs.sttRevision ||

@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Aquesta oferta ja no està disponible.",
     "shopifyClaimInvalid": "Aquest enllaç no és vàlid. Consulteu el correu de la comanda per obtenir l'enllaç original.",
     "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
-    "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}."
+    "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}.",
+    "savedRecordingsToCustomStt": "Envia les gravacions desades al meu servidor STT",
+    "savedRecordingsToCustomSttDescription": "Les gravacions fetes lluny del telèfon se sincronitzen automàticament i van al teu propi servidor de transcripció en lloc d'Omi. Cal la sincronització automàtica.",
+    "savedRecordingsTranscriptsToOmi": "Envia també les seves transcripcions a Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Desactivat: res d'aquestes gravacions arriba a Omi. Activat: la transcripció (no l'àudio) s'afegeix a les teves converses d'Omi."
 }

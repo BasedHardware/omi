@@ -16,6 +16,7 @@ import 'package:omi/services/wals/wal_cold_history.dart';
 
 import 'package:omi/services/wals/periodic_recording_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
+import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_runner.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
 
 import 'package:flutter/foundation.dart';
@@ -628,13 +629,19 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     syncs.configureRingDrain(
       // On-device STT drains too: its chunks are stamped phone-only at persist time and go to
       // the on-device runner, never to upload (autoUploadEnabled below stays off for custom STT).
+      // Saved recordings to the user's own STT server drain the same way (CustomSttBacklogRunner).
       () =>
           !_isDisposed &&
           SharedPreferencesUtil().autoSyncOfflineRecordings &&
-          (!SharedPreferencesUtil().useCustomStt || SharedPreferencesUtil().onDeviceSttSelected),
+          (!SharedPreferencesUtil().useCustomStt ||
+              SharedPreferencesUtil().onDeviceSttSelected ||
+              SharedPreferencesUtil().customSttBacklogActive),
       independentDrainAllowed: independentDrainAllowed,
       foregroundState: _foregroundState,
-      onDurableChunk: coordinator.wakeForRingChunk,
+      onDurableChunk: () {
+        coordinator.wakeForRingChunk();
+        CustomSttBacklogRunner.wakeForDrainedChunk();
+      },
     );
   }
 

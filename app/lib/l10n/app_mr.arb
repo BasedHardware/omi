@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "ही ऑफर आता उपलब्ध नाही.",
     "shopifyClaimInvalid": "हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.",
     "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
-    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे."
+    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे.",
+    "savedRecordingsToCustomStt": "जतन केलेली रेकॉर्डिंग माझ्या STT सर्व्हरवर पाठवा",
+    "savedRecordingsToCustomSttDescription": "फोनपासून दूर असताना केलेली रेकॉर्डिंग आपोआप सिंक होतात आणि Omi ऐवजी तुमच्या स्वतःच्या प्रतिलेख सर्व्हरवर जातात. स्वयंचलित सिंक आवश्यक.",
+    "savedRecordingsTranscriptsToOmi": "त्यांचे प्रतिलेख Omi लाही पाठवा",
+    "savedRecordingsTranscriptsToOmiDescription": "बंद: या रेकॉर्डिंगबद्दल काहीही Omi पर्यंत पोहोचत नाही. चालू: प्रतिलेख (ऑडिओ नाही) तुमच्या Omi संभाषणांत जोडला जातो."
 }

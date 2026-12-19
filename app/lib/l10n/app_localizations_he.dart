@@ -17423,4 +17423,18 @@ class AppLocalizationsHe extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro פעיל עד $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'שליחת הקלטות שמורות לשרת ה-STT שלי';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'לשלוח גם את התמלולים שלהן ל-Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi.';
 }

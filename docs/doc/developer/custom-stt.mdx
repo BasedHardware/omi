@@ -46,6 +46,40 @@ A JSON object with a `segments` array:
 - The connection closes after 90 seconds without activity.
 </Warning>
 
+## Saved recordings (optional)
+
+A pendant keeps recording while it is away from the phone. With a Custom Live provider and **Send saved recordings to my STT server** turned on in the device settings, the app sends those recordings to your service too, instead of Omi. Your service only needs this if you want that setting to work; live transcription is unchanged.
+
+Each saved recording arrives on its own connection, as fast as your service reads it, with three extra query parameters:
+
+| Parameter | Meaning |
+|-----------|---------|
+| `source` | Always `offline` |
+| `recording_id` | Stable id for this recording, 8 to 128 characters from `A-Z a-z 0-9 _ -`. A retry of the same recording reuses it |
+| `recorded_at` | When the recording started on the device, ISO 8601 in UTC. Absent when the device clock was unknown |
+
+Audio frames and `{"type": "CloseStream"}` work as above. Gaps between the device's chunks are sent as silence, so segment times line up with `recorded_at`.
+
+When the recording is safely stored on your side, send one more message and then close the connection:
+
+```json
+{ "type": "Done", "recording_id": "omi-...", "segments": 12, "audio_seconds": 840.0, "duplicate": false }
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `type` | string | Yes | `Done` |
+| `recording_id` | string | Yes | The `recording_id` you received |
+| `segments` | integer | No | Segments you produced for it |
+| `audio_seconds` | float | No | Audio you received |
+| `duplicate` | boolean | No | `true` when you already had this recording and stored nothing new |
+
+<Warning>
+- The app treats a recording as delivered only after `Done`. Without it (an error, a timeout or a dropped connection) the recording stays on the phone and is sent again later with the same `recording_id`.
+- Answer a `recording_id` you have already stored with `Done` straight away (`"duplicate": true`), so a retry does not create a second copy.
+- A service that never sends `Done` leaves saved recordings waiting on the phone. Only turn the setting on with a service that supports it.
+</Warning>
+
 ## Related
 
 <CardGroup cols={2}>

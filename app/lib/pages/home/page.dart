@@ -8,6 +8,7 @@
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
+import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_runner.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/time_zone_sync.dart';
@@ -189,6 +190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   // Freemium switch handler for auto-switch dialogs
   OnDeviceRunner? _onDeviceRunner;
+  CustomSttBacklogRunner? _customSttBacklogRunner;
   UsageProvider? _overflowUsage;
   VoidCallback? _overflowEntitlementListener;
   final FreemiumSwitchHandler _freemiumHandler = FreemiumSwitchHandler();
@@ -896,6 +898,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
           unawaited(_onDeviceRunner!.start());
         }
       });
+      // Saved recordings to the user's own STT server. It checks the setting on every run, so it
+      // always runs and does nothing while the route is off.
+      final backlogSync = ServiceManager.instance().wal.getSyncs().phone;
+      if (backlogSync is LocalWalSyncImpl && _customSttBacklogRunner == null) {
+        _customSttBacklogRunner = CustomSttBacklogRunner(
+          sync: backlogSync,
+          publish: (row) {
+            if (!mounted) return;
+            context.read<ConversationProvider>().upsertConversation(row);
+            unawaited(context.read<LocalRecordingsProvider>().refresh());
+          },
+        )..start();
+      }
       // Connect freemium session reset callback
       _captureProvider!.onFreemiumSessionReset = () {
         _freemiumHandler.resetDialogFlag();
@@ -1208,6 +1223,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     if (_overflowEntitlementListener != null) _overflowUsage?.removeListener(_overflowEntitlementListener!);
     _overflowUsage?.onPhoneChoiceChanged = null;
     _onDeviceRunner?.dispose();
+    _customSttBacklogRunner?.dispose();
     _freemiumHandler.dispose();
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);

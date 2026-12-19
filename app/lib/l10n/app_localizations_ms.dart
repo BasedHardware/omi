@@ -17605,4 +17605,18 @@ class AppLocalizationsMs extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro aktif sehingga $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'Hantar rakaman tersimpan ke pelayan STT saya';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Rakaman yang dibuat jauh dari telefon disegerakkan secara automatik dan dihantar ke pelayan transkripsi anda sendiri, bukan Omi. Memerlukan penyegerakan automatik.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Hantar juga transkripnya ke Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Mati: tiada apa-apa tentang rakaman ini sampai ke Omi. Hidup: transkrip (bukan audio) ditambah ke perbualan Omi anda.';
 }

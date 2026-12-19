@@ -17628,4 +17628,18 @@ class AppLocalizationsTe extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date వరకు యాక్టివ్‌గా ఉంటుంది.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'సేవ్ చేసిన రికార్డింగ్‌లను నా STT సర్వర్‌కు పంపు';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'ఫోన్‌కు దూరంగా ఉన్నప్పుడు చేసిన రికార్డింగ్‌లు ఆటోమేటిక్‌గా సింక్ అయి Omi బదులు మీ సొంత ట్రాన్‌స్క్రిప్షన్ సర్వర్‌కు వెళ్తాయి. ఆటో సింక్ అవసరం.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'వాటి ట్రాన్‌స్క్రిప్ట్‌లను Omiకి కూడా పంపు';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'ఆఫ్: ఈ రికార్డింగ్‌ల గురించి ఏదీ Omiకి చేరదు. ఆన్: ట్రాన్‌స్క్రిప్ట్ (ఆడియో కాదు) మీ Omi సంభాషణలకు జోడించబడుతుంది.';
 }

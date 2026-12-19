@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Esta oferta ya no está disponible.",
     "shopifyClaimInvalid": "Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.",
     "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
-    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}."
+    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}.",
+    "savedRecordingsToCustomStt": "Enviar las grabaciones guardadas a mi servidor STT",
+    "savedRecordingsToCustomSttDescription": "Las grabaciones hechas lejos del teléfono se sincronizan automáticamente y van a tu propio servidor de transcripción en lugar de a Omi. Requiere sincronización automática.",
+    "savedRecordingsTranscriptsToOmi": "Enviar también sus transcripciones a Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Desactivado: nada de estas grabaciones llega a Omi. Activado: la transcripción (no el audio) se añade a tus conversaciones de Omi."
 }

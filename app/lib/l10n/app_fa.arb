@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "این پیشنهاد دیگر در دسترس نیست.",
     "shopifyClaimInvalid": "این لینک نامعتبر است. برای یافتن لینک اصلی، ایمیل سفارش خود را بررسی کنید.",
     "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
-    "shopifyClaimSuccess": "Omi Pro تا {date} فعال است."
+    "shopifyClaimSuccess": "Omi Pro تا {date} فعال است.",
+    "savedRecordingsToCustomStt": "ارسال ضبط‌های ذخیره‌شده به سرور STT من",
+    "savedRecordingsToCustomSttDescription": "ضبط‌هایی که دور از گوشی انجام شده‌اند خودکار همگام می‌شوند و به‌جای Omi به سرور رونویسی خودتان می‌روند. به همگام‌سازی خودکار نیاز دارد.",
+    "savedRecordingsTranscriptsToOmi": "رونوشت آن‌ها را هم به Omi بفرست",
+    "savedRecordingsTranscriptsToOmiDescription": "خاموش: چیزی از این ضبط‌ها به Omi نمی‌رسد. روشن: رونوشت (نه صدا) به گفتگوهای Omi شما اضافه می‌شود."
 }

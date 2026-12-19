@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "Гэтая прапанова больш недаступная.",
     "shopifyClaimInvalid": "Гэта спасылка недзейная. Знайдзіце арыгінальную спасылку ў лісце аб замове.",
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
-    "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}."
+    "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
+    "savedRecordingsToCustomStt": "Адпраўляць захаваныя запісы на мой сервер STT",
+    "savedRecordingsToCustomSttDescription": "Запісы, зробленыя без тэлефона, сінхранізуюцца аўтаматычна і ідуць на ваш уласны сервер транскрыпцыі замест Omi. Патрабуе аўтасінхранізацыі.",
+    "savedRecordingsTranscriptsToOmi": "Таксама адпраўляць іх транскрыпты ў Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Выкл.: нічога пра гэтыя запісы не трапляе ў Omi. Укл.: транскрыпт (не аўдыя) дадаецца ў вашы размовы Omi."
 }

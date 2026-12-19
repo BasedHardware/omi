@@ -17453,4 +17453,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro نشط حتى $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'إرسال نصوصها إلى Omi أيضًا';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi.';
 }

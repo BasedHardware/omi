@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "このオファーは利用できなくなりました。",
     "shopifyClaimInvalid": "このリンクは無効です。注文メールで元のリンクをご確認ください。",
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
-    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。"
+    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
+    "savedRecordingsToCustomStt": "保存された録音を自分のSTTサーバーに送信",
+    "savedRecordingsToCustomSttDescription": "スマートフォンから離れている間の録音が自動で同期され、Omiではなくご自身の文字起こしサーバーに送られます。自動同期が必要です。",
+    "savedRecordingsTranscriptsToOmi": "その文字起こしもOmiに送信",
+    "savedRecordingsTranscriptsToOmiDescription": "オフ：これらの録音に関する情報はOmiに届きません。オン：文字起こし（音声ではありません）がOmiの会話に追加されます。"
 }

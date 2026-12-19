@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "இந்தச் சலுகை இனி கிடைக்காது.",
     "shopifyClaimInvalid": "இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
     "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
-    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது."
+    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது.",
+    "savedRecordingsToCustomStt": "சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு",
+    "savedRecordingsToCustomSttDescription": "தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.",
+    "savedRecordingsTranscriptsToOmi": "அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு",
+    "savedRecordingsTranscriptsToOmiDescription": "முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்."
 }

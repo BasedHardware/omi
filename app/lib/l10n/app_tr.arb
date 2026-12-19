@@ -5274,5 +5274,9 @@
     "shopifyClaimRevoked": "Bu teklif artık mevcut değil.",
     "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
-    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif."
+    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
+    "savedRecordingsToCustomStt": "Kayıtlı ses kayıtlarını STT sunucuma gönder",
+    "savedRecordingsToCustomSttDescription": "Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.",
+    "savedRecordingsTranscriptsToOmi": "Transkriptlerini Omi'ye de gönder",
+    "savedRecordingsTranscriptsToOmiDescription": "Kapalı: bu kayıtlarla ilgili hiçbir şey Omi'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir."
 }

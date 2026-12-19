@@ -17573,4 +17573,18 @@ class AppLocalizationsFi extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro on voimassa $date asti.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'Lähetä tallennetut nauhoitteet omalle STT-palvelimelleni';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Puhelimen ulottumattomissa tehdyt nauhoitteet synkronoidaan automaattisesti ja lähetetään omalle litterointipalvelimellesi Omin sijaan. Vaatii automaattisen synkronoinnin.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Lähetä myös niiden litteroinnit Omiin';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Pois: mitään näistä nauhoitteista ei päädy Omiin. Päällä: litterointi (ei ääntä) lisätään Omi-keskusteluihisi.';
 }

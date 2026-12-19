@@ -17622,4 +17622,18 @@ class AppLocalizationsHu extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Az Omi Pro aktív eddig: $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'Mentett felvételek küldése a saját STT-szerveremre';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'A telefontól távol készült felvételek automatikusan szinkronizálódnak, és az Omi helyett a saját átírószerveredre kerülnek. Automatikus szinkronizálás szükséges.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Az átiratokat az Omi-nak is küldje el';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Ki: ezekről a felvételekről semmi sem jut el az Omi-hoz. Be: az átirat (nem a hang) bekerül az Omi-beszélgetéseid közé.';
 }

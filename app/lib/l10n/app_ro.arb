@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Această ofertă nu mai este disponibilă.",
     "shopifyClaimInvalid": "Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.",
     "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
-    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}."
+    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}.",
+    "savedRecordingsToCustomStt": "Trimite înregistrările salvate către serverul meu STT",
+    "savedRecordingsToCustomSttDescription": "Înregistrările făcute departe de telefon se sincronizează automat și ajung la propriul tău server de transcriere în loc de Omi. Necesită sincronizare automată.",
+    "savedRecordingsTranscriptsToOmi": "Trimite și transcrierile lor către Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Oprit: nimic din aceste înregistrări nu ajunge la Omi. Pornit: transcrierea (nu sunetul) este adăugată în conversațiile tale Omi."
 }

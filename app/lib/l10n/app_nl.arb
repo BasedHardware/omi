@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Dit aanbod is niet meer beschikbaar.",
     "shopifyClaimInvalid": "Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.",
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
-    "shopifyClaimSuccess": "Omi Pro is actief tot {date}."
+    "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
+    "savedRecordingsToCustomStt": "Opgeslagen opnames naar mijn STT-server sturen",
+    "savedRecordingsToCustomSttDescription": "Opnames die zonder telefoon zijn gemaakt, synchroniseren automatisch en gaan naar je eigen transcriptieserver in plaats van naar Omi. Vereist automatisch synchroniseren.",
+    "savedRecordingsTranscriptsToOmi": "Ook hun transcripties naar Omi sturen",
+    "savedRecordingsTranscriptsToOmiDescription": "Uit: niets van deze opnames bereikt Omi. Aan: de transcriptie (niet de audio) wordt aan je Omi-gesprekken toegevoegd."
 }

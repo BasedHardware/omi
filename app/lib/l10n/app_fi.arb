@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Tämä tarjous ei ole enää saatavilla.",
     "shopifyClaimInvalid": "Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.",
     "shopifyClaimFailed": "Omi Pro:n lunastus epäonnistui. Yritä uudelleen.",
-    "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti."
+    "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti.",
+    "savedRecordingsToCustomStt": "Lähetä tallennetut nauhoitteet omalle STT-palvelimelleni",
+    "savedRecordingsToCustomSttDescription": "Puhelimen ulottumattomissa tehdyt nauhoitteet synkronoidaan automaattisesti ja lähetetään omalle litterointipalvelimellesi Omin sijaan. Vaatii automaattisen synkronoinnin.",
+    "savedRecordingsTranscriptsToOmi": "Lähetä myös niiden litteroinnit Omiin",
+    "savedRecordingsTranscriptsToOmiDescription": "Pois: mitään näistä nauhoitteista ei päädy Omiin. Päällä: litterointi (ei ääntä) lisätään Omi-keskusteluihisi."
 }

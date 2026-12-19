@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "Hindi na available ang offer na ito.",
     "shopifyClaimInvalid": "Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.",
     "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
-    "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}."
+    "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}.",
+    "savedRecordingsToCustomStt": "Ipadala ang mga naka-save na recording sa aking STT server",
+    "savedRecordingsToCustomSttDescription": "Ang mga recording na ginawa nang malayo sa phone ay awtomatikong nagsi-sync at napupunta sa sarili mong transcription server sa halip na sa Omi. Kailangan ang awtomatikong pag-sync.",
+    "savedRecordingsTranscriptsToOmi": "Ipadala rin ang kanilang mga transcript sa Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Off: walang anuman tungkol sa mga recording na ito ang umaabot sa Omi. On: idinadagdag ang transcript (hindi ang audio) sa iyong mga usapan sa Omi."
 }

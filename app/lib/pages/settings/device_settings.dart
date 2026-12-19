@@ -93,6 +93,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   bool _isFindingDevice = false;
 
   bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
+  bool _savedToCustomStt = SharedPreferencesUtil().savedRecordingsToCustomStt;
+  bool _savedTranscriptsToOmi = SharedPreferencesUtil().savedRecordingsTranscriptsToOmi;
   bool _syncAlertsEnabled = SharedPreferencesUtil().syncAlertsEnabled;
   bool _omiButtonActionsEnabled = SharedPreferencesUtil().omiButtonActionsEnabled;
 
@@ -600,6 +602,33 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               SharedPreferencesUtil().autoSyncOfflineRecordings = value;
             },
           ),
+        // Saved recordings go to the user's own live STT server, never Omi's cloud.
+        // Shown only with Custom Live selected: the one provider that confirms a recording.
+        if (paired?.type == DeviceType.omi && SharedPreferencesUtil().customSttBacklogAvailable) ...[
+          OmiSettingsRow.toggle(
+            key: const Key('saved_recordings_to_custom_stt_toggle'),
+            leading: const FaIcon(FontAwesomeIcons.server),
+            title: l10n.savedRecordingsToCustomStt,
+            subtitle: l10n.savedRecordingsToCustomSttDescription,
+            value: _savedToCustomStt,
+            onChanged: (value) {
+              setState(() => _savedToCustomStt = value);
+              SharedPreferencesUtil().savedRecordingsToCustomStt = value;
+            },
+          ),
+          if (_savedToCustomStt)
+            OmiSettingsRow.toggle(
+              key: const Key('saved_recordings_transcripts_to_omi_toggle'),
+              leading: const FaIcon(FontAwesomeIcons.cloudArrowUp),
+              title: l10n.savedRecordingsTranscriptsToOmi,
+              subtitle: l10n.savedRecordingsTranscriptsToOmiDescription,
+              value: _savedTranscriptsToOmi,
+              onChanged: (value) {
+                setState(() => _savedTranscriptsToOmi = value);
+                SharedPreferencesUtil().savedRecordingsTranscriptsToOmi = value;
+              },
+            ),
+        ],
         // Pendant stall alerts (#15501): the kill switch for the watchdog's
         // out-of-app notification. On by default — silent multi-day loss is
         // the failure it exists for. While stalled, the subtitle says so.

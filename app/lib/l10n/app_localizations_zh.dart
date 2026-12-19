@@ -17265,4 +17265,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro 有效期至 $date。';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => '将保存的录音发送到我的 STT 服务器';
+
+  @override
+  String get savedRecordingsToCustomSttDescription => '离开手机时录制的内容会自动同步，并发送到你自己的转录服务器，而不是 Omi。需要开启自动同步。';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => '同时将其转录发送到 Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription => '关闭：这些录音的任何内容都不会发送到 Omi。开启：转录（不含音频）会添加到你的 Omi 对话中。';
 }

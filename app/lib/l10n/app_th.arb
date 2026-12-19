@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "ข้อเสนอนี้ไม่พร้อมใช้งานอีกต่อไปแล้ว",
     "shopifyClaimInvalid": "ลิงก์นี้ไม่ถูกต้อง กรุณาตรวจสอบลิงก์ต้นฉบับในอีเมลคำสั่งซื้อของคุณ",
     "shopifyClaimFailed": "ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง",
-    "shopifyClaimSuccess": "Omi Pro ใช้งานได้ถึง {date}"
+    "shopifyClaimSuccess": "Omi Pro ใช้งานได้ถึง {date}",
+    "savedRecordingsToCustomStt": "ส่งการบันทึกที่บันทึกไว้ไปยังเซิร์ฟเวอร์ STT ของฉัน",
+    "savedRecordingsToCustomSttDescription": "การบันทึกที่ทำขณะอยู่ห่างจากโทรศัพท์จะซิงค์โดยอัตโนมัติและส่งไปยังเซิร์ฟเวอร์ถอดเสียงของคุณเองแทน Omi ต้องเปิดซิงค์อัตโนมัติ",
+    "savedRecordingsTranscriptsToOmi": "ส่งข้อความถอดเสียงไปยัง Omi ด้วย",
+    "savedRecordingsTranscriptsToOmiDescription": "ปิด: ไม่มีข้อมูลใดของการบันทึกเหล่านี้ไปถึง Omi เปิด: ข้อความถอดเสียง (ไม่ใช่เสียง) จะถูกเพิ่มในบทสนทนา Omi ของคุณ"
 }
