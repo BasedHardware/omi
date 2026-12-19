@@ -51,8 +51,6 @@ SIGNALS = {
 }
 DAYS = 3
 INITIAL_CANARY_PERCENT = 10
-PEAK_START = 13 * 60 * 60
-PEAK_END = 22 * 60 * 60
 DAY = 24 * 60 * 60
 Z_99 = NormalDist().inv_cdf(0.99)
 
@@ -82,43 +80,30 @@ def window_counts(payload: dict, start: int, end: int, step: int) -> dict:
 
 
 def summarize(bad: dict, total: dict, start: int, end: int, step: int) -> dict:
-    periods = {'peak': [], 'off_peak': []}
-    for timestamp in range(start, end + 1, step):
-        end_in_day = timestamp % DAY
-        if PEAK_START < end_in_day < PEAK_START + step or PEAK_END < end_in_day < PEAK_END + step:
-            continue
-        period = 'peak' if PEAK_START + step <= end_in_day <= PEAK_END else 'off_peak'
-        periods[period].append(timestamp)
-
-    result = {}
-    for period, timestamps in periods.items():
-        denominators = [total[t] for t in timestamps if t in total]
-        paired = [
-            (bad[t], total[t]) for t in timestamps if t in bad and t in total and 0 < total[t] and bad[t] <= total[t]
-        ]
-        rates = sorted(n / d for n, d in paired)
-        pooled_rate = sum(n for n, _ in paired) / sum(d for _, d in paired) if paired else None
-        result[period] = {
-            'expected_windows': len(timestamps),
-            'denominator_windows': len(denominators),
-            'numerator_windows': sum(t in bad for t in timestamps),
-            'paired_nonzero_windows': len(paired),
-            'fleet_median': round(median(denominators), 2) if denominators else None,
-            'fleet_max': round(max(denominators), 2) if denominators else None,
-            'nominal_candidate_median': (
-                round(median(denominators) * INITIAL_CANARY_PERCENT / 100, 2) if denominators else None
-            ),
-            'nominal_candidate_max': (
-                round(max(denominators) * INITIAL_CANARY_PERCENT / 100, 2) if denominators else None
-            ),
-            'paired_failure_rate': pooled_rate,
-            'window_failure_rate_p99': rates[math.ceil(0.99 * len(rates)) - 1] if rates else None,
-        }
-    result['precision_diagnostic'] = precision_diagnostic(result['off_peak'], result['peak'])
+    timestamps = range(start, end + 1, step)
+    denominators = [total[t] for t in timestamps if t in total]
+    paired = [(bad[t], total[t]) for t in timestamps if t in bad and t in total and 0 < total[t] and bad[t] <= total[t]]
+    rates = sorted(n / d for n, d in paired)
+    pooled_rate = sum(n for n, _ in paired) / sum(d for _, d in paired) if paired else None
+    result = {
+        'expected_windows': len(timestamps),
+        'denominator_windows': len(denominators),
+        'numerator_windows': sum(t in bad for t in timestamps),
+        'paired_nonzero_windows': len(paired),
+        'fleet_median': round(median(denominators), 2) if denominators else None,
+        'fleet_max': round(max(denominators), 2) if denominators else None,
+        'nominal_candidate_median': (
+            round(median(denominators) * INITIAL_CANARY_PERCENT / 100, 2) if denominators else None
+        ),
+        'nominal_candidate_max': (round(max(denominators) * INITIAL_CANARY_PERCENT / 100, 2) if denominators else None),
+        'paired_failure_rate': pooled_rate,
+        'window_failure_rate_p99': rates[math.ceil(0.99 * len(rates)) - 1] if rates else None,
+    }
+    result['precision_diagnostic'] = precision_diagnostic(result)
     return result
 
 
-def precision_diagnostic(off_peak: dict, peak: dict) -> dict | None:
+def precision_diagnostic(summary: dict) -> dict | None:
     """Optimistic binomial planning estimate, not a production guard verdict.
 
     Uses the busiest historical window at nominal 10/90%. Repeated outcomes
@@ -127,25 +112,20 @@ def precision_diagnostic(off_peak: dict, peak: dict) -> dict | None:
     zero-failure upper bound, since the normal approximation can understate
     uncertainty for rare outcomes.
     """
-    rate = off_peak['paired_failure_rate']
-    fleet = peak['fleet_max']
-    if (
-        rate is None
-        or not fleet
-        or off_peak['paired_nonzero_windows'] != off_peak['expected_windows']
-        or peak['paired_nonzero_windows'] != peak['expected_windows']
-    ):
+    rate = summary['paired_failure_rate']
+    fleet = summary['fleet_max']
+    if rate is None or not fleet or summary['paired_nonzero_windows'] != summary['expected_windows']:
         return None
     share = INITIAL_CANARY_PERCENT / 100
     candidate_count = math.floor(fleet * share)
     variance = rate * (1 - rate)
-    delta = off_peak['window_failure_rate_p99'] - rate
+    delta = summary['window_failure_rate_p99'] - rate
     return {
-        'off_peak_window_p99_above_pooled_rate': delta,
-        'best_peak_99pct_half_width_at_nominal_split': (
+        'window_p99_above_pooled_rate': delta,
+        'best_99pct_half_width_at_nominal_split': (
             Z_99 * math.sqrt(variance / (fleet * share * (1 - share))) if variance else None
         ),
-        'equal_per_arm_floor_for_off_peak_delta': (
+        'equal_per_arm_floor_for_delta': (
             math.ceil(2 * Z_99**2 * variance / delta**2) if delta > 0 and variance else None
         ),
         'zero_failure_candidate_99pct_upper_bound': 1 - 0.01 ** (1 / candidate_count) if candidate_count else None,

@@ -107,6 +107,14 @@ spec:
             {{- with .Values.intake.vendorConcurrency }}
             - {name: GO_BATCH_VENDOR_CONCURRENCY, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.nativeRecord }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.nativeRecord must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_SESSION_NATIVE_RECORD, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.routeMetrics }}
+            {{- if ne . "true" }}{{ fail "intake.routeMetrics must be true or empty" }}{{ end }}
+            - {name: GO_BATCH_ROUTE_METRICS_ENABLED, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:
