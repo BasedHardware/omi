@@ -455,11 +455,22 @@ backfill bounds and post-deployment verification.
 
 ## Evidence reuse shadow (SCA-3654)
 
-Release can set `DREAM_EVIDENCE_REUSE_MODE=shadow` with
-`DREAM_EVIDENCE_REUSE_OWNER_SHA256S` containing approved comma-separated SHA256
-UID digests. Empty selects nobody. Roll back with `off`. Unset, invalid and
-`serve` all disable comparison. Only scheduled live passes participate. Review
-by 2027-01-02. The registry stops sampling on 2027-01-09.
+Leave the shadow off until Release approves the owner list. Live results
+remain authoritative throughout the experiment.
+
+1. Release sets both variables in the scheduled Dream worker environment
+   in one rollout. Set `DREAM_EVIDENCE_REUSE_MODE=shadow` and supply
+   `DREAM_EVIDENCE_REUSE_OWNER_SHA256S` as comma-separated lowercase SHA256
+   hex digests of approved UTF-8 UIDs. An empty list selects nobody.
+   Unset, invalid and `serve` modes disable comparison.
+2. After at least two successful scheduled passes for the same owner, check
+   for a positive increase in
+   `omi_dream_reuse_shadow_total{result=~"exact|window_shift|history_changed"}`.
+   Misses and incomplete passes do not establish pairing. Check both item
+   denominators below before reporting rates. Review by 2027-01-02.
+3. To roll back, set `DREAM_EVIDENCE_REUSE_MODE=off`, clear the digest list
+   and roll out again. Verify the counter stops increasing on subsequent
+   scheduled passes. The shadow expires on 2027-01-09.
 
 The next pass reads the previous unexpired successful run alongside previous
 notes. The lease transaction stores up to 25 proposal digests with both ordered
