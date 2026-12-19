@@ -14,9 +14,13 @@ import database
 from database import batch_pipeline_conversation_purge as purge
 from database import batch_pipeline_conversation_purge_scans as scans
 from database import conversation_batch_purge_jobs as jobs
-from tests.integration.test_conversation_batch_purge_emulator import plane  # noqa: F401
-from tests.integration.test_conversation_purge_coalescing_emulator import _assert_erased, _seed, world  # noqa: F401
-from tests.integration.test_conversation_purge_mixed_version_emulator import _row
+from tests.integration.test_conversation_batch_purge_emulator import plane as plane
+from tests.integration.test_conversation_purge_coalescing_emulator import (
+    _assert_erased,  # pyright: ignore[reportPrivateUsage] - shared emulator assertions
+    _seed,  # pyright: ignore[reportPrivateUsage] - same fixtures as the mixed-version proofs
+    world as world,
+)
+from tests.integration.test_conversation_purge_mixed_version_emulator import _row  # pyright: ignore[reportPrivateUsage]
 from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge as dispatch
 
@@ -110,8 +114,7 @@ def test_recreate_across_releases(world, versions, dispatcher, consumer):
     previous = None
     other = 'rollback' if dispatcher == 'forward' else 'forward'
     for release in (other, dispatcher, dispatcher):
-        if previous is not None:
-            floor = _arm_again(world, 'one', job)
+        floor = _arm_again(world, 'one', job) if previous is not None else None
         _seed(world, ['one'], others=1)
         key, generation = versions[release].send()
         assert key == job and generation > 1
@@ -227,7 +230,7 @@ def test_rollback_handback_honors_existing_group_cooldown(monkeypatch, world, ve
 def test_enqueue_retry_policy_is_reversible(monkeypatch, world, versions, release, delay):
     v = versions[release]
     job = world.arm('one')
-    now = jobs._now()
+    now = datetime.now(timezone.utc)
     v.create.side_effect = [ResourceExhausted('first'), ResourceExhausted('second'), True]
     for seconds in (60, delay):
         _advance(monkeypatch, versions, now)
