@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from config.go_batch import (
+    byok_sync_route_contains,
     external_batch_rollback_active,
+    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -101,7 +103,7 @@ def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
     if not user:
         raise GoCohortRefused('owner settings unavailable')
-    if requires_python_byok(user):
+    if requires_python_byok(user) and not byok_sync_route_contains(uid):
         raise GoCohortRefused('BYOK active or unknown')
     if not session_cohort_contains(uid) or not session_log_configured():
         raise GoCohortRefused('Go session cohort or transport unavailable')
@@ -150,6 +152,13 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
                 return pin
         if pin.engine != 'python' or pin.epoch >= 2**63 - 1:
             raise GoCohortRefused('owner cannot start Go handoff from this pin')
+        if record_wal_route_enabled():
+            # A sealed group still needs its original Python intake and fanout. Serialize
+            # with enqueue's quota write and owner read before advancing the epoch.
+            quota = client.collection(f'{store.namespace}_coalesce_quota').document('global')
+            held = quota.get(transaction=tx).to_dict() or {}
+            if held.get('owners', {}).get(privacy_owner_key(uid)):
+                raise GoCohortRefused('coalescing receipts still draining')
         snapshots: dict = {}
         assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
         user = snapshots.get('user')

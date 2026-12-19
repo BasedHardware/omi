@@ -118,6 +118,19 @@ def test_cache_success_preserves_payload_and_ttl(monkeypatch, recorded):
     assert recorded == []
 
 
+def test_delete_speech_profile_duration_erases_only_requested_owner(monkeypatch):
+    client = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', client)
+    redis_db.set_speech_profile_duration('uid', 12.5)
+    redis_db.set_speech_profile_duration('other', 8.0)
+
+    redis_db.delete_speech_profile_duration('uid')
+    redis_db.delete_speech_profile_duration('uid')
+
+    assert client.get('users:uid:speech_profile_duration') is None
+    assert redis_db.get_speech_profile_duration('other') == 8.0
+
+
 def test_unrelated_response_errors_still_raise(monkeypatch):
     client = Mock()
     client.set.side_effect = ResponseError('ERR syntax')
