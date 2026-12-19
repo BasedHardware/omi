@@ -10,7 +10,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from config import record_seal_rules
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database.record_wal_merge import RetainedMergeDeferred
-from database import pipeline_ledger
+from database import pipeline_ledger, record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
 from database import record_token_lease_metrics as lease_metrics
 from database.record_seal_wake import prepare_native_wake
@@ -62,12 +62,14 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
     owner_ref = client.collection('users').document(uid)
     observed_at = time.time()
     admitted = False
+    paused_seal = False
     source_revision = 0
     failed_at = None
 
     @track_queue_transaction(firestore.transactional)
     def commit(tx):
-        nonlocal admitted, source_revision, failed_at
+        nonlocal admitted, source_revision, failed_at, paused_seal
+        paused_seal = False
         # A transactional retry re-runs this body; reset every observation so a
         # retry that takes an earlier return path cannot write a SEALED row for
         # a seal that never committed.
@@ -108,12 +110,17 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
             if row.get('record_admitted_at') is None:
                 patch['record_admitted_at'] = time.time()
                 admitted = True
+            if fields := custody.seal_fields(row):
+                patch.update(fields)
+                paused_seal = True
             tx.update(ref, patch)
         if wake is not None:
             tx.update(wake, {'available_at': 0, 'record_intake_retry_at': None})
         return None
 
     result = run_transactional(client, commit, transient=True)
+    if paused_seal:
+        custody.observe(custody.SEALS)
     # The ledger is written after the real seal commits, in its own CAS
     # transaction. A ledger failure can never fail the seal. Admission is
     # counted once per capture, not once per partial-seal repair.

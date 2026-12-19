@@ -13,6 +13,7 @@ import math
 
 from google.cloud import firestore
 
+from config.capture_retention import RETAINED_AT
 from config.refactor_modes import batch_live_orphan_repair_enabled
 from config.server_batch import owned, proven_empty
 from database._client import run_transactional
@@ -32,7 +33,7 @@ from utils.conversations.lifecycle import delete_empty_recording_conversation, c
 from utils.other.storage import list_audio_chunks
 
 OPERATION = 'batch-live-inprogress-orphan-repair-v1'
-CAPTURE_PRIVACY_FIELDS = ('uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level')
+CAPTURE_PRIVACY_FIELDS = ('uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level', RETAINED_AT)
 EXITS = {
     'register': 'normal_batch_pipeline',
     'registered': 'normal_batch_pipeline',
@@ -78,7 +79,7 @@ def capture_privacy_refused(row):
 
 def candidate_refusal(row, now):
     created = row.get('created_at')
-    if not isinstance(created, datetime):
+    if RETAINED_AT in row or not isinstance(created, datetime):
         return 'not_candidate'
     created = created if created.tzinfo else created.replace(tzinfo=timezone.utc)
     if (
@@ -152,7 +153,7 @@ def capture_privacy_read(tx, uid, cid):
         .document(cid)
         .get(transaction=tx.transaction, field_paths=list(CAPTURE_PRIVACY_FIELDS))
     )
-    if not snapshot.exists:
+    if not snapshot.exists or RETAINED_AT in (snapshot.to_dict() or {}):
         return False
     if capture_privacy_refused(snapshot.to_dict() or {}):
         raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)

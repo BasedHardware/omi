@@ -67,6 +67,7 @@ from config.go_batch import (
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_drain import record_intake_priority
 from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
+from database import record_pause_custody as custody
 from database.batch_go_privacy import GO_BATCH_CUSTODY
 from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import go_session
@@ -472,6 +473,8 @@ def _claim(
                 'routed_at': now,
             },
         )
+        if custody.exposed(row):
+            latest[custody.EXPOSED] = True
         latest[MARKER] = marker
         latest['available_at'] = now + POLL_SECONDS
         tx.put('jobs', segment, latest)
@@ -527,22 +530,25 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
     return store.run(body)
 
 
-def _close(store, segment, handle, status, now):
+def _close(store, segment, handle, status, now, current):
     def body(tx):
         latest = tx.get('jobs', segment)
         marker = latest.get(MARKER) or {}
         if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
-            return False
+            return False, None
         latest.update(
             state='committed',
             merge_pending=False,
             completed_at=now,
             **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},
         )
+        outcome = custody.stamp(latest, current, 'go_claimed')
         tx.put('jobs', segment, latest)
-        return True
+        return True, outcome
 
-    return store.run(body)
+    closed, outcome = store.run(body)
+    custody.finalized(outcome)
+    return closed
 
 
 async def _read_fence(store, uid, content):
@@ -557,7 +563,7 @@ async def _status(uid, handle):
     return (None if reply is None else reply.get('status')), (reply or {})
 
 
-async def _settle(store, uid, content, segment, fence, now):
+async def _settle(store, uid, content, segment, fence, now, current):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
     state, status = await _status(uid, handle)
@@ -588,7 +594,7 @@ async def _settle(store, uid, content, segment, fence, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
     if state == 'completed':
-        if await run_blocking(db_executor, _close, store, segment, handle, status, now):
+        if await run_blocking(db_executor, _close, store, segment, handle, status, now, current):
             _observe('completed_partial' if status.get('failed_segments') else 'completed', content)
         return {'outcome': 'go_completed', 'job_id': handle}
     await run_blocking(db_executor, _hold, store, segment, handle, now)
@@ -644,7 +650,7 @@ async def resume(store, pending, current, *, now=None):
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
         _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
-    return await _settle(store, uid, content, segment, fence, now)
+    return await _settle(store, uid, content, segment, fence, now, current)
 
 
 async def route(
