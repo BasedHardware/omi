@@ -339,13 +339,14 @@ def native_record_ready(uid: str) -> bool:
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
+    from utils.observability.batch_rollout import RefusalCause
 
     try:
         reply = _call('GET', '/internal/batch/session-ready', uid)
     except GoAdmissionUnavailable:
-        raise GoCohortRefused('Go session readiness probe failed') from None
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS) from None
     if reply != {'version': 1, 'ready': True}:
-        raise GoCohortRefused('Go session readiness probe failed')
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
