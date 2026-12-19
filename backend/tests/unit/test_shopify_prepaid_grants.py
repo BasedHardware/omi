@@ -610,3 +610,124 @@ def test_subscription_hook_claims_and_unlocks(monkeypatch, env):
     assert asyncio.run(users._auto_claim_shopify_grant(UID, _subscription_response(PlanType.basic))) is True
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
     assert len(env.unlocks) == 3
+
+
+@pytest.mark.parametrize(
+    ('line_item', 'expected_days', 'expected_months', 'expected_subject', 'expected_phrase'),
+    [
+        (
+            {'id': 21, 'sku': None, 'variant_id': 67584125600036, 'quantity': 1},
+            30,
+            1,
+            'Your month of Omi Pro',
+            'It includes one month of Omi Pro.',
+        ),
+        (
+            {'id': 22, 'sku': '', 'variant_id': 67584125632804, 'quantity': 1},
+            30,
+            1,
+            'Your month of Omi Pro',
+            'It includes one month of Omi Pro.',
+        ),
+        (
+            {'id': 23, 'sku': None, 'variant_id': 68201365242148, 'quantity': 1},
+            90,
+            3,
+            'Your 3 months of Omi Pro',
+            'It includes 3 months of Omi Pro.',
+        ),
+        (
+            {'id': 24, 'sku': None, 'variant_id': 67584125567268, 'quantity': 1},
+            365,
+            12,
+            'Your 1 year of Omi Pro',
+            'It includes 1 year of Omi Pro.',
+        ),
+        (
+            {'id': 25, 'sku': None, 'variant_id': 51271670366500, 'quantity': 1},
+            365,
+            12,
+            'Your 1 year of Omi Pro',
+            'It includes 1 year of Omi Pro.',
+        ),
+        (
+            {'id': 26, 'sku': 'omi-gift-bundle', 'variant_id': 67587229024548, 'quantity': 1},
+            365,
+            12,
+            'Your 1 year of Omi Pro',
+            'It includes 1 year of Omi Pro.',
+        ),
+        (
+            {'id': 27, 'sku': None, 'variant_id': 68684239995172, 'quantity': 1},
+            730,
+            24,
+            'Your 2 years of Omi Pro',
+            'It includes 2 years of Omi Pro.',
+        ),
+    ],
+)
+def test_expanded_shopify_promo_tiers_gated_to_on_and_shadow_and_duration_aware(
+    monkeypatch, env, line_item, expected_days, expected_months, expected_subject, expected_phrase
+):
+    payload = order(line_item)
+
+    # Pilot mode strictly ignores non-pilot paid/bundle tiers so Sky Pilot stays unaffected.
+    monkeypatch.setenv(grant_config.ENV, 'pilot')
+    assert paid(payload) == {'status': 'ignored'}
+    assert env.store.grants() == {}
+    assert env.emails == []
+
+    # Shadow mode records telemetry grants with exact days, sends no email, and blocks claims.
+    monkeypatch.setenv(grant_config.ENV, 'shadow')
+    assert paid(payload) == {'status': 'recorded', 'grants': 1}
+    [shadow_grant] = env.store.grants().values()
+    assert shadow_grant['shadow'] is True and shadow_grant['days'] == expected_days
+    assert env.emails == []
+
+    # Full 'on' mode activates the tier with duration-aware email copy and exact claim term.
+    monkeypatch.setenv(grant_config.ENV, 'on')
+    assert paid(payload) == {'status': 'recorded', 'grants': 1}
+    [live_grant] = env.store.grants().values()
+    assert live_grant['shadow'] is False and live_grant['days'] == expected_days
+    assert len(env.emails) == 1
+    assert env.emails[0]['json']['subject'] == expected_subject
+    assert expected_phrase in env.emails[0]['json']['html']
+    assert 'free month' not in env.emails[0]['json']['html'].lower()
+
+    raw_token = token_from(env.emails[0])
+    result = grants.claim_with_token(UID, raw_token)
+    assert result['status'] == 'claimed' and result['months'] == expected_months
+    promo = env.store.rows[('users', UID)]['subscription_promo']
+    assert promo['status'] == 'active'
+    assert promo['expires_at'] - promo['granted_at'] == timedelta(days=expected_days)
+
+
+def test_partial_refund_revokes_sku_less_variant_grant_by_variant_id(monkeypatch, env):
+    monkeypatch.setenv(grant_config.ENV, 'on')
+    paid(order({'id': 31, 'sku': None, 'variant_id': 68201365242148, 'quantity': 1}, order_id=901))
+    assert grants.auto_claim_for_user(UID) is True
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
+
+    refund_payload = {
+        'id': 501,
+        'order_id': 901,
+        'refund_line_items': [{'quantity': 1, 'line_item': {'sku': None, 'variant_id': 68201365242148}}],
+    }
+    assert refunded(refund_payload) == {'status': 'revoked', 'grants': 1}
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'revoked'
+
+
+def test_expanded_tier_claim_never_clobbers_active_stripe_subscription(monkeypatch, env):
+    monkeypatch.setenv(grant_config.ENV, 'on')
+    paid(order({'id': 41, 'sku': None, 'variant_id': 67584125567268, 'quantity': 1}, order_id=902))
+    raw_token = token_from(env.emails[0])
+    env.store.rows[('users', UID)]['subscription'] = {
+        'plan': 'unlimited_v2',
+        'status': 'active',
+        'stripe_subscription_id': 'sub_live_schedule',
+        'current_period_end': int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp()),
+    }
+    with pytest.raises(grants.ClaimError) as error:
+        grants.claim_with_token(UID, raw_token)
+    assert (error.value.status_code, error.value.reason) == (409, 'has_plan')
+    assert 'subscription_promo' not in env.store.rows[('users', UID)]
