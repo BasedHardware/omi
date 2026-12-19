@@ -1411,18 +1411,16 @@ the documented lowercase words select a mode (`on`, `true`, `yes`, `enabled`,
 in every capture-coverage mode, so a typo disables the merge and never enables
 it.
 
-For an owner listed in `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS` (owner tags
-`sha256(uid)[:12]`, `pct:<N>` for owners whose `int(sha256(uid)[:8], 16) % 100`
-is below N, or `*`; default empty; a malformed `pct` entry admits no one), a pending live bridge whose assignment
-is refused with `v3_custody` (claims plus audio or deletion custody on either row)
-keeps the source as its own conversation
-and logs `event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment
-already does without an explicit target. Re-raising kept the projection follow-up
-and its enrichment retrying forever (#28140). The marker is not cleared, so a later
-bridge still retries the merge. Unlisted owners keep the raise. Pilot order: the
-blocked paid owners, then about 20 accounts checked on Home, then a `pct:5` hash
-cohort, then the fleet. A
-Dec 13 read-only measure found no second summaries, tasks, pushes or exports: the
+For an owner listed in `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS` (tags `sha256(uid)[:12]`,
+`pct:<N>` for `int(sha256(uid)[:8], 16) % 100 < N` (malformed admits no one), or `*`;
+default empty), a pending live bridge refused with `v3_custody` (claims plus audio or
+deletion custody on either row) keeps the source as its own conversation and logs
+`event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment already does
+without an explicit target. Re-raising kept the projection follow-up and its enrichment
+retrying forever (#28140). The marker is not cleared, so a later bridge still retries the
+merge. Unlisted owners keep the raise. Pilot order: the blocked paid owners, about 20
+accounts checked on Home, a `pct:5` hash cohort, then the fleet. A Dec 13 read-only
+measure found no second summaries, tasks, pushes or exports: the
 sources are v3 recordings (no-model path) and the 72 h age gate parks old ones.
 
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
