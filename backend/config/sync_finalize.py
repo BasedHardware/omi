@@ -16,12 +16,32 @@ def sync_finalize_target_recovery_enabled() -> bool:
 CUSTODY_KEEPS_SOURCE_OWNERS_ENV = 'SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS'
 
 
+def _in_percent_cohort(digest: str, entry: str) -> bool:
+    """``pct:<N>`` admits owners whose hash bucket is below N (0-100); anything else admits no one."""
+    raw = entry[len('pct:') :].strip()
+    if not raw.isascii() or not raw.isdigit():
+        return False
+    raw = raw.lstrip('0') or '0'
+    if len(raw) > 3 or int(raw) > 100:
+        return False
+    return int(digest[:8], 16) % 100 < int(raw)
+
+
 def sync_bridge_custody_keeps_source(uid: str) -> bool:
     """Owners whose pending live bridge keeps the source when v3 custody refuses the fold.
 
-    Owner tags (sha256(uid)[:12]) or ``*``, read per call. Default empty: everyone keeps the
-    re-raise until an owner is admitted, so old stuck receipts move only in pilot steps.
+    Owner tags (sha256(uid)[:12]), ``pct:<N>`` (owners whose ``int(sha256(uid)[:8], 16) % 100``
+    is below N) or ``*``, read per call. A malformed ``pct`` entry admits no one. Default empty:
+    everyone keeps the re-raise until an owner is admitted, so old stuck receipts move only in
+    pilot steps.
     """
     listed = {tag.strip().lower() for tag in os.getenv(CUSTODY_KEEPS_SOURCE_OWNERS_ENV, '').split(',')}
     listed.discard('')
-    return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
+    if not uid:
+        return False
+    if '*' in listed:
+        return True
+    digest = hashlib.sha256(str(uid).encode()).hexdigest()
+    return digest[:12] in listed or any(
+        _in_percent_cohort(digest, entry) for entry in listed if entry.startswith('pct:')
+    )
