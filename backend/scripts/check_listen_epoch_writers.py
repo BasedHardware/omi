@@ -493,10 +493,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) the users/{uid} doc (users.py:2527-2528)',
     ),
-    'backend/database/vector_db.py::upsert_memory_vector': _writer(
-        NOT_LIVE,
-        "The 'status' key is Pinecone memory-vector metadata (vector_db.py:494), upserted to Pinecone at :505. No Firestore conversation row is written.",
-    ),
     'backend/database/vector_db.py::upsert_memory_vectors_batch': _writer(
         NOT_LIVE,
         "The 'status' key is Pinecone metadata in a batch upsert (vector_db.py:547). No conversation row is written.",
