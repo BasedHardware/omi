@@ -37,6 +37,8 @@ from database.action_items_cache import (
     write_cached_list,
 )
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
+from config.llm_spend import pinecone_enabled
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from config.firestore_read_levers import lever_enabled
 from utils.action_items_list_guard import enforce_hot_client_list_ceiling, enforce_stale_client_list_refusal
 from utils.metrics import record_action_items_list_cache
@@ -148,6 +150,10 @@ def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> L
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
+        if isinstance(item, dict) and item.get('is_locked', False):
+            description = item.get('description') or ''
+            if isinstance(description, str):
+                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -339,6 +345,20 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
+            if data.get('completed') is True:
+                # The committed write alone proves the reminder must not fire:
+                # cancel it without the follow-up read (best-effort). A completed
+                # row reconciles to the cancel message, so reuse the shared path.
+                try:
+                    sync_action_item_reminder(
+                        user_id=uid,
+                        action_item_id=update['id'],
+                        description='',
+                        completed=True,
+                        due_at=None,
+                    )
+                except Exception:
+                    logger.warning('action_item_reminder_cancel_failed action_item_id=%s', update['id'])
             continue
         if not stored:
             continue
@@ -654,11 +674,6 @@ def get_action_items(
     has_more = truncated or len(action_items) > limit
     action_items = action_items[:limit]
 
-    for item in action_items:
-        if item.get('is_locked', False):
-            description = item.get('description') or ''
-            item['description'] = (description[:70] + '...') if len(description) > 70 else description
-
     response_items = _safe_action_item_responses(action_items, uid=uid)
     if truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
@@ -703,8 +718,11 @@ def search_action_items(
     limit: int = Query(10, ge=1, le=50, description="Maximum results"),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    """Semantic search across action items using vector similarity."""
-    action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    """Search action items: vector similarity, or term overlap when Pinecone is off."""
+    if pinecone_enabled():
+        action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    else:
+        action_item_ids = lexical_search_action_item_ids(uid, query, limit=limit)
     if not action_item_ids:
         return {"action_items": []}
 

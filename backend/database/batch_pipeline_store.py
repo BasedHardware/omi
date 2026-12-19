@@ -17,6 +17,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
 from config.firestore_read_levers import lever_enabled
+from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
@@ -40,6 +41,7 @@ from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLO
 from database.batch_pipeline_projection_followup_backfill import backfill_complete as followup_backfill_complete
 from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
 from database import batch_privacy_cert
@@ -48,6 +50,7 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import retire_deleted_conversation_head as retire_deleted_head
 from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
@@ -120,6 +123,7 @@ class Store(Protocol):
     ) -> list[str]: ...
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
     def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
@@ -178,6 +182,10 @@ class FirestoreTransaction:
         return cls(client, namespace, None)._ref('intakes', key)
 
     def _ref(self, table: str, key: str):
+        if table == 'go_custody':
+            return self.client.collection(PRIVACY_COLLECTION).document(key)
+        if table == 'users':
+            return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
             return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -364,7 +372,11 @@ class FirestoreTransaction:
         authorize_buffered_writes(self)
         self._recertify_expired_leases()
         for (table, key), value in self.writes.items():
-            self.transaction.set(self._ref(table, key), value)
+            # The shared privacy document also owns revocation and deletion state.
+            if table == 'go_custody':
+                self.transaction.set(self._ref(table, key), value, merge=True)
+            else:
+                self.transaction.set(self._ref(table, key), value)
         for (table, key), fields in self.patches.items():
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():
@@ -557,6 +569,9 @@ class FirestoreStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         return quarantine_fenced(self.client, self.namespace, segment_id, now)
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        return retire_deleted_head(self.client, self.namespace, segment_id, now)
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
@@ -846,7 +861,7 @@ def recent_pending(
         .select(RECENT_PENDING_FIELDS)
         .limit(max(1, min(limit, 160)))
     )
-    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
+    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)]
 
 
 def first_ready_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:

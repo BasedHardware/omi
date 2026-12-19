@@ -85,6 +85,12 @@ func externalRamp(tx *docstore.Tx, uid string, rollback bool) error {
 	if err != nil {
 		return err
 	}
+	return CheckExternalRamp(ramp, uid, rollback)
+}
+
+// CheckExternalRamp checks the same snapshot for admission and owner transitions.
+// Only an explicit zero authorizes starting a handback.
+func CheckExternalRamp(ramp map[string]any, uid string, rollback bool) error {
 	revision, ok := ramp["revision"].(int64)
 	if !ok || revision < 0 || ramp["schema_version"] != int64(1) {
 		return queue.ErrState

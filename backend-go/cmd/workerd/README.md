@@ -13,6 +13,9 @@ The health listener serves `GET /health` and `GET /ready`. Readiness requires th
 Postgres migration checksums. The separate metrics listener serves `GET /metrics` for a
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
+A gauge whose database read fails or times out is left out of that scrape while every other
+metric is still served, and the session custody owner counts come from a once-a-minute pass,
+never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
 budget. The queue returns claims that have not reached a handler and cancels handlers already
@@ -93,6 +96,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
+| A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
 ## Preflight
 
@@ -202,6 +206,39 @@ not prove a transcript reached a conversation.
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
+
+## Paid-plan release
+
+`POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
+proof. Python calls it after it stores a newly paid plan. The handler runs
+`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
+unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
+or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+`"dry_run": true` answers the same, rolls the release back and is not counted.
+
+| Rule | Test |
+| --- | --- |
+| Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+
+## Compute route metrics
+
+Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
+arrivals. Unset disables the metrics and the extra SQL query. Sum rates of
+`omi_go_batch_route_chunks_total` by route and outcome across both services.
+`admitted` counts newly committed non-silent chunks, `settled` counts successful
+compute settlements including recovered receipts, and `failed` counts terminal
+compute reports. Expiry and privacy fences can also reduce depth.
+
+Use **max** across workerd replicas for the database-wide gauges under
+`omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
+settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
+measures time since intake of the oldest eligible chunk. `active_leases`
+counts unexpired reservations, including external GPU leases.
+
+Sum local Soniox and Modulate `slots_in_use`, and use the rate of
+`slot_seconds_total` for average busy slots over a window. Both include claim
+time. `http_429_total` includes retries and polling. GPU workers pull leases
+externally, so workerd cannot observe their physical slots or HTTP responses.
 
 ## Native recording sessions
 

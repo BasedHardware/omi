@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.redis_pager_route import CENSUS_INFO_RECEIVER, QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
+
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/provision_monitoring_alerts.py'
 
 
@@ -36,7 +38,16 @@ class FakeGrafana:
         self.live = copy.deepcopy(rules)
         self.writes = []
         self.ignore_writes = False
-        self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.contacts = [
+            {'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'},
+            {
+                'name': CENSUS_INFO_RECEIVER,
+                'type': 'telegram',
+                'disableResolveMessage': False,
+                'settings': {'disable_notification': True},
+                'secureFields': {'bottoken': True},
+            },
+        ]
         self.policies = None
         self.before_write = None
 
@@ -70,6 +81,33 @@ class FakeGrafana:
             else:
                 raise AssertionError(f'unexpected provisioning method {method}')
         return body
+
+
+def test_census_info_contact_requires_silent_telegram_and_existing_bot_token(provisioner):
+    contact = copy.deepcopy(FakeGrafana({}).contacts[1])
+    assert provisioner.census_info_contact_error([contact]) is None
+
+    visible = copy.deepcopy(contact)
+    visible['settings']['disable_notification'] = False
+    assert 'disable_notification=true' in provisioner.census_info_contact_error([visible])
+
+    tokenless = copy.deepcopy(contact)
+    tokenless['secureFields']['bottoken'] = False
+    assert 'authorized bot-token reference' in provisioner.census_info_contact_error([tokenless])
+
+    duplicated = [copy.deepcopy(contact), copy.deepcopy(contact)]
+    assert 'exactly one dedicated Telegram contact point' in provisioner.census_info_contact_error(duplicated)
+
+
+@pytest.mark.parametrize('scope', [None, 'census'])
+def test_census_apply_fails_closed_until_silent_info_contact_exists(provisioner, tmp_path, scope):
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({})
+    api.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+
+    with pytest.raises(ValueError, match='dedicated Telegram contact point'):
+        provisioner.reconcile(api, desired, backup=tmp_path / f'backup-{scope}', scope=scope)
+    assert api.writes == []
 
 
 def test_read_only_check_detects_paused_and_timing_drift_without_writes(provisioner):
@@ -647,9 +685,66 @@ def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
 
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
     scopes = provisioner.monitoring_scope.load()
-    assert set(scopes) == {'census'}
+    assert set(scopes) == {'census', 'device-signals'}
     for scope in scopes.values():
         assert provisioner.monitoring_scope.select_uids(scope)
+
+
+@pytest.mark.parametrize('drift', ['missing', 'query', 'paused', None])
+def test_device_signals_updates_only_two_existing_shadow_routes(provisioner, tmp_path, drift):
+    scope = provisioner.monitoring_scope.resolve('device-signals')
+    assert scope.dashboards == ()
+    uids = ['omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom']
+    original = 'omi-device-wedge-count-cap'
+    live = {uid: rule(uid) for uid in [*uids, original, 'omi-census-snapshot-blind']}
+    for item in live.values():
+        item['labels'].update(tier='page', audience='human')
+    desired = copy.deepcopy(provisioner.scoped_rules(live, scope))
+    assert list(desired) == uids
+    for item in desired.values():
+        item['labels'].update(tier='agent', audience='agent')
+        item['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    if drift == 'missing':
+        del live[uids[1]]
+    elif drift == 'query':
+        live[uids[1]]['data'] = [{'refId': 'changed'}]
+    elif drift == 'paused':
+        live[uids[1]]['isPaused'] = True
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    if drift:
+        with pytest.raises(ValueError, match='missing shadow or drift'):
+            provisioner.reconcile(api, desired, backup=backup, scope=scope.name)
+        assert not api.writes
+        return
+    assert provisioner.reconcile(api, desired, backup=backup, scope=scope.name) == []
+    assert [(method, path) for method, path, *_ in api.writes] == [('PUT', provisioner.API + '/' + uid) for uid in uids]
+    assert json.loads(backup.read_text())['rules'] == [live[uid] for uid in uids]
+    api.writes.clear()
+    assert provisioner.reconcile(api, desired, backup=tmp_path / 'retry', scope=scope.name) == []
+    assert not api.writes
+    # A reviewed rollback restores exactly the old route, even after a partial apply.
+    previous = provisioner.scoped_rules(live, scope)
+    api.live[uids[0]] = live[uids[0]]
+    assert provisioner.reconcile(api, previous, backup=tmp_path / 'rollback', scope=scope.name) == []
+    assert [path for _, path, *_ in api.writes] == [provisioner.API + '/' + uids[1]]
+    for uid in uids:
+        assert provisioner.comparable(api.live[uid]) == provisioner.comparable(previous[uid])
+
+
+@pytest.mark.parametrize('bad_side', ['live', 'desired'])
+def test_device_signals_refuses_muted_page_on_either_side(provisioner, tmp_path, bad_side):
+    uids = provisioner.monitoring_scope.DEVICE_SIGNAL_SHADOWS
+    desired = {uid: rule(uid) for uid in uids}
+    for item in desired.values():
+        item['labels'].update(tier='page', audience='human')
+    live = copy.deepcopy(desired)
+    invalid = live if bad_side == 'live' else desired
+    invalid[uids[1]]['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    api = FakeGrafana(live)
+    with pytest.raises(ValueError, match='unapproved shadow route|drift outside'):
+        provisioner.reconcile(api, desired, backup=tmp_path / 'backup', scope='device-signals')
+    assert not api.writes
 
 
 def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):
@@ -826,8 +921,9 @@ def queue_contacts(provisioner):
     return [phone, owner]
 
 
-@pytest.mark.parametrize('contact_state', ['absent', 'valid', 'invalid'])
-def test_full_apply_queue_contact_gate(provisioner, queue_contacts, tmp_path, monkeypatch, capsys, contact_state):
+def test_full_apply_does_not_defer_silent_queue_rules_without_phone_contact(
+    provisioner, queue_contacts, tmp_path, monkeypatch, capsys
+):
     desired = provisioner.load_rules(provisioner.RULES)
     queue_uids = provisioner.QUEUE_OWNER_UIDS | provisioner.QUEUE_PAGE_INSTANCES.keys()
     assert queue_uids <= desired.keys()
@@ -836,13 +932,8 @@ def test_full_apply_queue_contact_gate(provisioner, queue_contacts, tmp_path, mo
     api = FakeGrafana({existing_uid: previous})
     backup = tmp_path / 'backup.json'
     monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
-    if contact_state != 'absent':
-        phone = queue_contacts[0]
-        redis_url = phone['settings']['url'].removesuffix(provisioner.QUEUE_PUBLISH_PATH) + provisioner.PUBLISHER_PATH
-        api.contacts.extend([*queue_contacts, {'uid': provisioner.REDIS_CONTACT_UID, 'settings': {'url': redis_url}}])
-        api.policies = {'receiver': provisioner.RECEIVER}
-        if contact_state == 'invalid':
-            del phone['settings']['hmacConfig']
+    api.contacts.append(queue_contacts[1])
+    api.policies = {'receiver': provisioner.RECEIVER}
 
     monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture-token')
     monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--apply', '--backup-file', str(backup)])
@@ -851,15 +942,8 @@ def test_full_apply_queue_contact_gate(provisioner, queue_contacts, tmp_path, mo
     exit_code = provisioner.main()
     output = capsys.readouterr()
 
-    if contact_state == 'invalid':
-        assert exit_code == 1
-        assert 'missing verified timestamped HMAC' in output.err
-        assert not backup.exists()
-        assert api.writes == []
-        return
-
-    deferred = queue_uids if contact_state == 'absent' else set()
-    applied = desired.keys() - {provisioner.REDIS_PAGER_UID} - deferred
+    deferred = set()
+    applied = desired.keys() - {provisioner.REDIS_PAGER_UID}
     assert exit_code == 0
     assert set(api.live) == applied | {existing_uid}
     assert {body['uid'] for _, _, body, _ in api.writes} == applied
@@ -871,8 +955,10 @@ def test_full_apply_queue_contact_gate(provisioner, queue_contacts, tmp_path, mo
     snapshot = json.loads(backup.read_text())
     assert snapshot['rules'] == [previous]
     assert snapshot['created_uids'] == sorted(applied - {existing_uid})
-    if contact_state == 'absent':
-        assert api.live[existing_uid] == previous
+    assert not any(
+        api.live[uid]['notification_settings']['receiver'] == provisioner.QUEUE_PAGE_RECEIVER
+        for uid in QUEUE_SILENT_UIDS
+    )
 
 
 def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner, queue_contacts):
@@ -880,19 +966,80 @@ def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisio
 
     contacts = queue_contacts
     phone = contacts[0]
+    owner = contacts[1]
     url = phone['settings']['url']
     page = 'omi-flow-no-drain-6-page'
     desired = provisioner.load_rules(provisioner.RULES)
+    desired_rules = {page: desired[page]}
     root = {'receiver': routes.TELEGRAM_RECEIVER}
-    assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url) is None
-    assert routes.queue_contact_error([phone], {}, root, url)
-    assert routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url)
-    assert routes.queue_contact_error(contacts, {'another UID': desired[page]}, root, url)
-    assert routes.queue_contact_error(contacts, {}, {'receiver': routes.QUEUE_PAGE_RECEIVER}, url)
+    assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url, desired_rules) is None
+
+    live_phone_rule = {
+        **desired[page],
+        'notification_settings': {**desired[page]['notification_settings'], 'receiver': routes.QUEUE_PAGE_RECEIVER},
+    }
+    assert routes.queue_contact_error([owner], {page: live_phone_rule}, root, None, desired_rules) is None
+    assert routes.queue_contact_error([phone], {}, root, url, desired_rules)
+    assert (
+        routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url, desired_rules)
+        is None
+    )
+    assert routes.queue_contact_error(contacts, {'another UID': live_phone_rule}, root, None, desired_rules)
+    assert routes.queue_contact_error(contacts, {}, {'receiver': routes.QUEUE_PAGE_RECEIVER}, url, desired_rules)
+
+    desired_phone_rule = {
+        page: {
+            **desired[page],
+            'notification_settings': {**desired[page]['notification_settings'], 'receiver': routes.QUEUE_PAGE_RECEIVER},
+        }
+    }
+    assert routes.queue_contact_error(contacts, {}, root, url, desired_phone_rule) is None
+    assert routes.queue_contact_error([owner], {}, root, url, desired_phone_rule)
+    invalid_phone = copy.deepcopy(phone)
+    del invalid_phone['settings']['hmacConfig']
+    assert 'missing verified timestamped HMAC' in routes.queue_contact_error(
+        [invalid_phone, owner], {}, root, url, desired_phone_rule
+    )
     assert routes.rule_route_error(
         page, {**desired[page], 'notification_settings': {'receiver': routes.REDIS_PAGER_RECEIVER}}
     )
     assert routes.redis_receiver_scope_error({page: desired[page]}, root) is None
+
+
+def test_census_apply_migrates_live_queue_phone_rules_without_phone_contact(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    census_scope = provisioner.monitoring_scope.resolve('census')
+    desired = provisioner.scoped_rules(full_desired, census_scope)
+    assert QUEUE_SILENT_UIDS <= desired.keys()
+
+    live = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    for uid in provisioner.QUEUE_PAGE_INSTANCES:
+        live[uid] = {
+            **full_desired[uid],
+            'notification_settings': {
+                **full_desired[uid]['notification_settings'],
+                'receiver': provisioner.QUEUE_PAGE_RECEIVER,
+                'mute_time_intervals': [],
+            },
+        }
+
+    api = FakeGrafana(live)
+    api.contacts.append({'name': QUEUE_OWNER_RECEIVER, 'type': 'telegram', 'disableResolveMessage': False})
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+
+    errors = provisioner.reconcile(
+        api,
+        desired,
+        backup=tmp_path / 'census-backup.json',
+        scope='census',
+        canary_rules=full_desired,
+    )
+
+    assert errors == []
+    assert set(QUEUE_SILENT_UIDS) <= {body['uid'] for _, _, body, _ in api.writes}
+    assert all(api.live[uid]['notification_settings']['receiver'] == QUEUE_OWNER_RECEIVER for uid in QUEUE_SILENT_UIDS)
 
 
 @pytest.fixture

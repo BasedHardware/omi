@@ -45,7 +45,7 @@ class _AdmissionTransaction:
         row = self._tx.get(table, key)
         # Provider and source-alias enqueue bypass Scheduler but read the same fence.
         if table == 'owners':
-            require_python_admission(row)
+            require_python_admission(row, handles_external_handback=True)
         return row
 
     def __getattr__(self, attr):
@@ -65,20 +65,18 @@ class PythonAdmissionStore:
         return getattr(self._store, attr)
 
 
-def attempt_python_admission(admit, store, *args, **kwargs):
+def attempt_python_admission(admit, store, *args, reason='other', **kwargs):
     try:
         receipt = admit(PythonAdmissionStore(store), *args, **kwargs)
     except GoAdmissionRequired as redirect:
-        # No RPC or externally visible effect in the transaction callback.
-        batch_rollout.python_intake_error.inc()
+        # The aborted transaction is not a failed logical upload yet. The
+        # caller counts an unresolved redirect or retries after handback.
         return redirect.pin
     except Exception:
-        batch_rollout.python_intake_error.inc()
+        batch_rollout.python_intake('error', reason).inc()
         raise
-    if receipt.get('outcome') in ('batch', 'completed'):
-        batch_rollout.python_intake_ok.inc()
-    else:
-        batch_rollout.python_intake_error.inc()
+    ok = receipt.get('outcome') in ('batch', 'completed')
+    batch_rollout.python_intake('ok' if ok else 'error', reason).inc()
     return receipt
 
 

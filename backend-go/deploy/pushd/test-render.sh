@@ -42,10 +42,40 @@ if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|RE
   exit 1
 fi
 
-# Live settings: Redis from one Secret, read-only Firestore identity, prod database.
+grep -qF '{name: PUSHD_MAX_SESSIONS, value: "1000"}' <<<"$shadow"
+
+# Upgrades reusing pre-Service values must preserve the exact dark Deployment.
+upgrade="$(render --is-upgrade --set enabled=true --set-string "image.digest=$digest" --set service=null)"
+test "$upgrade" = "$shadow"
+
+# Mirror routing and trigger authentication are independent opt-ins.
+test -z "$(render --set service.enabled=true --set sharedSecretName=mirror)"
+fails "service.enabled: expected a boolean" --set-string service.enabled=false
+mirror=(--set enabled=true --set-string "image.digest=$digest" --set service.enabled=true)
+service="$(render "${mirror[@]}" --show-only templates/service.yaml)"
+grep -Fxq 'kind: Service' <<<"$service"
+grep -Fxq '  name: prod-omi-pushd' <<<"$service"
+grep -Fxq '  type: ClusterIP' <<<"$service"
+grep -A2 -Fx '  selector:' <<<"$service" | grep -Fxq '    app.kubernetes.io/name: pushd'
+grep -A2 -Fx '  selector:' <<<"$service" | grep -Fxq '    app.kubernetes.io/instance: prod-omi-pushd'
+grep -Fxq '      port: 8080' <<<"$service"
+grep -Fxq '      targetPort: http' <<<"$service"
+if grep -Eq 'annotations:|[nN]odePort|LoadBalancer|secretKeyRef|PUSHER_SHARED_SECRET' <<<"$(render "${mirror[@]}")"; then
+  echo "mirror routing must stay internal and credential-free by default" >&2
+  exit 1
+fi
+authenticated="$(render "${mirror[@]}" --set sharedSecretName=mirror)"
+test "$(grep -cF 'secretKeyRef:' <<<"$authenticated")" = 1
+grep -A2 -Fx '            - name: PUSHER_SHARED_SECRET' <<<"$authenticated" |
+  grep -Fq 'secretKeyRef: {name: "mirror", key: PUSHER_SHARED_SECRET}'
+
+# Live settings: Python's Redis sources, read-only Firestore identity, prod database.
 live="$(render --set enabled=true --set-string "image.digest=$digest" --set settings=live \
-  --set redisSecret=prod-omi-pushd-redis --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
-test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 3
+  --set redisSecret=prod-omi-backend-secrets --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
+test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 1
+grep -qF 'configMapKeyRef: {name: "prod-omi-backend-config", key: REDIS_DB_HOST}' <<<"$live"
+grep -qF '{name: REDIS_DB_PORT, value: "13151"}' <<<"$live"
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: REDIS_DB_PASSWORD}' <<<"$live"
 grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
@@ -58,9 +88,20 @@ fi
 # Live custody uses the writer identity even when a settings reader is configured.
 runtime=pushd-runtime@based-hardware.iam.gserviceaccount.com
 serve=(--set enabled=true --set-string "image.digest=$digest" --set mode=serve --set settings=live
-  --set redisSecret=prod-omi-pushd-redis --set custody=live)
+  --set redisSecret=prod-omi-backend-secrets --set custody=live --set privateCloudBucket=omi-private-cloud-sync
+  --set encryptionSecret=prod-omi-backend-secrets --set-string 'recordProducerProofCoverage=pusher\,pushd')
+fails "512Mi fits 13 sessions" "${serve[@]}"
+fails "512Mi fits 13 sessions" "${serve[@]}" --set maxSessions=14
+fails "positive integer maxSessions" "${serve[@]}" --set maxSessions=0
+fails "positive integer maxSessions" "${serve[@]}" --set maxSessions=1.5
+fails "whole Mi or Gi" "${serve[@]}" --set resources.limits.memory=512M
+fails "1Gi fits 32 sessions" "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=33
+render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/dev/null
+serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+grep -qE 'terminationGracePeriodSeconds: 90$' <<<"$custody"
+grep -qE 'terminationGracePeriodSeconds: 65$' <<<"$(render "${serve[@]}" --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$custody"
 grep -qFx "    iam.gke.io/gcp-service-account: \"$runtime\"" <<<"$custody"
 test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$custody")" = 1
@@ -70,6 +111,57 @@ fails "live custody needs" "${serve[@]}" --set settings=fixed
 fails "redisSecret" "${serve[@]}" --set redisSecret=
 fails "custodyServiceAccount" "${serve[@]}" --set custodyServiceAccount= --set firestoreServiceAccount=reader@example.com
 fails "custody must be off or live" "${serve[@]}" --set custody=other
+fails "privateCloudBucket and encryptionSecret" "${serve[@]}" --set privateCloudBucket=
+fails "privateCloudBucket and encryptionSecret" "${serve[@]}" --set encryptionSecret=
+fails "recordProducerProofCoverage=pusher,pushd" "${serve[@]}" --set-string recordProducerProofCoverage=pusher
+fails "recordProducerProofCoverage must be" "${serve[@]}" --set-string recordProducerProofCoverage=pushd
+grep -qF '{name: RECORD_PRODUCER_PROOF_COVERAGE, value: "pusher,pushd"}' <<<"$custody"
+grep -qF '{name: OMI_ENV_STAGE, value: "prod"}' <<<"$custody"
+grep -qF '{name: BUCKET_PRIVATE_CLOUD_SYNC, value: "omi-private-cloud-sync"}' <<<"$custody"
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: ENCRYPTION_SECRET}' <<<"$custody"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "false"}' <<<"$custody"
+for key in RECORD_TOKEN_LEASE_MODE RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT RECORD_TOKEN_LEASE_SECONDS RECORD_TOKEN_LEASE_DEPLOYED_AT; do
+  grep -qF "configMapKeyRef: {name: \"prod-omi-backend-config\", key: $key}" <<<"$custody"
+done
+fails "regionalRawLive: expected a boolean" "${serve[@]}" --set-string regionalRawLive=true
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$custody"
+grep -qF '{name: PUSHD_FCM, value: "shadow"}' <<<"$custody"
+grep -qF '{name: PUSHD_SPEAKER_LEARNING, value: "shadow"}' <<<"$custody"
+if grep -qE 'RECORD_PRODUCER_PROOF_COVERAGE|RECORD_TOKEN_LEASE|AUDIO_CANONICAL|ENCRYPTION_SECRET|BUCKET_PRIVATE_CLOUD_SYNC|OMI_ENV_STAGE|PUSHD_FCM|PUSHD_SPEAKER_LEARNING' <<<"$shadow$live"; then
+  echo "custody and serve adapter settings render only for live custody and serve mode" >&2
+  exit 1
+fi
+
+# Serve-only adapters: live needs serve mode; live speaker learning needs its readback and bindings.
+fails "devWebhooks=live needs mode=serve" --set enabled=true --set-string "image.digest=$digest" --set devWebhooks=live
+fails "fcm must be shadow or live" --set enabled=true --set-string "image.digest=$digest" --set fcm=on
+fails "live speaker learning needs" "${serve[@]}" --set speakerLearning.mode=live
+learning="$(render "${serve[@]}" --set devWebhooks=live --set fcm=live --set speakerLearning.mode=live \
+  --set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn \
+  --set speakerLearning.invokerServiceAccount=learn@example.com)"
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "live"}' <<<"$learning"
+grep -qF '{name: PUSHD_FCM, value: "live"}' <<<"$learning"
+grep -qF '{name: PUSHD_SPEAKER_LEARNING_READBACK, value: "approved"}' <<<"$learning"
+grep -qF '{name: SPEAKER_LEARNING_TASKS_INVOKER_SA, value: "learn@example.com"}' <<<"$learning"
+
+# Autoscaling: the HPA owns replicas when enabled.
+grep -qE '^  replicas: 0$' <<<"$custody"
+if grep -qE '^kind: HorizontalPodAutoscaler$' <<<"$shadow$custody"; then
+  echo "the HPA is opt-in" >&2
+  exit 1
+fi
+scaled="$(render "${serve[@]}" --set autoscaling.enabled=true)"
+grep -Fxq 'kind: HorizontalPodAutoscaler' <<<"$scaled"
+grep -Fxq '  minReplicas: 8' <<<"$scaled"
+grep -Fxq '  maxReplicas: 10' <<<"$scaled"
+grep -Fxq '          averageUtilization: 70' <<<"$scaled"
+if grep -qE '^  replicas:' <<<"$scaled"; then
+  echo "an autoscaled Deployment must not pin replicas" >&2
+  exit 1
+fi
+fails "autoscaling needs" "${serve[@]}" --set autoscaling.enabled=true --set autoscaling.minReplicas=0
+fails "autoscaling needs" "${serve[@]}" --set autoscaling.enabled=true --set autoscaling.maxReplicas=7
+fails "autoscaling.enabled: expected a boolean" "${serve[@]}" --set-string autoscaling.enabled=true
 
 # The serve memory budget reads the container's memory limit through the downward API.
 grep -A2 -Fx '            - name: PUSHD_POD_MEMORY_LIMIT_BYTES' <<<"$shadow" \
@@ -100,5 +192,30 @@ if out="$(helm template prod-omi-pusher "$chart" --namespace prod-omi-backend -f
   echo "expected a release-name rejection, got: $out" >&2
   exit 1
 fi
+
+# The prod serve overlay (row 22E) stays dark until its approvals, then renders the serve shape.
+overlay=(-f "$chart/values-prod-serve.yaml" --set-string "image.digest=$digest")
+fails "live app integrations need authorization approval" "${overlay[@]}"
+fails "backend-sync headroom approval" "${overlay[@]}" --set appIntegrations.authorizationApproved=true
+approved=("${overlay[@]}" --set appIntegrations.authorizationApproved=true --set appIntegrations.headroomApproved=true)
+fails "recordProducerProofCoverage=pusher,pushd" "${approved[@]}"
+approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
+fails "live speaker learning needs" "${approved[@]}"
+cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
+  --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+grep -qF '{name: PUSHD_MODE, value: "serve"}' <<<"$cutover"
+grep -qF '{name: PUSHD_MAX_SESSIONS, value: "140"}' <<<"$cutover"
+grep -A1 -Fx '            limits:' <<<"$cutover" | grep -Fxq '              memory: 4Gi'
+grep -Fxq 'kind: Service' <<<"$cutover"
+grep -Fxq 'kind: HorizontalPodAutoscaler' <<<"$cutover"
+grep -Fxq '  minReplicas: 10' <<<"$cutover"
+grep -Fxq '  maxReplicas: 12' <<<"$cutover"
+# Python's regional raw-live is on, so the serve pod refuses live custody until row 22A.
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
+grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
+for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
+  grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"
+done
+fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 echo "pushd chart render checks passed"

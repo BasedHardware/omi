@@ -98,6 +98,7 @@ func registeredUnits() registry {
 			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
 		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
 		mixed((*batch).content),
+		full((*batch).userMigration),
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),

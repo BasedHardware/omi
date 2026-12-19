@@ -3,7 +3,8 @@ import Foundation
 
 /// Pure resource-use policy shared by the native BLE manager and its tests.
 enum OmiBleEnergyPolicy {
-    static let batteryHistoryMinimumIntervalMs: Int64 = 60 * 60 * 1_000
+    static let batteryHistoryBucketMs: Int64 = 6 * 60 * 1_000
+    static let batteryHistoryHeartbeatMs: Int64 = 60 * 60 * 1_000
 
     static func audioBackgroundWindowEnabled(in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: "bleAudioBackgroundWindowEnabled") as? Bool ?? true
@@ -36,12 +37,14 @@ enum OmiBleEnergyPolicy {
         previousLevel: Int?,
         previousTimestampMs: Int64?,
         level: Int,
-        nowMs: Int64
+        nowMs: Int64,
+        chargingChanged: Bool = false
     ) -> Bool {
         guard let previousLevel, let previousTimestampMs else { return true }
-        if level != previousLevel { return true }
-        if nowMs - previousTimestampMs >= batteryHistoryMinimumIntervalMs { return true }
-        return false
+        if chargingChanged || nowMs < previousTimestampMs { return true }
+        // Keep at most one level change per bucket (1,680/week), without throttling live BLE.
+        if level != previousLevel { return nowMs / batteryHistoryBucketMs != previousTimestampMs / batteryHistoryBucketMs }
+        return nowMs - previousTimestampMs >= batteryHistoryHeartbeatMs
     }
 }
 

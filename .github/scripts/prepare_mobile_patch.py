@@ -25,11 +25,17 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
 # app/scripts ones from its diff guard and keeps every other build input.
 RELEASE_TOOLING = (
     "codemagic.yaml",
+    ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+    ".github/scripts/test_check_release_process_guards.py",
     ".github/scripts/collect_mobile_release_admission.py",
     ".github/scripts/verify_mobile_release_admission.py",
+    # The store base can still test a retired tag format during pre-push.
+    ".github/scripts/test_collect_mobile_release_admission.py",
+    ".github/scripts/test_verify_mobile_release_admission.py",
     "app/scripts/admit_android_source.sh",
     "app/scripts/build_provenance_dart_defines.sh",
     "app/scripts/shorebird_patch_args.sh",
+    "app/scripts/shorebird_patch_args_test.sh",
 )
 
 
@@ -83,6 +89,7 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/lib",
                 "app/test",
                 "app/integration_test",
+                "app/changelog/unreleased",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
         tooling = git("ls-tree", "-z", "refs/remotes/origin/main", "--", *RELEASE_TOOLING)

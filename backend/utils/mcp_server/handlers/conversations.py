@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, cast
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from config.llm_spend import pinecone_enabled
 from database import transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
@@ -290,6 +291,7 @@ def fetch_conversation_for_detail(
     *,
     extra_field_paths: Optional[List[str]] = None,
     expected_transcript_revision: Optional[str] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Optional[Dict[str, Any]]:
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
@@ -299,14 +301,17 @@ def fetch_conversation_for_detail(
         if expected_transcript_revision is not None
         else {}
     )
-    conversations = conversations_db.get_mcp_conversations_by_id(
-        uid,
-        [str(conversation_id)],
-        include_transcript=True,
-        include_discarded=False,
-        extra_field_paths=extra_field_paths,
-        **revision_options,
-    )
+    budget_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
+    with transcript_multipart.use_document_budget(budget):
+        conversations = conversations_db.get_mcp_conversations_by_id(
+            uid,
+            [str(conversation_id)],
+            include_transcript=True,
+            include_discarded=False,
+            extra_field_paths=extra_field_paths,
+            **revision_options,
+            **budget_options,
+        )
     return transcribing_hold.project(conversations[0]) if conversations else None
 
 
@@ -661,7 +666,7 @@ def get_conversation_by_id(
         uid,
         conversation_id,
         extra_field_paths=['structured.sections'] if view == 'outline' else None,
-        **({'expected_transcript_revision': revision or ''} if has_cursor else {}),
+        expected_transcript_revision=(revision or '') if has_cursor else None,
     )
     if conversation is None:
         raise ToolExecutionError(
@@ -1063,23 +1068,28 @@ def search_conversation_hits(
 
     vectors_ok = keyword_ok = True
     index_error: Optional[FailedPrecondition] = None
-    try:
-        vector_ids = resolve_mcp_conversation_search_ids(
-            uid,
-            query,
-            limit=limit,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            query_vectors=_query_configured_vectors,
-            embed_query=vector_db.embeddings.embed_query,
-        )
-    except FailedPrecondition as exc:
-        # An index still building is one index down: the keyword index may still answer.
-        logger.warning("MCP summary vector index not ready")
-        vector_ids, vectors_ok, index_error = [], False, exc
-    except Exception:
-        logger.warning("MCP summary vector search unavailable")
+    semantic_on = pinecone_enabled()
+    if not semantic_on:
+        # Pinecone Exit: keyword-only by policy (no embedding); coverage reports summary_vectors unavailable.
         vector_ids, vectors_ok = [], False
+    else:
+        try:
+            vector_ids = resolve_mcp_conversation_search_ids(
+                uid,
+                query,
+                limit=limit,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                query_vectors=_query_configured_vectors,
+                embed_query=vector_db.embeddings.embed_query,
+            )
+        except FailedPrecondition as exc:
+            # An index still building is one index down: the keyword index may still answer.
+            logger.warning("MCP summary vector index not ready")
+            vector_ids, vectors_ok, index_error = [], False, exc
+        except Exception:
+            logger.warning("MCP summary vector search unavailable")
+            vector_ids, vectors_ok = [], False
     try:
         keyword_ids = keyword_search_conversation_ids(
             uid,
@@ -1118,7 +1128,9 @@ def search_conversation_hits(
         # ranked holds at most 2*limit ids, so this second read stays bounded.
         conversations += hydrate(ranked[limit:])
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
-    if not (vectors_ok and keyword_ok) or not any(str(c.get('id')) in set(vector_ids) for c in conversations):
+    if not keyword_ok or (
+        semantic_on and (not vectors_ok or not any(str(c.get('id')) in set(vector_ids) for c in conversations))
+    ):
         record_fallback(
             component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
         )

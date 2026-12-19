@@ -13,7 +13,7 @@ from utils.conversations import phase_shadow
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import home_visibility_index, pipeline_ledger
+from database import home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -58,6 +58,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
@@ -1164,6 +1165,8 @@ def is_visible_conversation(
     """Whether a stored conversation may be put in front of a user or downstream job."""
     if not conversation:
         return False
+    if is_pre_pairing_quarantined(conversation):
+        return False
     if capture_only and conversation.get('v3_derived'):
         return False
     if (conversation.get('recording') and not include_recordings) or (hide_home and conversation.get('home_hidden')):
@@ -1467,14 +1470,17 @@ class _Scout:
     """
 
     def __init__(self, *, sort_field, include_recordings, hide_home, hydrate_fields=None):
-        self.fields = sorted({sort_field, 'recording', 'home_hidden', 'deleted'})
+        self.fields = sorted(
+            {sort_field, 'recording', 'home_hidden', 'home_hidden_reason', 'pre_pairing_quarantined', 'deleted'}
+        )
         self.include_recordings = include_recordings
         self.hide_home = hide_home
         self.hydrate_fields = hydrate_fields
 
     def hidden(self, row: Mapping[str, Any]) -> bool:
         return bool(
-            (row.get('recording') and not self.include_recordings)
+            is_pre_pairing_quarantined(row)
+            or (row.get('recording') and not self.include_recordings)
             or (self.hide_home and row.get('home_hidden'))
             or row.get('deleted')
         )
@@ -3057,6 +3063,8 @@ def get_conversations_without_photos(
                 'deleted',
                 'recording',
                 'home_hidden',
+                'home_hidden_reason',
+                'pre_pairing_quarantined',
                 'dream_duplicate_of',
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).
@@ -3320,10 +3328,10 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
-def prepare_mcp_card_for_read(data, uid):
+def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid)
+    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -3331,7 +3339,7 @@ def prepare_mcp_card_for_read(data, uid):
     return prepared
 
 
-def _prepare_mcp_conversation_for_read(data, uid):
+def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     deadline = data.pop('_mcp_multipart_read_deadline', None)
     fence = data.pop('_mcp_multipart_fence', None)
     raw = data.get('transcript_segments')
@@ -3350,7 +3358,7 @@ def _prepare_mcp_conversation_for_read(data, uid):
         ):
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
-    prepared = prepare_mcp_card_for_read(data, uid)
+    prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
     if prepared is None:
         return None
     prepared.pop('transcript_correction_overlay', None)
@@ -3454,7 +3462,7 @@ def _mcp_multipart_revision(
     )
 
 
-@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read, read_budget_arg='budget')
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
@@ -3590,6 +3598,27 @@ def mark_playback_deferred(uid: str, conversation_id: str, epoch: str) -> bool:
     return True
 
 
+def get_conversation_quarantine_status(
+    uid: str, conversation_id: str, *, firestore_client: Any = None
+) -> Literal['quarantined', 'missing', 'active']:
+    """Raw point lookup distinguishing quarantined, missing/deleted, and active conversation rows."""
+    client = firestore_client if firestore_client is not None else db
+    snap = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id).get()
+    if not getattr(snap, 'exists', False):
+        return 'missing'
+    data = snap.to_dict() or {}
+    if data.get('deleted'):
+        return 'missing'
+    if is_pre_pairing_quarantined(data):
+        return 'quarantined'
+    return 'active'
+
+
+def is_conversation_pre_pairing_quarantined(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+    """Raw internal point lookup returning whether one conversation document is pre-pairing quarantined."""
+    return get_conversation_quarantine_status(uid, conversation_id, firestore_client=firestore_client) == 'quarantined'
+
+
 class AudioFilesChanged(RuntimeError):
     """A concurrent projection writer invalidated the pusher's cached inventory."""
 
@@ -3606,12 +3635,15 @@ def update_conversation(
     *,
     record_owner_out: dict | None = None,
     expected_audio_files: list[dict] | None = None,
+    only_if_folder_unassigned: bool = False,
 ) -> bool:
     """Apply ``update_data`` to a conversation.
 
     Returns False when the conversation no longer exists, so callers that keep
     producing work for it (e.g. the pusher's private-cloud audio sync) can stop
     instead of writing into a deleted owner.
+    With only_if_folder_unassigned, an existing assignment or a user's explicit
+    choice also returns False.
     """
     lifecycle_fields = _LIFECYCLE_FIELDS.intersection(update_data)
     if lifecycle_fields:
@@ -3629,6 +3661,7 @@ def update_conversation(
                 update_data,
                 record_owner_out=record_owner_out,
                 expected_audio_files=expected_audio_files,
+                only_if_folder_unassigned=only_if_folder_unassigned,
             )
             break
         except _VisibilityPatchRaced:
@@ -3667,12 +3700,18 @@ class _VisibilityPatchRaced(Exception):
     pass
 
 
-def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files):
+def _update_conversation_once(
+    uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files, only_if_folder_unassigned
+):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    if only_if_folder_unassigned and (
+        current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
+    ):
+        return None
     changes_transcript = 'transcript_segments' in update_data
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
@@ -3728,18 +3767,21 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
         return doc_snapshot
+    requires_precondition = (
+        only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
+    )
+    fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
     try:
-        if expected_audio_files is None and not changes_visibility and not changes_transcript:
-            doc_ref.update(prepared_data)
+        if not requires_precondition:
+            home_feed_writer.update_conversation_unfenced(doc_ref, prepared_data, current, fence)
         else:
-            # Fence the source flags and audio inventory against concurrent updates.
-            doc_ref.update(
-                prepared_data, option=get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)
-            )
+            # Fence folder assignment, source flags and audio inventory against concurrent updates.
+            with home_feed_writer.fenced_known_dirty(home_feed_writer.dirty_receipt_path(doc_ref, current)):
+                doc_ref.update(prepared_data, option=fence())
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc
-        if not changes_visibility and not changes_transcript:
+        if not requires_precondition:
             raise
         raise _VisibilityPatchRaced() from exc
     except NotFound:

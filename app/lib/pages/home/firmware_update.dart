@@ -89,18 +89,27 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final answered = await _answered(
           () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
       if (!answered) return _failCheck();
-      final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
-          device.firmwareRevision.trim() == stableVersion?.trim();
+      final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
+      final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(current) && current == stableVersion;
+      final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+      // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
+      final floor = usable
+          ? DeviceUtils.firmwareFloor(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version'])
+          : FirmwareFloor.met;
       if (mounted) {
         setState(() {
-          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+          shouldUpdate = usable && floor == FirmwareFloor.met;
           isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : shouldUpdate
-                  ? ''
-                  : context.l10n.noStableFirmwareFound;
+              : switch (floor) {
+                  FirmwareFloor.belowMinimum => context.l10n.firmwareUpdateFirmwareTooOld,
+                  FirmwareFloor.currentUnknown => context.l10n.unableToDetermineFirmwareVersion,
+                  FirmwareFloor.met when usable => '',
+                  FirmwareFloor.met || FirmwareFloor.floorUnreadable => context.l10n.noStableFirmwareFound,
+                };
           isLoading = false;
         });
       }

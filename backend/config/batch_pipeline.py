@@ -49,6 +49,13 @@ def parked_job_sweeper_enabled() -> bool:
     return kill_switch('BATCH_PARKED_JOB_SWEEPER_ENABLED', log=False)
 
 
+def python_intake_refused() -> bool:
+    """Default off. On, the Python paths Go cannot take stop admitting: repair and
+    prior-content uploads answer the retryable 503, new coalescing holds and
+    allowance unparks stop. Accepted holds and parked units stay as they are."""
+    return os.getenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', '').strip().lower() == 'true'
+
+
 def projection_source_deleted_enabled() -> bool:
     """Ship-on no-text settlement for a deleted source without a tombstone or redirect."""
     return rollout_default_on(
@@ -269,9 +276,15 @@ def batched_recheck_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
 
 
-def dispatch_receipts_enabled() -> bool:
-    """SCA-5987 PR B: speculative dispatch receipts at the ASR handoff. Default off; anything but 'true' is off."""
-    return os.getenv('BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED', '').strip().lower() == 'true'
+DISPATCH_GRANT_MAX_AGE_ENV = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+DISPATCH_GRANT_MAX_AGE_CHOICES = {'15': 15, '60': 60}
+
+
+def dispatch_grant_max_age_seconds() -> int:
+    """SCA-5987 PR C: how old a unit's lease-time admission may be for its GPU submit to skip the
+    synchronous recheck. Only the exact strings '15' and '60' enable it; anything else is 0, which
+    rechecks every submit as before."""
+    return DISPATCH_GRANT_MAX_AGE_CHOICES.get(os.getenv(DISPATCH_GRANT_MAX_AGE_ENV, ''), 0)
 
 
 def dispatch_overlap_enabled() -> bool:
@@ -523,6 +536,11 @@ def recovery_dispatch_batch_size() -> int:
 
 RECOVERY_DISPATCH_INTERVAL_DEFAULT = 5.0
 RECOVERY_DISPATCH_INTERVAL_MAX = 60.0
+
+
+def inline_quarantine_sweep_enabled() -> bool:
+    """Keep the inline scan unless Release disables it alongside a dedicated dispatcher."""
+    return os.getenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', '').strip().lower() != 'false'
 
 
 def recovery_dispatch_interval_seconds() -> float:
@@ -848,6 +866,16 @@ def serving_projection_sweep_enabled() -> bool:
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP')
+
+
+def sweep_leader_only_enabled() -> bool:
+    """Default on (ops kill switch). A periodic serving pass runs the projection sweep only on the instance
+    holding the ``serving_sweep`` lease; every other instance skips it.
+
+    Off, it runs on every serving instance each tick, so its reads grow with the instance count. Commit and
+    owner wakes, follow-up discovery and attempts, the held-owner drain and Record admission stay on every
+    instance either way. The lease fails open. Kill switch: 'false'."""
+    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() != 'false'
 
 
 def projection_outbox_enabled() -> bool:

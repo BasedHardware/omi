@@ -77,7 +77,14 @@ With several serving instances, the periodic ticks (the supervisor and metrics
 scrapes) run maintenance (staging reap, artifact cleanup, enrichment sweep,
 quarantine discovery, lease recovery and the result-ready drain) on one instance
 per 60-second Firestore lease in `{namespace}_leases`. Projection sweeps and
-local samplers stay per instance. Fleet queue gauges use an independent
+local samplers stay per instance, except under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`
+(default on; kill switch `false`): a periodic pass runs the
+projection sweep only on the holder of its own 60-second `serving_sweep` lease,
+apart from maintenance so a slow maintenance pass never sets the sweep's
+cadence. Commit and owner wakes, follow-up discovery and attempts (the fleet's
+capacity for rows no wake names), the held-owner drain and Record admission stay
+on every instance. Non-holders count `outcome=leader_skip` on
+`omi_batch_projection_stock_passes_total`. Fleet queue gauges use an independent
 20-second `queue_metrics` lease in the same store (default sample cadence 40s,
 60s export freshness bound). GPU queue queries use the 60s per-pod fallback
 because autoscaling also consumes per-pod freshness. Set
@@ -164,7 +171,12 @@ RPC gates, so already accepted work drains after rollback.
   retry_after:{segment_id:seconds}}`. Rechecks current fresh restrictions or
   reserves the full-content audio upper bound with the existing stable-content
   backfill quota guard, immediately before GPU compute. The seal is lease-token
-  fenced and required for completion.
+  fenced and required for completion. A worker with Parakeet phrase boosting armed
+  sends `X-Omi-Phrase-Vocabulary: 1` and may also get
+  `vocabularies:{owner_id:{hash,phrases[<=100]}}` for owners with an allowed lease
+  (SCA-9157). It is a hint, never part of the receipt: loads run off the admission
+  executor, wait at most 0.25 s after every decision is final, and a miss omits the
+  owner. Without the header the response and its reads are unchanged.
 - `POST /complete`: `{stage,token,result:{segment_id,result_uri,outcome}}`;
   returns `{accepted:bool}`. Exact duplicate completion is idempotent.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
@@ -1046,6 +1058,11 @@ priority, so these rows keep the fresh-lane fair-use checks (hard restriction,
 daily audio ceiling) and never draw on the backfill speech budget.
 
 ### Recovery dispatch loop
+
+`BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED` defaults on. Only explicit
+`false` skips the inline quarantine scan while the dedicated interval is
+positive. Restore `true` to resume both scans. Stock observation, explicit
+reconcile and the inline fallback with dispatch disabled remain active.
 
 `BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS` (default `5`; `off` or
 `<= 0` dispatches only from the serving pass): the serving runtime runs the

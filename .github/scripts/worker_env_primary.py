@@ -37,10 +37,18 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}",
         re.compile(r"https://backend-(?:integration|sync)-hhibjajaja-uc\.a\.run\.app"),
     ),
-    # SCA-5987 PR B: speculative dispatch receipts; activation and rollback without an image roll.
-    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": (
-        "dispatchReceiptsEnabled",
-        "- {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}",
+    # SCA-5987 PR C: lease-grant validity window for the GPU submit recheck. Only 0, 15 and 60; the
+    # reviewed production value is David's 60 (2026-12-16). Activation and rollback without an image roll.
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": (
+        "dispatchGrantMaxAgeSeconds",
+        "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",
+        re.compile(r"0|15|60"),
+    ),
+    # SCA-9157: arms per-owner Parakeet phrase boosting on the primary; unset is off. Safe only once
+    # backend-integration serves the batch_parakeet_phrase_boost owner cohort (boosts nobody until it admits).
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": (
+        "parakeetPhraseBoostingEnabled",
+        "- {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}",
         re.compile(r"true"),
     ),
 }

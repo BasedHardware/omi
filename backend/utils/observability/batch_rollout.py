@@ -13,7 +13,7 @@ _REVISION = os.getenv('K_REVISION', '')
 INTAKE = Counter(
     'omi_batch_rollout_intake_total',
     'Logical Batch upload admission attempts at the shared Python edge',
-    ('engine', 'outcome', 'serving_revision'),
+    ('engine', 'outcome', 'reason', 'serving_revision'),
 )
 FAILURES = Counter(
     'omi_batch_rollout_failures_total',
@@ -21,10 +21,11 @@ FAILURES = Counter(
     ('engine', 'reason', 'serving_revision'),
 )
 SESSION = Counter(
-    'omi_batch_rollout_session_total',
-    'Durable Batch first-summary deliveries and fenced terminal first-summary failures',
+    'omi_batch_rollout_session_settlements_total',
+    'First terminal settlement of a Batch first-summary obligation',
     ('engine', 'outcome', 'serving_revision'),
 )
+SESSION_ERROR_RECEIPT = 'batch_rollout_session_error_settled'
 CLOSED_BUCKETS = (30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800)
 CLOSED_TO_SUMMARY = Histogram(
     'omi_batch_rollout_closed_to_summary_seconds',
@@ -44,14 +45,21 @@ EXTERNAL_SUBMIT = Counter(
     'External Go Batch admission submits attempted after the cohort recheck, and those not sent by the admission deadline',
     ('outcome', 'serving_revision'),
 )
+# Fresh sync admissions funded or flagged as BYOK, by engine: Release reads the Python share
+# while GO_BATCH_BYOK_SYNC_PERCENT ramps (SCA-4373).
+BYOK_INTAKE = Counter(
+    'omi_batch_rollout_byok_intake_total',
+    'Fresh BYOK sync upload admissions, by engine',
+    ('engine', 'serving_revision'),
+)
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
-python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
-python_intake_error = INTAKE.labels('python', 'error', _REVISION)
-go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
-go_intake_error = INTAKE.labels('go', 'error', _REVISION)
+go_intake_ok = INTAKE.labels('go', 'ok', '', _REVISION)
+go_intake_error = INTAKE.labels('go', 'error', '', _REVISION)
+python_byok_intake = BYOK_INTAKE.labels('python', _REVISION)
+go_byok_intake = BYOK_INTAKE.labels('go', _REVISION)
 # Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
-go_intake_deadline = INTAKE.labels('go', 'deadline', _REVISION)
+go_intake_deadline = INTAKE.labels('go', 'deadline', '', _REVISION)
 go_external_submit_attempted = EXTERNAL_SUBMIT.labels('attempted', _REVISION)
 go_external_submit_deadline = EXTERNAL_SUBMIT.labels('deadline', _REVISION)
 go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
@@ -65,6 +73,11 @@ for _engine in ('go', 'python'):
         CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
     for _outcome in ('ok', 'error'):
         SESSION.labels(_engine, _outcome, _REVISION)
+
+
+def python_intake(outcome: str, reason: str):
+    """Python admissions by why the upload stayed on Python (``intake.python_intake_reason``)."""
+    return INTAKE.labels('python', outcome, reason, _REVISION)
 
 
 def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
@@ -82,6 +95,13 @@ def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
     ):
         return None
     return engine, accepted
+
+
+def observe_byok_intake(engine: str, request_keys: bool, user: Mapping[str, Any]) -> None:
+    """Count a fresh admission in the BYOK refusals' population: request keys, or BYOK active or unknown."""
+    byok = user.get('byok', {})
+    if request_keys or not isinstance(byok, Mapping) or byok.get('active', False) is not False:
+        BYOK_INTAKE.labels(engine, _REVISION).inc()
 
 
 def observe_session(engine: str, outcome: str) -> None:

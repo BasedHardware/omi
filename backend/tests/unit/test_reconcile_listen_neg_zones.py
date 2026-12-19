@@ -470,7 +470,6 @@ class ListenDrainingWorkflowContractTest(unittest.TestCase):
             "Run the protected weighted Listen rollout",
             "Upgrade backend-listen Helm chart",
             "Roll back backend-listen Helm release",
-            "Replace only the admitted Listen image",
         ):
             self.assertGreater(names.index(later), index)
 
@@ -478,7 +477,7 @@ class ListenDrainingWorkflowContractTest(unittest.TestCase):
         condition = step["if"]
         self.assertIn("github.event.inputs.environment == 'prod'", condition)
         self.assertIn("(github.event.inputs.mode || 'deploy') == 'deploy'", condition)
-        for mode in ("weighted", "image-only", "rollback"):
+        for mode in ("weighted", "rollback"):
             self.assertIn(f"inputs.mode == '{mode}'", condition)
         self.assertEqual(step["continue-on-error"], "${{ inputs.mode == 'rollback' }}")
         script = step["run"]

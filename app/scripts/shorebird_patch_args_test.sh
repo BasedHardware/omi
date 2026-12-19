@@ -3,7 +3,8 @@ set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/shorebird_patch_args.sh"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-cd "$fixture"
+mkdir "$fixture/source"
+cd "$fixture/source"
 git init -q
 commit() { git -c user.name=test -c user.email=test@example.org commit --allow-empty -qm fixture; }
 tag() { git -c user.name=test -c user.email=test@example.org tag -a "$CM_TAG" -m "$1"; }
@@ -41,6 +42,24 @@ for platform in ios android; do
   git tag "$CM_TAG"
   refuse "$platform"
 done
+# Codemagic checks out tags at depth one. Fetching the base by SHA alone
+# does not reconnect the shallow boundary, even if the object is present.
+for platform in ios android; do
+  CM_TAG="v1.2.3+1111-r1-$platform-patch-cm"
+  clone="$fixture/clone-$platform"
+  git -c advice.detachedHead=false clone -q --no-local --depth 1 --branch "$CM_TAG" "$fixture/source" "$clone"
+  (
+    cd "$clone"
+    [[ "$(git rev-parse --is-shallow-repository)" == true ]]
+    if [[ "$platform" == android ]]; then
+      git fetch -q --depth 1 --no-tags origin "$base"
+    fi
+    [[ "$(bash "$script" "$platform" --print-base-sha)" == "$base" ]]
+    git merge-base --is-ancestor "$base" HEAD
+    [[ "$(git rev-parse HEAD)" == "$good" ]]
+  )
+done
+
 CM_TAG=v1.2.3+1111-r1-ios-patch-cm
 refuse android
 CM_TAG=v1.2.3+1111-r1-mobile-patch-cm
@@ -97,6 +116,19 @@ expect none app/lib/l10n/app_en.arb
 expect none app/setup/release-firebase/GoogleService-Info.plist
 expect none app/packages/plugin/pubspec.yaml
 
+# A main-based tag can sit farther from the store base.
+git checkout -q -B longer "$good"
+commit
+commit
+CM_TAG=v1.2.3+1111-r98-android-patch-cm
+tag "Omi OTA base android 1.2.3+1111 $flags"
+git -c advice.detachedHead=false clone -q --no-local --depth 1 --branch "$CM_TAG" . "$fixture/long"
+(
+  cd "$fixture/long"
+  [[ "$(bash "$script" android --print-base-sha)" == "$base" ]]
+  git merge-base --is-ancestor "$base" HEAD
+)
+
 # A base that exists but is not an ancestor of the patch cannot be spoofed.
 git checkout -q -B unrelated "$base"
 echo other >unrelated.txt
@@ -111,4 +143,10 @@ for platform in ios android; do
   refuse "$platform"
   refuse "$platform" --print-base-sha
 done
+git -c advice.detachedHead=false clone -q --no-local --depth 1 --branch "$CM_TAG" . "$fixture/spoof"
+(
+  cd "$fixture/spoof"
+  git fetch -q --no-tags origin "$unrelated"
+  refuse android --print-base-sha
+)
 echo "Patch identity and rejection checks passed."

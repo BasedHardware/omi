@@ -10,6 +10,7 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import contextvars
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import Future, wait
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+from google.api_core.exceptions import Aborted, InvalidArgument
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -44,6 +46,7 @@ from database.legal_holds import (
     destructive_operation_gate,
 )
 from utils.other.account_gate_http import account_gate_busy_http_exception
+from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
@@ -112,6 +115,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
 from models.app import App
@@ -186,15 +190,20 @@ from utils.product_metrics import extract_app_build, record_product_event
 from utils.product_telemetry import emit_product_event
 from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
 from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY,
     finish_list_budget,
     indexed_list_reads_enabled,
     list_read_budget_for_request,
+    resolve_list_read_max_documents,
     resolve_list_read_budget_seconds,
 )
+from utils.other.raise_site import raise_site_of, serialized_detail_bytes, tag_raise_site
 from utils.conversations.calendar_linking import (
     get_overlapping_calendar_event,
     write_conversation_link_to_calendar_event,
@@ -211,7 +220,11 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
+CONVERSATION_SEARCH_503_EVENT = 'conversation_search_503'
+CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
+CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
+
+from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
@@ -225,7 +238,7 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
-from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
 from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
@@ -313,7 +326,7 @@ def _get_valid_conversation_by_id(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
-    if conversation is None:
+    if conversation is None or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     if conversations_db.is_soft_deleted(conversation):
@@ -322,7 +335,11 @@ def _get_valid_conversation_by_id(
         conversation = conversations_db.get_sync_redirected_conversation(
             uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
         )
-        if not conversation or conversations_db.is_soft_deleted(conversation):
+        if (
+            not conversation
+            or conversations_db.is_soft_deleted(conversation)
+            or is_pre_pairing_quarantined(conversation)
+        ):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
     if conversation.get('recording') and not allow_recording:
@@ -1709,9 +1726,19 @@ def get_conversations(
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
         # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
-        pending_card = v3_pending_audio.card(uid)
-        if pending_card is not None:
-            conversations = [pending_card, *conversations]
+        try:
+            pending_card = v3_pending_audio.card(uid)
+        except v3_pending_audio.CardReadError:
+            record_fallback(
+                component='other',
+                from_mode='pending_audio_card',
+                to_mode='none',
+                reason='other',
+                outcome='degraded',
+            )
+        else:
+            if pending_card is not None:
+                conversations = [pending_card, *conversations]
     if response is not None:
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
@@ -1874,7 +1901,11 @@ def get_conversation_by_id(
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
-        pending_card = v3_pending_audio.card(uid)
+        try:
+            pending_card = v3_pending_audio.card(uid, read_budget=v3_pending_audio.DETAIL_READ_BUDGET_SECONDS)
+        except v3_pending_audio.CardReadError as error:
+            # A 404 tells the phone to discard its cached processing row.
+            raise HTTPException(503, "Pending audio temporarily unavailable", headers={"Retry-After": "2"}) from error
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
@@ -1892,6 +1923,13 @@ def get_conversation_by_id(
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
+        if conversation.get('v3_unopened'):
+            if background_tasks is not None:
+                background_tasks.add_task(v3_unopened.promote, uid, conversation)
+            else:
+                v3_unopened.promote(uid, conversation)
+            # The V3 detail widget starts its foreground stream on writing, even for completed cards.
+            conversation = {**conversation, 'tile_state': 'writing'}
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         enrichment_owed_log.note(explicit_open)
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
@@ -2146,11 +2184,18 @@ def patch_conversation_summary(
     response_model=ConversationStatusResponse,
 )
 def patch_conversation_segment_text(
-    conversation_id: str, data: UpdateSegmentTextRequest, uid: str = Depends(auth.get_current_user_uid)
+    conversation_id: str,
+    data: UpdateSegmentTextRequest,
+    background_tasks: BackgroundTasks,
+    uid: str = Depends(auth.get_current_user_uid),
 ):
     _get_valid_conversation_by_id(uid, conversation_id)
     result = conversations_db.update_conversation_segment_text(uid, conversation_id, data.segment_id, data.text)
-    if result != 'ok':
+    if result == 'account_gate_busy':
+        raise account_gate_busy_http_exception()
+    if result == 'vectors_pending':
+        background_tasks.add_task(retry_user_segment_vectors, uid, conversation_id)
+    elif result != 'ok':
         status, detail = TRANSCRIPT_EDIT_HTTP_ERRORS.get(result, (500, 'Transcript edit failed'))
         raise HTTPException(status_code=status, detail=detail)
     return {'status': 'Ok'}
@@ -2274,6 +2319,12 @@ def delete_conversation(
         LegalHoldActive,
         LegalHoldAuthorityUnavailable,
     ) as error:
+        raise account_gate_busy_http_exception() from error
+    # Raw Firestore transaction decorators report these two retryable failures
+    # outside the typed gate refusals. Keep unrelated ValueErrors unchanged.
+    except (Aborted, InvalidArgument, ValueError) as error:
+        if db_client_module.firestore_failure_reason(error) not in {'contention', 'expired_transaction'}:
+            raise
         raise account_gate_busy_http_exception() from error
 
 
@@ -3194,9 +3245,20 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
+    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
+    # Checked before the full read, so a revoked link answers like a private one.
+    try:
+        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+    if tombstoned:
+        raise HTTPException(status_code=404, detail="Conversation is private")
+
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Conversation is private") from exc
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
@@ -3272,6 +3334,7 @@ async def _search_exact_conversation_reference(
     end_timestamp: Optional[int],
     *,
     read_budget: ListReadBudget | None = None,
+    candidates_only: bool = False,
 ) -> Dict[str, Any]:
     read_options = {"read_budget": read_budget} if read_budget is not None else {}
     exact_page, exact_per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
@@ -3283,7 +3346,7 @@ async def _search_exact_conversation_reference(
         include_discarded=bool(search_request.include_discarded),
         **read_options,
     )
-    if read_budget is None:
+    if not candidates_only:
         await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
         conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     conversations = [
@@ -3294,7 +3357,7 @@ async def _search_exact_conversation_reference(
     ]
     if exact_page != 1:
         conversations = []
-    if read_budget is None:
+    if not candidates_only:
         conversations = [transcribing_hold.project(row) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
@@ -3312,6 +3375,7 @@ async def _browse_speaker_conversations(
     end_timestamp: Optional[int],
     request: Request | None,
     response: Response | None,
+    budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     # Browsing one speaker's conversations: Typesense cannot filter by speaker, so walk Firestore
     # (a post-filter over Typesense's first page only ever found the latest 20 conversations).
@@ -3319,9 +3383,10 @@ async def _browse_speaker_conversations(
     include_discarded = bool(search_request.include_discarded)
     start_dt = datetime.fromtimestamp(start_timestamp, tz=timezone.utc) if start_timestamp is not None else None
     end_dt = datetime.fromtimestamp(end_timestamp, tz=timezone.utc) if end_timestamp is not None else None
-    budget = await run_blocking(
-        db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
-    )
+    if budget is None:
+        budget = await run_blocking(
+            db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
+        )
     # Admit recoverable matches before the helper drops locked rows, but persist
     # only this response page, not skipped pages or the scan's lookahead.
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
@@ -3358,7 +3423,55 @@ async def search_conversations_endpoint(
     request: Request = None,  # type: ignore[assignment]
     response: Response = None,  # type: ignore[assignment]
 ):
-    return await _search_conversation_page(search_request, uid, request, response)
+    request_state = getattr(request, 'state', None)
+    started = getattr(request_state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    speaker_browse = bool(search_request.speaker_id and not (search_request.query or '').strip())
+    max_documents = None
+    if speaker_browse:
+        max_documents = min(
+            conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS,
+            resolve_list_read_max_documents(owner_uid=uid),
+        )
+    budget = list_read_budget_for_request(
+        request,
+        route='conversation-search',
+        seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+        max_documents=max_documents,
+    )
+    timeout_seconds = budget.remaining_seconds
+    if speaker_browse:
+        timeout_seconds += LIST_READ_SERIALIZATION_HEADROOM_SECONDS
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except (TimeoutError, ListReadBudgetExhausted) as exc:
+        error = tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
+        )
+        _log_conversation_search_503(error, started)
+        raise error from exc
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            _log_conversation_search_503(exc, started)
+        raise
+
+
+def _log_conversation_search_503(error: HTTPException, started: float) -> None:
+    fields = {
+        'event': CONVERSATION_SEARCH_503_EVENT,
+        'route': '/v1/conversations/search',
+        'http_status': 503,
+        'raise_site': raise_site_of(error),
+        'body_bytes': serialized_detail_bytes(error.detail),
+        'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+    }
+    logger.warning(
+        '%s %s',
+        CONVERSATION_SEARCH_503_EVENT,
+        json.dumps(fields, sort_keys=True),
+        extra=fields,
+    )
 
 
 async def search_task_conversation_candidates(
@@ -3375,10 +3488,14 @@ async def _search_conversation_page(
     response: Response | None,
     *,
     candidate_budget: ListReadBudget | None = None,
+    request_budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     candidates_only = candidate_budget is not None
+    read_budget = candidate_budget or request_budget
     if search_request.speaker_id and search_request.speaker_id != 'user':
-        person = await run_blocking(db_executor, users_db.get_person, uid, search_request.speaker_id)
+        person = await run_blocking(
+            db_executor, users_db.get_person, uid, search_request.speaker_id, budget=read_budget
+        )
         if person is None:
             raise HTTPException(status_code=404, detail="Speaker not found")
 
@@ -3395,12 +3512,13 @@ async def _search_conversation_page(
             uid,
             start_timestamp,
             end_timestamp,
-            read_budget=candidate_budget,
+            read_budget=read_budget,
+            candidates_only=candidates_only,
         )
 
     if not candidates_only and search_request.speaker_id and not (search_request.query or '').strip():
         return await _browse_speaker_conversations(
-            search_request, uid, start_timestamp, end_timestamp, request, response
+            search_request, uid, start_timestamp, end_timestamp, request, response, budget=read_budget
         )
 
     effective_page, effective_per_page = clamp_conversation_search_pagination(
@@ -3420,6 +3538,7 @@ async def _search_conversation_page(
             end_date=end_timestamp,
             speaker_id=search_request.speaker_id,
             include_locked=True,
+            read_budget=read_budget,
         )
         return search_results
 
@@ -3427,13 +3546,13 @@ async def _search_conversation_page(
     # Typesense pagination stays stable. Snippets still attach for every hydrated hit.
     # Over-fetch candidates on page 1 so lock/speaker/date filters can still fill per_page.
     # Page 2 starts at the next Typesense page, so the per_page cut below keeps every hit of this one.
-    merge_cap = effective_per_page
-    if effective_page == 1 and (search_request.query or '').strip():
-        merge_cap = min(effective_per_page * 2, 250)
+    merge_chunks = effective_page == 1 and bool((search_request.query or '').strip())
+    merge_cap = min(effective_per_page * 2, 250) if merge_chunks else effective_per_page
+    typesense_unavailable = False
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
-            if effective_page == 1 and (search_request.query or '').strip() and vector_db.index is not None:
+            if merge_chunks and vector_db.index is not None and pinecone_enabled():
                 tasks.append(
                     tg.create_task(
                         search_transcript_conversation_ids(
@@ -3444,11 +3563,17 @@ async def _search_conversation_page(
                             ends_at=end_timestamp,
                             search_transcript_chunks=vector_db.search_transcript_chunks,
                             embed_query=vector_db.embeddings.aembed_query,
+                            budget=read_budget,
                         )
                     )
                 )
     except* ConversationSearchUnavailableError:
-        raise HTTPException(status_code=503, detail="Search temporarily unavailable")
+        typesense_unavailable = True
+    if typesense_unavailable:
+        raise tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_503_RAISE_SITE,
+        )
     search_results = tasks[0].result()
     transcript_ids: List[str] = tasks[1].result() if len(tasks) > 1 else []
     typesense_ids = [item.get('id') for item in search_results.get('items', []) if item.get('id')]
@@ -3460,7 +3585,7 @@ async def _search_conversation_page(
         page=effective_page,
         per_page=merge_cap,
     )
-    read_options = {"read_budget": candidate_budget} if candidate_budget is not None else {}
+    read_options = {"read_budget": read_budget} if read_budget is not None else {}
     conversations = await run_blocking(
         db_executor,
         lambda: conversations_db.get_conversations_by_id_without_photos(
@@ -3739,11 +3864,14 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    gated = conversation.get('v3_unopened') is True
+    if gated and request is not None and getattr(request, 'query_params', {}).get('status_poll') == '1':
+        detail_intent = '0'
     if detail_intent == '1':
         v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
-    promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
-    allow_generation = not first_open_gating or detail_intent != '0'
+    promote_llm = detail_intent == '1' and (gated or first_open_gating or background_outline_flex_enabled())
+    allow_generation = detail_intent == '1' if gated else not first_open_gating or detail_intent != '0'
     if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
         reconcile_pending = True
@@ -3770,6 +3898,12 @@ async def conversation_summary_stream(
             # on the fallback could clear the failure marker before the builder publishes.
             allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    if gated and promote_llm:
+        # Claim the foreground writer first. The queued task reuses its notes and handles memories.
+        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
+            if token:
+                await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+            raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',

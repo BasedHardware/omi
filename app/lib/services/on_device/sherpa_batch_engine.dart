@@ -14,6 +14,7 @@ import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/sockets/on_device_transcript_quality_gate.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
+import 'package:omi/utils/isolate_parent_exit.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Decoder threads. Two keeps a charging run off the phone's big cores most of the time; energy and
@@ -30,9 +31,9 @@ class PcmSamples {
 }
 
 /// Reads one bounded native decode window from a canonical mono PCM16 WAV.
-PcmSamples decodePcm16Wav(Uint8List bytes) {
+PcmSamples decodePcm16Wav(Uint8List bytes, {AsrModelId model = AsrModelId.parakeetV3}) {
   final (pcm, rate) = _readWav(bytes);
-  return _decodePcm(pcm, rate);
+  return _decodePcm(pcm, rate, model);
 }
 
 /// Server-held WAVs can contain longer audio and trailing RIFF metadata.
@@ -63,7 +64,34 @@ PcmSamples decodePcm16Wav(Uint8List bytes) {
   return (Uint8List.sublistView(bytes, 44, 44 + length), rate);
 }
 
-PcmSamples _decodePcm(Uint8List bytes, int rate) {
+class SherpaShortWindow extends FormatException {
+  const SherpaShortWindow() : super('PCM too short for a speech frame');
+}
+
+// Parakeet needs half a 10 ms feature shift to produce even one frame.
+// Below that, ONNX can throw across the native boundary and abort the app.
+int _minimumSamples(int rate) => (rate + 199) ~/ 200;
+
+/// Keep the last two windows of a long WAV decodable without padding or losing samples.
+Iterable<({int offset, Uint8List bytes})> sherpaPcmWindows(Uint8List audio, int rate,
+    {AsrModelId model = AsrModelId.parakeetV3}) sync* {
+  if (rate <= 0) throw const FormatException('Invalid sample rate');
+  final maxBytes = rate * 2 * OnDeviceTuning.decodeChunkSeconds;
+  for (var offset = 0; offset < audio.length;) {
+    var end = min(offset + maxBytes, audio.length);
+    final tail = audio.length - end;
+    if (model == AsrModelId.parakeetV3 && tail > 0 && tail < 2 * _minimumSamples(rate)) {
+      end -= 2 * ((rate + 99) ~/ 100);
+    }
+    yield (offset: offset, bytes: Uint8List.sublistView(audio, offset, end));
+    offset = end;
+  }
+}
+
+PcmSamples _decodePcm(Uint8List bytes, int rate, AsrModelId model) {
+  if (model == AsrModelId.parakeetV3 && bytes.length < 2 * _minimumSamples(rate)) {
+    throw const SherpaShortWindow();
+  }
   if (bytes.length > rate * 2 * OnDeviceTuning.decodeChunkSeconds) {
     throw const FormatException('WAV exceeds the native decode window');
   }
@@ -155,8 +183,9 @@ sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir, St
 }
 
 class _WorkerStart {
-  const _WorkerStart(this.reply, this.spec, this.dir, this.language, this.guard);
+  const _WorkerStart(this.reply, this.parent, this.spec, this.dir, this.language, this.guard);
   final SendPort reply;
+  final Isolate parent;
   final AsrModelId spec;
   final String dir;
   final String language;
@@ -190,7 +219,8 @@ class SherpaBatchEngine {
     final replies = StreamIterator<dynamic>(port);
     Isolate? isolate;
     try {
-      isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, spec.id, dir, language, guard),
+      isolate = await Isolate.spawn(
+          _worker, _WorkerStart(port.sendPort, Isolate.current, spec.id, dir, language, guard),
           onError: port.sendPort, onExit: port.sendPort, debugName: 'sherpa-asr');
       if (!await replies.moveNext()) throw StateError('Speech engine did not start');
       final first = replies.current;
@@ -254,11 +284,11 @@ class SherpaBatchEngine {
     }
     final isWhisper = spec.id == AsrModelId.whisperSmall || spec.id == AsrModelId.whisperBase;
     final whisperGate = isWhisper ? OnDeviceTranscriptQualityGate() : null;
-    final port = ReceivePort();
+    // Also ends when a destroyed engine never sends null, so the recognizer and the isolate group go too.
+    final port = WorkerPort(start.parent);
     start.reply.send(port.sendPort);
     try {
-      await for (final message in port) {
-        if (message == null) break;
+      await for (final message in port.requests) {
         try {
           final (buffer, allowLongAudio) = message as (TransferableTypedData, bool);
           final (audio, rate) = _readWav(buffer.materialize().asUint8List());
@@ -268,9 +298,8 @@ class SherpaBatchEngine {
           }
           final texts = <String>[];
           final words = <OnDeviceWord>[];
-          for (var offset = 0; offset < audio.length; offset += windowBytes) {
-            final window = Uint8List.sublistView(audio, offset, min(offset + windowBytes, audio.length));
-            final pcm = _decodePcm(window, rate);
+          for (final (:offset, bytes: window) in sherpaPcmWindows(audio, rate, model: spec.id)) {
+            final pcm = _decodePcm(window, rate, spec.id);
             sherpa.OfflineRecognizerResult decode() {
               final stream = recognizer.createStream();
               try {

@@ -688,7 +688,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
         r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
-        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "off"},'
         r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
@@ -739,6 +739,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "SYNC_PHASE_METRICS_EXPORT_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_PHASE_METRICS_PROJECT", "value": "based-hardware-dev"},',
         payload,
+        flags=re.DOTALL,
+    )
+    # SCA-7495: the serving-off residual loops switch is pinned on backend-integration only.
+    payload = re.sub(
+        r'("backend-integration":\s*\{.*?"env":\s*\[)',
+        r'\1\n        {"name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF", "value": "true"},',
+        payload,
+        count=1,
         flags=re.DOTALL,
     )
     # These gateway/secret fixtures still need the dedicated public v2 binding.
@@ -2747,7 +2755,7 @@ def test_backend_listen_chart_only_workflow_preserves_runtime_project(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(ROOT.parent / '.github/scripts/listen_overlay_evidence.py'),
+            str(ROOT.parent / '.github/scripts/listen_helm_argv.py'),
             'argv',
             '--output',
             str(argv_file),

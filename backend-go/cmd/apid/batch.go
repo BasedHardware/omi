@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -44,6 +45,7 @@ const registrySeriesBudget = 10_000
 type batch struct {
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
+	uploadReady   bool
 	uploadPool    *pgxpool.Pool
 	uploadObjects session.ObjectStore
 	mode          SelectionMode
@@ -219,7 +221,7 @@ func (a admitted) Tenant() string { return a.tenant }
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case synchttp.UploadName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -252,18 +254,8 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	if needsDocs && opt.mode == ModeFull && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Mode == ModeFull }) && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		return errors.New("full write units require the loopback Firestore emulator")
 	}
-	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
-	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-	// The conversation list's Home negotiation reads Python's client markers when Redis is set.
-	optional := slices.ContainsFunc(selected, usesRateLimiter) || slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "conversations" })
-	if b.redisRequired || (host != "" && port != "" && optional) {
-		if host == "" || port == "" {
-			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
-		}
-		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
-		if err != nil {
-			return err
-		}
+	if err = b.openRedis(selected); err != nil {
+		return err
 	}
 	if needsDocs {
 		if err = b.openDocs(startup, auth, opt.names); err != nil {

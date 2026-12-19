@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
@@ -23,7 +24,7 @@ from utils.executors import db_executor, get_rollout_executor, run_blocking, sto
 from utils.other.raw_audio import CapturePack
 from utils.other.storage import archive_capture_bytes
 from utils.other.audio_outbox import commit_capture
-from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
+from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESSURE, record_failure, record_would_drop
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
 
@@ -38,6 +39,7 @@ def _receipt_frame(row):
 class LiveAudioArchive:
     def __init__(self, host):
         self.host = host
+        self.background_stt_exposed = False
         self.shared_receipts: bool | None = None
         self.packs: dict[int, CapturePack] = {}
         self.failed = False
@@ -203,10 +205,17 @@ class LiveAudioArchive:
         ):
             await self.flush(channel)
 
+    def note_background_stt_risk(self) -> None:
+        # A pack can fail after foreground resume or during disconnect. Keep
+        # exposure for the receiver lifetime, never across client reconnects.
+        if self.background_stt_exposed:
+            BACKGROUND_STT_LAST_RISK.set(time.time())
+
     def _disable(self, reason: str):
         if self.durable:
             self.failed = True
             record_would_drop('raw_pack')
+            self.note_background_stt_risk()
             record_failure('raw_commit')
             return
         if not self.failed:
@@ -231,6 +240,7 @@ class LiveAudioArchive:
                 return
             BACKPRESSURE.labels(stage='raw_capacity').inc()
             record_would_drop('raw_capacity')
+            self.note_background_stt_risk()
             done, _ = await asyncio.wait(tuple(self.inflight), return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()  # Refusal propagates before removing the active pack.
@@ -419,7 +429,7 @@ class LiveAudioArchive:
                     if frame['samples'] > 0
                 ]
                 if spans:
-                    if not await run_blocking(
+                    outcome = await run_blocking(
                         db_executor,
                         note_server_batch_audio,
                         request.uid,
@@ -427,7 +437,16 @@ class LiveAudioArchive:
                         min(start for start, _ in spans),
                         max(end for _, end in spans),
                         **self._producer_kwargs(pack.conversation_id),
-                    ):
+                    )
+                    if outcome == 'finalized':
+                        # commit_capture verified both immutable generations and published
+                        # playback discovery. A late pack must still belong to this recording.
+                        if receipt.conversation_id != pack.conversation_id or receipt.samples != sum(
+                            frame['samples'] for frame in frames
+                        ):
+                            raise RuntimeError('late audio receipt does not match recording')
+                        logging.getLogger(__name__).info('event=listen_batch_audio outcome=late_commit_retained')
+                    elif outcome is not True:
                         raise RuntimeError('desktop batch capture owner unavailable')
             # A failed/disconnected delivery leaves the producer unacknowledged;
             # receipt loss is safe because the immutable media remains indexed.
@@ -482,6 +501,7 @@ class LiveAudioArchive:
                         task.result()
                     if pending:
                         record_would_drop('raw_timeout')
+                        self.note_background_stt_risk()
                         raise TimeoutError('audio custody not committed; producer remains unacknowledged')
                 elif pending:
                     self._disable('timeout')
@@ -517,4 +537,5 @@ class LiveAudioArchive:
             for task in done:
                 task.result()
         if any(pack.conversation_id == conversation_id for pack, _ in self.uncommitted.values()):
+            self.note_background_stt_risk()
             raise TimeoutError('retired recording custody remains pending')

@@ -557,7 +557,7 @@ def test_outline_prompt_keeps_one_stretch_as_one_conversation(monkeypatch):
     assert outline.STRETCH_RULE in prompt and outline.PASSIVE_RULE in prompt
     assert outline.CHANGE_STARTS_CONVERSATION not in prompt
     cached = outline.messages(_group(), timezone.utc, cache_prefix=True)
-    assert cached[0] == ('system', outline.OUTLINE_CACHE_PREFIX) and outline.COHESION_OVERRIDE in cached[1][1]
+    assert cached[0] == ('system', outline.outline_cache_prefix()) and outline.COHESION_OVERRIDE in cached[1][1]
     off(monkeypatch, v3_config.SURGICAL_COHESION_ENV)
     legacy = outline.messages(_group(), timezone.utc)[0][1]
     assert outline.CHANGE_STARTS_CONVERSATION in legacy and outline.STRETCH_RULE not in legacy

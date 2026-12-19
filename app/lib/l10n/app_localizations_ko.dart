@@ -960,10 +960,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get showShortConversationsDesc => '임계값보다 짧은 대화 표시';
 
   @override
-  String get showDiscardedConversations => '폐기된 대화 표시';
+  String get showDiscardedConversations => '필터링된 대화 표시';
 
   @override
-  String get showDiscardedConversationsDesc => '폐기된 것으로 표시된 대화 포함';
+  String get showDiscardedConversationsDesc => '홈에 필터링된 대화와 배경 소음 대화를 표시합니다';
 
   @override
   String get shortConversationThreshold => '짧은 대화 임계값';
@@ -12394,7 +12394,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get dreamReportEmptyTitle => '아직 실행 기록이 없어요';
 
   @override
-  String get dreamReportEmptyBody => 'Dream은 약 한 시간마다 계정에서 바뀐 내용을 살펴봅니다.';
+  String get dreamReportEmptyBody => '새 활동이 쌓이면 또는 지금 실행을 탭할 때마다 Dream이 백그라운드에서 패스를 실행합니다.';
 
   @override
   String get dreamReportScheduled => '예약';
@@ -13900,16 +13900,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '이번 달 한도에 도달했습니다. 녹음은 저장되어 있으며 한도가 $date에 초기화된 뒤 받아적습니다.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '새 녹음은 이 휴대폰에서 받아적습니다. 대기 중인 녹음은 한도가 $date에 초기화된 뒤 받아적습니다.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '녹음, $time';
   }
@@ -13931,18 +13921,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '한도가 $date에 초기화된 뒤 받아쓰기';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration 대기 중';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '한도가 $date에 초기화된 뒤 받아쓰기';
   }
 
   @override
@@ -15216,6 +15196,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '서버에서 대기 중인 업로드';
 
   @override
+  String get syncSectionUploaded => '업로드됨';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '오디오는 기기 또는 휴대전화에 안전하게 저장되어 있습니다';
 
   @override
@@ -15484,19 +15467,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => '새로고침하려면 Omi를 다시 시작하세요';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '분이 갱신되는 $date에 처리됩니다';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => '또는 플랜을 업그레이드하여 바로 처리할 수 있습니다';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date에 처리';
-  }
 
   @override
   String get transcriptHoldLineHint => '줄을 길게 누르면 말하는 사람의 이름을 지정할 수 있습니다.';
@@ -16267,21 +16237,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date에 분량이 갱신된 후 무료로 처리됩니다. 이번 달 분량으로 지금 처리하거나 업그레이드하세요.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date 이후 무료로 처리되며, 지금 처리하려면 업그레이드하세요';
-  }
 
   @override
   String get onDeviceChargingOnly => '충전 중에만 다운로드';
@@ -17248,4 +17203,108 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream이 백그라운드에서 계정을 정리합니다. 대화 속 오타와 잘못 알아들은 이름을 수정하고, 중복 항목을 병합하며, 이야기한 내용을 기억과 추천 작업으로 바꿔 줍니다.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      '각 실행은 한 번의 패스입니다. 지난 실행 이후 계정에서 변경된 내용을 점검합니다. Dream이 만든 변경은 최근 변경에서 되돌릴 수 있습니다.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '작업은 Google Tasks 계정에 동기화됩니다. Google Tasks는 마감 날짜만 유지하고 시간은 유지하지 않으므로, 설정한 시간에는 Omi 자체 알림이 여전히 알려 줍니다.';
+
+  @override
+  String get phoneRecordingsPickerTitle => '기기에 저장된 녹음';
+
+  @override
+  String get phoneRecordingsPickerHint => '클라우드에서 텍스트로 변환할 녹음을 선택하세요. 확인 전에는 아무것도 전송되지 않습니다.';
+
+  @override
+  String get phoneRecordingsSearch => '날짜 또는 시간으로 검색';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi에서 녹음';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개 선택됨',
+      one: '녹음 1개 선택됨',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '클라우드로 $duration 보내기';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 클라우드로 보내시겠습니까?',
+      one: '녹음 1개를 클라우드로 보내시겠습니까?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '저장된 대화 백업';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      '대화는 이미 저장되어 있습니다. 이 휴대전화 사본을 삭제하면 저장 공간이 확보되지만, 기기 내 텍스트 변환에서 놓친 짧은 구간은 복구할 수 없습니다.';
+
+  @override
+  String get storageDeleteBackups => '이 휴대전화에서 백업 삭제';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '대화 백업 $duration을(를) 삭제하시겠습니까?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      '저장된 대화는 그대로 유지됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 삭제 후 이 사본에서 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '저장된 대화 백업 $duration도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '연결 기록을 사용할 수 없음';
+
+  @override
+  String get restoreNoPlanHint => '활성화된 플랜을 찾을 수 없습니다. 구매에 Pro가 포함되어 있나요? 주문 이메일에서 링크나 코드를 확인하세요.';
+
+  @override
+  String get restoreEnterCode => '코드 입력';
+
+  @override
+  String get shopifyClaimUsed => '이 혜택은 이미 사용되었습니다.';
+
+  @override
+  String get shopifyClaimHasPlan => '이미 활성화된 플랜이 있습니다.';
+
+  @override
+  String get shopifyClaimRevoked => '이 혜택은 더 이상 사용할 수 없습니다.';
+
+  @override
+  String get shopifyClaimInvalid => '이 링크는 유효하지 않습니다. 주문 이메일에서 원래 링크를 확인하세요.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro는 $date까지 활성 상태입니다.';
+  }
 }

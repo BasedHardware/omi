@@ -977,10 +977,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showShortConversationsDesc => 'Unterhaltungen anzeigen, die kürzer als der Schwellenwert sind';
 
   @override
-  String get showDiscardedConversations => 'Verworfene Unterhaltungen anzeigen';
+  String get showDiscardedConversations => 'Gefilterte Unterhaltungen anzeigen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Als verworfen markierte Unterhaltungen einschließen';
+  String get showDiscardedConversationsDesc =>
+      'Gefilterte Unterhaltungen und Unterhaltungen mit Hintergrundgeräuschen auf dem Startbildschirm einbeziehen';
 
   @override
   String get shortConversationThreshold => 'Schwellenwert für kurze Unterhaltungen';
@@ -12668,7 +12669,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Noch keine Durchläufe';
 
   @override
-  String get dreamReportEmptyBody => 'Dream prüft etwa einmal pro Stunde, was sich in deinem Konto geändert hat.';
+  String get dreamReportEmptyBody =>
+      'Dream führt im Hintergrund einen Durchgang aus, sobald sich neue Aktivität angesammelt hat, oder wenn Sie auf Jetzt ausführen tippen.';
 
   @override
   String get dreamReportScheduled => 'Geplant';
@@ -14202,16 +14204,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Sie haben das Limit für diesen Monat erreicht. Ihre Aufnahmen sind gespeichert und werden transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Neue Aufnahmen werden auf diesem Telefon transkribiert. Wartende Aufnahmen werden transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Aufnahme, $time';
   }
@@ -14233,18 +14225,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkription, nachdem Ihr Limit am $date zurückgesetzt wird';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration warten';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Wird transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird';
   }
 
   @override
@@ -15546,6 +15528,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads, die auf dem Server warten';
 
   @override
+  String get syncSectionUploaded => 'Hochgeladen';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ihr Audio ist auf Ihrem Gerät oder Telefon sicher';
 
   @override
@@ -15824,19 +15809,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Starten Sie Omi neu, um den Wert zu aktualisieren';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Wird am $date verarbeitet, wenn sich Ihre Minuten erneuern';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Oder verarbeiten Sie sie sofort mit einem Plan-Upgrade';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Wird am $date verarbeitet';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Halte eine Zeile gedrückt, um zu benennen, wer spricht.';
@@ -16633,21 +16605,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nichts wartet auf die Verarbeitung';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden. Verarbeite sie jetzt mit den Minuten dieses Monats oder upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Wird nach dem $date kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Nur während des Ladens herunterladen';
@@ -17640,4 +17597,111 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Nur auf dem Gerät';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream räumt Ihr Konto im Hintergrund auf. Dabei korrigiert es Tippfehler und falsch gehörte Namen in Ihren Unterhaltungen, führt Duplikate zusammen und wandelt das, worüber Sie sprechen, in Erinnerungen und vorgeschlagene Aufgaben um.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Jeder Lauf ist ein Durchgang: eine Prüfung dessen, was sich seit dem letzten Durchgang in Ihrem Konto geändert hat. Jede Änderung von Dream können Sie unter Letzte Änderungen rückgängig machen.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ihre Aufgaben werden mit Ihrem Google Tasks-Konto synchronisiert. Google Tasks behält zwar das Fälligkeitsdatum, aber nicht die Uhrzeit, deshalb erinnert Sie Omi mit eigenen Erinnerungen weiterhin zu der von Ihnen festgelegten Zeit.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Aufnahmen auf dem Gerät';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Wählen Sie die Aufnahmen aus, die in der Cloud transkribiert werden sollen. Es wird nichts gesendet, bis Sie bestätigen.';
+
+  @override
+  String get phoneRecordingsSearch => 'Nach Tag oder Uhrzeit suchen';
+
+  @override
+  String get phoneRecordingFromOmi => 'Von Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen ausgewählt',
+      one: '1 Aufnahme ausgewählt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration an die Cloud senden';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen an die Cloud senden?',
+      one: '1 Aufnahme an die Cloud senden?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Backups gespeicherter Unterhaltungen';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Ihre Unterhaltungen sind bereits gespeichert. Wenn Sie diese Kopien auf dem Telefon löschen, geben Sie Speicherplatz frei. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich jedoch nicht wiederherstellen.';
+
+  @override
+  String get storageDeleteBackups => 'Backups von diesem Telefon löschen';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration an Unterhaltungs-Backups löschen?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Ihre gespeicherten Unterhaltungen bleiben erhalten. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht mehr aus diesen Kopien wiederherstellen. Die Synchronisierung wird beim Löschen angehalten.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Löscht auch $duration an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Verbindungsverlauf nicht verfügbar';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Kein aktiver Plan gefunden. Enthält Ihr Kauf Pro? Prüfen Sie Ihre Bestell-E-Mail auf einen Link oder Code.';
+
+  @override
+  String get restoreEnterCode => 'Code eingeben';
+
+  @override
+  String get shopifyClaimUsed => 'Dieses Angebot wurde bereits eingelöst.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sie haben bereits einen aktiven Plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dieses Angebot ist nicht mehr verfügbar.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Dieser Link ist ungültig. Prüfen Sie Ihre Bestell-E-Mail auf den ursprünglichen Link.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ist bis $date aktiv.';
+  }
 }

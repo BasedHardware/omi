@@ -90,6 +90,7 @@ typedef _HomeSnapshot = ({
   bool showsPendingFinishOnHome,
   bool hasActiveHomeFilter,
   bool showStarredOnly,
+  bool showFiltered,
   DateTime? selectedStartDate,
   DateTime? selectedEndDate,
   bool isSelectionModeActive,
@@ -114,6 +115,7 @@ _HomeSnapshot _homeSnapshot(ConversationProvider c, LocalRecordingsProvider r) =
       showsPendingFinishOnHome: c.showsPendingFinishOnHome,
       hasActiveHomeFilter: c.hasActiveHomeFilter,
       showStarredOnly: c.showStarredOnly,
+      showFiltered: c.showDiscardedConversations,
       selectedStartDate: c.selectedStartDate,
       selectedEndDate: c.selectedEndDate,
       isSelectionModeActive: c.isSelectionModeActive,
@@ -142,8 +144,6 @@ String conversationLoadMoreFilterKey({
   required DateTime? endDate,
   required bool starredOnly,
   required bool discarded,
-  required bool shortOnly,
-  required int shortThreshold,
 }) =>
     [
       query,
@@ -153,14 +153,15 @@ String conversationLoadMoreFilterKey({
       endDate?.toIso8601String() ?? '',
       starredOnly,
       discarded,
-      shortOnly,
-      shortThreshold,
     ].join('|');
 
 /// Home: one prompt at most, then every day newest first, its live row and rows, loading more as it
 /// scrolls. Search, folders, starred and places live in the search overlay the header's search
 /// button opens.
 class ConversationsPage extends StatefulWidget {
+  /// Test-only: how many Home row widgets were built.
+  static int rowWidgetBuilds = 0;
+
   const ConversationsPage({
     super.key,
     this.requestInitialLoad = true,
@@ -526,8 +527,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       endDate: provider.selectedEndDate,
       starredOnly: provider.showStarredOnly,
       discarded: provider.showDiscardedConversations,
-      shortOnly: provider.showShortConversations,
-      shortThreshold: provider.shortConversationThreshold,
     );
     if (_loadMoreFilterKey != filterKey) {
       _loadMoreFilterKey = filterKey;
@@ -686,6 +685,7 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// Every row kind on Home, drawn by exactly one widget.
   Widget _rowWidget(HomeRow row, DateTime date) {
+    ConversationsPage.rowWidgetBuilds++;
     final child = switch (row) {
       HomeLiveRow() => HomeLiveRowView(key: const ValueKey('home_live'), row: row),
       HomeFinishingRow() => HomeFinishingRowView(key: const ValueKey('home_finishing'), row: row),
@@ -823,8 +823,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       _watchSpeechAfterEnd(livePreview, v3?.listeningSuppressedSince(captureId), captureId);
     }
 
-    // Home's own view: no search, filter or selection. Showing short or discarded conversations widens the
-    // list; it is not a filter, so the live row and saved recordings stay.
+    // Including filtered conversations widens Home and keeps the live row and saved recordings.
     final defaultView = convoProvider.showsPendingFinishOnHome;
     final live = v3?.live;
     // A cached account-wide live row can outlive a reconnect or a recording
@@ -866,8 +865,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
     // The server's row takes over as soon as Home shows it, from the list or the processing rows the
     // list has not caught up with: it says its own step, and Finishing up… never sits beside it.
-    final finishHandedOff =
-        manualFinish != null && v3!.finishHasSuccessor([...listedNow, ...processing].where(listedOnHome));
+    final finishHandedOff = manualFinish != null &&
+        v3!.finishHasSuccessor([...listedNow, ...processing]
+            .where((c) => listedOnHome(c, showFiltered: convoProvider.showDiscardedConversations)));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
@@ -890,6 +890,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final model = buildHome(HomeInputs(
       now: now,
       listed: [...listedNow, ...processing],
+      showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
@@ -937,40 +938,48 @@ class _ConversationsPageState extends State<ConversationsPage>
     }
     final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
+    // List rows are built when the sliver lays them out, not all of history on every rebuild.
     final todayLead = <Widget>[];
-    final items = <Widget>[];
+    final items = <Widget Function()>[];
     var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
       final isFirst = dayIndex == 0;
       final isToday = day.date == homeDay(now);
       final todaySection = defaultView && isToday;
-      (todaySection ? todayLead : items).add(defaultView && !isToday
+      final header = defaultView && !isToday
           ? DaySummaryHeader(
               key: ValueKey('date_${day.date.toIso8601String()}'),
               date: day.date,
               isFirst: isFirst,
               open: widget.openDaySummary,
             )
-          : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
+          : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst);
+      if (todaySection) {
+        todayLead.add(header);
+      } else {
+        items.add(() => header);
+      }
       for (final row in day.rows) {
-        final child = _rowWidget(row, day.date);
         if (todaySection && row is HomeLockedRow) lockedToday = true;
         if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
-          todayLead.add(child);
+          todayLead.add(_rowWidget(row, day.date));
           continue;
         }
-        items.add(row is HomeLockedRow && heldPresentation != null
-            ? AllowanceBlockObservation(
-                key: child.key,
-                subscription: usage,
-                source: AllowanceBlockShownSource.heldAudio,
-                presentation: heldPresentation,
-                isVisible: () => mounted && _homeTabActive,
-                child: child,
-              )
-            : child);
+        items.add(() {
+          final child = _rowWidget(row, day.date);
+          return row is HomeLockedRow && heldPresentation != null
+              ? AllowanceBlockObservation(
+                  key: child.key,
+                  subscription: usage,
+                  source: AllowanceBlockShownSource.heldAudio,
+                  presentation: heldPresentation,
+                  isVisible: () => mounted && _homeTabActive,
+                  child: child,
+                )
+              : child;
+        });
       }
-      items.add(const SizedBox(height: 10));
+      items.add(() => const SizedBox(height: 10));
     }
 
     // The sample conversation: drawn here only, never a conversation in any provider or count.
@@ -1086,7 +1095,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else {
       body = SliverList(
         delegate: SliverChildBuilderDelegate(childCount: items.length + 1, (context, index) {
-          if (index < items.length) return items[index];
+          if (index < items.length) return items[index]();
           final replacingCache = _cachedRowsPainted && (_isBootstrapping || convoProvider.conversationsLoadFailed);
           if (convoProvider.isLoadingConversations && !replacingCache) return _buildLoadMoreShimmer();
           // A failed older page ends the list with one quiet line, not silence (X6); scrolling does
@@ -1140,7 +1149,8 @@ class _ConversationsPageState extends State<ConversationsPage>
               ),
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
-            if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
+            if (!hasListRows && model.days.isNotEmpty)
+              SliverList(delegate: SliverChildListDelegate([for (final item in items) item()])),
             // A failed refresh keeps saved rows usable. Only access changes need a notice here.
             if (hasListRows && showAccessStatus)
               SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),

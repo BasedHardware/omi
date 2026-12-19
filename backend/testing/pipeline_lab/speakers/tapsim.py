@@ -58,10 +58,24 @@ def placed(segment: dict) -> bool:
     )
 
 
-def expand(rows: list[dict], row_id: str, segment_id: str) -> list[tuple[str, str]]:
-    """(row id, segment id) the server writes for a ``whole_recording`` edit of one selected line."""
+def expand(rows: list[dict], row_id: str, segment_id: str, person: Optional[str] = None) -> list[tuple[str, str]]:
+    """(row id, segment id) the server writes for a ``whole_recording`` edit naming one selected line ``person``.
+
+    Like the server, a line already named to someone else or the wearer keeps its label (``_voice_lines``).
+    """
     anchor_row = next(r for r in rows if r['id'] == row_id)
     segment = next(s for s in anchor_row['transcript_segments'] if s['id'] == segment_id)
+    kept = {person, None, label(segment)}
+    by_key = {(r['id'], s['id']): s for r in rows for s in r['transcript_segments']}
+    return [
+        key
+        for key in _voice_lines(rows, anchor_row, segment)
+        if key == (row_id, segment_id) or label(by_key[key]) in kept
+    ]
+
+
+def _voice_lines(rows: list[dict], anchor_row: dict, segment: dict) -> list[tuple[str, str]]:
+    row_id, segment_id = anchor_row['id'], segment['id']
     scope = segment.get('speaker_id_scope')
     by_line = {s['id']: name for name, lines in voice_segments(anchor_row, scope).items() for s in lines}
     voice = by_line.get(segment_id)
@@ -112,9 +126,11 @@ def simulate(recording: dict, policy: str) -> dict:
         identity = segment['truth']
         targets = [(row_id, segment['id'])]
         if policy != 'line':
-            expanded = expand(rows, row_id, segment['id'])
+            expanded = expand(rows, row_id, segment['id'], identity)
+            # The app's guard reads every line of the voice, before the server's own filter.
+            whole = _voice_lines(rows, next(r for r in rows if r['id'] == row_id), segment)
             guarded_ok = all(
-                label(by_id[t]) is None and not by_id[t].get('is_user') and placed(by_id[t]) for t in expanded
+                label(by_id[t]) is None and not by_id[t].get('is_user') and placed(by_id[t]) for t in whole
             )
             if policy == 'voice' or guarded_ok:
                 targets = expanded

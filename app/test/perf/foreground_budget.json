@@ -1,0 +1,253 @@
+{
+  "comment": "SCA-9455 foreground work budget (Neon lag review 2026-12-16), checked by test/perf/foreground_budget_test.dart. Each scenario runs one screen at two history sizes and counts work, never time. A line's budget is absolute (budget) or scales with what the window did (per: factor x fact). Zero lines mean the work must not happen on the UI isolate at all.",
+  "how_to_update": "Run: flutter test test/perf/foreground_budget_test.dart --dart-define=OMI_FOREGROUND_REPORT=/tmp/foreground.json. A failing line names the work; move it off the UI isolate or out of build() rather than raising the line. Never raise a zero or per line without a battery-owner review (app/AGENTS.md, Battery).",
+  "scenarios": {
+    "home_scroll": {
+      "size_unit": "conversations",
+      "sizes": [
+        20,
+        1000
+      ],
+      "counters": {
+        "ui_sync_fs_calls": {
+          "budget": 0,
+          "comment": "Zero: no synchronous File/Directory call on the UI isolate (existsSync, lengthSync, listSync, ...). The UI isolate never scans, deletes or hydrates history.",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "ui_directory_listings": {
+          "budget": 0,
+          "comment": "Zero: no directory listing on the UI isolate, sync or async.",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "ui_sqlite_opens": {
+          "budget": 0,
+          "comment": "Zero: no SQLite store opened on the UI isolate; the WAL index lives in the worker isolates (counted by WalSqliteStore.opensForTesting, which a worker isolate does not share).",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "row_builds": {
+          "per": {
+            "visible_rows": 2
+          },
+          "comment": "ConversationListItem builds while flinging three screens: at most twice per row that came on screen. A row rebuilt per frame, or a list rebuilt whole per notify, fails here.",
+          "measured": {
+            "20": 0,
+            "1000": 52
+          }
+        }
+      },
+      "facts_measured": {
+        "20": {
+          "visible_rows": 20
+        },
+        "1000": {
+          "visible_rows": 70
+        }
+      }
+    },
+    "conversation_open": {
+      "size_unit": "transcript segments",
+      "sizes": [
+        20,
+        1000
+      ],
+      "counters": {
+        "ui_sync_fs_calls": {
+          "budget": 0,
+          "comment": "Zero: no synchronous File/Directory call on the UI isolate (existsSync, lengthSync, listSync, ...). The UI isolate never scans, deletes or hydrates history.",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "ui_directory_listings": {
+          "budget": 0,
+          "comment": "Zero: no directory listing on the UI isolate, sync or async.",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "ui_sqlite_opens": {
+          "budget": 0,
+          "comment": "Zero: no SQLite store opened on the UI isolate; the WAL index lives in the worker isolates (counted by WalSqliteStore.opensForTesting, which a worker isolate does not share).",
+          "measured": {
+            "20": 0,
+            "1000": 0
+          }
+        },
+        "citation_repair_passes_on_open": {
+          "per": {
+            "opens": 1
+          },
+          "comment": "ConversationSummarySelection.firstParty passes (each repairs every note section's citations) while opening one conversation: at most one per open, memoized per (id, revision). M7 hung 342 ms in this repair (Neon RC3).",
+          "measured": {
+            "20": 10,
+            "1000": 10
+          }
+        },
+        "citation_repair_passes_on_unrelated_notify": {
+          "budget": 0,
+          "comment": "Zero: an AppProvider tick and another conversation's update must not repair the open conversation's notes. The detail provider's proxy hook notifies on every upstream tick (conversation_detail_provider.dart setProviders).",
+          "measured": {
+            "20": 8,
+            "1000": 8
+          }
+        }
+      },
+      "facts_measured": {
+        "20": {
+          "opens": 1,
+          "unrelated_notifies": 2
+        },
+        "1000": {
+          "opens": 1,
+          "unrelated_notifies": 2
+        }
+      }
+    },
+    "offline_sync": {
+      "size_unit": "recordings",
+      "sizes": [
+        10,
+        6800
+      ],
+      "counters": {
+        "ui_sync_fs_calls": {
+          "budget": 0,
+          "comment": "Zero: no synchronous File/Directory call on the UI isolate (existsSync, lengthSync, listSync, ...). The UI isolate never scans, deletes or hydrates history.",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "ui_directory_listings": {
+          "budget": 0,
+          "comment": "Zero: no directory listing on the UI isolate, sync or async.",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "ui_sqlite_opens": {
+          "budget": 0,
+          "comment": "Zero: no SQLite store opened on the UI isolate; the WAL index lives in the worker isolates (counted by WalSqliteStore.opensForTesting, which a worker isolate does not share).",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "group_recording_blocks_calls": {
+          "per": {
+            "revisions": 1
+          },
+          "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 1 x revisions (plus 0). The ceiling only goes down: lower it when the work goes away. Remaining work: one extra grouping beyond one per SyncProvider revision. groupRecordingBlocks calls while opening Offline Sync, showing Synced and loading one page of older history: at most one per SyncProvider revision (cache the grouped blocks on the revision; auto_sync_page.dart groups inside build()).",
+          "measured": {
+            "10": 2,
+            "6800": 3
+          },
+          "plus": 1
+        },
+        "row_builds": {
+          "per": {
+            "visible_rows": 2
+          },
+          "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 2 x visible_rows (plus 0). The ceiling only goes down: lower it when the work goes away. Remaining work: Offline Sync rows rebuild with the page (26 builds for 10-12 rows seen). Offline Sync row (Dismissible) builds: at most twice per row that came on screen.",
+          "measured": {
+            "10": 26,
+            "6800": 26
+          },
+          "plus": 6
+        }
+      },
+      "facts_measured": {
+        "10": {
+          "revisions": 1,
+          "visible_rows": 10,
+          "cold_pages": 0
+        },
+        "6800": {
+          "revisions": 3,
+          "visible_rows": 13,
+          "cold_pages": 1
+        }
+      }
+    },
+    "retention_sweep": {
+      "size_unit": "recordings",
+      "sizes": [
+        10,
+        6800
+      ],
+      "doomed": [
+        5,
+        500
+      ],
+      "counters": {
+        "ui_sync_fs_calls": {
+          "budget": 0,
+          "comment": "Zero: no synchronous File/Directory call on the UI isolate (existsSync, lengthSync, listSync, ...). The UI isolate never scans, deletes or hydrates history.",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "ui_directory_listings": {
+          "budget": 0,
+          "comment": "Zero: no directory listing on the UI isolate, sync or async.",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "ui_sqlite_opens": {
+          "budget": 0,
+          "comment": "Zero: no SQLite store opened on the UI isolate; the WAL index lives in the worker isolates (counted by WalSqliteStore.opensForTesting, which a worker isolate does not share).",
+          "measured": {
+            "10": 0,
+            "6800": 0
+          }
+        },
+        "reference_check_visits": {
+          "per": {
+            "rows": 2,
+            "doomed": 1
+          },
+          "comment": "Linear since #28889 (13,396 visits at 6,800 rows and 500 doomed, was 3,275,250): about 2 visits per row. Rows _fileReferencedByOtherWal compares while the sweep deletes the doomed copies: O(rows + doomed), e.g. one name index per sweep. M8 spent 91.7% of its foreground main thread here: 500 doomed x 6,800 rows = 3.4M path splits. Memoized basenames remove the splits but not the rows x doomed visits.",
+          "measured": {
+            "10": 15,
+            "6800": 13396
+          }
+        },
+        "basename_computations": {
+          "per": {
+            "rows": 1
+          },
+          "comment": "Path splits for file names (Wal.fileBasename): at most one per row per sweep.",
+          "measured": {
+            "10": 9,
+            "6800": 6799
+          }
+        }
+      },
+      "facts_measured": {
+        "10": {
+          "rows": 10,
+          "doomed": 5
+        },
+        "6800": {
+          "rows": 6800,
+          "doomed": 500
+        }
+      }
+    }
+  }
+}

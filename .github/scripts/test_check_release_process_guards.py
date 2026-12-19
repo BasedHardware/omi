@@ -469,6 +469,25 @@ def test_mobile_codemagic_dispatcher_is_production_safe(tmp_path, monkeypatch):
     assert GUARDS.check_mobile_codemagic_release_triggers() == []
 
 
+@pytest.mark.parametrize("workflow_id", ["ios-internal-auto", "android-internal-auto"])
+@pytest.mark.parametrize("regression", ["when", "triggering", "first script"])
+def test_mobile_dispatcher_owns_selection_before_source_checkout(tmp_path, monkeypatch, workflow_id, regression):
+    # A backend-only tip can follow an app change before Codemagic clones main.
+    # A workflow-level changeset skips the build before the dispatcher pin runs.
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
+    workflow = document["workflows"][workflow_id]
+    if regression == "when":
+        workflow["when"] = {"changeset": {"includes": ["app/**"]}}
+    elif regression == "triggering":
+        workflow["triggering"] = {"events": ["push"]}
+    else:
+        workflow["scripts"].insert(0, {"script": "echo building branch tip"})
+    (tmp_path / "codemagic.yaml").write_text(yaml.safe_dump(document))
+    monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
+    errors = GUARDS.check_mobile_codemagic_release_triggers()
+    assert any(workflow_id in error and regression in error for error in errors), errors
+
+
 def test_mobile_codemagic_trigger_guard_rejects_legacy_github_dispatcher(tmp_path, monkeypatch):
     codemagic = tmp_path / "codemagic.yaml"
     shutil.copy2(REPO_ROOT / "codemagic.yaml", codemagic)

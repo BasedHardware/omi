@@ -6,6 +6,7 @@ import 'sync_upload_refusal.dart';
 export 'sync_upload_refusal.dart' show SyncUploadHttpException;
 import 'wal_retry_manifest.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:path_provider/path_provider.dart' show getApplicationDocumentsDirectory;
 import 'package:omi/backend/preferences.dart';
 import 'conversation_page_headers.dart';
 export 'conversation_page_headers.dart';
@@ -39,6 +40,7 @@ import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
@@ -1169,11 +1171,49 @@ bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapt
     conversationId != null && claimLiveCapture;
 
 final _walRetryManifests = WalRetryManifests(DateTime.now);
-final _walCoverageWaits = WalCoverageWaits(
-  DateTime.now,
-  (key) => SharedPreferencesUtil().getString(key),
-  (key, value) => SharedPreferencesUtil().saveString(key, value),
-);
+// Coverage waits live in app documents, not NSUserDefaults/SharedPreferences:
+// the index grows with the backlog, and every preferences write of it blocked
+// the iOS main thread. Saves encode and write off the UI isolate.
+// Under `flutter test` (often a fake-async zone, where isolates and file I/O
+// never complete) the waits stay on mocked preferences, as before.
+final _walCoverageWaits = Platform.environment.containsKey('FLUTTER_TEST')
+    ? WalCoverageWaits(
+        DateTime.now,
+        (key) => SharedPreferencesUtil().getString(key),
+        (key, value) => SharedPreferencesUtil().saveString(key, value),
+        purgeOwner: (key) async => await SharedPreferencesUtil().remove(key),
+      )
+    : _fileBackedWalCoverageWaits();
+
+WalCoverageWaits _fileBackedWalCoverageWaits() {
+  final store = WalCoverageFileStore(
+    () async => (await getApplicationDocumentsDirectory()).path,
+    legacyRead: (key) => SharedPreferencesUtil().getString(key),
+    legacyWrite: (key, value) => SharedPreferencesUtil().saveString(key, value),
+    legacyRemove: (key) => SharedPreferencesUtil().remove(key),
+  );
+  final waits = WalCoverageWaits(
+    DateTime.now,
+    store.read,
+    store.write,
+    encode: WalCoverageFileStore.encodeOffIsolate,
+    ready: store.ready,
+    append: store.append,
+    purgeOwner: store.purgeOwner,
+    purgeAll: store.purgeAll,
+  );
+  WalCoverageFileStore.registerClearAllHandler(waits.purgeAll);
+  return waits;
+}
+
+/// Completes once the signed-in owner's coverage waits are loaded from disk.
+Future<void> syncWalCoverageReady() => _walCoverageWaits.ready(SharedPreferencesUtil().uid);
+
+/// Purges [owner]'s file-backed and in-memory coverage waits on account deletion.
+Future<void> purgeWalCoverageWaitsForOwner(String owner) => _walCoverageWaits.purgeOwner(owner);
+
+/// One drain turn's coverage view for the signed-in owner; see [WalCoverageTurn].
+WalCoverageTurn syncWalCoverageTurn() => _walCoverageWaits.turn(SharedPreferencesUtil().uid);
 
 bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
 
@@ -1503,6 +1543,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (await attempt?.recover(target) case _RecoveredJob(:final job)) return job;
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
+    if (owner.isNotEmpty) await _walCoverageWaits.ready(owner);
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
       coverageClaims = await _syncFileClaims(files);
       coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
@@ -1538,6 +1579,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
             if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
             if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
           },
@@ -1995,11 +2037,16 @@ class MergeConversationsResponse {
   }
 }
 
+/// A merge admission answer. [response] is set when the server admitted the merge. [rejected] means
+/// the server answered with a 4xx, so nothing was admitted; otherwise (no answer, or a 5xx) the
+/// merge may have been admitted even though no response arrived.
+typedef MergeAdmission = ({MergeConversationsResponse? response, bool rejected});
+
 /// Initiate merging of multiple conversations
-Future<MergeConversationsResponse?> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
+Future<MergeAdmission> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
   if (conversationIds.length < 2) {
     Logger.debug('mergeConversations: At least 2 conversations required');
-    return null;
+    return (response: null, rejected: true);
   }
 
   var response = await makeApiCall(
@@ -2009,16 +2056,19 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     body: jsonEncode({'conversation_ids': conversationIds, 'reprocess': reprocess}),
   );
 
-  if (response == null) return null;
+  if (response == null) return (response: null, rejected: false);
 
   Logger.debug('mergeConversations: ${response.body}');
 
   if (response.statusCode == 200) {
-    return MergeConversationsResponse.fromGenerated(
-      wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+    return (
+      response: MergeConversationsResponse.fromGenerated(
+        wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      ),
+      rejected: false,
     );
   } else {
     Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
-    return null;
+    return (response: null, rejected: response.statusCode >= 400 && response.statusCode < 500);
   }
 }

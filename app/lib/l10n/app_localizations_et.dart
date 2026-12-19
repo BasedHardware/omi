@@ -970,10 +970,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get showShortConversationsDesc => 'Kuva künnisest lühemaid vestlusi';
 
   @override
-  String get showDiscardedConversations => 'Kuva hüljatud vestlused';
+  String get showDiscardedConversations => 'Näita filtreeritud vestlusi';
 
   @override
-  String get showDiscardedConversationsDesc => 'Kaasa hüljatuna märgitud vestlused';
+  String get showDiscardedConversationsDesc =>
+      'Kaasa avalehele filtreeritud vestlused ja taustamüra sisaldavad vestlused';
 
   @override
   String get shortConversationThreshold => 'Lühikese vestluse künnis';
@@ -12567,7 +12568,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Käivitusi pole veel';
 
   @override
-  String get dreamReportEmptyBody => 'Dream vaatab umbes kord tunnis üle, mis su kontol muutus.';
+  String get dreamReportEmptyBody =>
+      'Dream teeb taustal ühe läbivaatuse, kui uut tegevust on piisavalt kogunenud, või alati, kui vajutate Käivita kohe.';
 
   @override
   String get dreamReportScheduled => 'Ajastatud';
@@ -14088,16 +14090,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Oled jõudnud selle kuu limiidini. Sinu salvestused on alles ja transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Uued salvestused transkribeeritakse selles telefonis. Ootel salvestused transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Salvestus, $time';
   }
@@ -14119,18 +14111,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration ootel';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
   }
 
   @override
@@ -15425,6 +15407,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Üleslaadimised ootavad serveris';
 
   @override
+  String get syncSectionUploaded => 'Üles laaditud';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Teie audio on turvaliselt teie seadmes või telefonis';
 
   @override
@@ -15699,19 +15684,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Töödeldakse $date, kui teie minutid uuenevad';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Või töödelge need kohe plaani täiendusega';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Töödeldakse $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
@@ -16498,21 +16470,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date. Töötle kohe selle kuu minutite eest või uuenda paketti.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Töödeldakse tasuta pärast $date või uuenda paketti, et töödelda kohe';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Laadi alla ainult laadimise ajal';
@@ -17493,4 +17450,110 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream koristab teie kontot taustal. See parandab teie vestlustes kirjavigu ja valesti kuuldud nimesid, liidab duplikaadid ning muudab selle, millest te räägite, mälestusteks ja soovitatud ülesanneteks.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Iga käivitus on üks läbivaatus: üks kontroll selle üle, mis teie kontos on viimasest saadik muutunud. Dreami tehtud muudatusi saate tühistada jaotises Viimased muudatused.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Salvestised seadmes';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Vali salvestised, mida pilves transkribeerida. Enne kinnitamist ei saadeta midagi.';
+
+  @override
+  String get phoneRecordingsSearch => 'Otsi päeva või kellaaja järgi';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omilt';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count salvestist valitud',
+      one: '1 salvestis valitud',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Saada $duration pilve';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Saada $count salvestist pilve?',
+      one: 'Saada 1 salvestis pilve?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Salvestatud vestluste varukoopiad';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Sinu vestlused on juba salvestatud. Nende telefonikoopiate kustutamine vabastab ruumi, kuid lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa enam taastada.';
+
+  @override
+  String get storageDeleteBackups => 'Kustuta selle telefoni varukoopiad';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Kustutada $duration vestluste varukoopiaid?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Sinu salvestatud vestlused jäävad alles. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem nendest koopiatest taastada. Sünkroonimine peatub, kuni need kustutatakse.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Kustutab ka $duration salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Ühenduse ajalugu pole saadaval';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivset plaani ei leitud. Kas teie ostu hulka kuulus Pro? Vaadake oma tellimuse e-kirjast linki või koodi.';
+
+  @override
+  String get restoreEnterCode => 'Sisesta kood';
+
+  @override
+  String get shopifyClaimUsed => 'See pakkumine on juba kasutatud.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Teil on juba aktiivne plaan.';
+
+  @override
+  String get shopifyClaimRevoked => 'See pakkumine ei ole enam saadaval.';
+
+  @override
+  String get shopifyClaimInvalid => 'See link ei ole kehtiv. Vaadake oma tellimuse e-kirjast algset linki.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro kehtib kuni $date.';
+  }
 }

@@ -969,10 +969,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži pogovore krajše od praga';
 
   @override
-  String get showDiscardedConversations => 'Prikaži zavrnjene pogovore';
+  String get showDiscardedConversations => 'Prikaži filtrirane pogovore';
 
   @override
-  String get showDiscardedConversationsDesc => 'Vključi pogovore označene kot zavrnjeni';
+  String get showDiscardedConversationsDesc =>
+      'Vključi filtrirane pogovore in pogovore s hrupom v ozadju na domovskem zaslonu';
 
   @override
   String get shortConversationThreshold => 'Prag kratke pogovora';
@@ -12597,7 +12598,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Še ni tekov';
 
   @override
-  String get dreamReportEmptyBody => 'Dream približno enkrat na uro pregleda, kaj se je spremenilo v vašem računu.';
+  String get dreamReportEmptyBody =>
+      'Dream izvede prehod v ozadju, ko se nabere dovolj nove dejavnosti, ali kadar se dotaknete Zaženi zdaj.';
 
   @override
   String get dreamReportScheduled => 'Načrtovano';
@@ -14118,16 +14120,6 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosegli ste omejitev za ta mesec. Vaši posnetki so shranjeni in bodo prepisani po ponastavitvi omejitve $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Novi posnetki bodo prepisani na tem telefonu. Čakajoči posnetki bodo prepisani po ponastavitvi omejitve $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Posnetek, $time';
   }
@@ -14149,18 +14141,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Prepis po ponastavitvi omejitve $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration čaka';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Prepisano po ponastavitvi omejitve $date';
   }
 
   @override
@@ -15455,6 +15437,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nalaganja, ki čakajo na strežniku';
 
   @override
+  String get syncSectionUploaded => 'Naloženo';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš zvok je varen v vaši napravi ali telefonu';
 
   @override
@@ -15729,19 +15714,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Ponovno zaženite Omi, da osvežite podatke';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Obdelani bodo $date, ko se obnovijo vaše minute';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ali pa jih obdelajte takoj z nadgradnjo paketa';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Obdelani bodo $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Pritisnite in pridržite vrstico, da poimenujete, kdo govori.';
@@ -16532,21 +16504,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Brezplačna obdelava po obnovitvi minut $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Brezplačna obdelava po obnovitvi minut $date. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';
@@ -17523,4 +17480,109 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Le na napravi';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream pospravlja vaš račun v ozadju. Popravlja tipkarske napake in napačno slišana imena v vaših pogovorih, združuje dvojnike in to, o čem govorite, pretvarja v spomine in predlagane naloge.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Vsak zagon je en prehod: en pregled tega, kaj se je spremenilo v vašem računu od zadnjega. Vsako spremembo, ki jo naredi Dream, lahko razveljavite v Nedavnih spremembah.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaše naloge se sinhronizirajo z vašim računom Google Tasks. Google Tasks ohrani datum zapadlosti, ne pa časa, zato vas lastni opomniki Omi še naprej opozorijo ob času, ki ste ga nastavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Posnetki v napravi';
+
+  @override
+  String get phoneRecordingsPickerHint => 'Izberite posnetke za prepis v oblaku. Dokler ne potrdite, se nič ne pošlje.';
+
+  @override
+  String get phoneRecordingsSearch => 'Iskanje po dnevu ali času';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izbranih posnetkov: $count',
+      one: 'Izbran 1 posnetek',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Pošlji $duration v oblak';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pošlji posnetke ($count) v oblak?',
+      one: 'Pošlji 1 posnetek v oblak?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Shranjene varnostne kopije pogovorov';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaši pogovori so že shranjeni. Z brisanjem teh kopij v telefonu sprostite prostor, a kratkih presledkov, ki jih prepis v napravi ni zajel, ni več mogoče obnoviti.';
+
+  @override
+  String get storageDeleteBackups => 'Izbriši varnostne kopije s tega telefona';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Izbriši varnostne kopije pogovorov ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Shranjeni pogovori ostanejo. Kratkih presledkov, ki jih prepis v napravi ni zajel, iz teh kopij kasneje ni več mogoče obnoviti. Med brisanjem se sinhronizacija začasno ustavi.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Izbriše tudi shranjene varnostne kopije pogovorov ($duration). Kratkih presledkov, ki jih prepis v napravi ni zajel, kasneje ni več mogoče obnoviti.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Zgodovina povezav ni na voljo';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Ni najdenega aktivnega paketa. Ali vaš nakup vključuje Pro? Povezavo ali kodo poiščite v e-pošti z naročilom.';
+
+  @override
+  String get restoreEnterCode => 'Vnesite kodo';
+
+  @override
+  String get shopifyClaimUsed => 'Ta ponudba je bila že uveljavljena.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Že imate aktivni paket.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ta ponudba ni več na voljo.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ta povezava ni veljavna. Izvirno povezavo poiščite v e-pošti z naročilom.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktiven do $date.';
+  }
 }

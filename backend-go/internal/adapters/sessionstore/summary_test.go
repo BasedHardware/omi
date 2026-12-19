@@ -35,6 +35,8 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 	}{
 		{"accepted", summaryResult{session.SummaryAccepted, nil}, true},
 		{"already", summaryResult{session.SummaryAlreadyAccepted, nil}, true},
+		{"parked", summaryResult{session.SummaryParked, nil}, true},
+		{"transient", summaryResult{session.SummaryDeferred, context.DeadlineExceeded}, false},
 		{"deferred", summaryResult{session.SummaryDeferred, nil}, false},
 		{"unconfigured", summaryResult{session.SummaryUnconfigured, nil}, false},
 		{"unknown", summaryResult{255, nil}, false},
@@ -58,8 +60,14 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 					t.Fatalf("summarize: %v", err)
 				}
 				var marked bool
-				if err = s.pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL FROM sessions WHERE uid=$1", uid).Scan(&marked); err != nil {
+				var retryAt *time.Time
+				if err = s.pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL, summary_retry_at FROM sessions WHERE uid=$1", uid).Scan(&marked, &retryAt); err != nil {
 					t.Fatal(err)
+				}
+				if result.err == nil || result.disposition == session.SummaryDeferred {
+					if terminal && retryAt != nil || !terminal && (retryAt == nil || !retryAt.Equal(now.Add(summaryBackoff).Truncate(time.Microsecond))) {
+						t.Fatalf("terminal=%t retry_at=%v now=%v", terminal, retryAt, now)
+					}
 				}
 				drained, err := s.SealEpoch(ctx, uid, 1)
 				if err != nil || drained != terminal || marked != terminal {

@@ -325,6 +325,50 @@ def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> 
     return payload
 
 
+async def _authorize_unsent_dispatch() -> None:
+    """Run the batch-privacy dispatch check a post would have run, for a payload stored instead of sent.
+
+    The check normally runs inside httpx's send hook; a DLQ write never reaches it.
+    Raises BatchPrivacyBlocked when the active permit refuses dispatch.
+    """
+    mod = sys.modules.get('database.batch_privacy_cert')
+    dispatch = getattr(mod, '_DISPATCH', None)
+    permit = dispatch.get() if dispatch is not None else None
+    if permit is None:
+        return
+    hold = await permit.at_dispatch_async()
+    if hold is not None:
+        hold.close()
+
+
+async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Conversation, webhook_url: str):
+    """Keep a conversation skipped by an open circuit breaker replayable.
+
+    Failed deliveries reach the DLQ inside ``_post_dev_webhook``; a skip by the
+    open breaker never gets there, so without this the conversation is lost.
+    """
+    try:
+        await _authorize_unsent_dispatch()
+        payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
+    except Exception as e:
+        if _is_privacy_blocked(e):
+            logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+        else:
+            logger.warning(f'memory_created_webhook: DLQ payload build failed ({type(e).__name__})')
+        return
+    await run_blocking(
+        db_executor,
+        enqueue_dev_webhook_dlq,
+        webhook_name='memory_created_webhook',
+        webhook_url=webhook_url,
+        status_code=0,
+        error='circuit_open',
+        idempotency_key=str(uuid.uuid4()),
+        uid=uid,
+        payload=payload,
+    )
+
+
 async def conversation_created_webhook(uid, memory: Conversation):
     if memory.is_locked:
         return
@@ -344,6 +388,7 @@ async def conversation_created_webhook(uid, memory: Conversation):
         if not cb.allow_request():
             journey_attempt.fail('dependency_unavailable')
             logger.info(f'memory_created_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            await _enqueue_conversation_created_dlq_on_open_circuit(uid, memory, webhook_url)
             return
         try:
             payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)

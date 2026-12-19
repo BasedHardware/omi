@@ -8,6 +8,7 @@ from dataclasses import replace
 import logging
 
 from config.batch_pipeline_finish import priority_finish_enabled
+from config.policy import kill_switch
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
@@ -51,7 +52,9 @@ def native_finish_route(uid, row):
 
     if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
         return None
-
+    # Parakeet-capable and auto languages keep the idle GPU lane, as automatic captures do.
+    if language not in UNSUPPORTED and kill_switch('BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED', log=False):
+        return None
     from utils.conversations.v3 import fast_finish, fast_finish_soniox
 
     if not fast_finish.enabled(uid) or not fast_finish_soniox.first(uid):

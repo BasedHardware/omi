@@ -2,8 +2,16 @@
 
 The chart renders nothing by default. With `enabled: true` it renders a Deployment of the
 published workerd image's `/pushd` binary at `replicas: 0`, its KSA and a PodMonitoring, and
-**no Service**: nothing can route a socket to it. The release is `<env>-omi-pushd` in
+**no Service** by default. The release is `<env>-omi-pushd` in
 `<env>-omi-backend`.
+
+For an L5 shadow mirror, set `enabled: true`, pin `image.digest`, choose a positive
+`replicas` count and set `service.enabled: true`. This adds a ClusterIP Service at
+`<env>-omi-pushd.<env>-omi-backend:8080` targeting the pod's `http` port. The sender
+must still opt in to mirroring. Keep fixed settings and custody off.
+Independently, `sharedSecretName` can name an existing Secret in the release namespace.
+Its `PUSHER_SHARED_SECRET` key must be nonempty for pushd to verify `X-Pusher-Secret`
+on trigger streams. With the default empty name no shared secret is injected.
 
 Defaults are the shadow load step of [the rollout](../../cmd/pushd/README.md#rollout):
 `PUSHD_MODE=shadow` (every port counts and drops; no egress),
@@ -24,15 +32,20 @@ after those readbacks are recorded.
   loopback (the image has no curl), so readiness fails before SIGTERM. On SIGTERM open
   sockets get `shutdownGraceSeconds`, are closed 1012, and their queues
   get `drainTimeoutSeconds`. `terminationGracePeriodSeconds`
-  is their sum plus 20 s (the binary's 15 s margin and the hook).
+  is their sum plus 20 s (15 s binary margin and 5 s preStop timeout), plus the binary's
+  30 s custody drain for live custody. Defaults give 60 s in shadow and 90 s with live custody.
 - **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
   live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,
   whose optional audio may buffer up to 8 MiB per socket. The shadow load test confirms or
   replaces these numbers before a canary. The container limit reaches the binary as
   `PUSHD_POD_MEMORY_LIMIT_BYTES` (downward API), and `serve` refuses a `maxSessions` whose
-  worst case does not fit it.
-- **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
-  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and,
+  worst case does not fit it. For live custody specify the limit in whole Mi or Gi and
+  set a positive integer `maxSessions` at most `floor((limitMiB - 128) / 28)`.
+  The binary reserves 128 MiB and budgets 20 MiB for custody plus 8 MiB for optional
+  audio per socket. At 512Mi set `maxSessions: 13` or lower. The shadow default of
+  1000 fails live validation.
+- **Live settings** (`settings: live`) need `redisSecret` (the Secret holding
+  `REDIS_DB_PASSWORD`, the Python pusher's) and,
   with custody off, `firestoreServiceAccount` (a read-only Firestore identity). Each socket costs the
   reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
   issue before enabling it.
@@ -42,6 +55,18 @@ after those readbacks are recorded.
   only. It grants no IAM permissions, mounts no audio key and leaves the binary's
   [serve gates](../../cmd/pushd/README.md) in place.
 
+**Serve overlay** (`values-prod-serve.yaml`, margin-50 row 22E): every adapter live, 4Gi
+pods at `maxSessions: 140` (140 × 28 MiB + 128 MiB fits 4 GiB; request equals limit), the
+ClusterIP Service and a CPU HPA at 10–12 pods (the 10 × 140 floor carries Python's ~1,033 peak sockets plus a reconnect burst).
+It refuses to render until the app-integration approvals, the speaker-learning readback and
+bindings, and `recordProducerProofCoverage: "pusher,pushd"` are set, and Listen sends pushd no
+traffic while `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
+does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecret`. Live
+custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
+`OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
+backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay
+sets it true, matching Python, so live custody refuses to start until pushd ports regional raw-live.
+
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
-replicas, shadow mode, the absent Service, credential isolation, image pinning, drain and
+replicas, shadow mode, Service opt-in, live sizing, credential isolation, image pinning, drain and
 termination grace, and the environment guards.

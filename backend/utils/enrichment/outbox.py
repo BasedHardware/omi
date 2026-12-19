@@ -259,14 +259,20 @@ def wake_row(row: Row) -> None:
     _enqueue(row)
 
 
-def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
-    """A binding belongs to the receiving sync handler, including its audience."""
+def _valid_dispatch_fields(dispatch: object) -> TypeGuard[dict[str, str]]:
     if not isinstance(dispatch, dict):
         return False
     for field in ('queue', 'handler', 'audience', 'invoker_sa'):
         value = dispatch.get(field)
         if not isinstance(value, str) or not value or value != value.strip():
             return False
+    return '/' not in dispatch['queue']
+
+
+def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
+    """A binding belongs to the receiving sync handler, including its audience."""
+    if not _valid_dispatch_fields(dispatch):
+        return False
     try:
         url = urlsplit(dispatch['handler'])
     except ValueError:
@@ -285,12 +291,7 @@ def valid_effects_binding(row: dict[str, Any]) -> bool:
     dispatch = row.get('dispatch')
     if valid_dispatch_binding(dispatch):
         return True
-    if not row.get('effects_only') or not isinstance(dispatch, dict):
-        return False
-    if not all(
-        isinstance(dispatch.get(field), str) and dispatch[field].strip() == dispatch[field] and dispatch[field]
-        for field in ('queue', 'handler', 'audience', 'invoker_sa')
-    ):
+    if not row.get('effects_only') or not _valid_dispatch_fields(dispatch):
         return False
     try:
         handler, audience = urlsplit(dispatch['handler']), urlsplit(dispatch['audience'])
@@ -402,6 +403,8 @@ def _task_name(row: Row) -> str:
 def _wake_exists(row: Row) -> bool:
     from utils.cloud_tasks import named_task_exists
 
+    if not valid_effects_binding(row):
+        raise RuntimeError('sync reprocessing requires a complete worker binding')
     return named_task_exists(row['dispatch']['queue'], _task_name(row))
 
 
@@ -636,7 +639,9 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
-        if 'batch_rollout_engine' in row:
+        # A sync append coalesces into the same pending Batch obligation.
+        # Clear its source only when a dormant row starts a new obligation.
+        if old and old.get('dormant') and 'batch_rollout_engine' in row:
             row['batch_rollout_engine'] = None
             row['batch_rollout_accepted_at'] = None
 
@@ -1065,21 +1070,16 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         # conversation is not touched: the content stays, only the enrichment
         # debt is parked until something shrinks the row.
 
-        def hold(old: Row | None) -> tuple[Row | None, tuple[str, float] | None]:
+        def hold(old: Row | None) -> tuple[Row | None, None]:
             if old is None or old.get('owner') != owner or old.get('task_token') != task_token:
                 return old, None
             parked = dict(old)
             parked.update(
                 dormant=True, due_at=None, lease_until=0, owner=None, held_reason=held_reason, held_at=current
             )
-            source = None
-            if held_reason == TRANSCRIPT_UNREADABLE_REASON and old.get('version') == row.get('version'):
-                source = batch_rollout.summary_source(old)
-            return parked, source
+            return parked, None
 
-        failed_source = _mutate(document_id, hold)
-        if failed_source is not None:
-            batch_rollout.observe_session(failed_source[0], 'error')
+        _mutate(document_id, hold)
         from utils.observability.fallback import record_fallback
 
         record_fallback(

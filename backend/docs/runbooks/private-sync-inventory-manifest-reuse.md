@@ -9,6 +9,22 @@ coverage removes entries from the playback projection.
 ### SCA-6215 listed reads
 
 The [runtime contract](../listen_pusher_pipeline/audio-custody-and-playback.md#pusher-playback-inventory-manifest-reuse)
+covers two independent rollback controls. Set
+`PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED=false` to disable compression
+and per-pack inventory hits. Set `BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED=false`
+to disable within-walk fragment reuse. Check CPU, memory, custody refusals,
+admission latency and `coldline_fragment` avoided payloads alongside raw GETs.
+
+Compare the sum across old and new caller names during rollout. Admission
+inventory moved from `utils.executors:_tracked` to
+`utils.batch_pipeline.live:list_admission_chunks` and
+`utils.batch_pipeline.record_partial:list_partial_chunks`. Retained reads
+formerly grouped under `live:retained_record_units` now name the consumer,
+including `live:next_admission_unit`, `record_partial_audio:missing_units`,
+`record_gap_fill:retained_end`, `record_lease_append:retain` and repair
+callers. A disappearing old label alone measures no savings.
+
+The [runtime contract](../listen_pusher_pipeline/audio-custody-and-playback.md#pusher-playback-inventory-manifest-reuse)
 covers the default-on controls. `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED=false`
 restores the ordinary Pusher conditional metadata GET and the original bypass
 elsewhere. `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED=false`
@@ -25,8 +41,15 @@ matched serving windows. Check `omi_gcs_read_calls_avoided_total` for
 custody exclusions, admission failures and playback coverage. These are
 logical skips. Use settled billing to credit savings.
 
-For SCA-3882, Release can set `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true`
-on Pusher after custody review. This extends the lifetime from 120 to 900
+For SCA-6215, `PRIVATE_SYNC_ADMISSION_REUSE_ENABLED=false` restores the previous
+receipt and framed payload reads, fragment LISTs and Coldline decode path.
+Compare `pinned_manifest`, `admission_manifest` and `coldline_decode` avoided
+calls with actual GET/LIST rates. Count the live manifest metadata checks
+that replace per-fragment LISTs. Discovery still lists current objects and
+must reject missing or ambiguous manifests. A fresh process starts cold.
+
+Production sets `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true` on Pusher,
+Listen and the four Cloud Run services. This extends the lifetime from 120 to 900
 seconds under the same process-local 8 MiB budget. Set it to `false` for the
 120-second control. Entries expire from insertion and enter the cache only
 after media binding and gap-count validation. The lifetime applies to encoded bodies only.
@@ -92,3 +115,19 @@ one listing can span multiple pages. The replacement-call counter records
 extra metadata and payload GETs. The `omi_gcs_wave1_events_total` counter
 records stale listing proofs, fallback and application retry events by
 `change` and `event`.
+
+## SCA-6215 derived chunk route
+
+`AUDIO_DERIVED_CHUNKS_SKIP_ENABLED` (default on) keeps encoded `chunks/` objects out of
+`BUCKET_AUDIO_DERIVED`. No deployed writer routed chunks there: pusher served
+`AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT=0`, and on 2026-12-18 `omi-audio-derived-uc1`
+held no `chunks/` object, live or noncurrent. Readers still listed it on every chunk
+inventory and probed it on every exact chunk read. That cost 3.8M empty LISTs and 2.3M
+missing-object GETs a day. Writers (`regional_chunk_bucket`, the upload collision probe, the
+post-merge delete sweep) and readers (`list_audio_chunks`, the pusher exact read, the
+`NotFound` fallback) share `config.audio_archive.derived_chunk_bucket`, so a chunk is only
+routed where readers look. Deletion, privacy purge and retention sweeps still cover the
+derived bucket. Setting the switch to `false` on every service restores the dual-bucket
+route for both sides. Readback: `omi_gcs_read_http_total{bucket_role="derived"}`
+LIST and metadata attempts drop to near zero on pusher, backend-integration, backend-listen
+and backend-sync.

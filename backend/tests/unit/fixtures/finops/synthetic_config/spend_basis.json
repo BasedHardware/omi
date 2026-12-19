@@ -183,15 +183,15 @@
       "in_margin_basis": false
     },
     "saas_posthog": {
-      "basis_class": "memo",
+      "basis_class": "fixed",
       "class_rule": null,
-      "in_all_in": false,
+      "in_all_in": true,
       "in_margin_basis": false
     },
     "saas_product_runtime": {
-      "basis_class": "memo",
+      "basis_class": "fixed",
       "class_rule": null,
-      "in_all_in": false,
+      "in_all_in": true,
       "in_margin_basis": false
     },
     "saas_unknown": {
