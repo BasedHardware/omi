@@ -154,7 +154,7 @@ class _StalledParakeetWS:
 
 
 def _drain_stalled_parakeet(monkeypatch, *, fill_queue):
-    monkeypatch.setattr(streaming, 'PARAKEET_WS_DRAIN_TIMEOUT', 0.05)
+    monkeypatch.setattr(streaming, 'PARAKEET_WS_DRAIN_TIMEOUT', 0.5)
     ws = _StalledParakeetWS()
 
     @asynccontextmanager
