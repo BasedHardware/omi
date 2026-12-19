@@ -22,6 +22,7 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
@@ -1587,6 +1588,52 @@ void main() {
       final provider = CaptureProvider();
       provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.plaud));
       expect(provider.hasNativeBleAudioRoute, isFalse);
+      provider.dispose();
+    });
+  });
+
+  // Reviewer item 1 (PR #27791): a wrong key during capture must put the
+  // capture controller itself into Omi's existing no-audio, action-required
+  // state, and recover once the right key decodes. The classifiers are unit
+  // tested in bee_encrypted_audio; these drive the live capture controller.
+  group('Bee capture state in the capture controller', () {
+    const beeId = 'AA:BB:CC:DD:EE:FF';
+
+    setUp(() => BeeDeviceConnection.encryptionStatus.value = const {});
+    tearDown(() => BeeDeviceConnection.encryptionStatus.value = const {});
+
+    test('a wrong key reads as no-audio and action-required, then the right key ends it', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      // A key that will not decrypt: capture must not read as listening, and the
+      // user is sent to the key page (Omi's no-audio, action-required state).
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.keyDoesNotDecrypt};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isTrue);
+
+      // No key at all is the same user action.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.needsFullToken};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isTrue);
+
+      // The right key decodes: ready clears the action and reads as listening,
+      // with no reconnect.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.ready};
+      expect(provider.pendantCaptureActionRequired, isFalse);
+      expect(provider.pendantCaptureVerified, isTrue);
+
+      provider.dispose();
+    });
+
+    test('awaiting the first decrypted audio is a wait, not a user action', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.awaitingAudio};
+      expect(provider.pendantCaptureActionRequired, isFalse);
+      expect(provider.pendantCaptureVerified, isFalse);
+
       provider.dispose();
     });
   });

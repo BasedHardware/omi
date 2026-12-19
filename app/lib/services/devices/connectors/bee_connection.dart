@@ -69,6 +69,25 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   static final ValueNotifier<Map<String, BeeEncryptionStatus>> encryptionStatus =
       ValueNotifier<Map<String, BeeEncryptionStatus>>(const {});
 
+  /// The bracelet is actually delivering decodable audio, so capture can show
+  /// as live. A null status is firmware older than 0.6.1 on the plain-AAC path,
+  /// which needs no key. Every other status means no decoded audio yet, so
+  /// capture must not read as listening.
+  static bool beeCaptureVerified(BeeEncryptionStatus? status) =>
+      status == null || status == BeeEncryptionStatus.ready;
+
+  /// Capture is stuck on the key and only the user can move it (open the Bee
+  /// audio key page, fetch or re-fetch the token). [BeeEncryptionStatus.ready]
+  /// is live; [awaitingAudio] and [keySaved] are a short wait for the first
+  /// decrypted audio, not a user action; a null status is the plain-AAC path.
+  /// Everything else (no key, wrong key, key won't decrypt, install refused,
+  /// Opus) needs the user.
+  static bool beeCaptureActionRequired(BeeEncryptionStatus? status) =>
+      status != null &&
+      status != BeeEncryptionStatus.ready &&
+      status != BeeEncryptionStatus.awaitingAudio &&
+      status != BeeEncryptionStatus.keySaved;
+
   /// Each bracelet's secure-id device id (hex) from its last handshake, keyed by
   /// the Omi device id. Needed as the `deviceId` in Bee's /ble/secure-key request
   /// and to check that a stored token belongs to the bracelet.

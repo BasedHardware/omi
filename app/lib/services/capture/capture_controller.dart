@@ -100,6 +100,7 @@ import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/audio_sources/ble_device_source.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -745,6 +746,16 @@ class CaptureController extends ChangeNotifier
       omiCall.addListener(_onOmiCallStateChanged);
       lifetime.own(() => omiCall.removeListener(_onOmiCallStateChanged));
     }
+    // A Bee bracelet's capture-live state follows its encryption status (key
+    // installed, audio decoding), which changes outside the capture pipeline.
+    // Rebuild the capture surfaces when it does, so "needs key / no audio"
+    // clears the instant audio starts decoding and shows the instant it stops.
+    void onBeeEncryptionChanged() {
+      if (_recordingDevice?.type == DeviceType.bee && !_captureControllerDisposed) notifyListeners();
+    }
+
+    BeeDeviceConnection.encryptionStatus.addListener(onBeeEncryptionChanged);
+    lifetime.own(() => BeeDeviceConnection.encryptionStatus.removeListener(onBeeEncryptionChanged));
     lifetime.own(() {
       ble.removeBatchRecordingFinalizedListener(_onOfflineRecordingFinalized);
       _bleBytesStream?.cancel();
@@ -1418,7 +1429,20 @@ class CaptureController extends ChangeNotifier
     return ble is CaptureIngressPort ? ble as CaptureIngressPort : null;
   }
 
+  /// The recording Bee bracelet's encryption status, or null when the recording
+  /// device isn't a Bee (the native-pendant path below is then unchanged).
+  BeeEncryptionStatus? get _beeCaptureStatus {
+    final device = _recordingDevice;
+    if (device?.type != DeviceType.bee) return null;
+    return BeeDeviceConnection.encryptionStatus.value[device!.id];
+  }
+
   bool get pendantCaptureVerified {
+    // A Bee reads as listening only once its key is in and audio is decoding.
+    // Until then the link can be up and capture active with no decodable sound.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureVerified(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return true;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.verifiedAt(_now()) ?? false;
   }
@@ -1428,6 +1452,11 @@ class CaptureController extends ChangeNotifier
   /// automatic repair is left. The one ingress state surfaces may present as a
   /// failure with a reconnect action; every other unverified moment is a wait.
   bool get pendantCaptureActionRequired {
+    // A Bee that needs the key page (no key, wrong key, key won't decrypt) is a
+    // user action; awaiting the first decrypted audio is only a wait.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureActionRequired(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return false;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
