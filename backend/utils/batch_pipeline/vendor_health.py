@@ -518,7 +518,7 @@ class RedisStore:
         }
 
     def update_breaker(self, service: str, step: Callable[[BreakerRecord], BreakerRecord]) -> BreakerRecord:
-        from redis.exceptions import WatchError
+        import redis
 
         key = self._key(service, 'breaker')
         for _ in range(5):
@@ -535,7 +535,7 @@ class RedisStore:
                     pipe.expire(key, BREAKER_TTL_SECONDS)
                     pipe.execute()
                     return nxt
-                except WatchError:
+                except redis.WatchError:
                     continue
         raise RuntimeError('breaker update contended')
 
