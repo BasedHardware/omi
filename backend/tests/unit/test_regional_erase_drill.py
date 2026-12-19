@@ -62,11 +62,20 @@ class FakeOps:
 
     private, regional = 'private', 'regional'
 
-    def __init__(self, *, ignores_hold=False, live_only=False, unbounded_prefix=False, fail_seed=False):
+    def __init__(
+        self,
+        *,
+        ignores_hold=False,
+        account_live_only=False,
+        unbounded_prefix=False,
+        account_skips_regional=False,
+        fail_seed=False,
+    ):
         self.store = Client(self.buckets)
-        self.holds, self.route_rows = set(), {}
-        self.ignores_hold, self.live_only = ignores_hold, live_only
-        self.unbounded_prefix, self.fail_seed = unbounded_prefix, fail_seed
+        self.holds, self.route_rows, self.users = set(), {}, set()
+        self.ignores_hold, self.account_live_only = ignores_hold, account_live_only
+        self.unbounded_prefix, self.account_skips_regional = unbounded_prefix, account_skips_regional
+        self.fail_seed = fail_seed
 
     @property
     def buckets(self):
@@ -78,24 +87,33 @@ class FakeOps:
     def routes(self, uid):
         return sorted(self.route_rows.get(uid, ()))
 
+    def user_exists(self, uid):
+        return uid in self.users
+
+    def account_targets(self, uid):
+        archive = [(name, f'{prefix}/{uid}/') for name in self.buckets for prefix in drill.OWNER_PREFIXES]
+        return archive + [(self.private, f'chunks/{uid}/'), (self.private, f'audio/{uid}/')]
+
     def hold_active(self, uid):
         return uid in self.holds
 
     def seed(self, uid, seeded, *, private_original):
-        cid = seeded.conversation_id
-        writes = [
-            (self.regional, f'record-wal/{uid}/{cid}/f0/a.bin'),
-            (self.regional, f'raw-live/{uid}/{cid}/0/0/root/0/b.bin'),
-            (self.regional, f'audio-outbox/{uid}/{cid}/0/0/root/0/c.bin'),
-        ]
-        if private_original:
-            writes.append((self.private, f'record-wal/{uid}/{cid}/f1/d.bin'))
-        for index, (bucket, name) in enumerate(writes):
+        writes = []
+        for position, cid in enumerate(seeded.conversation_ids):
+            writes += [
+                (self.regional, f'record-wal/{uid}/{cid}/f0/a.bin', cid),
+                (self.regional, f'raw-live/{uid}/{cid}/0/0/root/0/b.bin', cid),
+                (self.regional, f'audio-outbox/{uid}/{cid}/0/0/root/0/c.bin', cid),
+            ]
+            if private_original and position == 0:
+                writes.append((self.private, f'record-wal/{uid}/{cid}/f1/d.bin', cid))
+        for index, (bucket, name, cid) in enumerate(writes):
             if self.fail_seed and index == 2:
                 raise OSError('synthetic write failure')
             self.store.bucket(bucket).write(name)
+            if name.startswith('raw-live/'):
+                self.route_rows.setdefault(uid, set()).add(cid)
             seeded.playback.append(lambda bucket=bucket, name=name: self._play(bucket, name))
-        self.route_rows.setdefault(uid, set()).add(f'route-{cid}')
         seeded.versions = drill.owner_versions(self.store, self.buckets, uid)
 
     def _play(self, bucket, name):
@@ -106,12 +124,12 @@ class FakeOps:
     def place_hold(self, uid, active):
         (self.holds.add if active else self.holds.discard)(uid)
 
-    def _purge(self, prefix_of, only=None):
+    def _purge(self, prefix_of, only=None, live_only=False):
         for name in only or self.buckets:
             bucket = self.store.bucket(name)
             for prefix in drill.OWNER_PREFIXES:
                 for blob in bucket.list_blobs(prefix=prefix_of(prefix), versions=True):
-                    if self.live_only:
+                    if live_only:
                         blob.live = False  # a generation-less delete on a versioned bucket
                     else:
                         bucket.blobs.remove(blob)
@@ -125,11 +143,15 @@ class FakeOps:
     def erase_conversation(self, uid, cid):
         self._gate(uid)
         self._purge(lambda prefix: f'{prefix}/{uid}/{cid}/')
-        self.route_rows.pop(uid, None)
+        self.route_rows.get(uid, set()).discard(cid)
 
     def erase_account(self, uid):
         self._gate(uid)
-        self._purge(lambda prefix: f'{prefix}/{uid}' + ('' if self.unbounded_prefix else '/'))
+        self._purge(
+            lambda prefix: f'{prefix}/{uid}' + ('' if self.unbounded_prefix else '/'),
+            only=(self.private,) if self.account_skips_regional else None,
+            live_only=self.account_live_only,
+        )
 
     def is_hold_refusal(self, error):
         return isinstance(error, HoldActive)
@@ -182,12 +204,29 @@ def test_unapproved_cli_touches_nothing(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)['event'] == 'regional_drill_refused'
 
 
-def test_dirty_owner_is_refused_before_any_write(approved):
+@pytest.mark.parametrize(
+    'bucket,name',
+    [
+        ('regional', f'record-wal/{TENANT}/old/f/a.bin'),
+        # Legacy audio outside the archive prefixes: the account sweep would delete it.
+        ('private', f'chunks/{TENANT}/old/1.bin'),
+        ('private', f'audio/{CONTROL}/old/1.bin'),
+    ],
+)
+def test_owner_with_any_account_wipe_object_is_refused_before_any_write(approved, bucket, name):
     ops = FakeOps()
-    ops.store.bucket(ops.regional).write(f'record-wal/{TENANT}/old/f/a.bin')
+    ops.store.bucket(bucket).write(name)
     with pytest.raises(drill.DrillRefused, match='preflight'):
         drill.run(ops, TENANT, CONTROL)
-    assert _all_versions(ops) == {(ops.regional, f'record-wal/{TENANT}/old/f/a.bin')}
+    assert _all_versions(ops) == {(bucket, name)}
+
+
+def test_owner_with_a_user_document_is_refused(approved):
+    ops = FakeOps()
+    ops.users.add(TENANT)
+    with pytest.raises(drill.DrillRefused, match='user document'):
+        drill.run(ops, TENANT, CONTROL)
+    assert _all_versions(ops) == set()
 
 
 # --------------------------------------------------------------------------- full drill
@@ -198,7 +237,7 @@ def test_honest_erasure_passes_and_leaves_nothing_behind(approved):
     receipt = drill.run(ops, TENANT, CONTROL)
     assert receipt['verdict'] == 'PASS', receipt['problems']
     assert receipt['steps']['held']['erasure'] == 'pending'
-    assert receipt['steps']['seed'] == {'tenant_versions': 4, 'control_versions': 3, 'problems': []}
+    assert receipt['steps']['seed'] == {'tenant_versions': 7, 'control_versions': 3, 'problems': []}
     assert _all_versions(ops) == set() and not ops.holds
     assert json.loads(json.dumps(receipt))['tenant'] == TENANT
 
@@ -226,9 +265,19 @@ def test_hold_survivor_failures_names_each_missing_version():
 
 
 def test_zero_versions_assertion_fails_a_noncurrent_generation(approved):
-    receipt = drill.run(FakeOps(live_only=True), TENANT, CONTROL)
+    receipt = drill.run(FakeOps(account_live_only=True), TENANT, CONTROL)
     assert receipt['verdict'] == 'FAIL'
-    assert any(problem.startswith('version survived erasure:') for problem in receipt['steps']['erased']['problems'])
+    problems = receipt['steps']['account_erased']['problems']
+    assert any(problem.startswith('version survived erasure:') for problem in problems)
+
+
+def test_zero_versions_assertion_isolates_an_account_sweep_that_skips_the_regional_bucket(approved):
+    """The conversation eraser must not mask the account sweep (panel F2)."""
+    receipt = drill.run(FakeOps(account_skips_regional=True), TENANT, CONTROL)
+    assert receipt['verdict'] == 'FAIL'
+    assert receipt['steps']['conversation_erased'] == {'problems': []}
+    problems = receipt['steps']['account_erased']['problems']
+    assert problems and all('gs://regional/' in problem for problem in problems if 'survived' in problem)
 
 
 def test_owner_versions_lists_noncurrent_generations_in_both_buckets():
@@ -267,10 +316,19 @@ def test_control_intact_failures_reports_lost_and_unexpected_versions():
 
 def test_coverage_fails_when_the_writers_never_reached_the_regional_bucket():
     seeded = {('private', 'record-wal/u/c/a', 1)}
-    assert drill.regional_coverage_failures(seeded, 'regional', 'private') == [
-        'no regional record-wal object was written',
-        'no regional raw-live object was written',
-        'no regional audio-outbox object was written',
+    wanted = [('regional', 'record-wal'), ('regional', 'raw-live'), ('private', 'record-wal')]
+    assert drill.coverage_failures(seeded, wanted, 'conversation') == [
+        'no record-wal object in regional for the conversation',
+        'no raw-live object in regional for the conversation',
+    ]
+
+
+def test_conversation_scope_failures_catch_survivors_and_overreach():
+    seeded = {('regional', 'raw-live/u/c1/a', 1), ('regional', 'raw-live/u/c2/b', 2)}
+    assert drill.conversation_scope_failures(seeded, {('regional', 'raw-live/u/c2/b', 2)}, 'c1', 'c2') == []
+    assert drill.conversation_scope_failures(seeded, {('regional', 'raw-live/u/c1/a', 1)}, 'c1', 'c2') == [
+        'version survived conversation erasure: gs://regional/raw-live/u/c1/a#1',
+        'conversation erasure reached the account-only conversation',
     ]
 
 
@@ -290,6 +348,7 @@ def test_live_ops_bind_to_the_serving_writers_and_erasers():
     bindings = {
         'config.record_wal_storage': ('new_record_wal_route', 'canonical_regional_bucket', 'private_archive_bucket'),
         'utils.other.storage': (
+            'owner_storage_targets',
             'archive_record_wal_bytes',
             'delete_privacy_conversation_audio',
             'delete_all_user_storage_objects',

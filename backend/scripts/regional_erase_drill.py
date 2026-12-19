@@ -5,15 +5,18 @@ Operator harness, not a serving path. Release approves the tenant and the run
 window and runs it under prod-operator; nothing here runs without
 ``ERASE_DRILL_APPROVED=1`` and two ``erase-drill-*`` owners.
 
-    preflight   read-only: both owners hold no objects, routes or active hold
+    preflight   read-only: neither owner has a user document, any object under
+                any account-wipe target, a route record or an active hold
     run         seed, hold, erase (pending), release, erase, verify, receipt
 
-``run`` writes through the serving writers: a regional WAL original
-(``archive_record_wal_bytes`` with ``new_record_wal_route``), a regional
-raw-live pack (``audio_outbox.commit_pcm``, which reserves and publishes the
-route record) and one private-bucket WAL original. The control owner gets the
-same regional WAL and raw-live writes. The cohort percentages are forced to 100
-in this process only, so both owners land on the regional bucket.
+``run`` writes through the serving writers: per conversation a regional WAL
+original (``archive_record_wal_bytes`` with ``new_record_wal_route``) and a
+regional raw-live pack (``audio_outbox.commit_pcm``, which reserves and
+publishes the route record), plus one private-bucket WAL original. The tenant
+gets two conversations: one the conversation erasure targets, and an
+account-only one that only the account sweep can remove, so each eraser is
+proven on its own. The control owner gets one conversation. The cohort
+percentages are forced to 100 in this process only.
 
 Erasure uses the serving erasers: ``delete_privacy_conversation_audio`` for the
 conversation, and for the account the storage step of the account wipe
@@ -21,10 +24,16 @@ conversation, and for the account the storage step of the account wipe
 ``account_deletion`` gate. Pass means:
 
 1. under the hold both erasures are refused and every seeded version survives;
-2. after release both erasures complete, a ``versions=True`` listing of both
-   buckets finds nothing under the owner, its route records are gone and
-   receipt playback returns gone;
-3. the control owner's versions are byte-for-byte the seeded set.
+2. after release the conversation erasure leaves no version of its
+   conversation and no route record for it, and does not touch the
+   account-only conversation;
+3. the account sweep then leaves zero versions (``versions=True``) under the
+   owner in both buckets, and receipt playback returns gone;
+4. the control owner's versions are exactly the seeded set.
+
+The account-only conversation's route record is removed in the serving wipe by
+the recursive ``users/{uid}`` delete, which this drill does not run; cleanup
+removes it with the conversation eraser and verifies that.
 
 The control owner is erased at the end (and both owners on any failure), so the
 drill leaves no synthetic audio behind. The JSON receipt carries synthetic ids,
@@ -97,21 +106,42 @@ def control_intact_failures(seeded: set[Version], observed: set[Version]) -> lis
     return problems
 
 
-def regional_coverage_failures(seeded: set[Version], regional: str, private: str) -> list[str]:
-    """The drill proves nothing unless the writers really used both buckets."""
-    problems = []
-    prefixes = {(bucket, name.split('/', 1)[0]) for bucket, name, _ in seeded}
-    for prefix in OWNER_PREFIXES:
-        if (regional, prefix) not in prefixes:
-            problems.append(f'no regional {prefix} object was written')
-    if (private, 'record-wal') not in prefixes:
-        problems.append('no private-bucket original was written')
+def target_versions(client: Any, targets: Iterable[tuple[str, str]]) -> set[Version]:
+    """Every stored generation under each (bucket, prefix) the account wipe deletes."""
+    found: set[Version] = set()
+    for name, prefix in targets:
+        for blob in client.bucket(name).list_blobs(prefix=prefix, versions=True):
+            found.add((name, blob.name, int(blob.generation)))
+    return found
+
+
+def in_conversation(versions: set[Version], cid: str) -> set[Version]:
+    """Versions under ``<prefix>/<uid>/<cid>/``."""
+    return {version for version in versions if version[1].split('/')[2:3] == [cid]}
+
+
+def coverage_failures(versions: set[Version], wanted: Iterable[tuple[str, str]], label: str) -> list[str]:
+    """The drill proves nothing unless the writers really reached each bucket and prefix."""
+    written = {(bucket, name.split('/', 1)[0]) for bucket, name, _ in versions}
+    return [
+        f'no {prefix} object in {bucket} for the {label}'
+        for bucket, prefix in wanted
+        if (bucket, prefix) not in written
+    ]
+
+
+def conversation_scope_failures(seeded: set[Version], observed: set[Version], cid: str, other: str) -> list[str]:
+    problems = [
+        f'version survived conversation erasure: gs://{b}/{n}#{g}' for b, n, g in sorted(in_conversation(observed, cid))
+    ]
+    if in_conversation(observed, other) != in_conversation(seeded, other):
+        problems.append('conversation erasure reached the account-only conversation')
     return problems
 
 
 @dataclass
 class Seeded:
-    conversation_id: str
+    conversation_ids: list[str]
     versions: set[Version] = field(default_factory=set)
     playback: list[Callable[[], Any]] = field(default_factory=list)
 
@@ -140,10 +170,22 @@ class Ops:
         return self._client
 
     def routes(self, uid: str) -> list[str]:
+        """The conversation id of each raw-live route record the owner still has."""
         from database._client import get_firestore_client
         from database.raw_live_routes import route_collection
 
-        return [snapshot.id for snapshot in route_collection(get_firestore_client(), uid).limit(50).stream()]
+        rows = route_collection(get_firestore_client(), uid).limit(50).stream()
+        return [str((row.to_dict() or {}).get('conversation_id')) for row in rows]
+
+    def user_exists(self, uid: str) -> bool:
+        from database._client import get_firestore_client
+
+        return get_firestore_client().collection('users').document(uid).get().exists
+
+    def account_targets(self, uid: str) -> list[tuple[str, str]]:
+        from utils.other.storage import owner_storage_targets
+
+        return [(bucket, prefix) for bucket, prefixes in owner_storage_targets(uid) if bucket for prefix in prefixes]
 
     def hold_active(self, uid: str) -> bool:
         from database import legal_holds
@@ -154,38 +196,37 @@ class Ops:
         from config.record_wal_storage import new_record_wal_route
         from utils.other import audio_outbox, storage
 
-        cid = seeded.conversation_id
         regional_route = new_record_wal_route(uid)
         if regional_route != self.regional:
             raise DrillRefused('regional WAL route was not selected for the drill owner')
-        routes = [regional_route] + ([None] if private_original else [])
-        for index, route in enumerate(routes):
-            raw = f'{uid}:{cid}:wal:{index}'.encode()
-            entry = {
-                'file_id': f'f{index}-{uuid4().hex[:8]}',
-                'name': f'drill-{index}.bin',
-                'size': len(raw),
-                'sha256': hashlib.sha256(raw).hexdigest(),
-                'codec': 'pcm16',
-                **({'archive_bucket': route} if route else {}),
-            }
-            receipt = storage.archive_record_wal_bytes(uid, cid, raw, entry, 'standard')
-            uri = str(receipt['uri'])
-            seeded.playback.append(lambda uri=uri: _read_receipt_generation(self.client(), uri))
-        pcm = b'\x00\x00' * SAMPLE_RATE
-        live = audio_outbox.commit_pcm(
-            uid,
-            pcm,
-            cid,
-            datetime.now(timezone.utc).timestamp(),
-            SAMPLE_RATE,
-            f'drill-{uuid4().hex[:8]}',
-            0,
-            data_protection_level='standard',
-        )
-        if live.bucket != self.regional:
-            raise DrillRefused('regional raw-live route was not selected for the drill owner')
-        seeded.playback.append(lambda: audio_outbox.read_pcm(uid, live))
+        for position, cid in enumerate(seeded.conversation_ids):
+            routes = [regional_route] + ([None] if private_original and position == 0 else [])
+            for index, route in enumerate(routes):
+                raw = f'{uid}:{cid}:wal:{index}'.encode()
+                entry = {
+                    'file_id': f'f{index}-{uuid4().hex[:8]}',
+                    'name': f'drill-{index}.bin',
+                    'size': len(raw),
+                    'sha256': hashlib.sha256(raw).hexdigest(),
+                    'codec': 'pcm16',
+                    **({'archive_bucket': route} if route else {}),
+                }
+                receipt = storage.archive_record_wal_bytes(uid, cid, raw, entry, 'standard')
+                uri = str(receipt['uri'])
+                seeded.playback.append(lambda uri=uri: _read_receipt_generation(self.client(), uri))
+            live = audio_outbox.commit_pcm(
+                uid,
+                b'\x00\x00' * SAMPLE_RATE,
+                cid,
+                datetime.now(timezone.utc).timestamp(),
+                SAMPLE_RATE,
+                f'drill-{uuid4().hex[:8]}',
+                0,
+                data_protection_level='standard',
+            )
+            if live.bucket != self.regional:
+                raise DrillRefused('regional raw-live route was not selected for the drill owner')
+            seeded.playback.append(lambda live=live: audio_outbox.read_pcm(uid, live))
         seeded.versions = owner_versions(self.client(), self.buckets, uid)
 
     def place_hold(self, uid: str, active: bool) -> None:
@@ -262,21 +303,28 @@ def _playback_failures(ops: Any, seeded: Seeded, *, expect_gone: bool) -> list[s
 
 
 def preflight(ops: Any, owners: Iterable[str]) -> dict[str, Any]:
+    """Fail closed unless each owner is provably empty everywhere the account sweep deletes."""
     client = ops.client()
     checks = {}
     for uid in owners:
         checks[uid] = {
-            'versions': len(owner_versions(client, ops.buckets, uid)),
+            'user_document': ops.user_exists(uid),
+            'account_target_versions': len(target_versions(client, ops.account_targets(uid))),
             'routes': len(ops.routes(uid)),
             'hold_active': ops.hold_active(uid),
         }
-    clean = all(not c['versions'] and not c['routes'] and not c['hold_active'] for c in checks.values())
+    clean = all(not any(check.values()) for check in checks.values())
     return {'clean': clean, 'buckets': list(ops.buckets), 'owners': checks}
 
 
-def _erase_owner(ops: Any, uid: str, cid: str) -> None:
-    ops.erase_conversation(uid, cid)
+def _erase_owner(ops: Any, uid: str, conversation_ids: Iterable[str]) -> None:
+    for cid in conversation_ids:
+        ops.erase_conversation(uid, cid)
     ops.erase_account(uid)
+
+
+def _new_conversation() -> str:
+    return f'drill-{uuid4().hex[:12]}'
 
 
 def run(ops: Any, tenant: str, control: str) -> dict[str, Any]:
@@ -286,17 +334,28 @@ def run(ops: Any, tenant: str, control: str) -> dict[str, Any]:
     first = preflight(ops, (tenant, control))
     steps['preflight'] = first
     if not first['clean']:
-        raise DrillRefused('preflight found objects, routes or an active hold on a drill owner')
+        raise DrillRefused('preflight found a user document, objects, routes or an active hold on a drill owner')
 
     held = False
     # Named before any write, so cleanup reaches a partially seeded owner.
-    seeded = {uid: Seeded(f'drill-{uuid4().hex[:12]}') for uid in (tenant, control)}
-    drill, ctl = seeded[tenant], seeded[control]
-    receipt.update(conversation_id=drill.conversation_id, control_conversation_id=ctl.conversation_id)
+    drill = Seeded([_new_conversation(), _new_conversation()])
+    ctl = Seeded([_new_conversation()])
+    seeded = {tenant: drill, control: ctl}
+    conversation, account_only = drill.conversation_ids
+    receipt.update(
+        conversation_id=conversation,
+        account_only_conversation_id=account_only,
+        control_conversation_id=ctl.conversation_ids[0],
+    )
+    regional = [(ops.regional, prefix) for prefix in OWNER_PREFIXES]
     try:
         ops.seed(tenant, drill, private_original=True)
         ops.seed(control, ctl, private_original=False)
-        coverage = regional_coverage_failures(drill.versions, ops.regional, ops.private)
+        coverage = coverage_failures(
+            in_conversation(drill.versions, conversation), regional + [(ops.private, 'record-wal')], 'conversation'
+        )
+        coverage += coverage_failures(in_conversation(drill.versions, account_only), regional, 'account-only set')
+        coverage += coverage_failures(ctl.versions, regional, 'control')
         steps['seed'] = {
             'tenant_versions': len(drill.versions),
             'control_versions': len(ctl.versions),
@@ -308,7 +367,7 @@ def run(ops: Any, tenant: str, control: str) -> dict[str, Any]:
         held = True  # before the write: cleanup releases even a hold whose placement errored late
         ops.place_hold(tenant, True)
         refusals = {
-            'conversation': _refused_by_hold(ops, lambda: ops.erase_conversation(tenant, drill.conversation_id)),
+            'conversation': _refused_by_hold(ops, lambda: ops.erase_conversation(tenant, conversation)),
             'account': _refused_by_hold(ops, lambda: ops.erase_account(tenant)),
         }
         held_failures = [f'{kind} erasure {outcome}' for kind, outcome in refusals.items() if outcome]
@@ -318,11 +377,18 @@ def run(ops: Any, tenant: str, control: str) -> dict[str, Any]:
 
         ops.place_hold(tenant, False)
         held = False
-        _erase_owner(ops, tenant, drill.conversation_id)
+        ops.erase_conversation(tenant, conversation)
+        scoped = conversation_scope_failures(
+            drill.versions, owner_versions(ops.client(), ops.buckets, tenant), conversation, account_only
+        )
+        scoped += [f'route record survived for {cid}' for cid in ops.routes(tenant) if cid == conversation]
+        steps['conversation_erased'] = {'problems': scoped}
+        problems += scoped
+
+        ops.erase_account(tenant)
         erased = zero_versions_failures(owner_versions(ops.client(), ops.buckets, tenant))
-        erased += [f'route record survived: {route_id}' for route_id in ops.routes(tenant)]
         erased += _playback_failures(ops, drill, expect_gone=True)
-        steps['erased'] = {'problems': erased}
+        steps['account_erased'] = {'problems': erased}
         problems += erased
 
         intact = control_intact_failures(ctl.versions, owner_versions(ops.client(), ops.buckets, control))
@@ -340,7 +406,7 @@ def run(ops: Any, tenant: str, control: str) -> dict[str, Any]:
 
 
 def _cleanup(ops: Any, tenant: str, held: bool, seeded: dict[str, Seeded]) -> dict[str, Any]:
-    """Leave no synthetic audio behind; the released hold and its events stay as audit."""
+    """Leave no synthetic audio or route record behind; the released hold and its events stay as audit."""
     problems = []
     if held:
         try:
@@ -349,12 +415,12 @@ def _cleanup(ops: Any, tenant: str, held: bool, seeded: dict[str, Seeded]) -> di
             problems.append(f'hold release failed: {_describe(error)}')
     for uid, owned in seeded.items():
         try:
-            _erase_owner(ops, uid, owned.conversation_id)
+            _erase_owner(ops, uid, owned.conversation_ids)
         except Exception as error:  # noqa: BLE001
             problems.append(f'cleanup erase of {uid} failed: {_describe(error)}')
         left = owner_versions(ops.client(), ops.buckets, uid)
         problems += [f'cleanup left {uid}: gs://{b}/{n}#{g}' for b, n, g in sorted(left)]
-        problems += [f'cleanup left route record of {uid}' for _ in ops.routes(uid)]
+        problems += [f'cleanup left a route record of {uid}' for _ in ops.routes(uid)]
     return {'problems': problems}
 
 
