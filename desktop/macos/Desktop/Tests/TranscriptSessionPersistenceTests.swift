@@ -48,7 +48,6 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
   private var userDir: URL?
 
   override func setUp() async throws {
-    super.setUp()
     testUserId = "transcript-session-persistence-\(UUID().uuidString)"
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
@@ -86,7 +85,6 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     if let userDir {
       try? FileManager.default.removeItem(at: userDir)
     }
-    super.tearDown()
   }
 
   // MARK: - Segments before the session row exists
