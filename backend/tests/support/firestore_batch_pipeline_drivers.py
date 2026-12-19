@@ -339,9 +339,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.run',
             covered_by=('database.batch_pipeline_store.service_frontier',),
-            reason='post-commit audit adds bounded point reads; the only query is the existing frontier re-seed',
+            reason='sync snapshot reuse and post-commit audit only touch point reads; frontier re-seed query unchanged',
             expect_observed=False,
-            body_digest='d484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
+            body_digest='d4b393aa8d4af3a5048cf167b43108adf6008f5b2aa309ccdfed83edc29e0e8c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.service_frontier',

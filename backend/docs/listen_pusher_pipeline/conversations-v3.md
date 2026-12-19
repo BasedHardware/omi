@@ -2,6 +2,20 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Day pagination and reconcile reads
+
+Two Python `FIRESTORE_READ_LEVERS` keys default to 0. With
+`conversation_day_list_cursor` enabled, the day list echoes the client's
+`X-Omi-Day-Cursor: 1` header. Only then may the app resume with
+`X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback.
+If the day switch is off, the route ignores cursors from this opt-in client.
+Home keeps its existing cursor policy.
+
+With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile
+load under `lean_builder_pass` can use full pending scan snapshots for linked
+sources. Retries read fresh documents. Commit still validates the lease, source
+revisions and tombstones.
+
 ## Correcting an early title from the first notes
 
 `CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with

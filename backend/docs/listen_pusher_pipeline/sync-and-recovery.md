@@ -51,6 +51,12 @@ checks remain authoritative for already claimed audio. See
 
 ## Sync storage round trips
 
+In Python, the `FIRESTORE_READ_LEVERS` keys `sync_upload_transaction_reads` and
+`sync_status_transaction_reads` default to 0. At 100, with privacy shadow checks
+off, repeated full reads under `users/` in the same batch transaction callback
+share a snapshot. Each retry starts empty. Authority tokens and account deletion
+markers still get fresh reads. The response and polling schedule stay unchanged.
+
 Retained server-only `open_loop_extractions` never reach the conversation
 write codec as encoded blobs. When the row's protection level is unchanged,
 sync assignment carries the stored blob and its compression marker verbatim —
