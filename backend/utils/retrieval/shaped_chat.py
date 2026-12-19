@@ -10,6 +10,7 @@ from prometheus_client import Counter
 
 from utils.chat_followup import split_followup_tail
 from utils.messaging.projection import surface_runtime
+from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
 from utils.llm.shaped_agent import Turn
 from utils.llm.prompt_cache import chat_cache_options, model_supports_explicit_cache
 from utils.retrieval.chat_mount import chat_request_messages
@@ -174,7 +175,10 @@ async def run_shaped_chat_stream(
         async def synthesize_bounded_final_answer(reason: str, turns: int, tool_calls: int, remaining: float) -> bool:
             timeout = min(remaining, TURN_BUDGET_SYNTHESIS_TIMEOUT_SECONDS)
             if timeout < 1.0 or not last_history:
-                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='deadline').inc()
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
+                    reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
+                    outcome='deadline',
+                ).inc()
                 return False
             # Arm the transcript-recall guard for any unexecuted transcript search
             # requested on the budget-exhausting turn (mirroring agentic.py).
@@ -205,7 +209,10 @@ async def run_shaped_chat_stream(
                             synth_parts.append(text)
             except TimeoutError:
                 logger.warning('Chat agent budget synthesis timed out reason=%s turns=%d', reason, turns)
-                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='timeout').inc()
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
+                    reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
+                    outcome='timeout',
+                ).inc()
                 return False
             except Exception as synth_error:
                 logger.warning(
@@ -213,11 +220,17 @@ async def run_shaped_chat_stream(
                     reason,
                     type(synth_error).__name__,
                 )
-                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='error').inc()
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
+                    reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
+                    outcome='error',
+                ).inc()
                 return False
             synthesized = ''.join(synth_parts)
             if not synthesized.strip():
-                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='empty').inc()
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
+                    reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
+                    outcome='empty',
+                ).inc()
                 return False
             # Strip any prior follow-up marker tail so appended synthesis is not swallowed.
             if full_response:
@@ -227,7 +240,10 @@ async def run_shaped_chat_stream(
             final_text = UNVERIFIED_TRANSCRIPT_ANSWER if hold_unverified_recall else synthesized
             prefix = '\n\n' if full_response else ''
             await a.put_answer_text(callback, full_response, prefix + final_text)
-            SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='synthesized').inc()
+            SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
+                reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
+                outcome='synthesized',
+            ).inc()
             logger.warning(
                 'Chat agent reached %s; synthesized bounded final answer turns=%d tool_calls=%d',
                 reason,

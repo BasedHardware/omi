@@ -1467,6 +1467,14 @@ class SpeakerLabelRerunOutcome(StrEnum):
     SKIPPED_SPLIT_BY_FINAL_PASS = 'skipped_split_by_final_pass'
 
 
+class ChatBudgetSynthesisReason(StrEnum):
+    """``omi_chat_budget_synthesis_total{reason,outcome}``: why bounded final synthesis ran (SCA-7928)."""
+
+    UNKNOWN = 'unknown'
+    TURN_BUDGET = 'turn_budget'
+    TOOL_BUDGET = 'tool_budget'
+
+
 def exception_class_name(value: object) -> str | None:
     """Extract the exception class from a bare or stage-prefixed chat error."""
     if isinstance(value, str):

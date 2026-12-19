@@ -74,6 +74,7 @@ class ReasonFamily(StrEnum):
     SUPERWALL_REVENUE = 'superwall_revenue'
     PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
     SPEAKER_LABEL_RERUN = 'speaker_label_rerun'
+    CHAT_BUDGET_SYNTHESIS = 'chat_budget_synthesis'
 
 
 REASON_UNKNOWN_TOTAL = Counter(
