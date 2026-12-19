@@ -26,6 +26,7 @@ import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart' show removeAccessoryDevice;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -33,6 +34,8 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
@@ -433,10 +436,13 @@ void main() {
 
   // A cold start: the pairing is on disk and nothing has hydrated the provider yet.
   group('Saved pendant before hydration', () {
-    Map<String, Object> saved({String owner = 'u1'}) => {
+    BtDevice pendant(String id) =>
+        BtDevice(id: id, name: 'Omi', type: DeviceType.omi, rssi: -40, locator: DeviceLocator.bluetooth(deviceId: id));
+    final savedOmi = pendant('omi-1');
+    Map<String, Object> saved({String owner = 'u1', BtDevice? device}) => {
           'uid': 'u1',
-          'btDevice': jsonEncode(omi.toJson()),
-          'btDevices': [jsonEncode(omi.toJson())],
+          'btDevice': jsonEncode((device ?? savedOmi).toJson()),
+          'btDevices': [jsonEncode((device ?? savedOmi).toJson())],
           'pairedDeviceIds:$owner': ['OMI-1'],
         };
     final connectDevice = find.byKey(const Key('phone_mic_sheet_connect'));
@@ -505,17 +511,158 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('Forget returns the pill to Connect', (tester) async {
-      await pumpHeader(tester, _FakeCapture(), prefs: saved());
-      expect(find.descendant(of: pill, matching: find.text('Not connected')), findsOneWidget);
-      await SharedPreferencesUtil().btDeviceForget('omi-1');
-      device(tester)
-        ..paired = BtDevice.empty()
-        ..notifyListeners();
+    final pillSaysSaved = find.descendant(of: pill, matching: find.text('Not connected'));
+    final pillSaysConnect = find.descendant(of: pill, matching: find.text('Connect'));
+
+    for (final (name, device) in [
+      ('no locator', omi),
+      (
+        'another pendant\'s locator',
+        BtDevice(
+            id: 'omi-1',
+            name: 'Omi',
+            type: DeviceType.omi,
+            rssi: 0,
+            locator: DeviceLocator.bluetooth(deviceId: 'omi-2'))
+      ),
+      ('an unsupported type', savedOmi.copyWith(type: DeviceType.limitless)),
+    ]) {
+      testWidgets('$name: Connect would not reach it, so the phone stays first', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(device: device), height: 620);
+        expect(pillSaysConnect, findsOneWidget);
+        await openSheet(tester);
+        expect(connect, findsNothing);
+        expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    final prefs = SharedPreferencesUtil();
+    // The provider holds no device in any of these and says nothing: only storage changes.
+    final losses = <String, Future<void> Function()>{
+      'Forget': () => prefs.btDeviceForget('omi-1'),
+      'Remove From Omi': () async {
+        final original = AccessorySetup.instance;
+        AccessorySetup.instance = AccessorySetup(
+            isIOS: true,
+            invoke: (method, [args]) async => method == 'isSupported' ? true : {'removed': true},
+            debugLog: (_) {});
+        try {
+          expect(await removeAccessoryDevice(savedOmi), isTrue);
+        } finally {
+          AccessorySetup.instance = original;
+        }
+      },
+      'another account': () => prefs.saveString('uid', 'u2'),
+      'another account that also connected it': () async {
+        await prefs.saveStringList('pairedDeviceIds:u2', ['omi-1']);
+        await prefs.saveString('uid', 'u2');
+      },
+      'an expired session': () async => prefs.clearUserDisplayCache(),
+      'a cleared pairing history': () => prefs.remove('pairedDeviceIds:u1'),
+      'a replacement pendant': () async {
+        await prefs.saveStringList('pairedDeviceIds:u1', ['omi-1', 'omi-2']);
+        await prefs.btDeviceSet(pendant('omi-2'));
+      },
+    };
+    // Still a saved pendant of the signed-in account, so the pill keeps showing one.
+    const stillSaved = {'another account that also connected it', 'a replacement pendant'};
+    for (final MapEntry(key: name, value: lose) in losses.entries) {
+      testWidgets('$name: the pill follows with nothing from the provider', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved());
+        expect(pillSaysSaved, findsOneWidget);
+        await tester.runAsync(lose);
+        await tester.pump();
+        expect(device(tester).paired, isNull);
+        expect(stillSaved.contains(name) ? pillSaysSaved : pillSaysConnect, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name with the sheet open: the phone comes first and nothing reconnects', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+        await openSheet(tester);
+        // A tap that lands before the sheet has redrawn is refused too.
+        final stale = tester.widget<OmiButton>(connect).onPressed!;
+        await tester.runAsync(lose);
+        stale();
+        await tester.pump();
+        expect(device(tester).userReconnects, 0);
+        expect(connect, findsNothing);
+        expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('a pairing lost while Connect runs drops the device, and Try Again never shows', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
       await tester.pump();
-      expect(find.descendant(of: pill, matching: find.text('Connect')), findsOneWidget);
+      expect(device(tester).userReconnects, 1);
+      await tester.runAsync(losses['Forget']!);
+      await tester.pump();
+      expect(connect, findsNothing);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(find.text('Try Again'), findsNothing);
+      expect(record, findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
+
+    testWidgets('Home gone under the sheet: Connect is refused and the phone line only closes it', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, prefs: saved(), height: 620);
+      final provider = device(tester);
+      await openSheet(tester);
+      final stale = tester.widget<OmiButton>(connect).onPressed!;
+      final navigator = Navigator.of(tester.element(sheet));
+      // Home leaves under the open sheet, as the auth page replaces it on an expired session.
+      navigator.replaceRouteBelow(
+          anchorRoute: ModalRoute.of(tester.element(sheet))!,
+          newRoute: MaterialPageRoute(builder: (_) => const SizedBox()));
+      await tester.pumpAndSettle();
+      expect(pill, findsNothing);
+      stale();
+      await tester.pump();
+      expect(provider.userReconnects, 0);
+      expect(connect, findsNothing);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(capture.starts, 0);
+      expect(sheet, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    for (final (name, key, value) in <(String, String, Object)>[
+      ('a mistyped uid', 'uid', 7),
+      ('a mistyped history', 'pairedDeviceIds:u1', 'omi-1'),
+      ('a history of other things', 'pairedDeviceIds:u1', <Object>[7]),
+      ('a saved device that is not JSON', 'btDevice', 'not-json'),
+      ('a saved device that is not an object', 'btDevice', '[1]'),
+      ('a mistyped saved device', 'btDevice', true),
+      ('a malformed locator', 'btDevice', '{"id":"omi-1","type":"omi","locator":{"kind":0,"extras":7}}'),
+    ]) {
+      testWidgets('$name: Home shows Connect and writes nothing', (tester) async {
+        // Start-up has its own repair of `uid`; the bad value lands after it.
+        await pumpHeader(tester, _FakeCapture(), prefs: saved());
+        SharedPreferences.setMockInitialValues({...saved(), key: value});
+        final stored = SharedPreferencesUtil.rawPreferences!;
+        await stored.reload();
+        Map<String, Object?> contents() => {for (final key in stored.getKeys()) key: stored.get(key)};
+        final before = contents();
+        expect(before[key], value);
+        device(tester)
+          ..paired = BtDevice.empty()
+          ..notifyListeners();
+        await tester.pump();
+        expect(pillSaysConnect, findsOneWidget);
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+        await stored.reload();
+        expect(contents(), before);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
   });
 
   group('Start: the device pill\'s sheet', () {

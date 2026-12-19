@@ -25,6 +25,8 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
+import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
@@ -55,6 +57,14 @@ class SharedPreferencesUtil {
   static FlutterSecureStorage? _secureStorage;
   final _deviceChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get deviceChanges => _deviceChanges.stream;
+
+  /// Something [accountBtDevice] reads was written. Apart from [deviceChanges], which makes the service reconnect.
+  final _accountBtDeviceChanges = StreamController<void>.broadcast();
+  Stream<void> get accountBtDeviceChanges => _accountBtDeviceChanges.stream;
+
+  void _noteAccountBtDevice(String key) {
+    if (key == 'uid' || key == 'btDevice' || key.startsWith('pairedDeviceIds:')) _accountBtDeviceChanges.add(null);
+  }
 
   // Provider catalog snapshots are valid until persistence or account identity
   // changes. Track raw writes too, rather than only the typed appsList setter.
@@ -616,15 +626,32 @@ class SharedPreferencesUtil {
     return BtDevice(id: '', name: '', type: DeviceType.omi, rssi: 0);
   }
 
-  /// The saved device when the signed-in account has connected it on this phone, else null. [btDevice]
-  /// is the phone's and outlives Sign Out, so on its own it may be another account's.
-  BtDevice? get accountBtDevice {
-    final account = uid;
-    if (account.isEmpty) return null;
-    final device = btDevice;
-    if (device.id.isEmpty) return null;
-    final id = device.id.toUpperCase();
-    return getStringList('pairedDeviceIds:$account').any((paired) => paired.toUpperCase() == id) ? device : null;
+  /// The saved Omi that Connect can reach, with the signed-in account that owns it, else null. [btDevice]
+  /// is the phone's and outlives Sign Out, so the account must have connected it here, and the service
+  /// reconnects only over a Bluetooth locator. Reads the store as it is: the typed getters quarantine
+  /// (write) what they reject, and Home calls this while it builds.
+  ({String owner, BtDevice device})? get accountBtDevice {
+    final account = _preferences?.get('uid');
+    final saved = _preferences?.get('btDevice');
+    if (account is! String || account.isEmpty || saved is! String || saved.isEmpty) return null;
+    final paired = _preferences?.get('pairedDeviceIds:$account');
+    if (paired is! List || !_isStoredStringList(paired)) return null;
+    try {
+      final json = jsonDecode(saved);
+      // An unknown type decodes as an Omi, so the stored one is checked: its name, or its old index.
+      if (json is! Map<String, dynamic> || (json['type'] != 'omi' && json['type'] != 0)) return null;
+      final BtDevice device = BtDevice.fromJson(json);
+      final locator = device.locator;
+      final reachable = device.id.trim().isNotEmpty &&
+          DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi &&
+          locator?.kind == TransportKind.bluetooth &&
+          locator?.bluetoothId == device.id;
+      final id = device.id.toUpperCase();
+      if (!reachable || !paired.any((entry) => (entry as String).toUpperCase() == id)) return null;
+      return (owner: account, device: device);
+    } catch (_) {
+      return null;
+    }
   }
 
   List<BtDevice> get btDevices {
@@ -678,6 +705,7 @@ class SharedPreferencesUtil {
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
       _deviceChanges.add(null);
+      _noteAccountBtDevice('btDevice');
       await removal;
     }
     await _saveBtDevices(remaining);
@@ -1873,6 +1901,7 @@ class SharedPreferencesUtil {
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
     final write = _preferences?.setString(key, value);
     if (changed) _deviceChanges.add(null);
+    _noteAccountBtDevice(key);
     return await write ?? false;
   }
 
@@ -1884,12 +1913,16 @@ class SharedPreferencesUtil {
 
   Future<bool> saveStringList(String key, List<String> value) async {
     if (key == 'appsList') _appsListRevision++;
-    return await _preferences?.setStringList(key, value) ?? false;
+    final write = _preferences?.setStringList(key, value);
+    _noteAccountBtDevice(key);
+    return await write ?? false;
   }
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
-    return await _preferences?.remove(key) ?? false;
+    final removal = _preferences?.remove(key);
+    _noteAccountBtDevice(key);
+    return await removal ?? false;
   }
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
@@ -1910,11 +1943,17 @@ class SharedPreferencesUtil {
     // "Use a Different Account" resets even device settings. The pending owner
     // belongs to the recording index and must survive until its stamp commits.
     if (keep.isEmpty) {
-      if (!prefs.containsKey(ownerStampPendingKey)) return prefs.clear();
+      if (!prefs.containsKey(ownerStampPendingKey)) {
+        final cleared = prefs.clear();
+        _noteAccountBtDevice('uid');
+        return cleared;
+      }
       keep = const {ownerStampPendingKey};
     }
     for (final key in prefs.getKeys().difference(keep)) {
-      await prefs.remove(key);
+      final removal = prefs.remove(key);
+      _noteAccountBtDevice(key);
+      await removal;
     }
     return true;
   }

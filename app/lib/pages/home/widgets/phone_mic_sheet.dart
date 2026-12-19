@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/episodes/live_episode_clock.dart';
 import 'package:omi/pages/home/widgets/device_glyph.dart';
@@ -31,13 +32,15 @@ bool phoneMicSheetAvailable(BuildContext context) => context.read<CaptureProvide
 /// full-width Connect, and Record with Phone Mic as a plain line under it. Connect keeps the sheet
 /// open: it waits on itself, the image fills with colour and the sheet closes when the device is
 /// back, and an attempt that ends without it says the device is not nearby with Try Again.
-/// [onReconnect] completes when its attempt has ended, connected or not.
+/// [onReconnect] completes when its attempt has ended, connected or not. Once [deviceCurrent] answers
+/// false (the pairing or its account changed) the sheet drops the device and offers the phone first.
 Future<void> showPhoneMicSheet(
   BuildContext context, {
   required String? deviceName,
   String? deviceImage,
   DateTime? disconnectedSince,
   required bool connecting,
+  bool Function()? deviceCurrent,
   required Future<void> Function() onReconnect,
   required VoidCallback onDeviceSettings,
   required VoidCallback onConnectDevice,
@@ -51,6 +54,7 @@ Future<void> showPhoneMicSheet(
       deviceImage: deviceImage,
       disconnectedSince: disconnectedSince,
       connecting: connecting,
+      deviceCurrent: deviceCurrent,
       onStart: () => startPhoneMicFrom(page, close: () => Navigator.of(sheet).pop()),
       onReconnect: onReconnect,
       onBack: () => Navigator.of(sheet).maybePop(),
@@ -69,6 +73,8 @@ Future<void> showPhoneMicSheet(
 /// Starts the phone mic, closes the sheet, and on failure says why where the reader is: a denied
 /// microphone with Open Settings (ux-contract §17.8), anything else with Try Again.
 Future<void> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
+  // Home went with its account while the sheet was open.
+  if (!page.mounted) return close?.call();
   final capture = page.read<CaptureProvider>();
   if (!capture.canStartPhoneMic) return;
   OmiHaptics.medium();
@@ -103,6 +109,7 @@ class PhoneMicSheet extends StatefulWidget {
     this.deviceImage,
     this.disconnectedSince,
     required this.connecting,
+    this.deviceCurrent,
     required this.onStart,
     required this.onReconnect,
     required this.onBack,
@@ -114,6 +121,7 @@ class PhoneMicSheet extends StatefulWidget {
   final String? deviceImage;
   final DateTime? disconnectedSince;
   final bool connecting;
+  final bool Function()? deviceCurrent;
   final Future<void> Function() onStart;
   final Future<void> Function() onReconnect;
 
@@ -141,11 +149,28 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
   bool _attempting = false;
   bool _notNearby = false;
   bool _closing = false;
+  StreamSubscription<void>? _savedChanges;
+
+  bool get _deviceCurrent => widget.deviceCurrent?.call() ?? true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.deviceCurrent == null) return;
+    _savedChanges = SharedPreferencesUtil().accountBtDeviceChanges.listen((_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_savedChanges?.cancel());
+    super.dispose();
+  }
 
   Future<void> _connect() async {
     // One Connect at a time. A reconnect the app is already running is joined, not duplicated: the
     // saved-pendant reconnect waits for the running attempt's outcome.
     if (_attempting) return;
+    if (!_deviceCurrent) return setState(() {});
     OmiHaptics.medium();
     setState(() {
       _attempting = true;
@@ -184,7 +209,10 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
     // The capture layer may withdraw the phone while the sheet is open (the pendant came back, a
     // call started); its line then goes away rather than failing on tap.
     final canStart = context.select<CaptureProvider?, bool>((c) => c?.showPhoneMicStart ?? false);
-    final deviceName = widget.deviceName;
+    // Live, not the values at open: an automatic reconnect counts, and a device that comes back
+    // while the sheet is open closes it.
+    final connected = context.select<DeviceProvider?, bool>((d) => d?.connectedDevice != null);
+    final deviceName = connected || _deviceCurrent ? widget.deviceName : null;
     final phone = canStart
         // A plain line under Connect, lighter than it, the way a pairing card puts its second choice.
         ? OmiButton(
@@ -224,9 +252,6 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
       );
     }
 
-    // Live, not the values at open: an automatic reconnect counts, and a device that comes back
-    // while the sheet is open closes it.
-    final connected = context.select<DeviceProvider?, bool>((d) => d?.connectedDevice != null);
     final providerConnecting = context.select<DeviceProvider?, bool?>((d) => d?.isConnecting) ?? widget.connecting;
     final battery = context.select<DeviceProvider?, int>((d) => d?.displayBatteryLevel ?? -1);
     // The card's own verdict outranks the provider flag, so a transport attempt that outlives the

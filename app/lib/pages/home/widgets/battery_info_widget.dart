@@ -43,6 +43,37 @@ class BatteryInfoWidget extends StatefulWidget {
 }
 
 class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
+  StreamSubscription<void>? _savedChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    // The saved Omi below is read from storage, so the provider cannot say when it or its owner changes.
+    _savedChanges = SharedPreferencesUtil().accountBtDeviceChanges.listen((_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_savedChanges?.cancel());
+    super.dispose();
+  }
+
+  /// Whether [saved] is still what this phone has saved, for the same account. False once Home is gone.
+  bool _stillSaved(({String owner, BtDevice device}) saved) {
+    final now = SharedPreferencesUtil().accountBtDevice;
+    return mounted && now != null && now.owner == saved.owner && now.device.id == saved.device.id;
+  }
+
+  Future<void> _connectDevice() async {
+    if (!mounted) return;
+    if (SharedPreferencesUtil().btDevice.id.isEmpty) {
+      routeToPage(context, const ConnectDevicePage());
+      PlatformManager.instance.analytics.connectFriendClicked();
+    } else {
+      await routeToPage(context, const ConnectedDevice());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // While the phone mic owns capture the pill is its recording indicator, on every tab: a dot,
@@ -78,9 +109,10 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
             final (batteryLevel, connectedDevice, hydratedDevice, isConnecting, isCharging) = data;
             // After a cold start nothing has hydrated the provider until Device Settings opens or the
             // pendant connects, so read this account's saved pairing.
-            final pairedDevice = connectedDevice == null && (hydratedDevice?.id.isEmpty ?? true)
+            final saved = connectedDevice == null && (hydratedDevice?.id.isEmpty ?? true)
                 ? SharedPreferencesUtil().accountBtDevice
-                : hydratedDevice;
+                : null;
+            final pairedDevice = saved?.device ?? hydratedDevice;
             final l10n = context.l10n;
             if (connectedDevice != null) {
               final hasBattery = batteryLevel > 0;
@@ -159,7 +191,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                   ),
                 ],
               );
-            } else if (pairedDevice != null) {
+            } else if (pairedDevice != null && pairedDevice.id.isNotEmpty) {
               // Paired but not connected: the greyed product image and "Connecting…" or "Not connected",
               // muted. No red slash and no ring: the image itself says the device is away.
               final status = isConnecting ? l10n.deviceConnecting : l10n.deviceLinkNotConnected;
@@ -181,12 +213,14 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                           ? PendantAbsence.instance.absenceStartedAt(SharedPreferencesUtil().uid)
                           : null,
                       connecting: isConnecting,
+                      deviceCurrent: saved == null ? null : () => _stillSaved(saved),
                       onReconnect: () => context.read<DeviceProvider>().reconnectSavedDeviceFromUser('phone_mic_sheet'),
                       onDeviceSettings: () => routeToPage(context, const ConnectedDevice()),
-                      onConnectDevice: () => routeToPage(context, const ConnectedDevice()),
+                      onConnectDevice: () => unawaited(_connectDevice()),
                     );
                     return;
                   }
+                  if (saved != null && !_stillSaved(saved)) return _connectDevice();
                   await routeToPage(context, const ConnectedDevice());
                 },
                 children: [
@@ -215,15 +249,6 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 semanticsLabel: label,
                 onTap: () async {
                   OmiHaptics.selection();
-                  Future<void> connect() async {
-                    if (SharedPreferencesUtil().btDevice.id.isEmpty) {
-                      routeToPage(context, const ConnectDevicePage());
-                      PlatformManager.instance.analytics.connectFriendClicked();
-                    } else {
-                      await routeToPage(context, const ConnectedDevice());
-                    }
-                  }
-
                   // No pendant at all: the phone is the way to record now, pairing the other.
                   if (phoneMicSheetAvailable(context)) {
                     await showPhoneMicSheet(
@@ -232,11 +257,11 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                       connecting: false,
                       onReconnect: () async {},
                       onDeviceSettings: () {},
-                      onConnectDevice: () => unawaited(connect()),
+                      onConnectDevice: () => unawaited(_connectDevice()),
                     );
                     return;
                   }
-                  await connect();
+                  await _connectDevice();
                 },
                 children: [
                   // The asset is white; tint it so it shows on the light pill too.
