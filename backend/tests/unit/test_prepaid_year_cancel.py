@@ -178,7 +178,7 @@ def _annual_switch(discount):
 
 @pytest.mark.parametrize(
     'discount',
-    [{'coupon': {'id': COUPON}}, {'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_1'}],
+    [{'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_1'}],
 )
 def test_cancel_releases_future_discounted_schedule_with_warning(monkeypatch, cancellation, discount):
     cancellation.retrieve.return_value = _sub(

@@ -58,7 +58,7 @@ def _future_schedule(discounts):
     return {
         'id': 'sub_sched_1',
         'phases': [
-            {'start_date': STARTED, 'end_date': PERIOD_END},
+            {'start_date': STARTED, 'end_date': PERIOD_END, 'items': [{'price': 'price_pro_month'}]},
             {
                 'start_date': PERIOD_END,
                 'end_date': YEAR_END,
@@ -79,6 +79,8 @@ def cancel_world(monkeypatch):
         retrieve=Mock(),
         schedule_retrieve=Mock(),
         schedule_release=Mock(),
+        schedule_modify=Mock(),
+        schedule_create=Mock(return_value=SimpleNamespace(id='sched_restored')),
         modify=Mock(),
         update=Mock(return_value=True),
         clear=Mock(return_value=True),
@@ -96,6 +98,8 @@ def cancel_world(monkeypatch):
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', mocks.schedule_retrieve)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.schedule_release)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', mocks.schedule_modify)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'create', mocks.schedule_create)
     return mocks
 
 
@@ -120,12 +124,6 @@ def cancel_world(monkeypatch):
             'active_with_promo_code_schedule',
             _base_sub(schedule='sub_sched_1'),
             _future_schedule([{'promotion_code': 'promo_annual_switch'}]),
-            True,
-        ),
-        (
-            'active_with_prepaid_coupon_schedule',
-            _base_sub(schedule='sub_sched_1'),
-            _future_schedule([{'coupon': {'id': PREPAID_YEAR_COUPON, 'percent_off': 100.0}}]),
             True,
         ),
         (
@@ -179,6 +177,56 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
         assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
     else:
         assert 'X-Omi-Cancel-Warning' not in response.headers
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+@pytest.mark.parametrize(
+    'discount',
+    [
+        {'coupon': {'id': PREPAID_YEAR_COUPON}},
+        {'promotion_code': {'coupon': {'id': PREPAID_YEAR_COUPON}}},
+    ],
+)
+def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, discount):
+    cancel_world.retrieve.return_value = _base_sub(status=status, schedule='sub_sched_1')
+    cancel_world.schedule_retrieve.return_value = _future_schedule([discount])
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 200
+    assert 'forfeited' not in response.json()['message']
+    assert 'X-Omi-Cancel-Warning' not in response.headers
+    cancel_world.schedule_modify.assert_called_once_with('sub_sched_1', end_behavior='cancel')
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    cancel_world.update.assert_called_once_with(
+        'uid_contract', 'sub_active_1', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
+@pytest.mark.parametrize('landed', [False, True])
+def test_cancel_connection_failure_restores_schedule_only_if_still_renewing(cancel_world, landed):
+    cancel_world.retrieve.side_effect = [
+        _base_sub(schedule='sub_sched_1'),
+        _base_sub(cancel_at_period_end=landed),
+    ]
+    promo = {'promotion_code': 'promo_annual_switch'}
+    cancel_world.schedule_retrieve.return_value = _future_schedule([promo])
+    cancel_world.modify.side_effect = payment.stripe.APIConnectionError('connection lost')
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    cancel_world.schedule_release.assert_called_once_with('sub_sched_1')
+    if landed:
+        assert response.status_code == 200
+        assert response.headers['X-Omi-Cancel-Warning'] == 'upcoming_discount_forfeited'
+        cancel_world.schedule_create.assert_not_called()
+    else:
+        assert response.status_code == 500
+        cancel_world.update.assert_not_called()
+        cancel_world.schedule_create.assert_called_once_with(from_subscription='sub_active_1')
+        assert cancel_world.schedule_modify.call_args.args == ('sched_restored',)
+        assert cancel_world.schedule_modify.call_args.kwargs['phases'][1]['discounts'] == [promo]
 
 
 def test_cancel_subscription_endpoint_never_blocks_cancel_with_support_contact_message():

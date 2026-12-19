@@ -10,7 +10,7 @@ import stripe
 
 from config import prepaid_year
 from database import redis_db
-from utils import local_currency
+from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -426,50 +426,50 @@ def _phase_has_prepaid_year_coupon(phase: Mapping) -> bool:
     return False
 
 
-def discounted_schedule(schedule, now: int) -> Optional[str]:
-    """Return the attached schedule ID if releasing it would forfeit an upcoming coupon or promotion."""
-    schedule_id = _schedule_id(schedule)
-    attached = stripe.SubscriptionSchedule.retrieve(
+def _read_schedule(schedule_id: str) -> Mapping:
+    return stripe.SubscriptionSchedule.retrieve(
         schedule_id, expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
     )
-    for phase in attached.get('phases') or []:
-        if (phase.get('start_date') or 0) <= now:
-            continue
-        if _phase_has_discount(phase):
-            return schedule_id
-    return None
 
 
-def inspect_forfeited_schedule_discount(schedule, now: int) -> Optional[str]:
-    """Fail-open wrapper around ``discounted_schedule`` so metadata read errors never block self-serve cancel."""
-    schedule_id = _schedule_id(schedule)
+def _future_phases(schedule: Mapping, now: int):
+    return [phase for phase in schedule.get('phases') or [] if (phase.get('start_date') or 0) > now]
+
+
+def cancel_scheduled_subscription(
+    subscription_id: str, subscription: Mapping, keep_until: Optional[int], now: int
+) -> tuple[Mapping, Optional[str]]:
+    """Cancel self-serve, preserving purchased time and reporting any forfeited promotion."""
+    schedule_id = _schedule_id(subscription['schedule'])
     try:
-        return discounted_schedule(schedule, now)
+        attached = _read_schedule(schedule_id)
+        future = _future_phases(attached, now)
+        prepaid = any(_phase_has_prepaid_year_coupon(phase) for phase in future)
+        forfeited = schedule_id if any(_phase_has_discount(phase) for phase in future) else None
     except Exception as error:
+        # A metadata outage must not prevent self-serve cancellation.
         logger.warning(
             'Failed to inspect schedule for upcoming discounts during cancel: schedule_id=%s error=%s',
             schedule_id,
             type(error).__name__,
         )
-        return None
+        attached, prepaid, forfeited = None, False, None
 
+    if prepaid:
+        stripe.SubscriptionSchedule.modify(schedule_id, end_behavior='cancel')
+        return subscription, None
 
-def prepaid_year_schedule(schedule, now: int) -> Optional[str]:
-    """Return the attached schedule ID only if an unstarted phase carries a 100%-off prepaid year coupon.
-
-    Never returns True for partial promo discounts, because preserving a partially discounted schedule
-    after an external cancellation would still bill the customer when that phase begins.
-    """
-    schedule_id = _schedule_id(schedule)
-    attached = stripe.SubscriptionSchedule.retrieve(
-        schedule_id, expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
-    )
-    for phase in attached.get('phases') or []:
-        if (phase.get('start_date') or 0) <= now:
-            continue
-        if _phase_has_prepaid_year_coupon(phase):
-            return schedule_id
-    return None
+    released = stripe.SubscriptionSchedule.release(schedule_id)
+    try:
+        return cancel_subscription(subscription_id, keep_until=keep_until), forfeited
+    except (stripe.StripeError, CancellationUnconfirmed):
+        # A lost response may mean Stripe already canceled. Never reattach a plan in that case.
+        live = stripe.Subscription.retrieve(subscription_id)
+        if cancellation_confirmed(live):
+            return live, forfeited
+        if not live.get('schedule'):
+            subscription_schedule_discounts.restore_released_schedule(subscription_id, attached or released)
+        raise
 
 
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
@@ -479,8 +479,8 @@ def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Option
     if live.get('schedule'):
         if not prepaid_year.scheduled_cancel(live):
             return None
-        schedule_id = prepaid_year_schedule(live['schedule'], now)
-        if not schedule_id:
+        schedule_id = _schedule_id(live['schedule'])
+        if not any(_phase_has_prepaid_year_coupon(p) for p in _future_phases(_read_schedule(schedule_id), now)):
             return None
         # Stripe manages cancel_at for scheduled subscriptions. Keep only 100%-off prepaid year phases.
         stripe.SubscriptionSchedule.modify(schedule_id, end_behavior='cancel')

@@ -1586,16 +1586,14 @@ def cancel_subscription_endpoint(
             if stripe_status == 'unknown':
                 raise ValueError('Missing Stripe subscription status')
 
-            schedule = stripe_sub.get('schedule')
-            if schedule:
-                schedule_id = schedule if isinstance(schedule, str) else schedule['id']
-                forfeited_discount_schedule = stripe_utils.inspect_forfeited_schedule_discount(
-                    schedule, int(time.time())
+            if stripe_sub.get('schedule'):
+                stripe_sub, forfeited_discount_schedule = stripe_utils.cancel_scheduled_subscription(
+                    subscription.stripe_subscription_id, stripe_sub, keep_until, int(time.time())
                 )
-                # Always release the attached schedule so self-serve cancel succeeds cleanly.
-                stripe.SubscriptionSchedule.release(schedule_id)
-
-            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id, keep_until=keep_until)
+            else:
+                stripe_sub = stripe_utils.cancel_subscription(
+                    subscription.stripe_subscription_id, keep_until=keep_until
+                )
             stripe_status = stripe_sub.get('status') or 'unknown'
 
         if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
