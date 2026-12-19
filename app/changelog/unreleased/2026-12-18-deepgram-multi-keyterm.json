@@ -1,0 +1,3 @@
+{
+  "change": "Custom Deepgram transcription can now use several key terms at once: separate them with | in the keyterm setting."
+}
