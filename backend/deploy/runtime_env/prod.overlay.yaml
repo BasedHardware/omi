@@ -61,6 +61,13 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
@@ -359,6 +366,13 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
+        # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+        BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
@@ -764,6 +778,13 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
           # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
@@ -1341,6 +1362,13 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
@@ -1914,6 +1942,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
@@ -2405,6 +2440,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
+          # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
