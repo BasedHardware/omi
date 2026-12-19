@@ -2825,9 +2825,10 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             raise RuntimeError('v3_processing_not_completed')
         # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open for on-open notes.
         notes = not (transcript_only := bool(row.get('uses_custom_stt')) and not present(result.structured))
-        metrics.safe_metric(
-            lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-        )
+        if not transcript_only:
+            metrics.safe_metric(
+                lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
+            )
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     # Every account, no experiment: the End request that ended this conversation, for the End request
     # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.
