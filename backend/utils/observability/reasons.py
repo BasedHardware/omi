@@ -1393,6 +1393,15 @@ class BackgroundSttResumeOutcome(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
+class BackgroundSttCustodyOutcome(StrEnum):
+    """``omi_listen_background_stt_finalized_captures_total{outcome}``: first terminal receipt of a paused capture (SCA-3656)."""
+
+    UNKNOWN = 'unknown'
+    GO_CLAIMED = 'go_claimed'
+    PYTHON_FALLBACK_FRESH = 'python_fallback_fresh'
+    PYTHON_FALLBACK_EXISTING = 'python_fallback_existing'
+
+
 class BatchRealtimeWebhookOutcome(StrEnum):
     """``omi_batch_realtime_webhook_dispatch_total{outcome}``: batch-arrival realtime webhook/app dispatch (SCA-3363)."""
 

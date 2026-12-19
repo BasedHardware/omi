@@ -259,7 +259,7 @@ creates only its earliest ordinary wake (race retry, unfinished group, held End)
 its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
 or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
 the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
-or `off` restores every wake.
+or `off` restores every wake. `passes` enables only C2 and C3 (see the changes note for the ramp).
 
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
 landing stamps and content revisions against the transaction's reads. A changed source stays pending
