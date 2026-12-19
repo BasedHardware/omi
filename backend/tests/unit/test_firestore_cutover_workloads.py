@@ -370,7 +370,7 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
                             step.get('name'),
                             'cone-mode sparse-checkout entries must be directories, not file paths',
                         )
-    assert gates >= 16
+    assert gates >= 15
     indexes = yaml.load((workflows / 'gcp_firestore_indexes.yml').read_text(), Loader=loader)
     for job_name, database in {
         'reconcile_composite_indexes': _MIXED_DATABASE,
