@@ -9,12 +9,13 @@ sequence; active with any other variant is a dry run, which keeps the owner inde
 would get which step, and takes no claim, records no exposure and sends nothing. The rule's
 payload may carry ``{"daily_cap": N}`` (steps per UTC day, both arms, at most ``MAX_DAILY_CAP``).
 
-Who is an owner. The server keeps no pairing record, so an owner is an account with a
-conversation of a pendant source that the phone app relayed (it names its platform on those), on
-any plan. A pass cannot read every account, so a sweep walks ``users`` in key order, a slice per
-pass, and reads each account's newest pendant rows; owners go into a Redis index with the end of
-their newest pendant row. The first sweep finds everyone who already stopped; later sweeps find new
-owners and new recordings.
+Who is an owner. Accounts that have paired a pendant carry ``first_device_paired_at`` and
+``paired_pendants`` on ``users/{uid}`` (written by ``database/device_pairing_state.py``). A sweep
+reads only those paired-pendant accounts through Firestore's ``first_device_paired_at`` index — no
+full ``users`` scan and zero ``conversations`` reads during the sweep — and indexes them in Redis
+with their latest pendant activity timestamp. Right before taking a step, ``_consider`` checks the
+owner's newest pendant conversations so any recent recording ends the sequence before a push goes
+out.
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
 ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
@@ -349,13 +350,6 @@ def _push_tokens(uid: str, user: Mapping[str, Any]) -> List[str]:
 # ------------------------------------------------------------------ the owner index
 
 
-def _proven(uid: str, history: reactivation_db.PendantHistory) -> bool:
-    """Whether the rows read prove a pendant: the phone app relayed one, or a recording the newest was cut from."""
-    return history.proven or any(
-        notification_db.recording_relayed_by_phone_app(uid, recording_id) for recording_id in history.recording_ids
-    )
-
-
 def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int) -> bool:
     """The owner recorded again after a step: the sequence's outcome, timed at the recording."""
     properties: Dict[str, Any] = {
@@ -391,29 +385,52 @@ def _observe(uid: str, time_zone: Optional[str], stored: state.Owner, last_end: 
     return 'new_owner' if stored.lapse is None else 'wearing'
 
 
+def _encode_sweep_cursor(account: reactivation_db.Account) -> Optional[str]:
+    if account.first_device_paired_at is None:
+        return None
+    dt = account.first_device_paired_at
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return f'{dt.astimezone(timezone.utc).isoformat()}|{account.uid}'
+
+
+def _decode_sweep_cursor(raw: Optional[str]) -> Optional[Tuple[datetime, str]]:
+    """Decode ``<iso_utc>|<uid>``; legacy bare-uid cursors return None to restart on the indexed sweep."""
+    if not raw or '|' not in raw:
+        return None
+    ts_text, _, uid = raw.partition('|')
+    if not uid:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts_text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc), uid
+
+
 def _sweep_account(account: reactivation_db.Account) -> str:
-    history = reactivation_db.get_pendant_history(account.uid, PENDANT_ROWS)
-    if history is None:
-        return 'no_pendant_row'
+    last_seen = account.last_pendant_seen_at or account.first_device_paired_at
+    if last_seen is None:
+        return 'no_pendant_state'
     stored = state.owner(account.uid)
-    # An indexed owner stays one: their proof was read before.
-    if stored.lapse is None and not _proven(account.uid, history):
-        return 'unproven'
-    return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()))
+    return _observe(account.uid, account.time_zone, stored, int(last_seen.timestamp()))
 
 
 async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
-    """Read the next slice of accounts into the owner index."""
-    cursor, loops = await run_blocking(db_executor, state.sweep_position)
+    """Read the next slice of paired-pendant accounts into the owner index (zero conversation reads)."""
+    raw_cursor, loops = await run_blocking(db_executor, state.sweep_position)
+    cursor = _decode_sweep_cursor(raw_cursor)
     room = SWEEP_ACCOUNTS_FIRST_LOOP if loops == 0 else SWEEP_ACCOUNTS_PER_PASS
     while room > 0 and monotonic() < deadline:
         page = await run_blocking(
-            db_executor, reactivation_db.get_accounts_page, cursor, min(SWEEP_PAGE_ACCOUNTS, room)
+            db_executor, reactivation_db.get_paired_accounts_page, cursor, min(SWEEP_PAGE_ACCOUNTS, room)
         )
         if not page:
-            cursor, loops = None, loops + 1
+            loops += 1
             outcomes['sweep_finished'] += 1
-            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+            await run_blocking(db_executor, state.save_sweep, None, loops)
             return
         for start in range(0, len(page), _SWEEP_BATCH):
             if monotonic() >= deadline:
@@ -431,9 +448,10 @@ async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
                 return
             for result in results:
                 outcomes['sweep_error' if isinstance(result, BaseException) else f'sweep_{result}'] += 1
-            cursor = batch[-1].uid
+            encoded = _encode_sweep_cursor(batch[-1])
+            cursor = _decode_sweep_cursor(encoded)
             room -= len(batch)
-            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+            await run_blocking(db_executor, state.save_sweep, encoded, loops)
 
 
 # ------------------------------------------------------------------ a step

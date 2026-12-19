@@ -3091,9 +3091,9 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.wear_reactivation.get_accounts_page',
+        'database.wear_reactivation.get_paired_accounts_page',
         base={'limit': 1000},
-        domains={'after_uid': [None, UID]},
+        domains={'after': [None, (datetime(2026, 12, 1, tzinfo=timezone.utc), UID)]},
     )
 )
 _add(DriverEntry('database.wear_reactivation.get_pendant_history', base={'uid': UID, 'rows': 5}))

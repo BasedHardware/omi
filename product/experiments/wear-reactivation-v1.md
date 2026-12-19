@@ -26,11 +26,12 @@ them into the index, about 12,100 with an older pendant conversation and about 2
 whose silence is counted from their last device event. An indexed owner stays one, with or without
 a pendant conversation.
 
-The server keeps no pairing record, so a sweep walks `users` in key order, a slice per pass, reads
-each account's 5 newest pendant rows and keeps owners in a Redis index (`wear_reactivation:*`).
-The first sweep takes 8 to 15 hours; later ones take about a day and find new owners and new
-recordings. A pass has 100 seconds: 40 for the sweep, or 10 when more than 300 owners wait for a
-step.
+Paired pendant owners are recorded on `users/{uid}` (`first_device_paired_at` and `paired_pendants`),
+so the sweep queries only paired-pendant accounts through Firestore's `first_device_paired_at` index
+— skipping phone-only users and doing zero per-user `conversations` reads during the sweep — and
+keeps owners in a Redis index (`wear_reactivation:*`). Before taking a step, the pass checks the
+owner's newest pendant conversations so any recent recording ends the sequence before a push goes
+out. A pass has 100 seconds: 40 for the sweep, or 10 when more than 300 owners wait for a step.
 
 ## Steps
 
