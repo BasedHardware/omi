@@ -865,13 +865,17 @@ def test_provider_allowance_release_can_recover_before_commit_and_after_wake_los
         assert len(rewakes) == 1 and rewakes[0][0] == segment
 
 
-def test_provider_writer_defaults_off(h, monkeypatch):
+def test_provider_writer_defaults_on_and_kill_switch_disables(h, monkeypatch):
     monkeypatch.delenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', raising=False)
     claim = admit_provider(h)
     stage_runner = stage(h.store, Artifacts(), Vendor(), allowed=lambda *_: (False, 'allowance_exhausted'), now=125)
-    assert stage_runner.run(claim.row_id, claim=claim).outcome == 'deferred'
-    assert get(h, claim.row_id)['state'] == 'provider_pending'
-    assert h.store.allowance_owners(125, 20) == []
+    assert stage_runner.run(claim.row_id, claim=claim).reason == 'allowance_held'
+    assert get(h, claim.row_id)['state'] == 'allowance_held'
+
+    monkeypatch.setenv('BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED', 'false')
+    claim_off = admit_provider(h, segment='provider-unit-off')
+    assert stage_runner.run(claim_off.row_id, claim=claim_off).outcome == 'deferred'
+    assert get(h, claim_off.row_id)['state'] == 'provider_pending'
 
 
 def test_provider_allowance_does_not_extend_staged_audio_lifetime(h, monkeypatch):
