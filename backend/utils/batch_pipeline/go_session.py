@@ -176,6 +176,10 @@ class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
 
 
+class AdmissionEpochSealed(GoAdmissionUnavailable):
+    """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
+
+
 class AdmissionNotSent(GoAdmissionRefused):
     """The send deadline passed before any byte of the request left: nothing was admitted."""
 
@@ -289,6 +293,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason == 'epoch_sealed':
+                # Only a single-request native claim can hand back on this proof.
+                raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
