@@ -19,6 +19,7 @@ import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/server_held_local_replay.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../support/on_device_fakes.dart';
 
@@ -32,6 +33,9 @@ void main() {
   late List<Map<String, dynamic>> commits;
   late DateTime time;
   late bool rateLimited;
+  late List<String> reports;
+  late int limitStatus;
+  late int waitSeconds;
   late bool recover;
   late bool conflict;
   late bool ready;
@@ -60,6 +64,9 @@ void main() {
     time = DateTime.utc(2026, 12, 18);
     rateLimited = recover = conflict = false;
     downloads = [];
+    reports = [];
+    limitStatus = 429;
+    waitSeconds = 7200;
     commits = [];
     detailReads = 0;
     published = [];
@@ -77,6 +84,8 @@ void main() {
 
   Future<http.Response> send(ApiRequest req) async {
     if (req.url.contains('/held-audio?')) {
+      final report = req.headers['X-Omi-Held-Failures'];
+      if (report != null) reports.add(report);
       return http.Response(
           jsonEncode({
             'units': [
@@ -89,7 +98,7 @@ void main() {
     if (req.url.endsWith('/audio')) {
       final id = Uri.parse(req.url).pathSegments.reversed.elementAt(1);
       downloads.add(id);
-      if (rateLimited) return http.Response('', 429, headers: {'retry-after': '7200'});
+      if (rateLimited) return http.Response('', limitStatus, headers: {'retry-after': '$waitSeconds'});
       if (id == 'unavailable') return http.Response('', 503);
       return http.Response.bytes(utf8.encode(id), 200);
     }
@@ -158,7 +167,7 @@ void main() {
         transcribeNow: true,
       );
 
-  test('35 drains download once per unit, one jittered retry then local receipts', () async {
+  test('35 drains, then 1h and 24h plus jitter followed by recurring 72h retries', () async {
     held = ['empty', 'invalid', 'chunk'];
     for (var i = 0; i < 35; i++) {
       expect((await drain()).committedUnits, 0);
@@ -174,6 +183,18 @@ void main() {
     expect(downloads, [...held, ...held]);
     final queue = await reopen();
     expect((await queue.receipts(clock())).map((r) => r.reason), unorderedEquals(['empty', 'invalid', 'quarantined']));
+    expect(reports, ['1,1,1,0', '1,1,1,0']);
+    advance(6);
+    await drain();
+    expect(downloads, hasLength(9));
+    for (var i = 0; i < 2; i++) {
+      advance(72 * 60 - 1);
+      await drain();
+      expect(downloads, hasLength(9 + 3 * i));
+      advance(1);
+      await drain();
+      expect(downloads, hasLength(12 + 3 * i));
+    }
     expect(commits, isEmpty);
   });
 
@@ -199,6 +220,8 @@ void main() {
     advance();
     expect((await drain()).committedUnits, 1);
     expect(downloads, ['speech', 'speech']);
+    await drain();
+    expect(reports, ['0,0,0,1']);
   });
 
   test('a lost response freezes membership and session even if a sibling arrives', () async {
@@ -224,7 +247,6 @@ void main() {
     await expectLater(drain(), throwsA(isA<SherpaDecodeQuarantined>()));
     final queue = await reopen();
     expect(await queue.receipts(clock()), isEmpty);
-    expect(await queue.requestRetry(heldKey('empty'), clock()), isFalse);
     expect((await drain()).committedUnits, 1);
     expect(downloads, ['empty', 'empty', 'model']);
   });
@@ -264,28 +286,125 @@ void main() {
     final queue = await reopen();
     final receipt = (await queue.receipts(clock())).single;
     expect(receipt.reason, 'commit_failed');
-    expect(await queue.requestRetry(receipt.key, clock()), isTrue);
     conflict = false;
+    advance(1440);
+    expect((await drain()).committedUnits, 0);
+    advance(6);
     expect((await drain()).committedUnits, 2);
     expect(commits, [commits.first, commits.first, commits.first]);
     expect(downloads, held);
     expect(await queue.receipts(clock()), isEmpty);
   });
 
-  test('local Retry only unlocks the selected unit once', () async {
-    held = ['empty', 'invalid'];
+  test('upgrading exhausted receipts preserves attempts, elapsed time, and frozen commits', () async {
+    held = ['empty', 'speech'];
+    loseAck = true;
     await drain();
     advance();
     await drain();
     final queue = await reopen();
-    final key = (await queue.receipts(clock())).firstWhere((r) => r.reason == 'empty').key;
-    expect(await queue.requestRetry(key, clock()), isTrue);
-    expect(await queue.requestRetry(key, clock()), isFalse);
-    recover = true;
+    expect(await queue.receipts(clock()), hasLength(2));
+    // Recreate the v0 deadlines from the original two-attempt worker.
+    final db = sqlite3.open(dir.listSync().singleWhere((f) => f.path.endsWith('.sqlite')).path);
+    try {
+      db.execute('ALTER TABLE work ADD COLUMN manual INTEGER NOT NULL DEFAULT 0');
+      db.execute('UPDATE work SET due=? WHERE attempts=2', [clock() + const Duration(minutes: 63).inMilliseconds]);
+      db.userVersion = 0;
+    } finally {
+      db.dispose();
+    }
+    advance(600);
     await drain();
-    expect(downloads, [...held, ...held, 'empty']);
-    expect(commits.single['segment_ids'], ['empty']);
-    expect((await queue.receipts(clock())).single.reason, 'invalid');
+    advance(842);
+    await drain();
+    expect(downloads, ['empty', 'speech', 'empty']);
+    expect(commits, hasLength(2));
+    loseAck = false;
+    advance(1);
+    await drain();
+    expect(commits, [commits.first, commits.first, commits.first]);
+    expect(downloads.last, 'empty');
+    expect(downloads, hasLength(4));
+    held.remove('speech'); // The acknowledged batch left the server manifest.
+    recover = true;
+    advance(72 * 60 - 1);
+    await drain();
+    expect(downloads, hasLength(4));
+    advance(1);
+    expect((await drain()).committedUnits, 1);
+    expect(downloads, hasLength(5));
+    expect(await queue.receipts(clock()), isEmpty);
+  });
+
+  test('an upgrade keeps legacy rollback attempts on the 72h tier', () async {
+    held = ['empty'];
+    await drain();
+    await drain(rollback: true);
+    await drain(rollback: true);
+    final db = sqlite3.open(dir.listSync().singleWhere((f) => f.path.endsWith('.sqlite')).path);
+    try {
+      db.execute('UPDATE work SET due=?', [clock() + const Duration(minutes: 62).inMilliseconds]);
+      db.userVersion = 0;
+    } finally {
+      db.dispose();
+    }
+    advance(72 * 60 + 1);
+    await drain();
+    expect(downloads, hasLength(3));
+    advance(1);
+    await drain();
+    expect(downloads, hasLength(4));
+    advance(24 * 60 + 6);
+    await drain();
+    expect(downloads, hasLength(4));
+  });
+
+  test('a lost absent-job probe cannot cause repeated blind POSTs', () async {
+    loseAck = true;
+    await drain();
+    held.clear();
+    advance();
+    await drain();
+    advance(1446);
+    await drain();
+    expect(commits, [commits.first, commits.first]);
+    expect(downloads, ['speech']);
+    expect((await (await reopen()).receipts(clock())).single.reason, 'commit_ineligible');
+    held.add('speech');
+    loseAck = false;
+    advance(72 * 60);
+    expect((await drain()).committedUnits, 1);
+    expect(commits.last, commits.first);
+    expect(downloads, ['speech']);
+  });
+
+  test('no failure reports while opted out, or replayed after opt-in', () async {
+    await SharedPreferencesUtil().saveBool('product_analytics_enabled', false);
+    held = ['empty', 'invalid'];
+    await drain();
+    await drain();
+    await SharedPreferencesUtil().saveBool('product_analytics_enabled', true);
+    await drain();
+    expect(reports, isEmpty);
+  });
+
+  test('503 Retry-After beyond the 72h cap survives reopening and rollback', () async {
+    held = ['empty'];
+    await drain();
+    advance();
+    await drain();
+    advance(1446);
+    rateLimited = true;
+    limitStatus = 503;
+    waitSeconds = 96 * 3600;
+    await expectLater(drain(), throwsA(isA<OnDeviceUploadRateLimited>()));
+    rateLimited = false;
+    advance(96 * 60 - 1);
+    await drain(rollback: true);
+    expect(downloads, hasLength(3));
+    advance(1);
+    await drain();
+    expect(downloads, hasLength(4));
   });
 
   test('an account switch during detail loading suppresses the old callback', () async {
@@ -308,6 +427,7 @@ void main() {
     expect((await drain()).committedUnits, 1);
     expect(downloads, held);
     expect(commits.single['segment_ids'], ['speech']);
+    expect(reports, ['0,0,1,0']);
   });
 
   test('long server delays survive restart and rollback', () async {

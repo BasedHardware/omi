@@ -103,16 +103,16 @@ class HeldReplayQueue {
   /// Eligible units mapped to whether their transcript is already staged.
   Future<Map<String, bool>> eligible(List<String> ids, int now, bool rollback) =>
       _request(('eligible', ids, now, rollback));
-  Future<HeldRow?> claim(String key, int capture, int now, {required bool rollback, bool commit = false}) =>
-      _request(('claim', key, capture, now, rollback, commit));
-  Future<bool> finish(HeldRow claim, String reason, int now, {Uint8List? prepared}) =>
-      _request(('finish', claim.key, claim.token, reason, now, prepared));
+  Future<HeldRow?> claim(String key, int capture, int now,
+          {required bool rollback, bool commit = false, bool probe = false}) =>
+      _request(('claim', key, capture, now, rollback, commit, probe));
+  Future<bool> finish(HeldRow claim, String reason, int now, {Uint8List? prepared, bool report = false}) =>
+      _request(('finish', claim.key, claim.token, claim.attempts, reason, now, prepared, report));
   Future<HeldRow?> freeze(String key, List<String> keys, int capture, Uint8List payload, int now) =>
       _request(('freeze', key, keys, capture, payload, now));
   Future<List<HeldRow>> batches(int now) => _request(('batches', now));
   Future<bool> acknowledge(HeldRow claim, int now) => _request(('ack', claim.key, claim.token, now));
 
-  /// Local Activity adapter. These keys never go to server attention APIs.
+  Future<Map<String, int>> takeFailures(int now) => _request(('takeFailures', now));
   Future<List<HeldReceipt>> receipts(int now) => _request(('receipts', now));
-  Future<bool> requestRetry(String key, int now) => _request(('retry', key, now));
 }

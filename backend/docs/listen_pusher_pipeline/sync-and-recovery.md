@@ -1497,4 +1497,4 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 
 ## Held audio replay acknowledgement
 
-GET leaves custody unchanged. POST persists the conversation, then validates every job in one transaction before releasing holds. A competing settlement returns 409. Keep the exact request until success covers every ID. Replaying a fully linked set returns its original conversation.
+GET leaves custody unchanged. The optional [failure counts](changes/2026-12-19-held-replay.md) on manifest reads carry no identifiers. POST persists the conversation, then validates every job in one transaction before releasing holds. A competing settlement returns 409. Keep the exact request until success covers every ID. Replaying a fully linked set returns its original conversation.

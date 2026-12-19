@@ -568,3 +568,29 @@ def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkey
     assert result.status_code == 404
     assert conversations.upsert_calls == 0
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+def test_manifest_counts_only_bounded_anonymous_failures(monkeypatch):
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner-a'],
+        store=_FakeBatchStore(),
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    metric = replay_router._HELD_FAILURES
+    reasons = ('empty', 'invalid', 'quarantined', 'interrupted')
+
+    def counts():
+        return {
+            sample.labels['reason']: sample.value
+            for sample in metric.collect()[0].samples
+            if sample.name.endswith('_total')
+        }
+
+    before = counts()
+    for value in ('1,2,3,4', '1,2,3,4,5', '10000,0,0,0', '-1,0,0,0', 'owner-a,0,0,0'):
+        response = client.get('/v2/sync-local-files/held-audio', headers={'X-Omi-Held-Failures': value})
+        assert response.status_code == 200
+    assert counts() == {reason: before.get(reason, 0) + n for n, reason in enumerate(reasons, 1)}

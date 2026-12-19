@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/on_device/held_replay_queue.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
@@ -144,11 +145,19 @@ class ServerHeldLocalReplay {
       throw OnDeviceUploadRateLimited(wait);
     }
 
+    bool report() =>
+        AnalyticsManager.deviceHealthRecordingEnabled &&
+        SharedPreferencesUtil().getBool('product_analytics_enabled', defaultValue: true);
+    bool throttled(ApiProblem problem) => problem.kind == ApiProblemKind.rateLimited || problem.retryAfter != null;
+    // Best-effort deltas travel only on the next ordinary first page. Discard
+    // while opted out, and never introduce a telemetry wake or retry.
+    final failures = await existing?.takeFailures(clock());
     final allUnits = <String, HeldLocalUnit>{};
     String? cursor;
     for (var page = 0; page < _heldMaxListPages; page++) {
       if (!active()) return const ServerHeldReplayOutcome();
-      final res = await api.listHeldUnits(cursor: cursor, limit: _heldMaxUnitsPerCommit);
+      final res = await api.listHeldUnits(
+          cursor: cursor, limit: _heldMaxUnitsPerCommit, failures: report() ? failures ?? const {} : const {});
       switch (res) {
         case ApiSuccess<HeldLocalListPage>(:final data):
           for (final unit in data.units) {
@@ -157,7 +166,7 @@ class ServerHeldLocalReplay {
           cursor = data.nextCursor;
           if (cursor == null || data.units.isEmpty) page = _heldMaxListPages;
         case ApiFailure<HeldLocalListPage>(:final problem):
-          if (problem.kind == ApiProblemKind.rateLimited) await rateLimit(problem.retryAfter);
+          if (throttled(problem)) await rateLimit(problem.retryAfter);
           if (problem.kind == ApiProblemKind.notFound ||
               (problem.kind == ApiProblemKind.server && problem.statusCode == 503)) {
             return const ServerHeldReplayOutcome();
@@ -183,7 +192,7 @@ class ServerHeldLocalReplay {
 
     Future<void> fail(HeldRow claim, String reason, {String? error}) async {
       if (!active()) return;
-      if (await queue.finish(claim, reason, clock())) {
+      if (await queue.finish(claim, reason, clock(), report: report())) {
         count(reason);
         lastError ??= error;
       }
@@ -210,12 +219,13 @@ class ServerHeldLocalReplay {
           final detail = await conversations.byId(data.conversationId);
           if (detail is ApiSuccess<ServerConversation> && active()) publish(detail.data);
         case ApiFailure<HeldLocalCommitResult>(:final problem):
-          if (problem.kind == ApiProblemKind.rateLimited) {
+          if (throttled(problem)) {
             await queue.throttle(clock() + (problem.retryAfter ?? const Duration(minutes: 5)).inMilliseconds);
           }
-          final ambiguous = problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.decode;
+          final ambiguous = claim.reason != 'commit_probe' &&
+              (problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.decode);
           await fail(claim, ambiguous ? 'commit_unknown' : 'commit_failed', error: 'held_commit_${problem.kind.name}');
-          if (problem.kind == ApiProblemKind.rateLimited) throw OnDeviceUploadRateLimited(problem.retryAfter);
+          if (throttled(problem)) throw OnDeviceUploadRateLimited(problem.retryAfter);
       }
     }
 
@@ -242,7 +252,10 @@ class ServerHeldLocalReplay {
             current.targetConversationId == target;
       });
       if (!active()) break;
-      final claim = await queue.claim(batch.key, 0, clock(), rollback: false, commit: true);
+      // Allow only one identical probe after a lost response if the jobs
+      // disappeared. A lost probe cannot authorize another absent-job write.
+      final claim = await queue.claim(batch.key, 0, clock(),
+          rollback: false, commit: true, probe: eligible && ids.any((id) => !allUnits.containsKey(id)));
       if (claim == null) continue;
       if (!eligible) {
         await fail(claim, 'commit_ineligible', error: 'held_commit_ineligible');
@@ -321,12 +334,12 @@ class ServerHeldLocalReplay {
           if (!active()) break groupsLoop;
           if (audio is ApiFailure<Uint8List>) {
             final problem = audio.problem;
-            if (problem.kind == ApiProblemKind.rateLimited) {
+            if (throttled(problem)) {
               await queue.throttle(clock() + (problem.retryAfter ?? const Duration(minutes: 5)).inMilliseconds);
             }
             await fail(claim, 'download_failed',
                 error: problem.kind == ApiProblemKind.notFound ? null : 'held_audio_${problem.kind.name}');
-            if (problem.kind == ApiProblemKind.rateLimited) throw OnDeviceUploadRateLimited(problem.retryAfter);
+            if (throttled(problem)) throw OnDeviceUploadRateLimited(problem.retryAfter);
             continue;
           }
           try {
