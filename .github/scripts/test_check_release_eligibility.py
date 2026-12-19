@@ -115,7 +115,7 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch",
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch",
             CHECKER.validate(root),
         )
 
@@ -128,7 +128,7 @@ class WorkflowContractTests(unittest.TestCase):
         )
         errors = CHECKER.validate(root)
         self.assertIn(
-            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch", errors
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch", errors
         )
         self.assertIn("release eligibility must run on every merge group checks_requested event", errors)
 
@@ -141,6 +141,35 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("release eligibility must resolve the merge group base SHA", CHECKER.validate(root))
 
+    def test_pull_request_trigger_is_required_and_unfiltered(self) -> None:
+        root = self.fixture_root()
+        workflow = root / ".github/workflows/release-eligibility.yml"
+        original = workflow.read_text(encoding="utf-8")
+        workflow.write_text(original.replace("  pull_request:\n", "", 1), encoding="utf-8")
+        errors = CHECKER.validate(root)
+        self.assertIn(
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch", errors
+        )
+        self.assertIn("release eligibility must report on every pull request without filters", errors)
+        workflow.write_text(
+            original.replace("  pull_request:\n", "  pull_request:\n    paths: ['backend/**']\n", 1), encoding="utf-8"
+        )
+        self.assertIn("release eligibility must report on every pull request without filters", CHECKER.validate(root))
+
+    def test_result_job_must_skip_pull_requests(self) -> None:
+        root = self.fixture_root()
+        workflow = root / ".github/workflows/release-eligibility.yml"
+        original = workflow.read_text(encoding="utf-8")
+        for replacement in ("", "    if: github.event_name == 'merge_group'\n"):
+            with self.subTest(replacement=replacement):
+                workflow.write_text(
+                    original.replace("    if: github.event_name != 'pull_request'\n", replacement, 1), encoding="utf-8"
+                )
+                self.assertIn(
+                    "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated",
+                    CHECKER.validate(root),
+                )
+
     def test_quoted_extra_trigger_is_rejected(self) -> None:
         root = self.fixture_root()
         workflow = root / ".github/workflows/release-eligibility.yml"
@@ -149,7 +178,7 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch",
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch",
             CHECKER.validate(root),
         )
 
@@ -158,12 +187,12 @@ class WorkflowContractTests(unittest.TestCase):
         workflow = root / ".github/workflows/release-eligibility.yml"
         workflow.write_text(
             workflow.read_text(encoding="utf-8").replace(
-                "    runs-on: ubuntu-latest", "    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest"
+                "    if: github.event_name != 'pull_request'", "    if: github.ref == 'refs/heads/main'", 1
             ),
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility result job must not be conditionally skipped or tolerated", CHECKER.validate(root)
+            "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated", CHECKER.validate(root)
         )
 
     def test_result_job_continue_on_error_is_rejected(self) -> None:
@@ -176,7 +205,7 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility result job must not be conditionally skipped or tolerated", CHECKER.validate(root)
+            "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated", CHECKER.validate(root)
         )
 
     def test_action_invocation_cannot_be_skipped_or_tolerated(self) -> None:

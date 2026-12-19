@@ -13,6 +13,7 @@ ACTION_PATH = Path(".github/actions/release-eligibility/action.yml")
 UV_SETUP_ACTION = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
 BUN_SETUP_ACTION = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
 NODE_SETUP_ACTION = "actions/setup-node@v7"
+PR_SKIP_CONDITION = "    if: github.event_name != 'pull_request'"
 
 
 def require_fragment(errors: list[str], text: str, fragment: str, message: str) -> None:
@@ -108,8 +109,14 @@ def validate_workflow(text: str) -> list[str]:
             for match in re.finditer(r"(?m)^  (?P<key>[\"']?[A-Za-z_]+[\"']?):", on_block)
         ]
     )
-    if trigger_keys != ["push", "merge_group", "workflow_dispatch"]:
-        errors.append("release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch")
+    if trigger_keys != ["push", "pull_request", "merge_group", "workflow_dispatch"]:
+        errors.append(
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch"
+        )
+    # A required check must report on every pull request, so the trigger takes no filter.
+    pull_request = re.search(r"(?m)^  pull_request:\n(?P<body>(?:    .*\n?)*)", text)
+    if pull_request is None or pull_request.group("body").strip():
+        errors.append("release eligibility must report on every pull request without filters")
     merge_group = re.search(r"(?m)^  merge_group:\n(?P<body>(?:    .*\n?)*)", text)
     if merge_group is None or [line.strip() for line in merge_group.group("body").splitlines() if line.strip()] != [
         "types: [checks_requested]"
@@ -127,8 +134,12 @@ def validate_workflow(text: str) -> list[str]:
     job = mapping_block(text, "release-eligibility", 2)
     if job is None:
         errors.append("release eligibility workflow is missing its result job")
-    elif re.search(r"(?m)^    [\"']?(?:if|continue-on-error)[\"']?:", job):
-        errors.append("release eligibility result job must not be conditionally skipped or tolerated")
+    # The one allowed condition skips pull requests, which reports the required
+    # check as passing there; merge groups and main pushes always run the verdict.
+    elif re.findall(r"(?m)^    [\"']?(?:if|continue-on-error)[\"']?:.*$", job) != [PR_SKIP_CONDITION]:
+        errors.append(
+            "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated"
+        )
     require_fragment(
         errors,
         text,

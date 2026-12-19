@@ -3,6 +3,11 @@ name: Release Eligibility
 on:
   push:
     branches: [main]
+  # Pull requests only get the check reported: the job below is skipped on
+  # them, which GitHub counts as passing a required check, so requiring
+  # "Release Eligibility" in the ruleset cannot block every PR. The verdict
+  # runs in the merge group and on the main push (lead decision 2026-12-19).
+  pull_request:
   # Merge groups run the same verdict on the exact group commit, so a group
   # that would turn main red is ejected before it lands (David 2026-12-19,
   # ANX event:ev-c939df02e00757f5d8bd). Admission still reads only push runs.
@@ -22,6 +27,7 @@ env:
 jobs:
   release-eligibility:
     name: Release Eligibility
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact SHA
