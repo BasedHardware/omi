@@ -23,6 +23,8 @@ test -z "$(render)"
 
 # Enabled: zero replicas, shadow mode, fixed settings, no Service and no credential.
 shadow="$(render --set enabled=true --set-string "image.digest=$digest")"
+grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$shadow"
+test "$(grep -c '^kind: ServiceAccount$' <<<"$shadow")" = 1
 grep -qE '^kind: Deployment$' <<<"$shadow"
 grep -qE '^kind: PodMonitoring$' <<<"$shadow"
 grep -qE '^  replicas: 0$' <<<"$shadow"
@@ -220,6 +222,14 @@ fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
 rendered="$(render "${proof[@]}")"
+grep -qFx '      serviceAccountName: prod-omi-pushd-mirror' <<<"$rendered"
+test "$(grep -c '^kind: ServiceAccount$' <<<"$rendered")" = 2
+awk '/^---$/ {mirror=0}
+     /^  name: prod-omi-pushd-mirror$/ {mirror=1}
+     /iam.gke.io\/gcp-service-account:/ {if (!mirror) exit 1}' <<<"$rendered"
+test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$rendered")" = 1
+grep -qFx '    iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$rendered"
+fails "mirror requires the dedicated read-only identity" "${proof[@]}" --set "firestoreServiceAccount=$runtime"
 test "$(grep -c 'pushd-mirror: "true"' <<<"$rendered")" = 2
 grep -qF '{name: PUSHD_MODE, value: "mirror"}' <<<"$rendered"
 grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$rendered"

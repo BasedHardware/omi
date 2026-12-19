@@ -13,6 +13,14 @@
 {{- $project -}}
 {{- end -}}
 
+{{- define "pushd.serviceAccountName" -}}
+{{- if eq .Values.mode "mirror" -}}
+{{- printf "%s-mirror" .Release.Name -}}
+{{- else -}}
+{{- .Release.Name -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "pushd.image" -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) -}}
 {{- fail "image.digest must pin the published workerd image, which carries /pushd" -}}
@@ -37,6 +45,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "mode must be shadow, mirror or serve" -}}
 {{- end -}}
 {{- if eq .Values.mode "mirror" -}}
+{{- if ne .Values.firestoreServiceAccount "omi-pushd@based-hardware.iam.gserviceaccount.com" -}}
+{{- fail "mirror requires the dedicated read-only identity" -}}
+{{- end -}}
 {{- if or (not $service.enabled) (ne .Values.sharedSecretName "prod-omi-backend-secrets") (ne .Values.settings "live") (ne .Values.environment "prod") (ne .Values.firestoreDatabaseId "omi-uc1") -}}
 {{- fail "mirror requires authenticated prod Service and live settings" -}}
 {{- end -}}

@@ -363,7 +363,18 @@ class WorkflowContractTests(unittest.TestCase):
                 {"name": "PUSHER_SHARED_SECRET", "valueFrom": {"secretKeyRef": {
                     "name": "prod-omi-backend-secrets", "key": "PUSHER_SHARED_SECRET"}}}],
         }]}
+        pod = deployment["spec"]["template"]["spec"]
+        pod.update(serviceAccountName="prod-omi-pushd-mirror", automountServiceAccountToken=False)
         isolation = script.split('helm template', 1)[0]
+        for override in ({"serviceAccountName": "prod-omi-pushd"}, {"automountServiceAccountToken": True}):
+            with self.subTest(override=override):
+                template = deployment["spec"]["template"]
+                wrong = {"spec": {"replicas": 1, "template": {**template, "spec": {**pod, **override}}}}
+                env = {**os.environ, **job["env"], "MODE": "pushd-mirror", "PODS": '{"items":[]}',
+                       "DEPLOYMENT": json.dumps(wrong), "SERVICES": '{"items":[]}'}
+                result = subprocess.run(["bash", "-c", stubs + script], env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"MUTATION", result.stdout)
         for mode, phase, services, allowed in (
             ("pushd-install", "before", [approved], False),
             ("pushd-rollback", "before", [approved], False),

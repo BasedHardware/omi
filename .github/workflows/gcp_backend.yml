@@ -1924,6 +1924,8 @@ jobs:
             labels="$(jq -ce --arg mode "$MODE" --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" '
               if $mode == "pushd-mirror" then
                 select(.spec.replicas == 1 and .spec.template.metadata.labels["pushd-mirror"] == "true") |
+                select(.spec.template.spec.serviceAccountName == "prod-omi-pushd-mirror" and
+                  .spec.template.spec.automountServiceAccountToken == false) |
                 select(.spec.template.spec.containers | length == 1 and
                   (.[0] | .image == $image and .command == ["/pushd"] and
                     (.env | map({key:.name,value:(.value // .valueFrom.secretKeyRef)}) | from_entries |
@@ -1977,6 +1979,11 @@ jobs:
           helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
             --wait --timeout 10m
           "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
+          if [[ "$MODE" == pushd-mirror ]]; then
+            "${k[@]}" get serviceaccount prod-omi-pushd-mirror -o json |
+              jq -e '.automountServiceAccountToken == false and
+                .metadata.annotations["iam.gke.io/gcp-service-account"] == "omi-pushd@based-hardware.iam.gserviceaccount.com"'
+          fi
           "${k[@]}" get deployment "$RELEASE" -o json |
             jq -e --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" --argjson count "$replicas" '
               .spec.replicas == $count and (.status.readyReplicas // 0) == $count and

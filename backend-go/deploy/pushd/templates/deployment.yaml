@@ -25,7 +25,7 @@ spec:
         pushd-mirror: "true"
         {{- end }}
     spec:
-      serviceAccountName: {{ .Release.Name }}
+      serviceAccountName: {{ include "pushd.serviceAccountName" . }}
       automountServiceAccountToken: false
       # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, live custody drain,
       # the binary's 15 s margin and the preStop hook.

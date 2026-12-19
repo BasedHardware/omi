@@ -7,7 +7,11 @@ endpoint authorizes sampling.
 
 1. Keep Python primary, Listen in shadow at 0% and the isolated replica ready.
    Record the previous values, digest, source and replica count. Verify the
-   KSA binding to the read-only settings identity in `values-prod-mirror.yaml`,
+   M2 binding from `prod-omi-backend/prod-omi-pushd-mirror` to the read-only
+   `omi-pushd@based-hardware.iam.gserviceaccount.com` identity. Verify this
+   KSA has no binding to the writer. Keep the original `prod-omi-pushd` KSA
+   out of M2. The mirror overlay creates the dedicated KSA and the stop
+   dispatch removes it after drain. Verify
    Redis access and the existing `prod-omi-backend-secrets/PUSHER_SHARED_SECRET`
    key on both ends. An optional reference in Listen does not prove the key is
    populated. Stop if absent and obtain approval before creating any secret.
