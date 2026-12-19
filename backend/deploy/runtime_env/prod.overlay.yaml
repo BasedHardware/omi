@@ -213,7 +213,7 @@ overlay:
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
         LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
-          value: '1'
+          value: '0'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
         STT_FAILOVER_RECOVERY_ENABLED:
