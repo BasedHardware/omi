@@ -1,5 +1,7 @@
 'use client';
 
+import { startConversationLink } from '@/lib/conversationOpen';
+
 import type { ReactElement } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useRouter } from '@tschk/moonshine-next/navigation';
@@ -35,7 +37,7 @@ export function ChatCitationCards({
           data-testid={`chat-citation-${citation.id}`}
           className="flex w-fit max-w-[85%] items-center gap-2 rounded-xl border border-stroke bg-bg-secondary/60 px-3.5 py-2 text-[13px] font-medium text-text-primary no-underline transition-colors hover:bg-bg-tertiary"
           onClick={(event) => {
-            if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+            if (startConversationLink(citation.id, event)) {
               event.preventDefault();
               router.push(citation.href);
             }

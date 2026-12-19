@@ -45,6 +45,10 @@ export function memoryCacheScopeKey(scope: MemoryCacheScope): string {
 // In-flight request tracking for deduplication
 const pendingRequests = new Map<string, Promise<unknown>>();
 
+export function pendingFetch<T>(key: string): Promise<T> | undefined {
+  return pendingRequests.get(key) as Promise<T> | undefined;
+}
+
 // Main cache storage
 const cache = new Map<string, CacheEntry<unknown>>();
 

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { StrictMode } from 'react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 
 // C3 regression: embedded action items on a conversation never carry an `id`
 // (backend's embedded ActionItem model has none — see backend/models/structured.py),
@@ -212,18 +213,45 @@ it('does not claim an unmarked detail navigation', async () => {
   await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
 })
 
-it('opens a completed outline once and receives notes on a read-only poll', async () => {
-  getMock.mockResolvedValueOnce({ data: { ...CONVERSATION, tile_state: 'writing' } })
-  const { findByText } = render(
+it('does not replay an open from restored history state', async () => {
+  render(
     <MemoryRouter
       initialEntries={[{ pathname: '/conversations/conv1', state: { userOpen: 'conv1' } }]}
     >
       <ConversationDetail conversationId="conv1" />
     </MemoryRouter>
   )
+  await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
+})
+
+it('opens once per click under StrictMode and receives notes on a read-only poll', async () => {
+  getMock.mockResolvedValueOnce({
+    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
+  })
+  const { getByText, findByText } = render(
+    <StrictMode>
+      <MemoryRouter>
+        <Link to="/conversations/conv1" state={{ userOpen: 'conv1' }}>
+          Open source
+        </Link>
+        <Routes>
+          <Route path="/" element={null} />
+          <Route
+            path="/conversations/:id"
+            element={<ConversationDetail conversationId="conv1" />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </StrictMode>
+  )
+  fireEvent.click(getByText('Open source'))
   await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
   expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
     ['/v1/conversations/conv1', { headers: { 'X-Omi-Recording-Detail': '1' } }],
     ['/v1/conversations/conv1', { params: { status_poll: 1 } }]
   ])
+  fireEvent.click(getByText('Open source'))
+  await waitFor(() =>
+    expect(getMock.mock.calls.filter(([, options]) => options?.headers)).toHaveLength(2)
+  )
 })

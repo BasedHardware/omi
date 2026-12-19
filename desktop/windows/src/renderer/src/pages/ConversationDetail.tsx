@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
@@ -216,14 +216,15 @@ export function ConversationDetail({
 
 function ConversationDetailView({ conversationId }: { conversationId: string }): React.JSX.Element {
   const id = conversationId
-  const userOpen = useLocation().state?.userOpen === id
+  const location = useLocation()
+  // History entries retain state across reload and back/forward navigation.
+  const userOpen = useNavigationType() !== 'POP' && location.state?.userOpen === id
   const navigate = useNavigate()
   const isLocal = isLocalConversationId(id)
   const isPending = isPendingConversationId(id)
 
   const [conv, setConv] = useState<ServerConversation | null>(null)
-  useEffect(() => {
-  }, [conv, id])
+  useEffect(() => {}, [conv, id])
   const [local, setLocal] = useState<LocalDisplay | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Bumping this re-runs the initial-load effect (Try again after a failed load).
@@ -291,7 +292,10 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
           return
         }
 
-        const c = await fetchConversation(userOpen ? 'open' : 'refresh')
+        // Let StrictMode clean up a discarded mount before issuing a marked request.
+        await Promise.resolve()
+        if (cancelled) return
+        const c = await fetchConversation(userOpen && reloadNonce === 0 ? 'open' : 'refresh')
         if (cancelled) return
         setConv(c)
 
@@ -310,7 +314,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     return () => {
       cancelled = true
     }
-  }, [id, isLocal, isPending, fetchConversation, reloadNonce, userOpen])
+  }, [id, isLocal, isPending, fetchConversation, reloadNonce, userOpen, location.key])
 
   // Completed V3 outlines can still be writing. Back off while visible for slow summary jobs.
   // Legacy processing retains the bounded polling ladder.

@@ -937,6 +937,12 @@ extension APIClient {
     return try await get(endpoint, authorizationSnapshot: authorizationSnapshot)
   }
 
+  /// Resolve a source the user clicked before passing the row to shared navigation.
+  /// Pending selections also carry restores, so they must never imply an open.
+  func openSourceConversation(id: String) async throws -> ServerConversation {
+    try await getConversation(id: id, userOpen: true)
+  }
+
   /// Fetches a single conversation by ID
   func getConversation(
     id: String,

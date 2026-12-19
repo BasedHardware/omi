@@ -665,12 +665,17 @@ final class APIClientRoutingTests: XCTestCase {
 
   // -- Conversations (GET, DELETE → Python) --
 
-  func testMemoryHubSourceClickMarksDetail() async {
+  func testSourceClicksMarkOnlyResolutionNotPendingSelectionOrPoll() async {
     let client = await makeTestClient()
-    _ = try? await MemoryHubPage.loadSourceConversation("test-123", client: client)
-    let request = URLCapture.capturedRequests.last
-    let mark = request?.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
-    XCTAssertEqual(mark, "1")
+    let start = URLCapture.capturedRequests.count
+    _ = try? await client.openSourceConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123", polling: true)
+    _ = try? await client.openSourceConversation(id: "test-123")
+    let markers = URLCapture.capturedRequests.dropFirst(start).map { request in
+      request.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+    }
+    XCTAssertEqual(markers, ["1", nil, nil, "1"])
   }
 
   func testOnlyExplicitConversationOpenMarksDetail() async {

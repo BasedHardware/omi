@@ -662,7 +662,7 @@ struct QueryShellHome: View {
     let navigation = chatFirstRichBlockContext.navigation
     let resolutionGeneration = navigation.beginConversationLinkResolution()
     Task { @MainActor in
-      let fetched = try? await APIClient.shared.getConversation(id: reference.sourceID)
+      let fetched = try? await APIClient.shared.openSourceConversation(id: reference.sourceID)
       guard
         let route = ChatFirstConversationLinkPolicy.citationRoute(
           forFetched: fetched,
