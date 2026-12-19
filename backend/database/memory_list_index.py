@@ -3,6 +3,8 @@
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+
 
 class MemoryListIndexState:
     """Dual metadata prefixes owned by one synchronous read operation.
@@ -31,6 +33,8 @@ def memory_passes_list_visibility(memory: Dict[str, Any], *, include_invalidated
     Missing ``user_review`` and missing ``invalid_at`` both mean "still visible"
     (see #4498). Closest safe query: omit those predicates and filter here.
     """
+    if is_pre_pairing_quarantined(memory) or memory.get('hidden') is True or memory.get('suppressed') is True:
+        return False
     return memory.get('user_review') is not False and (include_invalidated or memory.get('invalid_at') is None)
 
 

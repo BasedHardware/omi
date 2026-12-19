@@ -1188,7 +1188,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if skip_goal_call(conversation) or not goals_background_llm_enabled():
+    if is_pre_pairing_quarantined(conversation) or skip_goal_call(conversation) or not goals_background_llm_enabled():
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -2952,6 +2952,12 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
+    if is_pre_pairing_quarantined(conversation):
+        if persistence_observer is not None:
+            persistence_observer(False)
+        if derived_effects_disposition_observer is not None:
+            derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return cast(Conversation, conversation)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL

@@ -25,8 +25,11 @@
 {{- fail "canary.allowlist must be a list of read-only units" }}
 {{- end }}
 {{- $migration := and $canary.enabled (has "user-migration" $allowlist) }}
+{{- $upload := and $canary.enabled (has "synchttp-upload" $allowlist) }}
+{{- $routes := ternary "sync-upload.txt" "user-migration.txt" $upload }}
+{{- if and $upload (not $migration) }}{{ fail "sync upload requires the cumulative migration route" }}{{ end }}
 {{- range $allowlist }}
-{{- if not (or (eq . "user-migration") (has . $readOnlyUnits)) }}
+{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (has . $readOnlyUnits)) }}
 {{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
 {{- end }}
 {{- end }}
@@ -40,6 +43,22 @@
 {{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" "MEMORY_V3_CURSOR_SECRET" }}
 {{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" "APID_DATABASE_URL" "APID_DATABASE_IAM_AUTH" "MCP_AUTHORIZATION_SERVER_URL" "MCP_RESOURCE_URL"
   "FIRESTORE_READ_LEVERS" "HTTP_GET_TIMEOUT" "HOME_SETTLED_EMPTY_WIRE_ENABLED" "HOME_TRANSCRIPTION_PRESENTATION_GATE" "HOME_TRANSCRIPTION_DEADLINE_SECONDS" "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED" "HOME_TRANSCRIPTION_MAX_AGE_SECONDS" "HOME_PROCESSING_MAX_AGE_SECONDS" "ENRICHMENT_MAX_AGE_HOURS" "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED" "CONVERSATIONS_V3" "CONVERSATIONS_V3_STAGE" "OMI_HOME_VISIBILITY_INDEX_STAGE" "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT" "OMI_INDEXED_LIST_READS_ENABLED" }}
+{{- if $upload }}
+{{- $secretNames = append $secretNames "GO_BATCH_SESSION_UID_ALLOWLIST" }}
+{{- $envNames = concat $envNames (list "FAIR_USE_ENABLED" "GO_BATCH_SESSION_BUCKET" "GO_BATCH_SESSION_NAMESPACE" "BATCH_PIPELINE_ENABLED" "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED" "SYNC_BACKFILL_ENABLED" "SYNC_LEDGER_FENCE_MODE" "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED") }}
+{{- $pins := dict "FAIR_USE_ENABLED" "true" "GO_BATCH_SESSION_BUCKET" "based-hardware-batch-pipeline-staging" "GO_BATCH_SESSION_NAMESPACE" "batch_pipeline_prod" "BATCH_PIPELINE_ENABLED" "true" "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED" "true" "SYNC_BACKFILL_ENABLED" "true" "SYNC_LEDGER_FENCE_MODE" "legacy" "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED" "true" }}
+{{- range $key, $expected := $pins }}
+{{- $seen := false }}
+{{- range $canary.env }}{{- if and (eq .name $key) (eq .value $expected) }}{{- $seen = true }}{{- end }}{{- end }}
+{{- if not $seen }}{{ fail (printf "sync upload requires %s=%s" $key $expected) }}{{ end }}
+{{- end }}
+{{- range list "GO_BATCH_SESSION_UID_ALLOWLIST" "ENCRYPTION_SECRET" }}
+{{- $key := . }}
+{{- $seen := false }}
+{{- range $canary.secretEnv }}{{- if and (eq .name $key) (eq .secret "prod-omi-backend-secrets") (eq .key $key) }}{{- $seen = true }}{{- end }}{{- end }}
+{{- if not $seen }}{{ fail (printf "sync upload requires the existing %s reference" $key) }}{{ end }}
+{{- end }}
+{{- end }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
@@ -73,7 +92,7 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if or (has "synchttp-receipts-wait" $allowlist) (has "synchttp-status-poll" $allowlist) }}
+{{- if or $upload (has "synchttp-receipts-wait" $allowlist) (has "synchttp-status-poll" $allowlist) }}
 {{- if not (and (has "APID_DATABASE_URL" $extraNames) (has "APID_DATABASE_IAM_AUTH" $extraNames)) }}
 {{- fail "canary.allowlist units synchttp-receipts-wait and synchttp-status-poll require APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
 {{- end }}
@@ -180,7 +199,11 @@ spec:
         - name: migration-routes
           configMap:
             name: {{ .Release.Name }}-canary-route
-            items: [{key: user-migration.txt, path: user-migration.txt}]
+            items: [{key: {{ $routes }}, path: {{ $routes }}}]
+        {{- if $upload }}
+        - name: upload-scratch
+          emptyDir: {sizeLimit: 256Mi}
+        {{- end }}
       {{- end }}
       containers:
         - name: apid
@@ -190,12 +213,16 @@ spec:
           {{- if $migration }}
           volumeMounts:
             - {name: migration-routes, mountPath: /etc/apid, readOnly: true}
+            {{- if $upload }}
+            - {name: upload-scratch, mountPath: /tmp}
+            {{- end }}
           {{- end }}
-          args: [{{ ternary "--mode=routes" "--mode=read-only" $migration | quote }}, {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, {{ if $migration }}"--routes=/etc/apid/user-migration.txt", {{ end }}"--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
+          args: [{{ ternary "--mode=routes" "--mode=read-only" $migration | quote }}, {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, {{ if $migration }}"--routes=/etc/apid/{{ $routes }}", {{ end }}"--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
           {{- else }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", {{ $ops | quote }}]
           {{- end }}
           env:
+            - {name: GOMEMLIMIT, value: "640MiB"}
             - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
             {{- if $redisHostRef.name }}
             - name: REDIS_DB_HOST
@@ -292,7 +319,7 @@ metadata:
   name: {{ .Release.Name }}-canary-route
 data:
   {{- if $migration }}
-  user-migration.txt: {{ .Files.Get "routes/user-migration.txt" | quote }}
+  {{ $routes }}: {{ .Files.Get (printf "routes/%s" $routes) | quote }}
   {{- end }}
   route.json: {{ dict "method" $canary.method "path" $canary.path "weight" $weight "neg" $canary.negName "revision" (.Values.image.digest | trimPrefix "sha256:" | trunc 40) "inverse" (dict "weight" 0) | toJson | quote }}
 {{- end }}

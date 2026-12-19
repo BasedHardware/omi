@@ -167,8 +167,12 @@ def test_route_switch_is_closed_valued_and_never_echoes(monkeypatch, caplog, raw
         monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', raw)
     with caplog.at_level(logging.WARNING):
         assert go_batch.native_record_route_enabled() is enabled
-    if raw:
-        assert raw not in caplog.text.replace('GO_BATCH_NATIVE_RECORD_ROUTE', '').replace('on or off', '')
+    # Compare the message only. A source line number can contain the invalid value "1".
+    warnings = [record.getMessage() for record in caplog.records if record.name == go_batch.__name__]
+    if raw in (None, '', 'off', 'on'):
+        assert warnings == []
+    else:
+        assert warnings == ['GO_BATCH_NATIVE_RECORD_ROUTE must be on or off; the native record route stays off']
 
 
 def test_cohort_needs_the_switch_and_an_explicit_listing(monkeypatch):

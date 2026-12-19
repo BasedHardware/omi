@@ -303,7 +303,9 @@ func readable(found bool, row map[string]any) error {
 	if !found || field[bool](row, "deleted") || field[bool](row, "is_deleted") {
 		return docstore.ErrMissing
 	}
-	if field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" {
+	if field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
+		field[bool](row, "pre_pairing_quarantined") ||
+		field[string](row, "home_hidden_reason") == "pre_account_untrusted_capture" {
 		return ErrRestricted
 	}
 	return nil
