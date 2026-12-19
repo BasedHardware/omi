@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-saved-omi-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Home after a relaunch and its first tap, main (left) and this change (right), light.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-saved-omi-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same in dark mode.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-saved-omi-ax5.png",
+      "platform": "mobile-ios",
+      "description": "The same at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-home-saved-omi-states.png",
+      "platform": "mobile-ios",
+      "description": "This change: Connect running, no Omi in range, another account and its sheet, forgotten, and connected.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
