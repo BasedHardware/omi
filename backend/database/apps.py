@@ -761,7 +761,7 @@ def get_user_persona_by_uid(uid: str) -> Optional[Dict[str, Any]]:
     doc = next(iter(docs), None)
     if not doc:
         return None
-    return {'id': doc.id, **_typed_doc(doc)}
+    return {'id': doc.id, **_typed_doc(doc), 'doc_id': doc.id}
 
 
 def get_persona_by_twitter_handle_db(handle: str) -> Optional[Dict[str, Any]]:
