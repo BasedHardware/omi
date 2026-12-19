@@ -177,3 +177,57 @@ def test_transaction_replay_cannot_increment_before_commit(monkeypatch):
     monkeypatch.setattr(store, 'run', replay)
     assert intake(store)['outcome'] == 'batch'
     assert count._value.get() == before + 1
+
+
+def test_cloud_run_keeps_every_custody_counter_including_integration():
+    from scripts import check_prometheus_gmp_keep as gmp
+
+    names = {
+        sample.name
+        for counter in (custody.EXPOSURES, custody.SEALS, custody.FAULTS, custody.FINALIZED)
+        for family in counter.collect()
+        for sample in family.samples
+        if sample.name.endswith('_total')
+    }
+    assert len(names) == 4
+    for profile in gmp.SYNC_FAMILY_PROFILES:
+        rules = gmp.profile_rules((gmp.REPO_ROOT / profile).read_text())
+        assert {name for name in names if not gmp.kept(rules, name)} == set(), profile
+        assert not gmp.kept(rules, 'omi_listen_background_stt_unreviewed_total')
+
+
+def test_late_exposure_crash_before_first_counter_leaves_durable_gate_veto(local, monkeypatch):
+    from google.cloud import firestore
+
+    veto = ('listen_measurements', 'background_stt_custody')
+    local.rows[PATH].update(status='completed', record_audio_closed=True)
+    baseline = custody.FAULTS._value.get()
+    with monkeypatch.context() as dying:
+        dying.setattr(custody, 'observe', Mock(side_effect=SystemExit))
+        with pytest.raises(SystemExit):
+            custody.detached(UID, CID)
+    assert local.rows[veto] == {'last_late_at': firestore.SERVER_TIMESTAMP}
+    tx = local.transactions[-1]
+    assert tx.sets == [(veto, local.rows[veto])]
+    assert tx.updates == [(PATH, {custody.EXPOSED: True, custody.SEALED: True, custody.LATE: True})]
+    assert custody.FAULTS._value.get() == baseline
+    # A retry cannot erase the veto or count another exposure.
+    custody.detached(UID, CID)
+    assert not local.transactions[-1].sets and not local.transactions[-1].updates
+    assert custody.FAULTS._value.get() == baseline + 1
+
+
+def test_late_write_failure_is_isolated_and_kill_prevents_retry(local, monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+
+    local.rows[PATH]['record_audio_closed'] = True
+    failed = Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', failed)
+    custody.detached(UID, CID)
+    failed.assert_called_once()
+    assert custody.EXPOSED not in local.rows[PATH]
+    assert record_audio.seal_record_audio(UID, CID, firestore_client=local) is None
+    before = len(local.transactions)
+    monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', '0')
+    custody._expose(UID, CID)  # queued before rollback
+    assert len(local.transactions) == before

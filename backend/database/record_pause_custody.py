@@ -15,6 +15,7 @@ from config.record_audio import record_identity
 
 EXPOSED = 'record_background_stt_exposed'
 SEALED = 'record_background_stt_sealed'
+LATE = 'record_background_stt_late'
 OUTCOME = 'record_background_stt_outcome'
 
 EXPOSURES = Counter(
@@ -85,13 +86,32 @@ def _expose(uid, cid):
 
         @firestore.transactional
         def commit(tx):
-            row = ref.get(transaction=tx).to_dict() or {}
+            snapshot = ref.get(
+                transaction=tx,
+                field_paths=[
+                    EXPOSED,
+                    LATE,
+                    'deleted',
+                    'discarded',
+                    'record_lane_owner',
+                    'record_audio_closed',
+                    'record_audio_partial',
+                ],
+                timeout=2,
+                retry=None,
+            )
+            row = snapshot.to_dict() or {}
             if row.get(EXPOSED) is True:
-                return 'repeat'
+                return 'repeat_late' if row.get(LATE) is True else 'repeat'
             if row.get('deleted') or row.get('discarded') or row.get('record_lane_owner') != 'batch_live_v1':
                 return 'missing'
             late = bool(row.get('record_audio_closed') or row.get('record_audio_partial'))
-            tx.update(ref, {EXPOSED: True, **({SEALED: True} if late else {})})
+            if late:
+                # Intake may already be terminal. Persist a gate veto even if this
+                # process dies before its first increment. One aggregate, no IDs.
+                veto = client.collection('listen_measurements').document('background_stt_custody')
+                tx.set(veto, {'last_late_at': firestore.SERVER_TIMESTAMP})
+            tx.update(ref, {EXPOSED: True, **({SEALED: True, LATE: True} if late else {})})
             return 'late' if late else 'first'
 
         result = run_transactional(client, commit)
@@ -99,7 +119,7 @@ def _expose(uid, cid):
             observe(EXPOSURES)
         if result == 'late':
             observe(SEALS)
-        if result in ('late', 'missing'):
+        if result in ('late', 'repeat_late', 'missing'):
             observe(FAULTS)
     except (Exception, asyncio.CancelledError):
         observe(FAULTS)
