@@ -931,6 +931,57 @@ describe('useChat — chat attachments (file_ids)', () => {
     ])
   })
 
+  it('keeps a live task card after the attachment reply through both data and done frames', async () => {
+    window.omi.chatGetEngine = async () => 'pi_mono'
+    let deliver!: Parameters<typeof window.omi.onAgentCardEvent>[0]
+    window.omi.onAgentCardEvent = (cb) => {
+      deliver = cb
+      return () => {}
+    }
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      result.current.switchThread('sess-1')
+      await flush()
+    })
+    addAttachments([pick('a.txt')], { upload: immediateUpload })
+    await awaitUploadsSettled()
+
+    // Attachments still use /v2/messages even with the kernel engine selected.
+    let sending!: Promise<void>
+    await act(async () => {
+      sending = result.current.send('describe this')
+      await waitForStream(0)
+    })
+    const replyId = result.current.history[1].id
+    const block = {
+      type: 'agentCompletion' as const,
+      id: 'task-done',
+      title: 'Background task',
+      promptSnippet: 'Check notes',
+      output: 'No changes',
+      status: 'succeeded'
+    }
+    await act(async () => {
+      deliver({ chatId: 'sess-1', createdAtMs: 1, block })
+      streams[0].push('data: Partial\n')
+      await flush()
+    })
+    const during = result.current.history
+    await act(async () => {
+      streams[0].push(`done: ${b64(JSON.stringify({ id: 'srv', text: 'Final' }))}\n\n`)
+      streams[0].close()
+      await sending
+    })
+
+    const card = { id: block.id, blocks: [block] }
+    expect(during).toMatchObject([{ role: 'user' }, { id: replyId, content: 'Partial' }, card])
+    expect(result.current.history).toMatchObject([
+      { role: 'user' },
+      { id: replyId, content: 'Final', serverId: 'srv' },
+      card
+    ])
+  })
+
   it('allows an attachment-only send (empty text) — the guard keys on text OR files', async () => {
     addAttachments([pick('img.png')], { upload: immediateUpload })
     await awaitUploadsSettled()
