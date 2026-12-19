@@ -169,7 +169,7 @@ def test_paired_prompt_token_savings_against_separate_l1_pass():
     assert collapsed_chars < baseline_chars * 0.65
 
 
-def _patch_canonical_extraction_deps(monkeypatch):
+def _patch_canonical_extraction_deps(monkeypatch, standalone=None):
     replaced: list[tuple[str, str, list[dict]]] = []
     l2_calls: list[tuple[str, list[str]]] = []
 
@@ -189,36 +189,44 @@ def _patch_canonical_extraction_deps(monkeypatch):
         def drop(self, *args, **kwargs):
             return False
 
-    monkeypatch.setattr(pc, 'MemoryService', FakeMemoryService)
-    monkeypatch.setattr(pc.quality_levers, 'MemoryGate', FakeGate)
-    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda _uid: 'en')
-    monkeypatch.setattr(pc.users_db, 'get_people_by_ids', lambda _uid, _ids: [])
-    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda _uid: 'UTC')
-    monkeypatch.setattr(pc, 'get_user_name', lambda _uid: 'Alex')
-    monkeypatch.setattr(pc, 'conversation_known_spellings', lambda _uid: [])
-    monkeypatch.setattr(pc, '_stored_meeting_context', lambda _conv: None)
-    monkeypatch.setattr(pc, '_rejected_memory_examples_for_l1', lambda _uid, db_client=None: ())
-    monkeypatch.setattr(pc, '_memory_model_dispatch_guard', lambda _uid, _db, _src: None)
-    monkeypatch.setattr(pc, 'record_usage', lambda *args, **kwargs: None)
-    monkeypatch.setattr('config.sync_reprocess.dedupe_enabled', lambda: False)
-    monkeypatch.setattr('utils.conversations.llm_input_dedupe.l1_succeeded', lambda *args, **kwargs: False)
-    monkeypatch.setattr(
-        'utils.memory.canonical_consolidation.complete_observation_intake',
-        lambda uid, memory_ids, **kwargs: l2_calls.append((uid, list(memory_ids))),
-    )
+    attr_patches = [
+        (pc, 'MemoryService', FakeMemoryService),
+        (pc.quality_levers, 'MemoryGate', FakeGate),
+        (pc.users_db, 'get_user_language_preference', lambda _uid: 'en'),
+        (pc.users_db, 'get_people_by_ids', lambda _uid, _ids: []),
+        (pc.notification_db, 'get_user_time_zone', lambda _uid: 'UTC'),
+        (pc, 'get_user_name', lambda _uid: 'Alex'),
+        (pc, 'conversation_known_spellings', lambda _uid: []),
+        (pc, '_stored_meeting_context', lambda _conv: None),
+        (pc, '_rejected_memory_examples_for_l1', lambda _uid, db_client=None: ()),
+        (pc, '_memory_model_dispatch_guard', lambda _uid, _db, _src: None),
+        (pc, 'record_usage', lambda *args, **kwargs: None),
+    ]
+    if standalone is not None:
+        attr_patches.append((pc, 'extract_canonical_l1_memory_candidates', standalone))
+    for target, attr, value in attr_patches:
+        monkeypatch.setattr(target, attr, value)
+    for dotted_path, value in (
+        ('config.sync_reprocess.dedupe_enabled', lambda: False),
+        ('utils.conversations.llm_input_dedupe.l1_succeeded', lambda *args, **kwargs: False),
+        (
+            'utils.memory.canonical_consolidation.complete_observation_intake',
+            lambda uid, memory_ids, **kwargs: l2_calls.append((uid, list(memory_ids))),
+        ),
+    ):
+        monkeypatch.setattr(dotted_path, value)
     return replaced, l2_calls
 
 
 def test_canonical_extraction_uses_collapsed_candidates_with_zero_l1_llm_calls(monkeypatch):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
     standalone_calls = []
 
     def fail_if_called(*args, **kwargs):
         standalone_calls.append((args, kwargs))
         raise AssertionError('standalone extract_canonical_l1_memory_candidates should not be called')
 
-    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', fail_if_called)
+    replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch, standalone=fail_if_called)
 
     conv = _conversation('conv-collapsed-ok')
     sink = {
@@ -251,11 +259,14 @@ def test_canonical_extraction_uses_collapsed_candidates_with_zero_l1_llm_calls(m
 
 def test_saved_notes_never_supply_l1(monkeypatch, notes_payload):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    monkeypatch.setattr(notes, 'recovered_notes_text', lambda *args: json.dumps(notes_payload))
-    monkeypatch.setattr(notes, '_shaped_notes_evidence', lambda *args: (None,) * 4)
-    monkeypatch.setattr(notes, 'serving_for', lambda *args: True)
-    monkeypatch.setattr(notes, 'open_loops_enabled', lambda: False)
-    monkeypatch.setattr(notes, '_finish_shaped_notes', lambda structured, *args, **kwargs: structured)
+    for attr, value in (
+        ('recovered_notes_text', lambda *args: json.dumps(notes_payload)),
+        ('_shaped_notes_evidence', lambda *args: (None,) * 4),
+        ('serving_for', lambda *args: True),
+        ('open_loops_enabled', lambda: False),
+        ('_finish_shaped_notes', lambda structured, *args, **kwargs: structured),
+    ):
+        monkeypatch.setattr(notes, attr, value)
     prefix = SimpleNamespace(shaped_context='Hello', has_usable_content=True, conversation_id='saved')
     sink = {}
     steps = notes._shaped_conversation_notes_steps(prefix, uid='uid-1', memory_candidates_out=sink, tz='UTC')
@@ -278,9 +289,8 @@ def test_saved_notes_never_supply_l1(monkeypatch, notes_payload):
 )
 def test_incomplete_batch_preserves_notes_and_runs_standalone(monkeypatch, notes_payload, batch):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    _patch_canonical_extraction_deps(monkeypatch)
     standalone = MagicMock(return_value=[])
-    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', standalone)
+    _patch_canonical_extraction_deps(monkeypatch, standalone=standalone)
     notes_payload.pop('memory_candidates')
     schema = schema_with_memory_candidates(NotesOutput)
     parsed = schema.model_validate({**notes_payload, **batch})
@@ -297,7 +307,6 @@ def test_incomplete_batch_preserves_notes_and_runs_standalone(monkeypatch, notes
 @pytest.mark.parametrize('fallback_fails', [False, True])
 def test_unreliable_inline_batch_preserves_notes_and_prior_memories(monkeypatch, notes_payload, case, fallback_fails):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    writes, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
     item = notes_payload['memory_candidates'][0]
     if case == 'blank_fact':
         item['text'] = '   '
@@ -317,7 +326,7 @@ def test_unreliable_inline_batch_preserves_notes_and_prior_memories(monkeypatch,
     )
     if fallback_fails:
         standalone.side_effect = pc.MemoryExtractionError('offline')
-    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', standalone)
+    writes, l2_calls = _patch_canonical_extraction_deps(monkeypatch, standalone=standalone)
     conv = _conversation()
     with captured_scope('uid-1', conv.id, sink):
         result = pc._extract_memories_canonical('uid-1', conv, db_client=MagicMock())
@@ -348,9 +357,10 @@ def test_complete_original_inline_array_is_reusable(notes_payload, fenced, empty
 
 def test_canonical_extraction_empty_collapsed_candidates_skips_standalone_l1(monkeypatch, notes_payload):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
     standalone_calls = []
-    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', lambda *a, **k: standalone_calls.append(1) or [])
+    replaced, l2_calls = _patch_canonical_extraction_deps(
+        monkeypatch, standalone=lambda *a, **k: standalone_calls.append(1) or []
+    )
 
     conv = _conversation('conv-collapsed-empty')
     sink = {}
@@ -367,7 +377,6 @@ def test_canonical_extraction_empty_collapsed_candidates_skips_standalone_l1(mon
 
 def test_canonical_extraction_falls_back_when_all_collapsed_candidates_ungrounded(monkeypatch):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
-    replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
     conv = _conversation('conv-collapsed-fallback')
     standalone_calls = []
 
@@ -389,7 +398,7 @@ def test_canonical_extraction_falls_back_when_all_collapsed_candidates_ungrounde
             )
         ]
 
-    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', fake_standalone)
+    replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch, standalone=fake_standalone)
 
     ungrounded_sink = {
         'captured': True,
