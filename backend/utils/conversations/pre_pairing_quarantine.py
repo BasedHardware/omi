@@ -36,6 +36,7 @@ __all__ = [
     'is_pre_pairing_quarantined',
     'resolve_pairing_anchor',
     'should_quarantine_derived',
+    'should_quarantine_untrusted_conversation',
     'stamp_quarantine',
     'utc_datetime',
 ]
@@ -141,6 +142,9 @@ def resolve_pairing_anchor(
         earliest_pair = earliest_pendant_paired_at(user_data)
         if earliest_pair is not None:
             return earliest_pair
+        first_pairing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
+        if first_pairing_seen is not None:
+            return first_pairing_seen
         account_created = utc_datetime(user_data.get('created_at'))
         if account_created is not None:
             return account_created
@@ -165,6 +169,26 @@ def should_quarantine_derived(
     if row.get('manual_end') or any(bool(rec and rec.get('manual_end')) for rec in source_recordings):
         return False
     if any(not rec or rec.get('capture_time_trust') != 'untrusted' for rec in source_recordings):
+        return False
+    anchor_utc = utc_datetime(anchor)
+    if anchor_utc is None:
+        return False
+    started = utc_datetime(row.get('started_at'))
+    finished = utc_datetime(row.get('finished_at'))
+    bounds = [bound for bound in (started, finished) if bound is not None]
+    if not bounds:
+        return False
+    return min(bounds) < anchor_utc - SKEW_MARGIN
+
+
+def should_quarantine_untrusted_conversation(
+    row: Mapping[str, Any] | None,
+    anchor: datetime | None,
+) -> bool:
+    """Return True iff a non-V3 untrusted conversation falls before the pre-pairing anchor."""
+    if not isinstance(row, Mapping) or row.get('v3_derived'):
+        return False
+    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
         return False
     anchor_utc = utc_datetime(anchor)
     if anchor_utc is None:
