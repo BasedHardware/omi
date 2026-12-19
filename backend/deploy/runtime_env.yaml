@@ -6808,6 +6808,7 @@ environments:
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '0', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
@@ -6886,6 +6887,9 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_PIPELINE_SERVING_PROJECTION_SWEEP:
+              value: 'true'
+              category: ops_kill
+            BATCH_PIPELINE_SWEEP_LEADER_ONLY:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:

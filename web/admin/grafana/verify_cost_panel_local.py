@@ -115,15 +115,19 @@ def margin_rows(mode):
             row.update(trialAdjustedMarginPct=52.0 + 0.5 * i, allInMarginPct=20.0 + 0.5 * i,
                        dayMarginPct=46.0 + 0.5 * i, dayTrialAdjustedMarginPct=52.0 + 0.5 * i,
                        allInPerMonth=80000, basisVersion="2026-11-28.1", gap=None,
-                       profitPerMonth=2200 + 100 * i, grossMarginPct=30.0 + 0.5 * i)
+                       profitPerMonth=2200 + 100 * i, grossMarginPct=30.0 + 0.5 * i,
+                       # Profit basis 2026-12-18.1 beside the headline.
+                       profitPerMonthPrepaidBasis=5200 + 100 * i, grossMarginPctPrepaidBasis=34.0 + 0.5 * i)
         rows.append(row)
     if mode == "margin_ledger_no_trial":
         rows[-1].update(trialAdjustedMarginPct=None, dayTrialAdjustedMarginPct=None,
-                        profitPerMonth=None, grossMarginPct=None)
+                        profitPerMonth=None, grossMarginPct=None,
+                        profitPerMonthPrepaidBasis=None, grossMarginPctPrepaidBasis=None)
     return rows
 
 
-MARGIN_SOURCES = {"margin_ledger": "7d settled · Nov 26", "margin_ledger_no_trial": "7d settled · Nov 26",
+MARGIN_SOURCES = {"margin_ledger": "7d settled · Nov 26 · 12-18.1 basis $5.8K/mo 37.0%",
+                  "margin_ledger_no_trial": "7d settled · Nov 26",
                   "margin_legacy": "Settled · Nov 26"}
 
 
@@ -472,13 +476,15 @@ def main():
             golden["legacy_render_pixel_identical"] = pixels(shots[0]) == pixels(shots[1])
             shots_dir = Path(args.shots or tempfile.gettempdir())
             shots_dir.mkdir(parents=True, exist_ok=True)
-            out = shots_dir / "omi-tv-variable-margin-modes.png"
-            subprocess.run([args.shell, "--headless", "--disable-gpu", "--hide-scrollbars",
-                            "--window-size=1920,1080", "--virtual-time-budget=20000",
-                            "--run-all-compositor-stages-before-draw", f"--screenshot={out}",
-                            f"http://127.0.0.1:{GRAFANA_PORT}/d/margin-verify/margin-verify?orgId=1&kiosk"
-                            f"&from={FROM_MS}&to={TO_MS}&tz=UTC&theme=dark"], check=True, capture_output=True)
-            print(f"wrote {out}")
+            for theme, name in (("dark", "omi-tv-variable-margin-modes.png"),
+                                ("light", "omi-tv-variable-margin-modes-light.png")):
+                out = shots_dir / name
+                subprocess.run([args.shell, "--headless", "--disable-gpu", "--hide-scrollbars",
+                                "--window-size=1920,1080", "--virtual-time-budget=20000",
+                                "--run-all-compositor-stages-before-draw", f"--screenshot={out}",
+                                f"http://127.0.0.1:{GRAFANA_PORT}/d/margin-verify/margin-verify?orgId=1&kiosk"
+                                f"&from={FROM_MS}&to={TO_MS}&tz=UTC&theme={theme}"], check=True, capture_output=True)
+                print(f"wrote {out}")
             golden["help_values"], golden["help_rendered"] = {}, {}
             for mode in HELP_MODES:
                 uid = help_board(mode)["uid"]
