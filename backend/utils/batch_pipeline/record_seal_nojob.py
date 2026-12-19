@@ -14,6 +14,7 @@ import time
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from database import record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -261,26 +262,35 @@ def apply_backfill(store, plan, approved_digest):
                 return reason
             tx.check_privacy(uid, (cid,), expected_generation=entry['job']['privacy_generation'])
             job = registration(tx, uid, cid, row, plan['server_flags'])
-            if job != entry['job']:
+            # Telemetry can change between planning and apply. It grants no seal authority.
+            if {k: v for k, v in job.items() if k != custody.EXPOSED} != {
+                k: v for k, v in entry['job'].items() if k != custody.EXPOSED
+            }:
                 return 'state_changed'
             tx.put('jobs', job_id, {**job, 'enqueued_at': now, 'available_at': now})
             tx.flush()  # Includes the canonical privacy fence, before any writes.
+            paused = custody.seal_fields(row)
             raw.update(
                 row_ref,
                 {
                     'record_upload_sessions': {},
                     **pushd_marker_patch(row, {}),
                     'record_audio_closed': True,
+                    **paused,
                     **({'record_sealed_at': time.time()} if not row.get('record_audio_closed') else {}),
                     **({'record_admitted_at': now} if row.get('record_admitted_at') is None else {}),
                     **({'record_upload_failed': False} if row.get('record_upload_failed') else {}),
                 },
             )
+            if paused:
+                observation['paused'] = True
             return 'upload_failed_cleared' if row.get('record_upload_failed') else 'sealed_registered'
 
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if observation.pop('paused', False):
+                custody.observe(custody.SEALS)
             if result in {'sealed_registered', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
                 record_queue_rows('record_seal', 'done')
             if (

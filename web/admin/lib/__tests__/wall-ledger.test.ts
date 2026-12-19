@@ -339,6 +339,39 @@ describe("ledger → TV groups", () => {
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
   });
 
+  it("itemizes excluded spend without changing the stack, API cost or profit", () => {
+    const day = "2026-12-16";
+    const l = ledger(7, day);
+    for (const margin of l.margin) margin.trialCreditUsdDay = 50;
+    const [before] = ledgerCostFrame(l, 1);
+    expect(before).toMatchObject({
+      replicateMemo: null,
+      xaiMemo: null,
+      anthropicSeatsMemo: null,
+      codingPlansMemo: null,
+    });
+    const profit = ledgerSoftwareProfitByDay(l);
+    expect(profit.get(day)).toBeCloseTo((1050 - 500) * 30.44);
+    l.lines.push(
+      line(day, "replicate", 78.19, "memo"),
+      line(day, "xai", 0, "memo"),
+      line(day, "saas_anthropic_seats", 0, "memo"),
+      { ...line(day, "saas_coding_plans", 1.92, "memo"), status: "estimated" }
+    );
+    l.margin[6].memoUsd = 130.11;
+    expect(ledgerCostFrame(l, 1)).toEqual([
+      {
+        ...before,
+        memoTotal: 130.11,
+        replicateMemo: 78.19,
+        xaiMemo: 0,
+        anthropicSeatsMemo: 0,
+        codingPlansMemo: 1.92,
+      },
+    ]);
+    expect(ledgerSoftwareProfitByDay(l)).toEqual(profit);
+  });
+
   it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
     const l = ledger(2);
     const [d0] = days(2);
@@ -544,9 +577,20 @@ describe("ledger variable margin", () => {
       profitSideBasis: "2026-11-28.1",
     });
     expect(before.profitPerMonth).toBe(-10459);
-    expect(m.source).toBe(
-      "7d settled · Nov 26 · 11-28.1 basis -$10.5K/mo -9.5%"
+    // David Zhang 2026-12-19: the previous basis is labelled "old basis" beside the headline.
+    expect(m.source).toBe("7d settled · Nov 26 · old basis -$10.5K/mo -9.5%");
+    expect(m.status).toContain(
+      "Margin 50: trial-adjusted gross margin, 7-day, headline profit basis 2026-12-18.1, target ≥ 50%"
     );
+    // Panel F5: the status clause leads with the headline basis's figures.
+    expect(m.status).toContain(
+      "software profit $5965/mo, gross margin 4.7% (headline profit basis 2026-12-18.1); old basis 2026-11-28.1 $-10459/mo, gross margin -9.5%"
+    );
+    // Panel F1: old-basis medians never sit beside new-basis headlines.
+    expect(m.rows.at(-1)).toMatchObject({
+      profitMedianPerMonth: null,
+      grossMarginMedianPct: null,
+    });
   });
 
   it("keeps the previous basis on the tile when the switched view has no 7-day new-basis figures", () => {
@@ -1263,6 +1307,16 @@ describe("monthly software profit, trial-adjusted", () => {
       softwareProfitMetrics(l).get("2026-11-26")?.monthlySoftwareProfitUsd7d
     ).toBe(999);
     expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(999);
+  });
+
+  it("puts the headline basis the view names on the Sw profit/mo health stat", () => {
+    const l = profitLedger(7, {
+      monthlySoftwareProfitUsd7d: 999,
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    });
+    expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(5964.65);
   });
 
   it("leaves the 7-day profit null when one day in the window has no trial credit", () => {

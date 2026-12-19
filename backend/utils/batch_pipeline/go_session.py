@@ -199,15 +199,24 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _submit_failure(status, phase, error):
+def _submit_failure(status, phase, error, detail=None):
     """Classify the edge failure independently of the workerd rejection tag."""
+    if status == 422:
+        if phase == 'receipt_conflict':
+            return AdmissionFailure.RECEIPT_CONFLICT
+        if phase != 'http' and detail:
+            # Only the closed 422 subset may reach logs and metrics, even with a newer workerd.
+            try:
+                return AdmissionFailure(f'invalid_{detail}')
+            except ValueError:
+                pass
+        return AdmissionFailure.INVALID
     if status not in (0, 200):
         return {
             401: AdmissionFailure.UNAUTHORIZED,
             403: AdmissionFailure.FORBIDDEN,
             404: AdmissionFailure.MISSING,
             410: AdmissionFailure.GONE,
-            422: AdmissionFailure.INVALID,
         }.get(status, AdmissionFailure.HTTP)
     if phase == 'identity':
         return AdmissionFailure.IDENTITY
@@ -252,6 +261,7 @@ def _call(
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     status = 0
     reason = 'identity'
+    detail = None
     try:
         token = fetch_id_token(
             GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
@@ -280,6 +290,8 @@ def _call(
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
                 reason = tag if tag in _REJECTION_TAGS else 'http'
+                if path == ADMISSION_PATH and status == 422:
+                    detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -289,7 +301,7 @@ def _call(
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
-        failure = _submit_failure(status, reason, error)
+        failure = _submit_failure(status, reason, error, detail)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
@@ -339,13 +351,14 @@ def native_record_ready(uid: str) -> bool:
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
+    from utils.observability.batch_rollout import RefusalCause
 
     try:
         reply = _call('GET', '/internal/batch/session-ready', uid)
     except GoAdmissionUnavailable:
-        raise GoCohortRefused('Go session readiness probe failed') from None
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS) from None
     if reply != {'version': 1, 'ready': True}:
-        raise GoCohortRefused('Go session readiness probe failed')
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
@@ -364,6 +377,29 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def committed_receipt(uid, epoch, content_id):
+    """Only an explicit, owner-bound miss allows a new decode."""
+    request = {'epoch': epoch, 'content_id': content_id}
+    reply = _call('POST', '/internal/batch/session-receipt', uid, _json_bytes(request))
+    if (
+        not reply
+        or reply.get('version') != 1
+        or reply.get('epoch') != epoch
+        or reply.get('content_id') != content_id
+        or 'receipt' not in reply
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup unavailable')
+    receipt = reply['receipt']
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or not isinstance(receipt.get('job_id'), str)
+        or not is_handle(receipt['job_id'])
+        or not {'status', 'total_files', 'total_segments', 'poll_after_ms', 'lane'} <= receipt.keys()
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup mismatch')
+    return receipt
 
 
 def status(uid, handle):

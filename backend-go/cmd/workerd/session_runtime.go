@@ -78,7 +78,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
-	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
+	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})
 	registry.MustRegister(custody)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -100,10 +100,11 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	vendors := sessionVendors(s, registry, &gpu, logger)
+	vendors := sessionVendors(s, registry, &gpu, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
+		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
 		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
@@ -138,22 +139,26 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
-func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger) map[session.Route]sessionVendor {
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu)
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
-	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, count429[session.Soniox])
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, staging, count429[session.Soniox])
 	return vendors
 }
 
-func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps, releases *prometheus.CounterVec) {
+func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, invalid, steps, releases *prometheus.CounterVec) {
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
 		Help: "Go Batch workerd admission RPCs with a success, a service error, or expired: refused because the owner proof expired before the admission could commit."}, []string{"outcome"})
+	invalid = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_admission_invalid_total",
+		Help: "Session admission HTTP 422 responses by validation site.",
+	}, []string{"detail"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
 	for _, outcome := range []string{"ok", "error", "expired"} {
@@ -184,8 +189,8 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
 		releases.WithLabelValues(state)
 	}
-	registry.MustRegister(operations, intakes, units, steps, completed, releases)
-	return operations, intakes, steps, releases
+	registry.MustRegister(operations, intakes, invalid, units, steps, completed, releases)
+	return operations, intakes, invalid, steps, releases
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
@@ -277,6 +282,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
+		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
 	group.Go(func() {

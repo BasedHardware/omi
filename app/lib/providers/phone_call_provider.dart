@@ -209,7 +209,13 @@ class PhoneCallProvider extends ChangeNotifier {
 
     PlatformManager.instance.analytics.phoneCallVerificationStarted();
 
-    var result = await api.verifyPhoneNumber(phoneNumber);
+    Map<String, dynamic>? result;
+    try {
+      result = await api.verifyPhoneNumber(phoneNumber);
+    } catch (e) {
+      Logger.debug('PhoneCallProvider: startVerification failed (${e.runtimeType})');
+      result = null;
+    }
     if (generation != _sessionGeneration) return false;
     _isLoading = false;
 
@@ -282,59 +288,77 @@ class PhoneCallProvider extends ChangeNotifier {
     _isSpeakerOn = false;
     notifyListeners();
 
-    // Request mic permission first, before any SDK initialization
-    var micStatus = await Permission.microphone.request();
-    if (generation != _sessionGeneration) return false;
-    if (!micStatus.isGranted) {
-      _setCallState(PhoneCallState.idle);
-      _error = 'Microphone permission is required to make calls';
-      notifyListeners();
-      return false;
-    }
+    // Any throw below (permission plugin, contacts, token decode, native SDK) must release the
+    // connecting state; otherwise every later dial reports "a call is already in progress".
+    try {
+      // Request mic permission first, before any SDK initialization
+      var micStatus = await Permission.microphone.request();
+      if (generation != _sessionGeneration) return false;
+      if (!micStatus.isGranted) {
+        _setCallState(PhoneCallState.idle);
+        _error = 'Microphone permission is required to make calls';
+        notifyListeners();
+        return false;
+      }
 
-    // Resolve contact name from device contacts
-    _contactName = await _resolveContactName(phoneNumber);
-    if (generation != _sessionGeneration) return false;
+      // Resolve contact name from device contacts
+      _contactName = await _resolveContactName(phoneNumber);
+      if (generation != _sessionGeneration) return false;
 
-    // Get Twilio token
-    var tokenResult = await api.getPhoneCallToken();
-    if (generation != _sessionGeneration) return false;
-    var token = tokenResult.token;
-    if (token == null) {
-      _setCallState(PhoneCallState.idle);
-      // The backend refuses for several different reasons (no verified number, quota
-      // exhausted, plan without calling). Reporting its own reason beats guessing one.
-      _error = tokenResult.error ?? 'Failed to get call token. Please try again.';
-      notifyListeners();
-      return false;
-    }
+      // Get Twilio token
+      var tokenResult = await api.getPhoneCallToken();
+      if (generation != _sessionGeneration) return false;
+      var token = tokenResult.token;
+      if (token == null) {
+        _setCallState(PhoneCallState.idle);
+        // The backend refuses for several different reasons (no verified number, quota
+        // exhausted, plan without calling). Reporting its own reason beats guessing one.
+        _error = tokenResult.error ?? 'Failed to get call token. Please try again.';
+        notifyListeners();
+        return false;
+      }
 
-    // Initialize native Twilio SDK
-    var initialized = await _nativeService.initialize(token.accessToken);
-    if (generation != _sessionGeneration) return false;
-    if (!initialized) {
-      _setCallState(PhoneCallState.idle);
-      _error = 'Failed to initialize call service';
-      notifyListeners();
-      return false;
-    }
+      // Initialize native Twilio SDK
+      var initialized = await _nativeService.initialize(token.accessToken);
+      if (generation != _sessionGeneration) return false;
+      if (!initialized) {
+        _setCallState(PhoneCallState.idle);
+        _error = 'Failed to initialize call service';
+        notifyListeners();
+        return false;
+      }
 
-    // Schedule token refresh before expiry (3-minute buffer)
+      // Schedule token refresh before expiry (3-minute buffer)
 
-    _scheduleTokenRefresh(token.ttl);
+      _scheduleTokenRefresh(token.ttl);
 
-    // Make the call via native layer
-    var callStarted = await _nativeService.makeCall(
-      phoneNumber: phoneNumber,
-      callId: callId,
-      contactName: _contactName,
-    );
-    if (generation != _sessionGeneration) {
-      if (callStarted) unawaited(_nativeService.endCall());
-      return false;
-    }
+      // Make the call via native layer
+      var callStarted = await _nativeService.makeCall(
+        phoneNumber: phoneNumber,
+        callId: callId,
+        contactName: _contactName,
+      );
+      if (generation != _sessionGeneration) {
+        if (callStarted) unawaited(_nativeService.endCall());
+        return false;
+      }
 
-    if (!callStarted) {
+      if (!callStarted) {
+        _setCallState(PhoneCallState.idle);
+        _error = 'Failed to start call';
+        PlatformManager.instance.analytics.phoneCallFailed(error: 'Failed to start call');
+        _disconnectTranscriptionSocket();
+        notifyListeners();
+        return false;
+      }
+
+      PlatformManager.instance.analytics.phoneCallStarted(contactName: _contactName);
+      return true;
+    } catch (e) {
+      Logger.debug('PhoneCallProvider: startCall failed (${e.runtimeType})');
+      if (generation != _sessionGeneration) return false;
+      _tokenRefreshTimer?.cancel();
+      _tokenRefreshTimer = null;
       _setCallState(PhoneCallState.idle);
       _error = 'Failed to start call';
       PlatformManager.instance.analytics.phoneCallFailed(error: 'Failed to start call');
@@ -342,9 +366,6 @@ class PhoneCallProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-
-    PlatformManager.instance.analytics.phoneCallStarted(contactName: _contactName);
-    return true;
   }
 
   Future<void> endCall() async {

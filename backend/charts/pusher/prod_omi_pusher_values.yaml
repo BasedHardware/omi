@@ -82,7 +82,7 @@ service:
   port: 8080
   # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
   # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
-  trafficDistribution: ""
+  trafficDistribution: PreferClose
   annotations:
     cloud.google.com/neg: '{"ingress": true}'
     cloud.google.com/backend-config: '{"default": "prod-pusher-backend-config"}'  # Link to BackendConfig
@@ -247,7 +247,7 @@ env:
   - name: BATCH_LIVE_STT_RETIRE_PERCENT
     value: "0"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: "false"
+    value: "true"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED

@@ -67,6 +67,7 @@ from config.go_batch import (
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_drain import record_intake_priority
 from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
+from database import record_pause_custody as custody
 from database.batch_go_privacy import GO_BATCH_CUSTODY
 from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import go_session
@@ -127,8 +128,53 @@ for _outcome in OUTCOMES:
     ROUTES.labels(_outcome)
 
 
+# Keep the existing outcome series stable. Only fixed ineligibility reasons enter this counter.
+_INELIGIBLE = Counter(
+    'omi_batch_pipeline_go_native_record_ineligible_total', 'Native Record declines by first gate', ['reason']
+)
+_DECLINES = {
+    reason: _INELIGIBLE.labels(reason)
+    for reason in (
+        'not_native',
+        'partial',
+        'discarded',
+        'byok',
+        'wal_present',
+        'revision',
+        'profile_distrust',
+        'server_batch_only_declared',
+        'server_batch_only_auto',
+        'language',
+        'units',
+        'too_long',
+        'external_route',
+        'recording_policy',
+        'claim_changed',
+        'other',
+    )
+}
+_SKIPPED = Counter(
+    'omi_batch_pipeline_go_native_record_skipped_total', 'Sealed Record attempts outside the native cohort', ['stage']
+)
+_CALLER_SKIP = _SKIPPED.labels('caller')
+_RECHECK_SKIP = _SKIPPED.labels('recheck')
+
+
+def _count(counter):
+    try:
+        counter.inc()
+    except Exception:
+        pass  # Attribution cannot change custody or prevent admission.
+
+
+def observe_caller_skip():
+    _count(_CALLER_SKIP)
+
+
 def _observe(outcome, content, reason='-'):
     ROUTES.labels(outcome).inc()
+    if outcome == 'ineligible':
+        _count(_DECLINES.get(reason, _DECLINES['other']))
     # A one-way record prefix only: never an owner, conversation or payload.
     logger.info('event=go_native_record outcome=%s reason=%s record=%s', outcome, reason, str(content or '-')[:16])
 
@@ -201,7 +247,7 @@ def finish_evidence(current, revision):
 
 def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
-    from config.server_batch import UNSUPPORTED
+    from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
 
     revision = current.get('record_upload_revision')
@@ -222,9 +268,15 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
         return 'wal_present'
     if type(revision) is not int or revision < 1:
         return 'revision'
-    # Python proves these whole-unit (multi + language classification); Go does not yet.
-    if untrusted_pin or current.get('server_batch_only') is True:
-        return 'untrusted_language'
+    # Profile distrust forces multi. Otherwise Python proves the snapshot's auto language only.
+    if untrusted_pin:
+        return 'profile_distrust'
+    snapshot = pending.get('record_snapshot') or {}
+    if snapshot.get('server_batch_only') is True or current.get('server_batch_only') is True:
+        language = snapshot.get('language') if snapshot else current.get('language')
+        if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
+            return 'server_batch_only_auto'
+        return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
     if not units:
@@ -421,6 +473,8 @@ def _claim(
                 'routed_at': now,
             },
         )
+        if custody.exposed(row):
+            latest[custody.EXPOSED] = True
         latest[MARKER] = marker
         latest['available_at'] = now + POLL_SECONDS
         tx.put('jobs', segment, latest)
@@ -476,22 +530,25 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
     return store.run(body)
 
 
-def _close(store, segment, handle, status, now):
+def _close(store, segment, handle, status, now, current):
     def body(tx):
         latest = tx.get('jobs', segment)
         marker = latest.get(MARKER) or {}
         if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
-            return False
+            return False, None
         latest.update(
             state='committed',
             merge_pending=False,
             completed_at=now,
             **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},
         )
+        outcome = custody.stamp(latest, current, 'go_claimed')
         tx.put('jobs', segment, latest)
-        return True
+        return True, outcome
 
-    return store.run(body)
+    closed, outcome = store.run(body)
+    custody.finalized(outcome)
+    return closed
 
 
 async def _read_fence(store, uid, content):
@@ -506,7 +563,7 @@ async def _status(uid, handle):
     return (None if reply is None else reply.get('status')), (reply or {})
 
 
-async def _settle(store, uid, content, segment, fence, now):
+async def _settle(store, uid, content, segment, fence, now, current):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
     state, status = await _status(uid, handle)
@@ -537,7 +594,7 @@ async def _settle(store, uid, content, segment, fence, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
     if state == 'completed':
-        if await run_blocking(db_executor, _close, store, segment, handle, status, now):
+        if await run_blocking(db_executor, _close, store, segment, handle, status, now, current):
             _observe('completed_partial' if status.get('failed_segments') else 'completed', content)
         return {'outcome': 'go_completed', 'job_id': handle}
     await run_blocking(db_executor, _hold, store, segment, handle, now)
@@ -593,7 +650,7 @@ async def resume(store, pending, current, *, now=None):
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
         _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
-    return await _settle(store, uid, content, segment, fence, now)
+    return await _settle(store, uid, content, segment, fence, now, current)
 
 
 async def route(
@@ -617,6 +674,7 @@ async def route(
     """
     uid = pending['owner_id']
     if not native_record_cohort_contains(uid):
+        _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
     content, segment = pending['record_content_id'], pending['segment_id']

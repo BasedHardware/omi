@@ -65,7 +65,7 @@ class PythonAdmissionStore:
         return getattr(self._store, attr)
 
 
-def attempt_python_admission(admit, store, *args, reason='other', **kwargs):
+def attempt_python_admission(admit, store, *args, reason='other', refusal_cause=None, **kwargs):
     try:
         receipt = admit(PythonAdmissionStore(store), *args, **kwargs)
     except GoAdmissionRequired as redirect:
@@ -76,7 +76,7 @@ def attempt_python_admission(admit, store, *args, reason='other', **kwargs):
         batch_rollout.python_intake('error', reason).inc()
         raise
     ok = receipt.get('outcome') in ('batch', 'completed')
-    batch_rollout.python_intake('ok' if ok else 'error', reason).inc()
+    batch_rollout.python_intake('ok' if ok else 'error', reason, refusal_cause).inc()
     return receipt
 
 

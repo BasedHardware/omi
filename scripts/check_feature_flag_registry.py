@@ -65,6 +65,13 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
             "CONVERSATION_HEADROOM_WRITES,CONVERSATION_BINARY_EXTENSIONS"
         ),
     },
+    # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
+    # stale Goal: Margin rows separately.
+    "goal: margin": {
+        "expires": "2026-12-26",
+        "reason": "David GO event:ev-2e80166a56f033ca6228 (CR-1 #28956)",
+        "keys": "GO_BATCH_SESSION_RECEIPT_LOOKUP",
+    },
 }
 
 REGISTRY_PATH = "config/feature-flags.yaml"

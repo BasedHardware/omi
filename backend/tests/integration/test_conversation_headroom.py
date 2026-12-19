@@ -106,7 +106,6 @@ def integration_create_probe(client, user):
     }
     # Disable the separate object-store pointer, which is outside this local proof.
     with (
-        patch.object(conversations, 'db', client),
         patch.object(transcript_pointer.config, 'write_admitted', return_value=False),
         patch.object(lifecycle, 'observe_completed_conversation_shape'),
         patch.object(conversations, 'invalidate_people_stats_cache'),
