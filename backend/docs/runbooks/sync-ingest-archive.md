@@ -155,7 +155,9 @@ Keep `BUCKET_AUDIO_CANONICAL_REGIONAL` bound and
 playback, recovery, batch and privacy workers. The batch chart is read-only for
 these routes and keeps its write percentages at zero. Check effective values
 on every serving revision and worker before enabling the write cohort.
-After a clean canary, Release expands each write percentage to 100%.
+After a clean 1% canary (`<=60m` Tier 2 hold, ruling: R-20261215-01, David 2026-12-19;
+no extra synthetic erasure hold), Release ramps each write percentage to `25%`,
+requires a clean `<=60m` Tier 2 readback at `25%`, and then expands to `100%`.
 On permission failure, missing or mismatched bytes, hold/erasure failure or
 custody regression, return `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT` and
 `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` to 0. Retain both bindings
