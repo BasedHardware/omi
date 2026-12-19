@@ -1209,8 +1209,8 @@ def _openai_usage_as_anthropic(usage: object) -> SimpleNamespace:
     )
 
 
-async def _record_usage(uid: str, usage: object) -> None:
-    if get_byok_key('anthropic'):
+async def _record_usage(uid: str, usage: object, *, byok_exempt: bool = True) -> None:
+    if byok_exempt and get_byok_key('anthropic'):
 
         def _exclude(record_uid: str) -> None:
             llm_usage_db.record_llm_cost_exclusion(
@@ -1549,11 +1549,11 @@ def _record_gateway_result(
     )
 
 
-async def _record_chat_quota_question(uid: str, request_id: str, platform: str | None) -> None:
+async def _record_chat_quota_question(uid: str, execution_id: str, platform: str | None) -> None:
     def _write() -> None:
         llm_usage_db.record_chat_quota_question(
             uid,
-            f'desktop_chat_completions:{request_id}',
+            f'desktop_chat_completions:{execution_id}',
             'desktop_chat_completions',
             platform=platform,
             firestore_client=get_customer_firestore_client(),
@@ -1568,6 +1568,8 @@ async def _stream_gateway(
     request_id: str = 'unknown',
     platform: str | None = None,
     lane_id: str = CHAT_AGENT_AUTO_LANE_ID,
+    *,
+    execution_id: str,
 ) -> AsyncIterator[bytes]:
     usage_token = set_usage_context(uid, _gateway_feature_for_lane(lane_id))
     frame_buffer = bytearray()
@@ -1610,7 +1612,7 @@ async def _stream_gateway(
                     ).encode()
                     yield b'data: [DONE]\n\n'
                     return
-                await _record_chat_quota_question(uid, request_id, platform)
+                await _record_chat_quota_question(uid, execution_id, platform)
                 observe_gateway_first_byte(
                     feature=_gateway_feature_for_lane(lane_id), started_at=started_at, outcome='success'
                 )
@@ -1620,7 +1622,7 @@ async def _stream_gateway(
                     for payload in _sse_json_payloads(frame_buffer, chunk):
                         usage = payload.get('usage')
                         if not usage_recorded and isinstance(usage, Mapping):
-                            await _record_usage(uid, _openai_usage_as_anthropic(usage))
+                            await _record_usage(uid, _openai_usage_as_anthropic(usage), byok_exempt=False)
                             usage_recorded = True
                     yield chunk
         gateway_circuit.record_transport_success()
@@ -1656,8 +1658,8 @@ def _sse(value: dict[str, object]) -> str:
     return f'data: {json.dumps(value, separators=(",", ":"))}\n\n'
 
 
-async def _meter_server_request(uid: str, *, request_id: str = 'unknown') -> None:
-    if get_byok_key('anthropic'):
+async def _meter_server_request(uid: str, *, request_id: str = 'unknown', byok_exempt: bool = True) -> None:
+    if byok_exempt and get_byok_key('anthropic'):
         return
     try:
         allowed, _, retry_after = await run_blocking(
@@ -1793,7 +1795,9 @@ async def _chat_completions_unobserved(
 ) -> JSONResponse | StreamingResponse:
     if x_omi_chat_contract_version not in {None, '1'}:
         raise HTTPException(status_code=426, detail='Unsupported chat contract version')
-    request_id = x_omi_request_id or str(uuid4())
+    # The caller's ID is for correlation. Quota identifies a server execution.
+    execution_id = str(uuid4())
+    request_id = x_omi_request_id or execution_id
     stub_headers = {
         'Cache-Control': 'no-cache',
         'X-Omi-Chat-Contract-Version': '1',
@@ -1850,8 +1854,10 @@ async def _chat_completions_unobserved(
                 web_search_authorization = await _web_search_authorized(uid)
             public_model, payload = _request(body, web_search_authorization=web_search_authorization)
             gateway_payload = {}
-        await run_blocking(db_executor, enforce_desktop_chat_quota, uid, platform=x_app_platform)
-        await _meter_server_request(uid, request_id=request_id)
+        await run_blocking(
+            db_executor, enforce_desktop_chat_quota, uid, platform=x_app_platform, byok_exempt=not gateway_mode
+        )
+        await _meter_server_request(uid, request_id=request_id, byok_exempt=not gateway_mode)
     except HTTPException:
         raise
     except RuntimeError as exc:
@@ -1864,7 +1870,9 @@ async def _chat_completions_unobserved(
     if body.get('stream') is True:
         if gateway_mode:
             return StreamingResponse(
-                _stream_gateway(gateway_payload, uid, request_id, x_app_platform, public_model),
+                _stream_gateway(
+                    gateway_payload, uid, request_id, x_app_platform, public_model, execution_id=execution_id
+                ),
                 media_type='text/event-stream',
                 headers={
                     'Cache-Control': 'no-cache',
@@ -1878,7 +1886,7 @@ async def _chat_completions_unobserved(
                 public_model,
                 uid,
                 client=get_direct_anthropic_client(byok_api_key=get_byok_key('anthropic')),
-                on_upstream_accepted=lambda: _record_chat_quota_question(uid, request_id, x_app_platform),
+                on_upstream_accepted=lambda: _record_chat_quota_question(uid, execution_id, x_app_platform),
             ),
             media_type='text/event-stream',
             headers={
@@ -1907,14 +1915,14 @@ async def _chat_completions_unobserved(
                 )
             response.raise_for_status()
             response_body = response.json()
-            await _record_chat_quota_question(uid, request_id, x_app_platform)
+            await _record_chat_quota_question(uid, execution_id, x_app_platform)
             gateway_circuit.record_transport_success()
             observe_gateway_first_byte(
                 feature=_gateway_feature_for_lane(public_model), started_at=started_at, outcome='success'
             )
             _record_gateway_result(lane_id=public_model, outcome='success', reason='ok', request_id=request_id)
             result_recorded = True
-            await _record_usage(uid, _openai_usage_as_anthropic(response_body.get('usage')))
+            await _record_usage(uid, _openai_usage_as_anthropic(response_body.get('usage')), byok_exempt=False)
             response_headers = {
                 'X-Omi-Chat-Contract-Version': '1',
                 'X-Request-Id': request_id,
@@ -1955,7 +1963,7 @@ async def _chat_completions_unobserved(
         raise HTTPException(status_code=502, detail='Upstream provider error') from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail='Upstream provider error') from exc
-    await _record_chat_quota_question(uid, request_id, x_app_platform)
+    await _record_chat_quota_question(uid, execution_id, x_app_platform)
     await _record_usage(uid, usage)
     return JSONResponse(
         _message_response(message, public_model, content_override=content, usage_override=usage),
