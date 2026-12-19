@@ -203,7 +203,18 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<bool> requestNotificationPermissions() async {
-    if (!_localReady) return false;
+    if (!_localReady) {
+      // A first-launch ask can arrive before startup finished local setup; finish it rather than
+      // report "not allowed" for a prompt that was never shown. A missing Android core only
+      // recovers on resume, so the ask does not retry it.
+      if (_reportedMissingCore) return false;
+      try {
+        await _ensureLocalNotifications();
+      } catch (error) {
+        Logger.debug('Local notifications not ready for the permission ask: ${error.runtimeType}');
+      }
+      if (!_localReady) return false;
+    }
     final owner = AuthService.instance.captureSessionSnapshot();
     bool isAllowed = await _awesomeNotifications.isNotificationAllowed();
     if (!isAllowed) {
@@ -234,7 +245,30 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     if (!_localReady) unawaited(_ensureLocalNotifications());
-    if (_registrationReady) unawaited(register());
+    if (_registrationReady) {
+      unawaited(register());
+    } else {
+      unawaited(_recoverRegistration());
+    }
+  }
+
+  /// A session event (cold-start auth settling, a token refresh) revokes admission and cancels the
+  /// registration in flight. Home only re-registers when notifications were off, so without this a
+  /// signed-in reader who already allowed notifications keeps no push token for the whole session.
+  Future<void> _recoverRegistration() async {
+    if (PhysicalQualification.enabled) return;
+    final owner = AuthService.instance.captureSessionSnapshot();
+    if (owner == null || !SharedPreferencesUtil().notificationsEnabled) return;
+    try {
+      await _ensureLocalNotifications();
+      if (!await hasNotificationPermissions()) return;
+    } catch (error) {
+      Logger.debug('Push registration recovery deferred: ${error.runtimeType}');
+      return;
+    }
+    // The permission read is async: an account that changed meanwhile is admitted by its own entry.
+    if (_registrationReady || !AuthService.instance.isSessionSnapshotCurrent(owner)) return;
+    await register();
   }
 
   @override
