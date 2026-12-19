@@ -2,3 +2,4 @@
 #include "Generated.xcconfig"
 #include "Base.xcconfig"
 #include "Custom.xcconfig"
+#include? "LocalSigning.xcconfig"
