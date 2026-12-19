@@ -113,6 +113,12 @@ from utils.llm.prompt_cache import (
 )
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 from utils.llm.conversation_prompt_prefix import shared_conversation_cache_supported
+from config.llm_spend import collapsed_notes_l1_enabled
+from utils.llm.collapsed_notes_l1 import (
+    COLLAPSED_L1_INSTRUCTIONS,
+    capture_memory_candidates,
+    schema_with_memory_candidates,
+)
 from utils.open_loops.extraction import capture_into_sink
 from utils.open_loops.prompts import OPEN_LOOP_EXTRACTION_RULES
 
@@ -479,20 +485,26 @@ def _bounded_notes_mount(mount: Mount) -> Mount:
     return replace(mount, budget=replace(mount.budget, deadline_seconds=deadline))
 
 
-def _notes_output_schema(uid: Optional[str], *, agent: bool = False) -> type[Any]:
-    """The one-shot parser target: v2/legacy arm, plus open-loop fields when enabled.
+def _notes_output_schema(
+    uid: Optional[str], *, agent: bool = False, include_memory_candidates: bool = False
+) -> type[Any]:
+    """The one-shot parser target: v2/legacy arm, plus open-loop and collapsed L1 fields when enabled.
 
-    Open-loop extraction rides a flag-gated subclass so the switch-off prompt
+    Additive extraction rides flag-gated subclasses so the switch-off prompt
     bytes (format instructions render this schema) and the agentic submit tool
     stay byte-identical to the pre-feature contract.
     """
     v2 = serving_for('NOTES_PACKET_V2_MODE', uid)
     open_loops = open_loops_enabled()
     if v2:
-        return OpenLoopNotesOutput if open_loops else NotesOutput
-    if agent:
+        base: type[Any] = OpenLoopNotesOutput if open_loops else NotesOutput
+    elif agent:
         return OpenLoopAgentNotesSubmission if open_loops else AgentNotesSubmission
-    return OpenLoopStructuredExtraction if open_loops else StructuredExtraction
+    else:
+        base = OpenLoopStructuredExtraction if open_loops else StructuredExtraction
+    if include_memory_candidates and not agent:
+        return schema_with_memory_candidates(base)
+    return base
 
 
 def get_conversation_notes(
@@ -500,11 +512,14 @@ def get_conversation_notes(
     *,
     uid: Optional[str] = None,
     open_loop_out: Optional[dict[str, Any]] = None,
+    memory_candidates_out: Optional[dict[str, Any]] = None,
     **kwargs: Any,
 ) -> Structured:
     if route_for_uid(uid) != 'new':
         raise RuntimeError('Shaped notes disabled; restore the previous image for legacy serving')
-    return _get_shaped_conversation_notes(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
+    return _get_shaped_conversation_notes(
+        prefix, uid=uid, open_loop_out=open_loop_out, memory_candidates_out=memory_candidates_out, **kwargs
+    )
 
 
 def _get_shaped_conversation_notes(prefix: ConversationPromptPrefix, **kwargs: Any) -> Structured:
@@ -599,18 +614,23 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     return mount, evidence, packet, legacy_packet
 
 
-def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs):
+def _one_shot_notes_mount(
+    uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs, *, include_memory_candidates: bool = False
+):
     """Finalize the same serving instructions and parser for one provider turn."""
-    output_schema = _notes_output_schema(uid)
+    output_schema = _notes_output_schema(uid, include_memory_candidates=include_memory_candidates)
     rich_sections = issubclass(output_schema, NotesOutput)
     one_shot_packet = packet if rich_sections else legacy_packet
     one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
     extraction_parser = PydanticOutputParser(pydantic_object=output_schema)
     format_instructions = extraction_parser.get_format_instructions()
-    static_instructions = mount.instructions + '\n\n' + format_instructions
+    base_instructions = (
+        mount.instructions + '\n\n' + COLLAPSED_L1_INSTRUCTIONS if include_memory_candidates else mount.instructions
+    )
+    static_instructions = base_instructions + '\n\n' + format_instructions
     if not rich_mode and not rich_sections:
-        static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
+        static_instructions = general_title_static_instructions(base_instructions, format_instructions)
     mount = Mount(
         instructions=static_instructions,
         budget=mount.budget,
@@ -651,6 +671,7 @@ def _shaped_conversation_notes_steps(
     *,
     uid: Optional[str] = None,
     open_loop_out: Optional[dict[str, Any]] = None,
+    memory_candidates_out: Optional[dict[str, Any]] = None,
     async_agent: bool = False,
     **kwargs: Any,
 ) -> Steps[Structured]:
@@ -671,13 +692,23 @@ def _shaped_conversation_notes_steps(
     mount, evidence, packet, legacy_packet = _shaped_notes_evidence(
         prefix, uid, context, words, rich_mode, frames, kwargs
     )
+    use_collapsed_l1 = (
+        memory_candidates_out is not None
+        and collapsed_notes_l1_enabled()
+        and not held_summary
+        and not v3_models.is_foreground()
+    )
     saved_notes = recovered_notes_text(uid, prefix.conversation_id)
     if saved_notes is not None:
         if request_deadline_exceeded():
             raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
         mark_notes_stage('one_shot_notes')
-        parsed = _parse_notes_model_output(PydanticOutputParser(pydantic_object=_notes_output_schema(uid)), saved_notes)
+        parsed = _parse_notes_model_output(
+            PydanticOutputParser(pydantic_object=_notes_output_schema(uid, include_memory_candidates=use_collapsed_l1)),
+            saved_notes,
+        )
         capture_into_sink(parsed, open_loop_out)
+        capture_memory_candidates(parsed, memory_candidates_out)
         return _finish_shaped_notes(
             parsed.to_structured(), prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs
         )
@@ -725,7 +756,16 @@ def _shaped_conversation_notes_steps(
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
     mark_notes_stage('one_shot_notes')
-    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs)
+    mount, extraction_parser = _one_shot_notes_mount(
+        uid,
+        mount,
+        evidence,
+        packet,
+        legacy_packet,
+        rich_mode,
+        kwargs,
+        include_memory_candidates=use_collapsed_l1,
+    )
 
     async def invoke():
         if managed_one_shot:
@@ -768,9 +808,10 @@ def _shaped_conversation_notes_steps(
         # account-deletion transaction. Continued from-segments uses legacy notes.
         run_sync=lambda: v3_models.dispatch_notes_model(lambda: asyncio.run(invoke_with_admission())),
     )
-    output_schema = _notes_output_schema(uid)
+    output_schema = _notes_output_schema(uid, include_memory_candidates=use_collapsed_l1)
     validated_output = output_schema.model_validate(result.value)
     capture_into_sink(validated_output, open_loop_out)
+    capture_memory_candidates(validated_output, memory_candidates_out)
     structured = validated_output.to_structured()
     return _finish_shaped_notes(structured, prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs)
 

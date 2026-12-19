@@ -415,6 +415,7 @@ def _get_structured_steps(
     recovery_minimum_fallback_observer: Optional[Callable[[], None]] = None,
     llm_hashes: dict[str, str] | None = None,
     open_loop_out: Optional[dict[str, Any]] = None,
+    memory_candidates_out: Optional[dict[str, Any]] = None,
     meeting_context_override: Optional[CalendarMeetingContext | str] = None,
     finalization_fence: tuple[str, int, int] | None = None,
     revision_checkpoint: Optional[Callable[[str], None]] = None,
@@ -810,6 +811,7 @@ def _get_structured_steps(
                 screen_frames=screen_frames,
                 screen_frame_count=screen_frame_count,
                 open_loop_out=open_loop_out,
+                **({'memory_candidates_out': memory_candidates_out} if memory_candidates_out is not None else {}),
                 **notes_agent_inputs(main_conv, desktop_capture),
                 **quality_levers.notes_inputs(main_conv),
             )
@@ -1918,100 +1920,115 @@ def _extract_memories_canonical(
             )
             if matched:
                 return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
-        try:
-            extracted_candidates = extract_canonical_l1_memory_candidates(
-                uid,
-                conversation.id,
-                conversation.transcript_segments,
-                user_name=user_name,
-                language=language,
-                strict=True,
-                prompt_prefix=prompt_prefix,
-                rejected_memory_examples=rejected_examples,
-                before_model_call=before_model_call,
-            )
-        except MemoryExtractionError as exc:
-            return _canonical_extraction_unavailable(conversation, source, exc)
-        ungrounded_candidates = 0
-        seen_candidates = 0
-        for candidate in extracted_candidates:
-            seen_candidates += 1
-            evidence_quotes = _grounded_l1_evidence_quotes(
-                candidate.evidence_quotes,
-                conversation.transcript_segments,
-            )
-            if not evidence_quotes:
-                # A quote that binds to no single segment is a verdict on this
-                # candidate, not on the run. Dropping it keeps the capture fence
-                # intact — nothing unbound is written — without discarding the
-                # grounded siblings and the rest of conversation finalization.
-                ungrounded_candidates += 1
-                continue
-            subject_entity_id, subject_attribution, subject_kind = _l1_candidate_subject(
-                source_id=conversation.id,
-                about=candidate.about,
-                speaker_label=candidate.speaker_label,
-                evidence_quotes=evidence_quotes,
-                user_name=user_name,
-                segments=conversation.transcript_segments,
-            )
-            memory = Memory(
-                content=candidate.content,
-                category=(
-                    MemoryCategory.system
-                    if subject_attribution == SubjectAttribution.user
-                    else MemoryCategory.interesting
-                ),
-                visibility="private",
-                subject_entity_id=subject_entity_id,
-                subject_attribution=subject_attribution,
-            )
-            # Carry the candidate's proposition shape onto the persisted
-            # memory: object qualifiers and decision states must not be
-            # silently dropped by canonical conversation capture. Arguments
-            # are already scoped/bounded by the extractor.
-            memory.predicate = getattr(candidate, "predicate", None)
-            memory.arguments = dict(getattr(candidate, "arguments", None) or {})
-            # The transcript is the original evidence family for this
-            # candidate. Build capture context from the server-owned
-            # conversation and the resolved speaker attribution; never trust
-            # source identifiers emitted by the model. The canonical adapter
-            # preserves this context on MemoryEvidence.
-            source_attribution = (
-                "user_spoken"
-                if _l1_owner_spoken_for_grounded_quotes(evidence_quotes, conversation.transcript_segments)
-                else "third_party" if subject_attribution == SubjectAttribution.third_party else "unknown"
-            )
-            if speaker_role_projection(conversation.transcript_segments) is not None:
-                source_attribution = quote_source_attribution(evidence_quotes, conversation.transcript_segments)
-            memory.capture_context = MemoryCaptureContext(
-                source_type="conversation",
-                captured_at=source_captured_at,
-                source_id=conversation.id,
-                source_version="v1",
-                source_signal="transcription",
-                independence_group=conversation.id,
-                lineage_id=conversation.id,
-                attribution=source_attribution,
-            )
-            model_about = classify_model_about(
-                candidate.about,
-                user_name=user_name,
-                speaker_label=candidate.speaker_label,
-            )
-            capture_decisions_by_memory_object[id(memory)] = (
-                model_about,
-                model_about_disagrees_with_attribution(model_about, subject_attribution),
-            )
-            capture_candidates.append(
-                (
-                    memory,
-                    evidence_quotes,
-                    subject_kind,
-                    _l1_candidate_sensitivity_labels(candidate),
-                    True,
+        from utils.llm import collapsed_notes_l1
+
+        extracted_candidates, used_collapsed_l1 = collapsed_notes_l1.consume_captured_candidates(
+            uid, conversation.id, conversation.transcript_segments
+        )
+        if extracted_candidates is None:
+            try:
+                extracted_candidates = extract_canonical_l1_memory_candidates(
+                    uid,
+                    conversation.id,
+                    conversation.transcript_segments,
+                    user_name=user_name,
+                    language=language,
+                    strict=True,
+                    prompt_prefix=prompt_prefix,
+                    rejected_memory_examples=rejected_examples,
+                    before_model_call=before_model_call,
                 )
-            )
+            except MemoryExtractionError as exc:
+                return _canonical_extraction_unavailable(conversation, source, exc)
+        for _collapse_attempt in range(2):
+            ungrounded_candidates = 0
+            seen_candidates = 0
+            capture_candidates.clear()
+            capture_decisions_by_memory_object.clear()
+            for candidate in extracted_candidates:
+                seen_candidates += 1
+                evidence_quotes = _grounded_l1_evidence_quotes(
+                    candidate.evidence_quotes,
+                    conversation.transcript_segments,
+                )
+                if not evidence_quotes:
+                    ungrounded_candidates += 1
+                    continue
+                subject_entity_id, subject_attribution, subject_kind = _l1_candidate_subject(
+                    source_id=conversation.id,
+                    about=candidate.about,
+                    speaker_label=candidate.speaker_label,
+                    evidence_quotes=evidence_quotes,
+                    user_name=user_name,
+                    segments=conversation.transcript_segments,
+                )
+                memory = Memory(
+                    content=candidate.content,
+                    category=(
+                        MemoryCategory.system
+                        if subject_attribution == SubjectAttribution.user
+                        else MemoryCategory.interesting
+                    ),
+                    visibility="private",
+                    subject_entity_id=subject_entity_id,
+                    subject_attribution=subject_attribution,
+                )
+                memory.predicate = getattr(candidate, "predicate", None)
+                memory.arguments = dict(getattr(candidate, "arguments", None) or {})
+                source_attribution = (
+                    "user_spoken"
+                    if _l1_owner_spoken_for_grounded_quotes(evidence_quotes, conversation.transcript_segments)
+                    else "third_party" if subject_attribution == SubjectAttribution.third_party else "unknown"
+                )
+                if speaker_role_projection(conversation.transcript_segments) is not None:
+                    source_attribution = quote_source_attribution(evidence_quotes, conversation.transcript_segments)
+                memory.capture_context = MemoryCaptureContext(
+                    source_type="conversation",
+                    captured_at=source_captured_at,
+                    source_id=conversation.id,
+                    source_version="v1",
+                    source_signal="transcription",
+                    independence_group=conversation.id,
+                    lineage_id=conversation.id,
+                    attribution=source_attribution,
+                )
+                model_about = classify_model_about(
+                    candidate.about,
+                    user_name=user_name,
+                    speaker_label=candidate.speaker_label,
+                )
+                capture_decisions_by_memory_object[id(memory)] = (
+                    model_about,
+                    model_about_disagrees_with_attribution(model_about, subject_attribution),
+                )
+                capture_candidates.append(
+                    (
+                        memory,
+                        evidence_quotes,
+                        subject_kind,
+                        _l1_candidate_sensitivity_labels(candidate),
+                        True,
+                    )
+                )
+            if used_collapsed_l1 and seen_candidates and not capture_candidates:
+                collapsed_notes_l1.record_ungrounded_fallback()
+                used_collapsed_l1 = False
+                try:
+                    extracted_candidates = extract_canonical_l1_memory_candidates(
+                        uid,
+                        conversation.id,
+                        conversation.transcript_segments,
+                        user_name=user_name,
+                        language=language,
+                        strict=True,
+                        prompt_prefix=prompt_prefix,
+                        rejected_memory_examples=rejected_examples,
+                        before_model_call=before_model_call,
+                    )
+                except MemoryExtractionError as exc:
+                    return _canonical_extraction_unavailable(conversation, source, exc)
+                continue
+            break
         if seen_candidates and not capture_candidates:
             # Every candidate failed grounding: the run itself is untrustworthy,
             # so it must not submit the empty replacement that would retract the
@@ -3194,8 +3211,19 @@ def _process_conversation_steps(
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
+    from utils.llm import collapsed_notes_l1
+
     # Empty on dedupe/minimum paths: preserve stored open-loop extractions.
     open_loop_sink: dict[str, Any] = {}
+    memory_candidates_sink: Optional[dict[str, Any]] = (
+        {}
+        if collapsed_notes_l1.eligible_for_inline_collapse(
+            conversation=conversation,
+            defer_memory=defer_memory_extraction,
+            historical=historical,
+        )
+        else None
+    )
     recovery_minimum_fallback = False
 
     def _mark_recovery_minimum_fallback() -> None:
@@ -3216,6 +3244,7 @@ def _process_conversation_steps(
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
         llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
         open_loop_out=open_loop_sink,
+        memory_candidates_out=memory_candidates_sink,
         meeting_context_override=meeting_context_override,
         finalization_fence=finalization_fence,
         revision_checkpoint=revision_checkpoint,
@@ -3571,7 +3600,10 @@ def _process_conversation_steps(
                 yield
                 try:
                     # A durable background caller may let inline memory extraction try Flex first.
-                    with memory_flex() if memory_flex is not None else nullcontext():
+                    with (
+                        memory_flex() if memory_flex is not None else nullcontext(),
+                        collapsed_notes_l1.captured_scope(uid, conversation.id, memory_candidates_sink),
+                    ):
                         _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error

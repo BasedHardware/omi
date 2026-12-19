@@ -314,14 +314,18 @@ def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict
 
 def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
     open_loop_out = kwargs.pop('open_loop_out', None)
+    memory_candidates_out = kwargs.pop('memory_candidates_out', None)
+    sink_kwargs = {'open_loop_out': open_loop_out}
+    if memory_candidates_out is not None:
+        sink_kwargs['memory_candidates_out'] = memory_candidates_out
     if kwargs.get('task_intelligence_capture') and reminder_policy.enabled():
         kwargs['reminder_source'] = reminder_policy.source_input(conversation)
     if not dedupe_enabled() or hashes is None:
         completion_row = _foreground_completion_row.get()
         if completion_row is None:
-            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
+            return (yield from generate(prefix, uid=uid, **sink_kwargs, **kwargs))
         with margin_attribution.observe(revision=_loaded_completion_cohort(uid, completion_row, prefix, kwargs)):
-            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
+            return (yield from generate(prefix, uid=uid, **sink_kwargs, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
     row = call_from_segments_enrichment(_stored, uid, conversation) if getattr(conversation, 'id', None) else {}
@@ -362,7 +366,7 @@ def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dic
         MISSES.labels(feature='notes').inc()
         record_feature(uid, conversation, 'notes', 'invoked')
         with margin_attribution.observe(revision=_completion_cohort(row, matched_input)):
-            output = yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
+            output = yield from generate(prefix, uid=uid, **sink_kwargs, **kwargs)
     if saved is not None and not summary_present(output):
         hashes[QUALITY_FILTER_HASH] = repair_key
     hashes[NOTES_HASH] = digest

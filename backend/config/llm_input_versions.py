@@ -18,7 +18,10 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-17'
+NOTES_PROMPT_VERSION = 'notes-18'
+# notes-18 adds optional server-only inline L1 memory_candidates on one-shot background notes (SCA-9685 / LLM-3,
+# OMI_LLM3_COLLAPSED_NOTES_L1). Notes Structured fields, notes_agent, and foreground streaming are unchanged, so
+# validated notes-17 and earlier checkpoints stay reusable and nothing is re-bought.
 # notes-17 applies the normalized response language to one-shot and agentic notes, on top of notes-16.
 # Keep validated notes-16 and earlier checkpoints for identical inputs reusable: new instructions govern
 # new model calls, without rewriting saved titles or re-buying completed notes.
@@ -55,6 +58,7 @@ NOTES_PROMPT_VERSION = 'notes-17'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-17',
     'notes-16',
     'notes-15',
     'notes-14',

@@ -79,3 +79,11 @@ def v3_outline_compact_reuse_enabled() -> bool:
 def v3_unopened_delay_enabled() -> bool:
     """Admit new automatic conversations to the bounded first-open delay."""
     return os.getenv('OMI_V3_UNOPENED_DELAY', '').strip().lower() in _TRUE_WORDS
+
+
+def collapsed_notes_l1_enabled() -> bool:
+    """Default on (SCA-9685 / LLM-3): extract L1 memory candidates inline during one-shot background notes.
+
+    OMI_LLM3_COLLAPSED_NOTES_L1=off restores separate standalone memory-l1 calls without a redeploy.
+    """
+    return os.getenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on').strip().lower() not in _FALSE_WORDS

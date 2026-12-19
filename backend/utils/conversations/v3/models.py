@@ -114,6 +114,12 @@ def active():
     return _notes_mode.get() is not None
 
 
+def is_foreground() -> bool:
+    """True when V3 notes run on an interactive foreground/streaming open."""
+    mode = _notes_mode.get()
+    return bool(mode is not None and (mode[1] or mode[2] is not None))
+
+
 def dispatch_notes_model(invoke: Callable[[], _T]) -> _T:
     mode = _notes_mode.get()
     if mode is None or not mode[3]:

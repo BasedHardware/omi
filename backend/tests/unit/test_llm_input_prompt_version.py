@@ -115,6 +115,9 @@ PINNED: dict[str, dict[str, str]] = {
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
         'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
+        # notes-18 adds optional server-only inline L1 memory_candidates on one-shot background notes
+        # (SCA-9685 / LLM-3, OMI_LLM3_COLLAPSED_NOTES_L1). Existing notes-17 checkpoints stay reusable.
+        'notes-18': 'a222fa9c409437d8036f6cde72841557710d9c5d6eeda77deef67c3e86b48e05',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
