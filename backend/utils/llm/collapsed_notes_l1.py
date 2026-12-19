@@ -73,10 +73,12 @@ def _scrub_memory_candidates(data: Any) -> Any:
     if not isinstance(raw, list) or len(raw) > COLLAPSED_L1_MAX_CANDIDATES:
         return data
     try:
-        data['memory_candidates'] = [CollapsedMemoryCandidate.model_validate(item) for item in raw]
+        candidates = [CollapsedMemoryCandidate.model_validate(item) for item in raw]
     except ValidationError:
         # Keep notes usable, but don't replace prior memories with a partial extraction.
         return data
+    if all(candidate.text.strip() for candidate in candidates):
+        data['memory_candidates'] = candidates
     return data
 
 

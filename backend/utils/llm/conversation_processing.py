@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 from datetime import datetime, timezone
 from importlib import import_module
 from zoneinfo import ZoneInfo
@@ -443,12 +444,24 @@ _NOTES_OUTPUT_PARSE_ERRORS: Tuple[type[BaseException], ...] = (
 def _parse_notes_model_output(parser: PydanticOutputParser, content: str) -> Any:
     text = str(content)
     try:
-        return parser.parse(text)
+        parsed = parser.parse(text)
     except _NOTES_OUTPUT_PARSE_ERRORS:
         repaired = _escape_interior_json_quotes(text)
         if repaired == text:
             raise
-        return parser.parse(repaired)
+        parsed = parser.parse(repaired)
+
+    # LangChain can close truncated arrays or drop a trailing item. Keep recovered
+    # notes, but only trust inline replacement from a complete original document.
+    if 'memory_candidates' in getattr(parsed, 'model_fields_set', ()):
+        fenced = re.fullmatch(r'```(?:json)?(.*)```', text.strip(), re.DOTALL | re.IGNORECASE)
+        try:
+            original = json.loads(fenced.group(1) if fenced else text)
+        except (ValueError, RecursionError):
+            original = None
+        if not isinstance(original, dict) or not isinstance(original.get('memory_candidates'), list):
+            parsed.model_fields_set.discard('memory_candidates')
+    return parsed
 
 
 def agentic_notes_payload(**kwargs: Any) -> Optional[dict[str, Any]]:

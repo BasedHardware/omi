@@ -293,6 +293,59 @@ def test_incomplete_batch_preserves_notes_and_runs_standalone(monkeypatch, notes
     standalone.assert_called_once()
 
 
+@pytest.mark.parametrize('case', ['open_array', 'trailing_comma', 'blank_fact'])
+@pytest.mark.parametrize('fallback_fails', [False, True])
+def test_unreliable_inline_batch_preserves_notes_and_prior_memories(monkeypatch, notes_payload, case, fallback_fails):
+    monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
+    writes, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
+    item = notes_payload['memory_candidates'][0]
+    if case == 'blank_fact':
+        item['text'] = '   '
+    raw = json.dumps(notes_payload)
+    if case == 'open_array':
+        raw = raw.partition('"memory_candidates": [')[0] + '"memory_candidates": ['
+    elif case == 'trailing_comma':
+        raw = raw.removesuffix(']}') + ','
+
+    schema = schema_with_memory_candidates(NotesOutput)
+    parsed = notes._parse_notes_model_output(notes.PydanticOutputParser(pydantic_object=schema), raw)
+    assert parsed.to_structured().model_dump() == NotesOutput.model_validate(notes_payload).to_structured().model_dump()
+    sink = {}
+    capture_memory_candidates(schema.model_validate(parsed), sink)
+    standalone = MagicMock(
+        return_value=[CanonicalL1MemoryCandidate(content='Standalone', evidence_quotes=item['evidence_quotes'])]
+    )
+    if fallback_fails:
+        standalone.side_effect = pc.MemoryExtractionError('offline')
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', standalone)
+    conv = _conversation()
+    with captured_scope('uid-1', conv.id, sink):
+        result = pc._extract_memories_canonical('uid-1', conv, db_client=MagicMock())
+    standalone.assert_called_once()
+    if fallback_fails:
+        assert result.extractor_error
+        assert not writes and not l2_calls
+    else:
+        assert len(writes) == len(l2_calls) == 1
+        assert [row['content'] for row in writes[0][2]] == ['Standalone']
+
+
+@pytest.mark.parametrize('fenced', [False, True])
+@pytest.mark.parametrize('empty', [False, True])
+def test_complete_original_inline_array_is_reusable(notes_payload, fenced, empty):
+    if empty:
+        notes_payload['memory_candidates'] = []
+    raw = json.dumps(notes_payload)
+    if fenced:
+        raw = f'```json\n{raw}\n```'
+    schema = schema_with_memory_candidates(NotesOutput)
+    parsed = notes._parse_notes_model_output(notes.PydanticOutputParser(pydantic_object=schema), raw)
+    sink = {}
+    capture_memory_candidates(parsed, sink)
+    assert sink['captured']
+    assert len(sink['candidates']) == len(notes_payload['memory_candidates'])
+
+
 def test_canonical_extraction_empty_collapsed_candidates_skips_standalone_l1(monkeypatch, notes_payload):
     monkeypatch.setenv('OMI_LLM3_COLLAPSED_NOTES_L1', 'on')
     replaced, l2_calls = _patch_canonical_extraction_deps(monkeypatch)
