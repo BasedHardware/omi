@@ -34,14 +34,15 @@ LOG="$WORK/calls.log"
 export STUB_LOG="$LOG"
 
 # Every interpreter and helper the hook calls logs its argv. The CI-verified
-# lookup reports "not verified" so the gate runs; the budget runner (-c) records
+# lookup reports "not verified" so the gate runs; the budget runner records
 # how many backend test files it was handed and returns STUB_BUDGET_STATUS.
 cat > "$WORK/stub-python" <<'STUB'
 #!/usr/bin/env bash
 printf 'python %s\n' "$*" >> "$STUB_LOG"
 case "${1:-}" in
   scripts/pre_push_ci_verified.py) exit 1 ;;
-  -c)
+  ../.github/scripts/preflight_runner.py)
+    [ "$2" = "--time-budget" ] || exit 1
     printf 'budget %s files=%s\n' "$3 ${*:4}" "$(wc -l < "$BACKEND_UNIT_TEST_FILE_LIST" | tr -d ' ')" >> "$STUB_LOG"
     exit "${STUB_BUDGET_STATUS:-0}"
     ;;
@@ -95,7 +96,7 @@ run_hook() {
   (
     cd "$REPO"
     printf 'refs/heads/change %s refs/heads/change 0000000000000000000000000000000000000000\n' "$HEAD_SHA" |
-      env "$@" bash scripts/pre-push origin "$WORK/origin.git"
+      env "$@" "$BASH" scripts/pre-push origin "$WORK/origin.git"
   ) > "$WORK/out.log" 2>&1
 }
 
@@ -111,7 +112,7 @@ expect_log "scripts/pr-preflight --lane local --tier fast"
 expect_log ".github/scripts/check_diff_hygiene.py"
 expect_log ".github/scripts/check-deployment-concurrency.py"
 expect_log "scripts/backend-python-format --check"
-expect_log "budget 30 bash test.sh files=10"
+expect_log "budget 30 $BASH test.sh files=10"
 for slow in select_backend_unit_tests.py worktree_env_doctor.py check-desktop-prod-promotion-policy.py \
   runtime_image_contracts.py needs-typecheck.sh check-gauntlet-evidence-at-head.sh test-preflight.sh; do
   reject_log "$slow"
@@ -130,7 +131,7 @@ fi
 # Budget and cap overrides.
 run_hook PRE_PUSH_FAST_MAX_BACKEND_TEST_FILES=3 PRE_PUSH_FAST_BACKEND_TEST_SECONDS=5 ||
   fail "override run failed"
-expect_log "budget 5 bash test.sh files=3"
+expect_log "budget 5 $BASH test.sh files=3"
 
 # OMI_PREPUSH_FULL=1: the legacy gate, full manifest tier, selector-driven backend tests.
 run_hook OMI_PREPUSH_FULL=1 || { cat "$WORK/out.log" >&2; fail "the full gate failed on a clean fixture"; }

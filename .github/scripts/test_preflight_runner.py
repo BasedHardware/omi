@@ -391,6 +391,114 @@ class ProcessExistsTests(unittest.TestCase):
 
 
 class LaunchContractTests(unittest.TestCase):
+    def run_budgeted_hook(self, seconds: int, command: str) -> subprocess.CompletedProcess[str]:
+        # Run just the real hook's budget wrapper, from the same cwd as test.sh.
+        hook = PRE_PUSH_PATH.read_text(encoding="utf-8")
+        start = hook.index("run_with_time_budget() {")
+        wrapper = hook[start : hook.index("\n}", start) + 2]
+        bash = find_hook_bash()
+        self.assertIsNotNone(bash)
+        return subprocess.run(
+            [bash, "-c", f'{wrapper}\nrun_with_time_budget {seconds} "$BASH" -c "$1"', "hook", command],
+            cwd=REPO_ROOT / "backend",
+            env={**os.environ, "PYTHON_BIN": Path(sys.executable).as_posix()},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+
+    def test_budget_preserves_test_failure(self) -> None:
+        result = self.run_budgeted_hook(10, "exit 17")
+        self.assertEqual(result.returncode, 17, result.stderr)
+
+    def test_child_exit_124_is_a_failure_not_a_budget_timeout(self) -> None:
+        result = self.run_budgeted_hook(10, "exit 124")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("exited with status 124", result.stderr)
+
+    def test_invalid_budget_does_not_launch_tests(self) -> None:
+        for value in ("nan", "inf", "-1"):
+            argv = ["preflight_runner.py", "--time-budget", value, "bash", "test.sh"]
+            with (
+                self.subTest(value=value),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(sys, "stderr"),
+                mock.patch.object(runner.subprocess, "Popen") as spawn,
+                self.assertRaises(SystemExit) as error,
+            ):
+                runner.main()
+            self.assertEqual(error.exception.code, 2)
+            spawn.assert_not_called()
+
+    def test_budget_assignment_failure_does_not_release_bootstrap(self) -> None:
+        with (
+            mock.patch.object(runner, "IS_WINDOWS", True),
+            mock.patch.object(runner, "WindowsJob") as job,
+            mock.patch.object(runner.subprocess, "Popen") as spawn,
+        ):
+            child = spawn.return_value.__enter__.return_value
+            job.return_value.assign.side_effect = OSError("cannot assign job")
+            with self.assertRaisesRegex(OSError, "cannot assign job"):
+                runner.run_with_time_budget(["bash", "test.sh"], 30)
+            child.kill.assert_called_once_with()
+            child.stdin.close.assert_not_called()
+            job.return_value.close.assert_called_once_with()
+
+    def test_unreleased_windows_bootstrap_never_launches_the_command(self) -> None:
+        # An interrupt or a dead parent can close stdin before job assignment.
+        for payload in (b"", b"?"):
+            with self.subTest(payload=payload):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(MODULE_PATH),
+                        runner.WINDOWS_CHILD_BOOTSTRAP_FLAG,
+                        sys.executable,
+                        "-c",
+                        "print('unexpected worker')",
+                    ],
+                    input=payload,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+
+    def test_runner_passes_only_ref_input_to_the_command(self) -> None:
+        refs = f"refs/heads/main {'a' * 40} refs/heads/main {'0' * 40}\n"
+        with tempfile.TemporaryDirectory() as state_dir:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(MODULE_PATH),
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "import sys; print('refs:', sys.stdin.read(), end='')",
+                ],
+                cwd=REPO_ROOT,
+                env={**os.environ, "OMI_PREFLIGHT_STATE_DIR": state_dir},
+                input=refs,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refs: " + refs, result.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "native Windows process-tree contract")
+    def test_budget_stops_test_process_holding_the_output_pipe(self) -> None:
+        # Keep Bash alive while the worker inherits the hook's stdout. Killing
+        # only Bash lets the worker keep the single-flight log reader blocked.
+        result = self.run_budgeted_hook(
+            2,
+            '''"$PYTHON_BIN" -c "import time; print('started', flush=True); time.sleep(4); print('late')"
+            echo finished''',
+        )
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["started"])
+
     def test_windows_launch_uses_a_job_assignment_barrier(self) -> None:
         command = ["bash", "scripts/pre-push"]
 
