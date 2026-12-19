@@ -244,12 +244,12 @@ def test_partition_ranges_are_disjoint_and_cover_document_id_order():
     ranges_by_key = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY
     assert ranges_by_key == {
         'batch:committed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
-        'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', None)),
+        'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None)),
         'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
     }
-    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'f' * 64, 'z', '世界')
+    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'dfff', 'e', 'f' * 64, 'z', '世界')
     for key, ranges in ranges_by_key.items():
-        assert len(ranges) == batch_census_export.COUNT_PARTITION_CAP, key
+        assert 1 < len(ranges) <= batch_census_export.COUNT_PARTITION_CAP, key
         for document_id in ids:
             matches = [
                 (lower is None or document_id >= lower) and (upper is None or document_id < upper)
@@ -259,18 +259,19 @@ def test_partition_ranges_are_disjoint_and_cover_document_id_order():
 
 
 @pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
-def test_approved_stock_uses_six_nonretrying_ranges_at_one_snapshot(key, caplog):
+def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(key, caplog):
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
-    client = FakeClient(partition_counts={name: [2, 3, 5, 7, 11, 13]})
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_counts = [2, 3, 5, 7, 11, 13, 17][: len(ranges)]
+    client = FakeClient(partition_counts={name: partition_counts})
 
     with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
         sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
 
-    assert sample.units == 41
+    assert sample.units == sum(partition_counts)
     counts = [call for call in client.calls if call[0] == 'count']
-    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
-    assert len(counts) == len(ranges) == batch_census_export.COUNT_PARTITION_CAP
+    assert len(counts) == len(ranges)
     assert all(
         call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
     )
@@ -325,7 +326,7 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
     range_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
     ]
-    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert len(range_messages) == len(batch_census_export.COUNT_PARTITION_RANGES_BY_KEY['batch:ready_runnable'])
     assert 'range_ordinal=1' in range_messages[0] and 'outcome=ok' in range_messages[0]
     assert 'range_ordinal=2' in range_messages[1] and 'outcome=ok' in range_messages[1]
     assert (
@@ -344,11 +345,11 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
     assert all('private detail' not in message for message in range_messages)
 
 
-def test_commit_failure_rolls_back_after_all_six_ranges():
+def test_commit_failure_rolls_back_after_all_ready_runnable_ranges():
     from database.batch_census_export import CensusOperationError
 
     client = FakeClient(
-        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13]},
+        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13, 17]},
         commit_error=RuntimeError('private commit detail'),
     )
 
@@ -357,7 +358,9 @@ def test_commit_failure_rolls_back_after_all_six_ranges():
 
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     assert isinstance(caught.value.__cause__, RuntimeError)
-    assert len([call for call in client.calls if call[0] == 'count']) == batch_census_export.COUNT_PARTITION_CAP
+    assert len([call for call in client.calls if call[0] == 'count']) == len(
+        batch_census_export.COUNT_PARTITION_RANGES_BY_KEY['batch:ready_runnable']
+    )
     assert client.transaction_events == ['begin', 'commit', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit', 'rollback']
     assert all(call[1]['transaction'] == b'snapshot' for call in client.transaction_rpc_calls[1:])
@@ -675,7 +678,9 @@ def test_every_stock_keeps_its_count_cap_and_at_most_one_oldest_read():
         counts = [call for call in client.calls if call[0] == 'count']
         streams = [call for call in client.calls if call[0] == 'stream']
         expected_counts = (
-            batch_census_export.COUNT_PARTITION_CAP if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS else 1
+            len(batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[entry.key])
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else 1
         )
         assert len(counts) == expected_counts, entry.key
         if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS:
@@ -885,41 +890,39 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
 
     endpoint_timeout = DEFAULT_SYNC_JOBS_RUN_TIMEOUT_SECONDS
 
-    count_requests = (
-        len(ENTRIES)
-        - len(batch_census_export.PARTITIONED_COUNT_STOCKS)
-        + (len(batch_census_export.PARTITIONED_COUNT_STOCKS) * batch_census_export.COUNT_PARTITION_CAP)
-    )
-    assert count_requests == 76
-    worker_seconds = sum(
-        (
-            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
-            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
-            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
-        )
-        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
-        for entry in ENTRIES
-    )
-    max_stock_seconds = max(
-        (
-            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
-            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
-            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
-        )
-        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
-        for entry in ENTRIES
+    partition_counts_by_key = {
+        key: len(ranges) for key, ranges in batch_census_export.COUNT_PARTITION_RANGES_BY_KEY.items()
+    }
+    count_requests = len(ENTRIES) - len(partition_counts_by_key) + sum(partition_counts_by_key.values())
+    assert count_requests == 77
+
+    def stock_bound_seconds(entry):
+        partition_count = partition_counts_by_key.get(entry.key)
+        if partition_count is None:
+            count_bound = batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        else:
+            count_bound = (
+                partition_count * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+                + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            )
+        return count_bound + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+
+    worker_seconds = sum(stock_bound_seconds(entry) for entry in ENTRIES)
+    max_stock_seconds = max(stock_bound_seconds(entry) for entry in ENTRIES)
+    transaction_bound = (
+        max(partition_counts_by_key.values()) * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+        + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
     )
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_765
-    assert schedule_bound == pytest.approx(1_290.0)
+    assert worker_seconds == 6_785
+    assert transaction_bound == 155
+    assert schedule_bound == pytest.approx(1_310.0)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(210.0)
+    assert endpoint_timeout - schedule_bound == pytest.approx(190.0)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 

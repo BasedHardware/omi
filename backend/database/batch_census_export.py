@@ -2,7 +2,7 @@
 
 One pass over ``config.batch_census.ENTRIES``: each stock costs one non-retrying
 ``count()`` aggregation, except for the three approved large stocks, which use
-six stock-specific bounded ranges in one read-only snapshot. Each clocked stock
+stock-specific bounded ranges in one read-only snapshot. Each clocked stock
 has at most one oldest-row projection read of that clock field. No document content,
 transcript, audio reference, uid or email is read: the oldest read selects only
 the clock path.
@@ -44,12 +44,12 @@ MAX_RPC_TIMEOUT_SECONDS = 300.0
 MAX_WORKERS = 4
 PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed', 'batch_projection:completed'})
 # The scheduled evidence shows repeated timeouts in old ranges 1 and 2 for
-# committed/completed, and old ranges 2 and 3 for ready_runnable. Split only
+# committed/completed, and old ranges 2, 3, and 4 for ready_runnable. Split only
 # those observed intervals. Every range remains disjoint and exhaustive, and
 # all ranges for one stock still share a single read-only transaction.
 COUNT_PARTITION_RANGES_BY_KEY = {
     'batch:committed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
-    'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', None)),
+    'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None)),
     'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
 }
 COUNT_PARTITION_CAP = max(map(len, COUNT_PARTITION_RANGES_BY_KEY.values()))
