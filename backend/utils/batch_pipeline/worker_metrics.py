@@ -11,18 +11,21 @@ from utils.observability.firestore_request_reads import (
 )
 
 # Keep the existing maintenance origin intact for before/after comparisons.
+MAINTENANCE_LEAVES = ('shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held')
 MAINTENANCE_READS = Counter(
     'omi_batch_pipeline_maintenance_reads_total',
     'SDK billed-equivalent reads inside each GPU pump maintenance operation, including its drains',
     ['leaf'],
 )
-for _leaf in ('shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'):
+for _leaf in MAINTENANCE_LEAVES:
     MAINTENANCE_READS.labels(_leaf)
 
 
 @contextmanager
 def maintenance_reads(leaf: str):
     """Executor contexts share the trace. Stop counting detached work at scope exit."""
+    if leaf not in MAINTENANCE_LEAVES:
+        raise ValueError('invalid maintenance leaf')
     trace = RequestReadTrace()
     token = bind_request_read_trace(trace)
     try:
