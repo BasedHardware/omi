@@ -192,6 +192,7 @@ class TaskChatState: ObservableObject {
   private var runtimeProjectionCancellable: AnyCancellable?
   private var surfacedFailureKeys: Set<String> = []
   private var activeAssistantMessageId: String?
+  private var activeSendTurnId: String?
   private var producingRunProjection = TaskChatProducingRunProjection()
   private var journalEventToken: UUID?
   private var journalHighWater = 0
@@ -341,6 +342,7 @@ class TaskChatState: ObservableObject {
     messages.removeAll()
     surfacedFailureKeys.removeAll()
     activeAssistantMessageId = nil
+    activeSendTurnId = nil
     producingRunProjection.clear()
     journalHighWater = 0
     journalGeneration = 0
@@ -747,12 +749,6 @@ class TaskChatState: ObservableObject {
       return
     }
 
-    isSending = true
-    // A Stop belongs to one turn; one left over from a failed admission must not cancel this one.
-    isStopping = false
-    errorMessage = nil
-    failedAdapterID = nil
-
     let continuityKey = UUID().uuidString
     let createdAt = Date()
     let userMessage = ChatMessage(
@@ -773,6 +769,16 @@ class TaskChatState: ObservableObject {
       isStreaming: true,
       turnOwner: .taskChat(workstreamId)
     )
+
+    isSending = true
+    // A Stop belongs to one turn; one left over from a failed admission must not cancel this one.
+    isStopping = false
+    activeSendTurnId = aiMessageId
+    defer {
+      if activeSendTurnId == aiMessageId { activeSendTurnId = nil }
+    }
+    errorMessage = nil
+    failedAdapterID = nil
     do {
       let writes = [
         userMessage.journalWrite(
@@ -1039,6 +1045,8 @@ class TaskChatState: ObservableObject {
     onThinkingDelta: @escaping AgentBridge.ThinkingDeltaHandler,
     onToolResultDisplay: @escaping AgentBridge.ToolResultDisplayHandler
   ) async throws -> AgentBridge.QueryResult {
+    try TaskChatRuntime.beginTurn(workstreamId: workstreamId, turnId: producingTurnId)
+    defer { TaskChatRuntime.endTurn(workstreamId: workstreamId, turnId: producingTurnId) }
     if let queryOperation {
       return try await queryOperation(prompt, workstreamId, producingTurnId, authorizationSnapshot)
     }
@@ -1205,11 +1213,12 @@ class TaskChatState: ObservableObject {
 
   func stopAgent() {
     guard let lease = captureOwnerLease() else { return }
-    guard isSending else { return }
+    guard isSending, let turnId = activeSendTurnId else { return }
     isStopping = true
     Task {
       await TaskChatRuntime.interrupt(
         workstreamId: workstreamId,
+        turnId: turnId,
         authorizationSnapshot: lease.authorizationSnapshot
       )
     }

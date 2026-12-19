@@ -260,21 +260,91 @@ final class TaskChatQueryTelemetryTests: XCTestCase {
     XCTAssertTrue(queried, "a stale Stop from a failed admission must not cancel the next turn")
   }
 
+  func testStopFromFailedAdmissionDoesNotCancelTheNextTurnsReservation() async throws {
+    let workstreamID = "workstream-taskchat-stop-reserved-next-\(UUID().uuidString)"
+    var admissions = 0
+    var secondTurnID: String?
+    weak var weakState: TaskChatState?
+    let state = makeState(
+      workstreamID: workstreamID,
+      recordJournalExchangeOperation: { _, _, _, writes in
+        admissions += 1
+        if admissions == 1 {
+          weakState?.stopAgent()
+          throw BridgeError.agentError("admission failed")
+        }
+        return try self.exchangeReceipt(writes: writes, workstreamID: workstreamID)
+      },
+      queryOperation: { _, _, turnID, _ in
+        secondTurnID = turnID
+        // The second send holds its turn reservation now. Let the Stop task queued by
+        // the failed admission run before the runtime checks for a Stop.
+        await Task.yield()
+        try TaskChatRuntime.checkTurnInterrupt(workstreamId: workstreamID, turnId: turnID)
+        return AgentBridge.QueryResult(
+          text: "Second turn completed",
+          costUsd: 0,
+          omiSessionId: "omi-session",
+          runId: "second-run",
+          attemptId: "second-attempt",
+          adapterSessionId: nil,
+          terminalStatus: "succeeded",
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0
+        )
+      },
+      terminalizeJournalMessageOperation: { _, _, _, message, producingRunId, producingAttemptId in
+        try self.journalTurn(
+          message: message,
+          workstreamID: workstreamID,
+          seq: 2,
+          status: .completed,
+          producingRunId: producingRunId,
+          producingAttemptId: producingAttemptId
+        )
+      }
+    )
+    weakState = state
+
+    await state.sendMessage("First, stopped during a failed admission")
+    await state.sendMessage("Second, its reservation must survive the queued Stop")
+
+    XCTAssertNotNil(secondTurnID)
+    XCTAssertFalse(state.isSending)
+    XCTAssertFalse(state.isStopping)
+    XCTAssertNil(state.errorMessage)
+    XCTAssertEqual(state.messages.last?.text, "Second turn completed")
+    let answered = captured.filter { $0.0 == "question_answered" }
+    XCTAssertEqual(answered.first?.1["outcome"] as? String, "grounded")
+  }
+
   func testTurnReservationRecordsAStopThatArrivesBeforeTheBridgeQuery() {
     var reservation = TaskChatTurnReservation()
-    XCTAssertFalse(reservation.requestInterrupt("ws-a"), "no turn reserved yet")
-    XCTAssertTrue(reservation.reserve("ws-a"))
-    XCTAssertFalse(reservation.reserve("ws-b"), "a second send cannot pass while one is starting")
-    XCTAssertFalse(reservation.isInterruptRequested("ws-a"))
-    XCTAssertFalse(reservation.requestInterrupt("ws-b"))
-    XCTAssertTrue(reservation.requestInterrupt("ws-a"))
-    XCTAssertTrue(reservation.isInterruptRequested("ws-a"))
-    reservation.release("ws-b")
+    XCTAssertFalse(
+      reservation.requestInterrupt("ws-a", turnId: "turn-1"), "no turn reserved yet")
+    XCTAssertTrue(reservation.reserve("ws-a", turnId: "turn-1"))
+    XCTAssertFalse(
+      reservation.reserve("ws-b", turnId: "turn-2"),
+      "a second send cannot pass while one is starting")
+    XCTAssertFalse(reservation.isInterruptRequested("ws-a", turnId: "turn-1"))
+    XCTAssertFalse(reservation.requestInterrupt("ws-b", turnId: "turn-2"))
+    XCTAssertFalse(
+      reservation.requestInterrupt("ws-a", turnId: "turn-2"),
+      "a Stop only reaches the turn that pressed it")
+    XCTAssertTrue(reservation.requestInterrupt("ws-a", turnId: "turn-1"))
+    XCTAssertTrue(reservation.isInterruptRequested("ws-a", turnId: "turn-1"))
+    reservation.release("ws-b", turnId: "turn-2")
     XCTAssertEqual(reservation.workstreamId, "ws-a", "only the owner releases")
-    reservation.release("ws-a")
+    reservation.release("ws-a", turnId: "turn-2")
+    XCTAssertEqual(reservation.workstreamId, "ws-a", "only the owning turn releases")
+    reservation.release("ws-a", turnId: "turn-1")
     XCTAssertNil(reservation.workstreamId)
-    XCTAssertTrue(reservation.reserve("ws-a"))
-    XCTAssertFalse(reservation.isInterruptRequested("ws-a"), "a stop never leaks into the next turn")
+    XCTAssertTrue(reservation.reserve("ws-a", turnId: "turn-3"))
+    XCTAssertFalse(
+      reservation.isInterruptRequested("ws-a", turnId: "turn-3"),
+      "a stop never leaks into the next turn")
   }
 
   func testClaudeBillingFailureExplainsTheProviderAndRequiresExplicitRecovery() async throws {

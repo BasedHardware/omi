@@ -67,31 +67,36 @@ extension AgentBridge {
 /// The one task-chat turn the shared bridge may run. Reserved synchronously before any
 /// suspension, so a Stop that lands while the bridge starts or the session resolves is
 /// recorded instead of dropped, and two sends cannot both pass admission across an await.
+/// A Stop names the turn that pressed it, so one left over from an ended turn cannot
+/// mark a later send's reservation.
 struct TaskChatTurnReservation: Equatable {
   private(set) var workstreamId: String?
+  private(set) var turnId: String?
   private(set) var interruptRequested = false
 
-  mutating func reserve(_ workstreamId: String) -> Bool {
+  mutating func reserve(_ workstreamId: String, turnId: String) -> Bool {
     guard self.workstreamId == nil else { return false }
     self.workstreamId = workstreamId
+    self.turnId = turnId
     interruptRequested = false
     return true
   }
 
-  /// Records a Stop for the reserved turn. False when that workstream holds no turn.
-  mutating func requestInterrupt(_ workstreamId: String) -> Bool {
-    guard self.workstreamId == workstreamId else { return false }
+  /// Records a Stop for the named reserved turn. False when that turn does not hold the bridge.
+  mutating func requestInterrupt(_ workstreamId: String, turnId: String) -> Bool {
+    guard self.workstreamId == workstreamId, self.turnId == turnId else { return false }
     interruptRequested = true
     return true
   }
 
-  func isInterruptRequested(_ workstreamId: String) -> Bool {
-    self.workstreamId == workstreamId && interruptRequested
+  func isInterruptRequested(_ workstreamId: String, turnId: String) -> Bool {
+    self.workstreamId == workstreamId && self.turnId == turnId && interruptRequested
   }
 
-  mutating func release(_ workstreamId: String) {
-    guard self.workstreamId == workstreamId else { return }
+  mutating func release(_ workstreamId: String, turnId: String) {
+    guard self.workstreamId == workstreamId, self.turnId == turnId else { return }
     self.workstreamId = nil
+    self.turnId = nil
     interruptRequested = false
   }
 }
@@ -350,13 +355,9 @@ enum TaskChatRuntime {
     onAuthSuccess: @escaping AgentBridge.AuthSuccessHandler
   ) async throws -> AgentBridge.QueryResult {
     try requireCurrent(authorizationSnapshot)
-    guard turnReservation.reserve(workstreamId) else {
-      throw BridgeError.requestAlreadyActive
-    }
-    defer { turnReservation.release(workstreamId) }
     let bridge = try await sharedBridge()
     try requireCurrent(authorizationSnapshot)
-    try throwIfInterruptRequested(workstreamId)
+    try checkTurnInterrupt(workstreamId: workstreamId, turnId: producingTurnId)
     let surface = AgentSurfaceReference.workstream(workstreamId: workstreamId)
     let bridgePreference = UserDefaults.standard.string(forKey: .chatBridgeMode)
     let routing = try queryRouting(
@@ -419,7 +420,7 @@ enum TaskChatRuntime {
     )
     try requireCurrent(authorizationSnapshot)
     // A Stop that arrived before the bridge owned a request had nothing to interrupt.
-    try throwIfInterruptRequested(workstreamId)
+    try checkTurnInterrupt(workstreamId: workstreamId, turnId: producingTurnId)
     // Same wrap main chat applies (ChatProvider.query): the task context packet carries
     // due_at ISO strings, and the agent resolves "Friday"/"next week" against the host
     // clock. The block rides in the user turn; nothing downstream hashes the prompt into
@@ -491,17 +492,28 @@ enum TaskChatRuntime {
     return path.isEmpty ? NSHomeDirectory() : path
   }
 
+  static func beginTurn(workstreamId: String, turnId: String) throws {
+    guard turnReservation.reserve(workstreamId, turnId: turnId) else {
+      throw BridgeError.requestAlreadyActive
+    }
+  }
+
+  static func endTurn(workstreamId: String, turnId: String) {
+    turnReservation.release(workstreamId, turnId: turnId)
+  }
+
   static func interrupt(
     workstreamId: String,
+    turnId: String,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
   ) async {
     guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else { return }
-    guard turnReservation.requestInterrupt(workstreamId) else { return }
+    guard turnReservation.requestInterrupt(workstreamId, turnId: turnId) else { return }
     await agentBridge?.interrupt(authorizationSnapshot: authorizationSnapshot)
   }
 
-  private static func throwIfInterruptRequested(_ workstreamId: String) throws {
-    if turnReservation.isInterruptRequested(workstreamId) { throw BridgeError.stopped }
+  static func checkTurnInterrupt(workstreamId: String, turnId: String) throws {
+    if turnReservation.isInterruptRequested(workstreamId, turnId: turnId) { throw BridgeError.stopped }
   }
 
   static func controlTool(name: String, input: [String: Any]) async throws -> String {
