@@ -2,9 +2,9 @@
 
 None of them writes. The paired-owner page is an indexed read of ``users`` ordered by
 ``first_device_paired_at`` (populated alongside ``paired_pendants`` by ``device_pairing_state``),
-so phone-only accounts are never scanned and the sweep reads zero ``conversations`` rows. The
-pendant conversation read runs only in ``_consider`` right before a due step, served by the
-``conversations_source_created`` index.
+so phone-only accounts are never scanned. The pendant conversation read is served by the
+``conversations_source_created`` index and provides the true recording end time (pairing-state
+timestamps are used only for owner enumeration, never as recording activity).
 """
 
 from datetime import datetime
@@ -16,7 +16,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined, utc_dateti
 # relays (database/notifications.py; a test pins the two).
 _PENDANT_SOURCES = ('omi', 'friend')
 _PHONE_APP_PLATFORMS = ('ios', 'android')
-_PAIRED_ACCOUNT_FIELDS = ['time_zone', 'first_device_paired_at', 'paired_pendants']
+_PAIRED_ACCOUNT_FIELDS = ['time_zone', 'first_device_paired_at']
 _PENDANT_FIELDS = [
     'created_at',
     'finished_at',
@@ -37,7 +37,6 @@ class Account(NamedTuple):
     uid: str
     time_zone: Optional[str]
     first_device_paired_at: Optional[datetime] = None
-    last_pendant_seen_at: Optional[datetime] = None
 
 
 class PendantHistory(NamedTuple):
@@ -63,22 +62,6 @@ def _fields(doc: Any) -> Dict[str, Any]:
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
 
 
-def _pairing_timestamps(fields: Dict[str, Any]) -> Tuple[Optional[datetime], Optional[datetime]]:
-    """Return ``(first_device_paired_at, latest_seen_at)`` from a user document's pairing state."""
-    first_paired = utc_datetime(fields.get('first_device_paired_at'))
-    candidates: List[datetime] = [first_paired] if first_paired is not None else []
-    pendants = fields.get('paired_pendants')
-    if isinstance(pendants, dict):
-        for entry in pendants.values():
-            if not isinstance(entry, dict):
-                continue
-            for key in ('last_seen_at', 'first_paired_at'):
-                ts = utc_datetime(entry.get(key))
-                if ts is not None:
-                    candidates.append(ts)
-    return first_paired, (max(candidates) if candidates else None)
-
-
 def get_paired_accounts_page(
     after: Optional[Tuple[datetime, str]], limit: int, *, firestore_client: Any = None
 ) -> List[Account]:
@@ -97,13 +80,12 @@ def get_paired_accounts_page(
     for doc in query.limit(limit).select(_PAIRED_ACCOUNT_FIELDS).stream():
         fields = _fields(doc)
         zone = fields.get('time_zone')
-        first_paired, last_seen = _pairing_timestamps(fields)
+        first_paired = utc_datetime(fields.get('first_device_paired_at'))
         page.append(
             Account(
                 str(doc.id),
                 zone if isinstance(zone, str) and zone else None,
                 first_paired,
-                last_seen,
             )
         )
     return page

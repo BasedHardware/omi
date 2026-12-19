@@ -12,10 +12,8 @@ payload may carry ``{"daily_cap": N}`` (steps per UTC day, both arms, at most ``
 Who is an owner. Accounts that have paired a pendant carry ``first_device_paired_at`` and
 ``paired_pendants`` on ``users/{uid}`` (written by ``database/device_pairing_state.py``). A sweep
 reads only those paired-pendant accounts through Firestore's ``first_device_paired_at`` index — no
-full ``users`` scan and zero ``conversations`` reads during the sweep — and indexes them in Redis
-with their latest pendant activity timestamp. Right before taking a step, ``_consider`` checks the
-owner's newest pendant conversations so any recent recording ends the sequence before a push goes
-out.
+full ``users`` scan — and reads each paired owner's newest pendant conversation to anchor silence
+and conversions strictly on real pendant recordings (never on pairing-state sync timestamps).
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
 ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
@@ -113,10 +111,11 @@ CAPTURE_WINDOW = timedelta(hours=24)
 SETTING_RETRY = timedelta(days=7)
 DAY = timedelta(days=1)
 
-# The sweep. Rows read per account, accounts per page, and the most accounts a pass reads during
-# the first sweep and after it. Its 40 seconds read 2,500 to 6,500 accounts: a sweep takes 8 hours
-# to a day.
+# The sweep. Paired owners are enumerated via the ``first_device_paired_at`` index (skipping
+# phone-only accounts); each paired owner reads only its newest pendant row (1 row, not 5, since
+# pairing state already proves pendant ownership).
 PENDANT_ROWS = 5
+SWEEP_PENDANT_ROWS = 1
 SWEEP_PAGE_ACCOUNTS = 1000
 SWEEP_ACCOUNTS_FIRST_LOOP = 12000
 SWEEP_ACCOUNTS_PER_PASS = 3000
@@ -411,15 +410,15 @@ def _decode_sweep_cursor(raw: Optional[str]) -> Optional[Tuple[datetime, str]]:
 
 
 def _sweep_account(account: reactivation_db.Account) -> str:
-    last_seen = account.last_pendant_seen_at or account.first_device_paired_at
-    if last_seen is None:
-        return 'no_pendant_state'
+    history = reactivation_db.get_pendant_history(account.uid, SWEEP_PENDANT_ROWS)
+    if history is None:
+        return 'no_pendant_row'
     stored = state.owner(account.uid)
-    return _observe(account.uid, account.time_zone, stored, int(last_seen.timestamp()))
+    return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()))
 
 
 async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
-    """Read the next slice of paired-pendant accounts into the owner index (zero conversation reads)."""
+    """Read the next slice of paired-pendant accounts into the owner index."""
     raw_cursor, loops = await run_blocking(db_executor, state.sweep_position)
     cursor = _decode_sweep_cursor(raw_cursor)
     room = SWEEP_ACCOUNTS_FIRST_LOOP if loops == 0 else SWEEP_ACCOUNTS_PER_PASS

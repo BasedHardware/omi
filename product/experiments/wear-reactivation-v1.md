@@ -28,10 +28,11 @@ a pendant conversation.
 
 Paired pendant owners are recorded on `users/{uid}` (`first_device_paired_at` and `paired_pendants`),
 so the sweep queries only paired-pendant accounts through Firestore's `first_device_paired_at` index
-— skipping phone-only users and doing zero per-user `conversations` reads during the sweep — and
-keeps owners in a Redis index (`wear_reactivation:*`). Before taking a step, the pass checks the
-owner's newest pendant conversations so any recent recording ends the sequence before a push goes
-out. A pass has 100 seconds: 40 for the sweep, or 10 when more than 300 owners wait for a step.
+— skipping phone-only users — and reads each paired owner's newest pendant conversation (1 row, not
+5) to anchor silence and conversions strictly on real recordings in the Redis index
+(`wear_reactivation:*`). Before taking a step, the pass checks the owner's newest pendant
+conversations so any recent recording ends the sequence before a push goes out. A pass has 100
+seconds: 40 for the sweep, or 10 when more than 300 owners wait for a step.
 
 ## Steps
 
