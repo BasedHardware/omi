@@ -178,17 +178,33 @@ func (row storedDetail) checkSource(source *string) error {
 	return nil
 }
 
+// Only the snapshot reader can produce this type. An inline Firestore array
+// must never bypass the enhanced owner-detail protection check.
+type openedEnhancedParts []any
+
 func (s *Store) hydrateDetailMultipart(tx docstore.TenantReadTx, owner, id string, row *storedDetail, includeDiscarded bool) error {
 	manifest, ok := row.Transcript.(map[string]any)
-	if !ok || manifest["format"] != multipartFormat || row.Protection != "standard" ||
+	if !ok || manifest["format"] != multipartFormat ||
 		rules.Detail(row.access(), includeDiscarded) != rules.Visible {
+		return nil
+	}
+	enhanced := row.Protection == "enhanced"
+	if enhanced {
+		if manifest["body_codec"] != "owner_encrypted_binary_v2" {
+			return crypt.ErrUnreadable
+		}
+	} else if row.Protection != "standard" {
 		return nil
 	}
 	parts, err := readMultipart(tx, owner, id, manifest, s.codec)
 	if err != nil {
 		return err
 	}
-	row.Transcript, row.Compressed = parts, false
+	if enhanced {
+		row.Transcript = openedEnhancedParts(parts)
+	} else {
+		row.Transcript, row.Compressed = parts, false
+	}
 	return nil
 }
 
@@ -304,7 +320,11 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 		row.RelevanceDecision != nil || !row.wait.deadline.IsZero() {
 		return Detail{}, ErrUnsupported
 	}
-	if row.Protection != "" && row.Protection != "standard" {
+	parts, opened := row.Transcript.(openedEnhancedParts)
+	compressed := row.Compressed
+	if opened && row.Protection == "enhanced" {
+		row.Transcript, row.Compressed = []any(parts), false
+	} else if row.Protection != "" && row.Protection != "standard" {
 		return Detail{}, crypt.ErrUnreadable
 	}
 	segments, err := s.decodeTranscript(owner, row)
@@ -317,7 +337,7 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview, Sections: row.Structured.Sections,
 		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
 		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
-		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
+		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: compressed,
 		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
 	}
 	if !row.Locked {
