@@ -291,7 +291,7 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.BridgePending, row.RelevanceDecision = nil, nil
 	if !row.Locked {
-		if err = hydrateDetailMultipart(tx, id, &row, opts.archive); err != nil {
+		if err = s.hydrateDetailMultipart(tx, owner, id, &row, opts.archive); err != nil {
 			return Detail{}, err
 		}
 	}
