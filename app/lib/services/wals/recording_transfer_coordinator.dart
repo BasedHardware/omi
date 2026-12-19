@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/upload_trace.dart';
@@ -888,10 +889,10 @@ class RecordingTransferCoordinator {
       if (expired()) return;
       if (heldNow()) return await hold();
 
-      final mayUpload =
+      bool permitted() =>
           trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled();
-      if (!mayUpload) UploadTrace.instance.noteGate('auto_upload_off');
-      if (!mayUpload) {
+      if (!permitted()) {
+        UploadTrace.instance.noteGate('auto_upload_off');
         if (reconcileFailed) _scheduleRetry('reconcile pass failed');
         return;
       }
@@ -903,6 +904,11 @@ class RecordingTransferCoordinator {
         // cooler, charging or foreground moment (backlog_pacing.dart bounds the wait).
         final paced = await _tryBacklogPaced(backlogPaced);
         if (expired()) return;
+        if (LockedParkV2.enabled && !permitted()) {
+          UploadTrace.instance.noteGate('auto_upload_off');
+          if (reconcileFailed) _scheduleRetry('reconcile pass failed');
+          return;
+        }
         if (paced) {
           UploadTrace.instance.noteGate('thermal_paced');
           backlog = false;

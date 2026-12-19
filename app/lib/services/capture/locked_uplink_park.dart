@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -212,6 +213,8 @@ class LockedUplinkPark {
   final ListQueue<List<int>> _refusedFrames = ListQueue<List<int>>();
   int _refusedBytes = 0;
 
+  int _interval = 0;
+  int get interval => _interval;
   bool get parked => _parked;
   bool get hasRefusedFrames => _refusedFrames.isNotEmpty;
   bool get awaitingReconnect => _awaitingReconnect;
@@ -237,6 +240,7 @@ class LockedUplinkPark {
     for (final frame in pending) {
       send(frame);
     }
+    if (_waitForCustody) scheduleMicrotask(custodyChanged);
   }
 
   void clearRefusedFrames() {
@@ -309,7 +313,10 @@ class LockedUplinkPark {
     final pausedSince = _pausedSince;
     if (pausedSince == null || !custodyBlockers.contains(_lastBlocker)) return;
     if (_now().difference(pausedSince) < debounce) return;
-    evaluate();
+    final reason = evaluate();
+    if (reason != null && !_waitForCustody && _recheck == null && reason != LockedUplinkParkBlocker.experimentOff) {
+      _armRecheck();
+    }
   }
 
   void _noteBlocker(LockedUplinkParkBlocker? reason) {
@@ -323,6 +330,7 @@ class LockedUplinkPark {
   bool holdsUplink() => _parked && evaluate() == null;
 
   void _park() {
+    _interval++;
     _parkedAt = _now();
     _bursts = 0;
     _heldAtPark = heldDispatches?.call() ?? 0;
@@ -369,8 +377,12 @@ class LockedUplinkPark {
 
   Future<bool> _tryNative() async {
     try {
+      final interval = _interval;
       final prior = _handback;
-      if (prior != null) await prior;
+      if (prior != null) {
+        await prior;
+        if (LockedParkV2.enabled && (!_parked || interval != _interval || blocker != null)) return false;
+      }
       return await enterNative!();
     } catch (_) {
       Logger.debug('[Capture] native park rejected, keeping WAL bursts');
@@ -440,7 +452,7 @@ class LockedUplinkPark {
       'notPendantLive' => LockedUplinkParkBlocker.notPendantLive,
       _ => null,
     };
-    if (_pausedSince != null && !_closed) _armRecheck();
+    if (_pausedSince != null && !_closed && !_waitForCustody) _armRecheck();
   }
 
   /// Before an End is forwarded: unparks, and returns what the End must await (bounded) so the
@@ -474,6 +486,12 @@ class LockedUplinkPark {
     }
   }
 
+  // A missing ring or WAL acceptance has an explicit recovery signal. Keep
+  // the old fallback for policy changes without a corresponding notification.
+  bool get _waitForCustody =>
+      LockedParkV2.enabled &&
+      (_lastBlocker == LockedUplinkParkBlocker.noDurableCustody || _lastBlocker == LockedUplinkParkBlocker.walRefused);
+
   void _armRecheck() {
     _recheck?.cancel();
     _recheck = _scheduling.once(debounce, () {
@@ -481,7 +499,7 @@ class LockedUplinkPark {
       if (_closed || _pausedSince == null || _parked) return;
       final reason = evaluate();
       // An account without the experiment is not polled every 30 s in the background.
-      if (reason != null && reason != LockedUplinkParkBlocker.experimentOff) _armRecheck();
+      if (reason != null && reason != LockedUplinkParkBlocker.experimentOff && !_waitForCustody) _armRecheck();
     });
   }
 

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -312,6 +314,39 @@ void main() {
   }
 
   int framesStored(_FakeLocalSync local) => local.added.fold(0, (sum, w) => sum + w.totalFrames);
+
+  test('battery-RC4 covered ring waits for a persistent gap', () async {
+    final ring = _RingModel(readSeq: 10, writeSeq: 10);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveMark('pendant-1', ring.epoch, const LiveMarkNotification(ringId: 42, ringSeq: 10, liveIndex: 0));
+    await custody.flush();
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = ring
+      ..testLiveMarkSettle = Duration.zero
+      ..testCustody = custody;
+    final foreground = ValueNotifier(false);
+    final syncs = WalSyncs(listener, ringSync: storage);
+    fakeAsync((time) {
+      syncs.configureRingDrain(() => true, foregroundState: foreground);
+      syncs.setDevice(ring.device);
+      time.elapse(const Duration(minutes: 2));
+      expect(ring.infoRequests, 1);
+      ring.writeSeq++;
+      custody.noteInfo('pendant-1', ring.epoch, ring.info);
+      for (var i = 0; i < 8; i++) {
+        unawaited(syncs.wakeRingDrain(fromBle: true));
+      }
+      time.elapse(const Duration(seconds: 14));
+      expect(ring.infoRequests, 1);
+      time.elapse(const Duration(seconds: 1));
+      expect(ring.infoRequests, 2);
+      syncs.disableRingDrain();
+      foreground.dispose();
+    });
+  });
 
   test('ring reclaims during real 503 backoff and continues after upload pass timeout', () async {
     SharedPreferences.setMockInitialValues({'uid': 'ring-test-owner'});

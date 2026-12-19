@@ -73,8 +73,8 @@
       "comment": "Bytes of those preference writes."
     },
     "timer_fires": {
-      "budget": 197,
-      "measured": 179,
+      "budget": 109,
+      "measured": 99,
       "comment": "All timer callbacks while locked; timer_sites splits them by the code that created each timer."
     },
     "http_requests": {
@@ -110,14 +110,14 @@
   },
   "timer_sites": {
     "services/wals/local_wal_sync.dart LocalWalSyncImpl.start": {
-      "budget": 81,
-      "measured": 73,
-      "comment": "WAL flush, drain and chunk timers that keep pendant audio durable while locked."
+      "budget": 15,
+      "measured": 13,
+      "comment": "WAL chunk and flush timers only. Protected tails have their own write deadline."
     },
     "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
-      "budget": 44,
-      "measured": 40,
-      "comment": "15 s capture continuity checkpoint (audit 2026-12-16 section 9: coalesce candidate)."
+      "budget": 0,
+      "measured": 0,
+      "comment": "An active hidden subscription needs no polling. Subscription loss re-arms continuity checks."
     },
     "providers/sync_provider.dart SyncProvider._scheduleWalUpdate": {
       "budget": 24,
@@ -148,6 +148,11 @@
       "budget": 4,
       "measured": 3,
       "comment": "Parked 150 s upload burst timer."
+    },
+    "services/wals/pendant_tail_schedule.dart _PendantTailSchedule._armProtectedTail": {
+      "budget": 20,
+      "measured": 20,
+      "comment": "A protected WAL tail uses at most one write deadline per 30 s lock window. No 10 s polls."
     }
   },
   "standard_batch": {
@@ -227,8 +232,8 @@
         "max_growth": 64
       },
       "timer_fires": {
-        "budget": 193,
-        "measured": 175,
+        "budget": 104,
+        "measured": 94,
         "comment": "As counters.timer_fires."
       },
       "http_requests": {
@@ -297,9 +302,9 @@
         "comment": "As timer_sites, with Standard batch granted."
       },
       "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
-        "budget": 44,
-        "measured": 40,
-        "comment": "As timer_sites, with Standard batch granted."
+        "budget": 0,
+        "measured": 0,
+        "comment": "An active hidden subscription needs no polling. Subscription loss re-arms continuity checks."
       },
       "services/capture/capture_wedge_monitor.dart CaptureWedgeMonitor.onCaptureSessionConnected": {
         "budget": 2,
@@ -317,9 +322,9 @@
         "comment": "As timer_sites, with Standard batch granted."
       },
       "services/wals/local_wal_sync.dart LocalWalSyncImpl.start": {
-        "budget": 81,
-        "measured": 73,
-        "comment": "As timer_sites, with Standard batch granted."
+        "budget": 15,
+        "measured": 13,
+        "comment": "WAL chunk and flush timers only. Protected tails have their own write deadline."
       },
       "services/wals/pendant_ring_custody.dart PendantRingCustody._persistSoon": {
         "budget": 21,
@@ -330,6 +335,11 @@
         "budget": 21,
         "measured": 19,
         "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/wals/pendant_tail_schedule.dart _PendantTailSchedule._armProtectedTail": {
+        "budget": 20,
+        "measured": 19,
+        "comment": "A protected WAL tail uses at most one write deadline per 30 s lock window. No 10 s polls."
       }
     }
   }
