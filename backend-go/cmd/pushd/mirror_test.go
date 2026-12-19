@@ -45,14 +45,31 @@ func TestMirrorParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := make(mirrorLogs, 10)
 			r := newRecorder(pushd.Settings{PrivateCloudSync: true, AudioApps: true})
-			s := newServer(testConfig(), r.sinks(), newMetrics(), slog.New(slog.NewJSONHandler(logs, nil)))
+			cfg, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "mirror", "PUSHER_SHARED_SECRET": "fixture"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newServer(cfg, r.sinks(), newMetrics(), slog.New(slog.NewJSONHandler(logs, nil)))
 			ctx, cancel := context.WithTimeout(t.Context(), ioTimeout)
 			defer cancel()
 			srv := httptest.NewServer(s.routes(ctx))
 			defer srv.Close()
 			id := strings.Repeat("1", 32)
 			url := "ws" + strings.TrimPrefix(srv.URL, "http") + mirrorPath + "?sample_rate=8000&audio_timeline=2&mirror_id=" + id
-			ws, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"X-Mirror-Owner": {"private-uid"}, "X-Mirror-Key": {strings.Repeat("0", 64)}}})
+			headers := http.Header{"X-Mirror-Owner": {"private-uid"}, "X-Mirror-Key": {strings.Repeat("0", 64)}}
+			opts := &websocket.DialOptions{HTTPHeader: headers}
+			for _, secret := range []string{"", "wrong"} {
+				if secret != "" {
+					headers.Set(sharedSecretHeader, secret)
+				}
+				_, refused, dialErr := websocket.Dial(ctx, url, opts)
+				closeBody(t, refused)
+				if dialErr == nil || refused == nil || refused.StatusCode != http.StatusForbidden {
+					t.Fatal("expected authentication refusal")
+				}
+			}
+			headers.Set(sharedSecretHeader, "fixture")
+			ws, resp, err := websocket.Dial(ctx, url, opts)
 			closeBody(t, resp)
 			if err != nil {
 				t.Fatal(err)
@@ -89,6 +106,7 @@ func TestMirrorParity(t *testing.T) {
 func TestMirrorRefusesServeAndInvalidID(t *testing.T) {
 	for _, mode := range []string{modeServe, modeShadow} {
 		cfg := testConfig()
+		cfg.sharedSecret = []byte("fixture")
 		cfg.mode = mode
 		h := startHarness(t, cfg, newRecorder(pushd.Settings{PrivateCloudSync: true}).sinks())
 		id := strings.Repeat("1", 32)
@@ -96,6 +114,25 @@ func TestMirrorRefusesServeAndInvalidID(t *testing.T) {
 			id = "private-uid"
 		}
 		if status := h.get(t, mirrorPath+"?uid=x&mirror_id="+id); status != http.StatusForbidden && status != http.StatusNotFound {
+			t.Fatalf("unexpected status %d", status)
+		}
+	}
+}
+
+func TestMirrorRequiresSecretAndLiveSettings(t *testing.T) {
+	for _, secret := range []string{"", "   "} {
+		if _, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "mirror", "PUSHER_SHARED_SECRET": secret})); err == nil {
+			t.Fatal("accepted empty secret")
+		}
+	}
+	if _, err := readConfig(env(map[string]string{"PUSHD_MODE": "mirror", "PUSHER_SHARED_SECRET": "fixture"})); err == nil {
+		t.Fatal("accepted fixed settings")
+	}
+	cfg := testConfig()
+	cfg.mirrorOnly = true
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	for _, path := range []string{mirrorPath, "/v1/trigger/listen"} {
+		if status := h.get(t, path); status != http.StatusNotFound {
 			t.Fatalf("unexpected status %d", status)
 		}
 	}
