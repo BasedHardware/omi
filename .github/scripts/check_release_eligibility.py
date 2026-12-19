@@ -38,6 +38,25 @@ def mapping_block(text: str, key: str, indent: int) -> str | None:
     return "\n".join(body)
 
 
+def trigger_options(text: str, key: str) -> list[str] | None:
+    """Return one trigger's option lines, skipping blank and comment lines."""
+
+    lines = text.splitlines()
+    try:
+        start = lines.index(f"  {key}:")
+    except ValueError:
+        return None
+    options: list[str] = []
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line.startswith("    "):
+            break
+        options.append(stripped)
+    return options
+
+
 def named_step_block(text: str, name: str, indent: int) -> str | None:
     """Return one named step block, stopping at the next peer step."""
 
@@ -114,13 +133,9 @@ def validate_workflow(text: str) -> list[str]:
             "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch"
         )
     # A required check must report on every pull request, so the trigger takes no filter.
-    pull_request = re.search(r"(?m)^  pull_request:\n(?P<body>(?:    .*\n?)*)", text)
-    if pull_request is None or pull_request.group("body").strip():
+    if trigger_options(text, "pull_request") != []:
         errors.append("release eligibility must report on every pull request without filters")
-    merge_group = re.search(r"(?m)^  merge_group:\n(?P<body>(?:    .*\n?)*)", text)
-    if merge_group is None or [line.strip() for line in merge_group.group("body").splitlines() if line.strip()] != [
-        "types: [checks_requested]"
-    ]:
+    if trigger_options(text, "merge_group") != ["types: [checks_requested]"]:
         errors.append("release eligibility must run on every merge group checks_requested event")
     require_fragment(
         errors, text, "name: Release Eligibility", "release eligibility workflow is missing its unique check name"
@@ -164,19 +179,27 @@ def validate_workflow(text: str) -> list[str]:
         'echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"',
         "release eligibility must resolve the push event after SHA on automatic runs",
     )
+    # merge_group.base_sha is only the previous queue entry; HEADGREEN merges
+    # every entry ahead on this verdict, so the range starts where the queue
+    # left the base branch.
+    if "merge_group.base_sha" in text:
+        errors.append("release eligibility must not start the merge group range at the previous queue entry")
     for fragment, message in (
         (
-            'echo "before=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"',
-            "release eligibility must resolve the merge group base SHA",
+            "MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}",
+            "release eligibility must read the merge group base branch",
         ),
         (
-            'echo "after=${{ github.event.merge_group.head_sha }}" >> "$GITHUB_OUTPUT"',
+            'head="${{ github.event.merge_group.head_sha }}"',
             "release eligibility must resolve the merge group head SHA",
         ),
         (
-            'proof_ref="refs/heads/ci-evidence/${{ github.event.merge_group.head_sha }}"',
-            "release eligibility must bind the merge group proof to its head SHA",
+            'group_base="$(git merge-base "refs/remotes/origin/$branch" "$head")"',
+            "release eligibility must start the merge group range where the queue left the base branch",
         ),
+        ('echo "before=$group_base" >> "$GITHUB_OUTPUT"', "release eligibility must check the whole merge group"),
+        ('echo "after=$head" >> "$GITHUB_OUTPUT"', "release eligibility must end the merge group range at its head"),
+        ('proof_ref="refs/heads/ci-evidence/$head"', "release eligibility must bind the proof to its head SHA"),
     ):
         require_fragment(errors, text, fragment, message)
     require_fragment(

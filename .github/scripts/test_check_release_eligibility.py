@@ -132,14 +132,29 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("release eligibility must run on every merge group checks_requested event", errors)
 
-    def test_merge_group_range_must_use_group_shas(self) -> None:
+    def test_merge_group_range_covers_every_entry_ahead(self) -> None:
         root = self.fixture_root()
         workflow = root / ".github/workflows/release-eligibility.yml"
         workflow.write_text(
-            workflow.read_text(encoding="utf-8").replace("merge_group.base_sha", "before", 1),
+            workflow.read_text(encoding="utf-8").replace(
+                'echo "before=$group_base"', 'echo "before=${{ github.event.merge_group.base_sha }}"', 1
+            ),
             encoding="utf-8",
         )
-        self.assertIn("release eligibility must resolve the merge group base SHA", CHECKER.validate(root))
+        errors = CHECKER.validate(root)
+        self.assertIn("release eligibility must not start the merge group range at the previous queue entry", errors)
+        self.assertIn("release eligibility must check the whole merge group", errors)
+
+    def test_filter_after_a_comment_is_still_rejected(self) -> None:
+        root = self.fixture_root()
+        workflow = root / ".github/workflows/release-eligibility.yml"
+        workflow.write_text(
+            workflow.read_text(encoding="utf-8").replace(
+                "  pull_request:\n", "  pull_request:\n  # note\n    branches: [main]\n", 1
+            ),
+            encoding="utf-8",
+        )
+        self.assertIn("release eligibility must report on every pull request without filters", CHECKER.validate(root))
 
     def test_pull_request_trigger_is_required_and_unfiltered(self) -> None:
         root = self.fixture_root()
