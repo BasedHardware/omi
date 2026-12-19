@@ -61,6 +61,20 @@ export function globToPackageName(glob) {
   return glob.replace(/^node_modules\//, '').replace(/\/\*\*$/, '')
 }
 
+// The committed closure spans platforms, but dist/win-unpacked targets Windows x64.
+// Keep the target binding mandatory even if an incomplete install marked it optional.
+export function windowsPackagedGlobs({ globs, optionalPlatformSiblingGlobs }) {
+  const optional = new Set(optionalPlatformSiblingGlobs)
+  return globs.filter((glob) => {
+    if (!optional.has(glob)) return true
+    const name = globToPackageName(glob)
+    return (
+      !name.startsWith('@mariozechner/clipboard-') ||
+      name === '@mariozechner/clipboard-win32-x64-msvc'
+    )
+  })
+}
+
 function globForPackageName(name) {
   return `node_modules/${name}/**`
 }

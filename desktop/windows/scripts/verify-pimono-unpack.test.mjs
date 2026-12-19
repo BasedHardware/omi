@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { globToPackageName } from './gen-pimono-unpack.mjs'
+import { globToPackageName, windowsPackagedGlobs } from './gen-pimono-unpack.mjs'
 
 describe('verify-pimono-unpack cross-platform filters', () => {
   it('globToPackageName strips node_modules prefix and trailing glob', () => {
@@ -42,5 +42,29 @@ describe('verify-pimono-unpack cross-platform filters', () => {
     }
 
     expect(missingOnDisk).toEqual([])
+  })
+})
+
+describe('Windows x64 packaged pi-mono closure', () => {
+  const x64 = 'node_modules/@mariozechner/clipboard-win32-x64-msvc/**'
+  const arm = 'node_modules/@mariozechner/clipboard-win32-arm64-msvc/**'
+  const linux = 'node_modules/@mariozechner/clipboard-linux-x64-gnu/**'
+  const darwin = 'node_modules/@mariozechner/clipboard-darwin-universal/**'
+  const runtime = 'node_modules/jiti/**'
+
+  it('checks the installed binding and runtime without requiring optional siblings', () => {
+    const globs = Object.freeze([runtime, x64, arm, linux, darwin])
+    const optionalPlatformSiblingGlobs = [arm, linux, darwin]
+    expect(windowsPackagedGlobs({ globs, optionalPlatformSiblingGlobs })).toEqual([runtime, x64])
+  })
+
+  it('still requires the x64 binding even if it was missing at install time', () => {
+    const globs = [x64, arm]
+    expect(windowsPackagedGlobs({ globs, optionalPlatformSiblingGlobs: globs })).toEqual([x64])
+  })
+
+  it('does not exempt unrelated optional dependencies or non-optional packages', () => {
+    const globs = [runtime, linux]
+    expect(windowsPackagedGlobs({ globs, optionalPlatformSiblingGlobs: [runtime] })).toEqual(globs)
   })
 })
