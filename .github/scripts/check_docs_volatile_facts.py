@@ -84,7 +84,7 @@ def main() -> int:
         if rel in ALLOWLIST or rel.startswith("api-reference/"):
             continue
         in_fence = False
-        for lineno, line in enumerate(path.read_text().splitlines(), start=1):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if line.lstrip().startswith("```"):
                 in_fence = not in_fence
             elif not in_fence and EMOJI.search(line) and not any(x in line for x in EMOJI_EXEMPT):
@@ -93,6 +93,10 @@ def main() -> int:
                 if pattern.search(line):
                     problems.append(f"{rel}.mdx:{lineno}: {label}: {line.strip()[:100]}")
     if problems:
+        # Offending lines can hold emoji; a Windows console/pipe defaults to cp1252 and would
+        # crash on them instead of reporting the violation.
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
         print(f"docs volatile-facts lint: {len(problems)} violation(s)")
         for problem in problems:
             print(f"  - {problem}")
