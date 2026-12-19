@@ -481,7 +481,7 @@ def test_rejection_emits_one_fully_attributed_terminal(no_dispatch, capsys, monk
 
 
 def test_gateway_success_reuses_one_telemetry(client_app, capsys, monkeypatch):
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         assert model == 'gemini-2.5-flash'
         assert action == 'generateContent'
         assert product_lane == 'focus'
@@ -508,7 +508,7 @@ def test_gateway_success_reuses_one_telemetry(client_app, capsys, monkeypatch):
 
 
 def test_gateway_failure_reuses_one_telemetry(client_app, capsys, monkeypatch):
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         raise desktop_gemini_gateway.DesktopGeminiGatewayError(
             status_code=500, code='gateway_unavailable', message='gateway is down'
         )

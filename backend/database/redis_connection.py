@@ -1,8 +1,10 @@
 """Redis connection construction without product database or business imports."""
 
 import asyncio
+from functools import lru_cache
 import math
 import os
+import ssl
 import time
 from random import uniform
 from threading import Lock
@@ -19,6 +21,9 @@ _AUXILIARY_CONNECTIONS = 4
 _DEFAULT_SYNC_SOCKET_TIMEOUT_S = 2.0
 _sync_pools: dict[tuple[tuple[str, Any], ...], Any] = {}
 _sync_pools_lock = Lock()
+_TLS_ON = frozenset(('1', 'true', 'yes', 'on'))
+_TLS_OFF = frozenset(('', '0', 'false', 'no', 'off'))
+_PEM_MARKER = '-----BEGIN CERTIFICATE-----'
 
 
 def _sync_socket_timeout() -> float | None:
@@ -75,6 +80,94 @@ class _AsyncConnection(redis.asyncio.Connection):
         await super().connect()
 
 
+class RedisTLSConfigError(ValueError):
+    """A TLS setting that must stop startup rather than fall back to plain TCP."""
+
+
+@lru_cache(maxsize=8)
+def tls_client_context(cafile: str | None = None, cadata: str | None = None) -> ssl.SSLContext:
+    """Verified TLS 1.2+ context. A supplied CA is the only trust anchor.
+
+    Without one the system roots apply. Cached so each connection reuses the
+    context instead of reading the CA again.
+    """
+    if cafile is None and cadata is None:
+        context = ssl.create_default_context()
+    else:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cafile=cafile, cadata=cadata)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    return context
+
+
+# redis-py drops ``ssl=True`` when a pool names its own connection class, so TLS
+# needs SSL subclasses that keep the same setup-refusal retries. Both build the
+# context themselves: redis-py adds a custom CA on top of the system roots.
+class _SSLConnection(_Connection, redis.SSLConnection):
+    def _connect(self) -> Any:
+        sock = redis.Connection._connect(self)
+        return tls_client_context(self.ca_certs, self.ca_data).wrap_socket(sock, server_hostname=self.host)
+
+
+class _AsyncSSLConnection(_AsyncConnection, redis.asyncio.SSLConnection):
+    def _connection_arguments(self) -> Any:
+        return {
+            **redis.asyncio.Connection._connection_arguments(self),
+            'ssl': tls_client_context(self.ca_certs, self.ca_data),
+        }
+
+
+def tls_flag(name: str) -> bool:
+    """Read a TLS switch. A value that is neither on nor off is an error."""
+    value = os.getenv(name, '').strip().lower()
+    if value in _TLS_ON:
+        return True
+    if value in _TLS_OFF:
+        return False
+    raise RedisTLSConfigError(f'{name} must be 1/true/yes/on or 0/false/no/off, got {value!r}')
+
+
+@lru_cache(maxsize=8)
+def _ca_kwargs(name: str, value: str) -> tuple[tuple[str, str], ...]:
+    if _PEM_MARKER in value:
+        # A single-line env var may carry the PEM with escaped newlines.
+        pem = value if '\n' in value else value.replace('\\n', '\n')
+        kwargs = {'ssl_ca_data': pem}
+    else:
+        kwargs = {'ssl_ca_certs': value}
+    try:
+        tls_client_context(kwargs.get('ssl_ca_certs'), kwargs.get('ssl_ca_data'))
+    except (OSError, ValueError) as error:  # ssl.SSLError is an OSError
+        raise RedisTLSConfigError(f'{name} is not a readable PEM certificate or file: {error}') from error
+    return tuple(kwargs.items())
+
+
+def redis_tls_kwargs(env_prefix: str = 'REDIS_DB_') -> dict[str, Any]:
+    """Verified TLS only when ``{env_prefix}TLS`` is on.
+
+    Unset, blank or off returns nothing, so each caller keeps plain TCP. Any
+    other value raises. ``{env_prefix}TLS_CA_CERT`` is an inline PEM or a file
+    path; it becomes the only trust anchor and must load, or this raises.
+    Pass the result to the pool factories here: plain ``redis.Redis`` would
+    add the system roots back.
+    """
+    if not tls_flag(f'{env_prefix}TLS'):
+        return {}
+    kwargs: dict[str, Any] = {
+        'ssl': True,
+        'ssl_cert_reqs': 'required',
+        'ssl_check_hostname': True,
+        'ssl_min_version': ssl.TLSVersion.TLSv1_2,
+    }
+    name = f'{env_prefix}TLS_CA_CERT'
+    ca_cert = os.getenv(name, '').strip()
+    if ca_cert:
+        kwargs.update(_ca_kwargs(name, ca_cert))
+    return kwargs
+
+
 def redis_username_kwargs(env_prefix: str = 'REDIS_DB_') -> dict[str, str]:
     """Name the store's ACL user only when its deployment sets one.
 
@@ -93,6 +186,7 @@ def redis_connection_kwargs(*, health_check_interval: int = 30, env_prefix: str 
         'password': os.getenv(f'{env_prefix}PASSWORD'),
         'health_check_interval': health_check_interval,
         **redis_username_kwargs(env_prefix),
+        **redis_tls_kwargs(env_prefix),
     }
     return kwargs
 
@@ -112,8 +206,10 @@ def create_shared_redis_client(**kwargs: Any) -> Any:
         pool = _sync_pools.get(key)
         if pool is None:
             limit, checkout_timeout = _pool_limits(explicit_timeout)
+            # ``ssl`` stays in the key so TLS and plain pools never mix.
+            tls = kwargs.pop('ssl', False)
             pool = redis.BlockingConnectionPool(
-                connection_class=_Connection,
+                connection_class=_SSLConnection if tls else _Connection,
                 max_connections=limit,
                 timeout=checkout_timeout,  # pyright: ignore[reportArgumentType]
                 **kwargs,
@@ -133,8 +229,9 @@ def create_bounded_redis_client(timeout_seconds: float, *, env_prefix: str = 'RE
 def create_async_redis_client(**kwargs: Any) -> Any:
     """Give each async singleton its own pool and shutdown lifecycle."""
     limit, checkout_timeout = _pool_limits(kwargs.get('socket_timeout'))
+    tls = kwargs.pop('ssl', False)
     pool = redis.asyncio.BlockingConnectionPool(
-        connection_class=_AsyncConnection,
+        connection_class=_AsyncSSLConnection if tls else _AsyncConnection,
         max_connections=limit,
         timeout=checkout_timeout,  # pyright: ignore[reportArgumentType]
         **kwargs,

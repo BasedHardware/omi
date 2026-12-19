@@ -33,14 +33,10 @@ scoped Flex and use legacy Flex-first for configured lanes. Legacy Flex-first
 can fall back to Standard on non-timeout failures. To roll a lane back to
 Standard, exclude it from `LLM_GATEWAY_FLEX_FIRST_LANES`. Set the lane list to
 `off` to disable every listed lane and turn off the separate outline Flex arm
-for an all-Standard rollback. The outline experiments default off.
-Release owns enabling `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=on` in the backend and
-gateway and `OMI_OUTLINE_CACHE_PREFIX=on` in the backend after Margin GO and the
-paired replay. Enable each arm independently, starting on the approved replay
-cohort. Before expanding to eligible live outlines, confirm foreground p95/p99,
-the close + 2h deadline, and net spend against matched Standard traffic. Margin
-checks the first full 24-hour cohort window before authorizing expansion.
-Set either key to `off` to roll its arm back.
+for an all-Standard rollback. `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` (backend and
+gateway) and `OMI_OUTLINE_CACHE_PREFIX` (backend) served on in production and
+graduated to a code default of on on 2026-12-17 (David approval). Set either key
+to `off` to roll its arm back without a redeploy.
 
 V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX`
 (SCA-6906). It defaults off, so turning outline Flex on in the gateway leaves
@@ -131,11 +127,15 @@ an authorized provider-backed replay.
 The replay models an explicit recording-detail open after a terminal
 background outline timeout. The builder publishes a deterministic fallback
 outside the result cache. A later explicit open runs Standard in a separate
-request with `OMI_V3_SUMMARY_FIRST_OPEN_GATING=off`. The route probe covers both
+request. The route probe covers both
 the detail GET and the summary stream. It verifies that Standard fills the
 outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
+
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` is retired (2026-12-17): the backend no longer
+reads it, and setting it has no effect. `OMI_V3_UNOPENED_DELAY` (SCA-3655) replaces
+it. Ignore any later instruction in this runbook to enable it.
 
 The summary timeout cases spend the Standard reserve after the timed-out Flex
 attempt and publish the Standard answer. The timed-out Flex attempt stays in the
@@ -153,10 +153,40 @@ Release is contingent on the paired gate, SCA-3677 transcript access, SCA-3655
 open promotion, and SCA-3657 chat/search freshness. The local deterministic
 transport and concurrency checks do not measure model quality or served spend.
 
-`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With it off, summary
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With both first-open switches off, summary
 reads keep the existing generation path, background enrichment proceeds
 without waiting for a detail open, and the existing background processing
 marker retains its queue semantics. Enable only after SCA-3677 preserves
 full MCP and API agent read access to deferred conversations. Set the
 switch back to `off` to restore the default behavior. The switch is
 independent of the background Flex recovery and outline switches.
+
+## On-demand first summary (SCA-3655)
+
+Deploy the detail and streaming readers before setting `OMI_V3_UNOPENED_DELAY=on` on a canary builder.
+The switch defaults off. Admission excludes MCP keys, OAuth grants and developer keys, including revoked
+credentials still present: hosted MCP and API/OAuth accounts stay fully eager. The answer lives in Redis
+`v3:agent_reader:{uid}` (`database/agent_reader.py`): every authenticated hosted MCP request stamps `1` for
+30 days, so an active MCP account costs admission no Firestore read. Every other admission checks credentials
+(at most three indexed one-document reads). Cache only positive results for 30 days. A failed lookup keeps
+eager processing. Manual Finish, rewrites of written notes and hidden rows stay eager.
+Late speech on an unopened card still waits for its first open.
+
+An admitted automatic conversation publishes its transcript, title and outline as `completed` and carries
+`v3_unopened=True` with `v3_process_pending=False`. There is no deadline: no pending scan, sweep, retry or
+memory redrive reads or wakes it. Only an explicit GUI open (detail read or summary stream with
+`X-Omi-Recording-Detail: 1`) releases it, in one transaction that clears `v3_unopened`, restores
+`v3_process_pending` and queues the summary as user-ended; the stream writes the summary in the foreground and
+the queued task reuses it for memories. Before enabling, verify on the deployed Flutter build that
+opening a completed outline from Home returns `tile_state=writing` and streams the summary without a refresh.
+
+A conversation never opened never pays for its summary or memories. A conversation already deferred
+stays deferred after its owner's first MCP call: agent reads never promote it
+(SCA-3677). Turning the switch off stops new admissions; rows already deferred still wait for an open.
+
+Compare a full day of like-for-like traffic. Split `omi_conversations_v3_wakes_total` by source
+(`summary_open`) and result, and confirm no sweep wake touches a deferred row. Check fresh transcript list,
+search and detail counts against control and ensure agent reads cause zero promotions. Compare matched client
+open-to-first-text and open-to-summary p50, p95 and p99 by platform and recording length. Stop admission on a
+regression. Compare gateway estimated USD/day for outline, summary, foreground summary and memory L1 by tier,
+including retries, adjusted for volume and overlapping Flex changes.

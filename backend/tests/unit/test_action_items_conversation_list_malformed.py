@@ -156,6 +156,22 @@ def test_main_list_skips_malformed_not_500():
     assert [i.id for i in resp['action_items']] == ['a1']
 
 
+def test_conversation_list_truncates_locked_items_without_changing_the_source():
+    description = 'Example description ' * 8
+    locked = {**_valid('locked'), 'description': description, 'is_locked': True}
+    available = {**_valid('available'), 'description': description}
+
+    with (
+        patch.object(ai_mod, 'read_product_conversation', return_value={'id': 'conversation'}),
+        patch.object(ai_mod.action_items_db, 'get_action_items_by_conversation', return_value=[locked, available]),
+    ):
+        response = ai_mod.get_conversation_action_items(conversation_id='conversation', uid='owner')
+
+    locked_response, available_response = response['action_items']
+    assert locked_response.description == description[:70] + '...'
+    assert available_response.description == locked['description'] == description
+
+
 def test_search_skips_malformed_not_500():
     bad = {'id': 'a2', 'description': 'missing completed'}
     page = [_valid('a1'), bad]

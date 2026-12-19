@@ -91,6 +91,7 @@ from config.conversations_v3 import (
     head_set_aside_filters,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
+    new_row_photo_marker_enabled,
     settle_older_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
@@ -2411,6 +2412,7 @@ def commit_projection(
     settle_enabled = terminal_settled.serving(uid)
     skip_unchanged = skip_unchanged_writes_enabled()
     written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
+    photo_marker = new_row_photo_marker_enabled()
     written_rows, skipped_rows = set(), set()
     # Payloads are retained by reference for size-error attribution.
     staged = {}
@@ -2509,6 +2511,7 @@ def commit_projection(
             for cid, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
             if snapshot.exists
         }
+        created = frozenset(new_ids)
         if taken:
             conflict = Conflict('target_exists')
             conflict.detail = _existing_targets(taken, batch_rows, recordings)
@@ -2584,6 +2587,9 @@ def commit_projection(
             row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
             # Every account: when the row first got a valid title, set once by the write that brings it.
             row.update(metrics.first_title_stamp(observed.get(row['id']) or {}, row, now))
+            if photo_marker and row['id'] in created:
+                # This transaction proved the document absent (target_exists above), so it has no photos yet.
+                row.setdefault('has_photos', False)
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -3683,7 +3689,7 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     transfer(client.transaction())
 
 
-def outline_attempt(uid, token, fingerprint, *, key='builder', preemptible=False, firestore_client=None):
+def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):
     if preemptible and key != 'builder':
         raise ValueError('only the live builder outline can be promoted on open')
     client = firestore_client or get_firestore_client()
@@ -3701,6 +3707,14 @@ def outline_attempt(uid, token, fingerprint, *, key='builder', preemptible=False
         count = attempts.get(fingerprint, 0)
         if count >= (1 if preemptible else 2):
             return False
+        if source_ids:
+            coll = user_conversations(client, uid)
+            refs = [coll.document(rid) for rid in source_ids]
+            snapshots = list(client.get_all(refs, field_paths=['processing_tier'], transaction=tx))
+            if len(snapshots) != len(refs) or any(
+                not snap.exists or (snap.to_dict() or {}).get('processing_tier') == 'historical' for snap in snapshots
+            ):
+                raise Conflict('source_changed')
         attempts[fingerprint] = count + 1
         update: dict[str, Any] = {field: dict(list(attempts.items())[-128:])}
         if preemptible:

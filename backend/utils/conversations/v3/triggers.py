@@ -16,6 +16,7 @@ from config.conversations_v3 import (
     conversations_v3_enabled,
     late_cadence_relax_enabled,
     late_follow_up_presence_read_enabled,
+    late_follow_up_minute_name_enabled,
     late_follow_up_presence_skip_enabled,
     settle_older_enabled,
     v3_intake_held_out,
@@ -256,6 +257,7 @@ def enqueue(
         # SCA-6050: count whether anyone could see the text (the owner's listen presence). Measurement only
         # unless suppression is switched on; any doubt (no session, stale, unread, error) is not hidden.
         follow_up_at = slot_end
+        follow_up_id = None
         if not late_follow_up_presence_read_enabled():
             wake_attribution.presence('disabled')
         else:
@@ -271,11 +273,17 @@ def enqueue(
                 # one follow-up for the write, so its speech is grouped within a minute; an End, a Finish and a
                 # native ready keep their own immediate wakes above.
                 follow_up_at = (scheduled // RELAXED_FOLLOW_UP_SLOT_SECONDS + 1) * RELAXED_FOLLOW_UP_SLOT_SECONDS
+                if late_follow_up_minute_name_enabled():
+                    # SCA-6050: due at the next minute's first second, so it takes that minute's ordinary name.
+                    # The next minute's first write is refused by it (and follows up as any refused write) instead
+                    # of creating a second pass a second later; a task already holding the name (a write or a
+                    # builder wake due in that minute) absorbs this write instead.
+                    follow_up_id = f'{prefix}-{follow_up_at // 60}'
         try:
             late = enqueue_named_task(
                 builder_queue,
                 url,
-                f'{task_id}-late-{follow_up_at}',
+                follow_up_id or f'{task_id}-late-{follow_up_at}',
                 {'uid': uid, **card_trace.wake_clock(uid, follow_up_at)},
                 schedule_at=follow_up_at,
             )

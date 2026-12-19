@@ -21,6 +21,7 @@ still escape this structural scan; production shadow
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,8 @@ CONVERSATION_MODULE_MARKERS = (
 WRITE_METHODS = frozenset({'update', 'set', 'create', 'update_conversation'})
 DELETE_METHODS = frozenset({'delete', 'recursive_delete'})
 BUMP_HELPERS = frozenset({'bump_conversation_epoch', 'bump_conversation_epochs'})
+# Text pre-filter: a unit without one of these attribute calls cannot be a candidate.
+WRITE_CALL = re.compile(r'\.\s*(?:' + '|'.join(sorted(WRITE_METHODS | DELETE_METHODS)) + r')\b')
 
 BUMP = 'bump'
 NOT_LIVE = 'not_live'
@@ -527,7 +530,7 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
     ),
-    'backend/routers/payment.py::upgrade_subscription_endpoint': _writer(
+    'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,
         "The 'status' dicts are Stripe data and responses. Its only conversation write is unlock_all_conversations, which sets is_locked=False (database/conversations.py:5697). It never sets a closed flag or status.",
     ),
@@ -562,6 +565,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
+    ),
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,
@@ -783,9 +790,18 @@ def _calls_bump(unit: ast.AST) -> bool:
 def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
-    tree = ast.parse(source, filename=relative_path)
+    return _tree_candidates(ast.parse(source, filename=relative_path), source, relative_path)
+
+
+def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
+    lines = source.splitlines()
     helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
+    found = {}
+    for name, unit in _units(tree):
+        start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
+        if WRITE_CALL.search('\n'.join(lines[start - 1 : unit.end_lineno])) and _candidate(unit, helpers):
+            found[f'{relative_path}::{name}'] = unit
+    return found
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
@@ -827,11 +843,22 @@ def source_files() -> list[Path]:
 
 
 def scan() -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
-    paths = source_files()
+    """Parse each source file once, and only a file that can hold a candidate (a
+    conversation marker and a write call) or a bump owner (a bump helper's name)."""
     found: dict[str, ast.AST] = {}
-    for path in paths:
-        found.update(candidates(path.read_text(encoding='utf-8'), path.relative_to(REPO_ROOT).as_posix()))
-    return found, all_units(paths)
+    units: dict[str, ast.AST] = {}
+    for path in source_files():
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding='utf-8')
+        if not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
+            continue
+        if not WRITE_CALL.search(source) and not any(helper in source for helper in BUMP_HELPERS):
+            continue
+        tree = ast.parse(source, filename=relative)
+        units.update({f'{relative}::{name}': unit for name, unit in _units(tree)})
+        if relative != EPOCH_MODULE:
+            found.update(_tree_candidates(tree, source, relative))
+    return found, units
 
 
 def main() -> int:

@@ -50,11 +50,16 @@ abstract final class LocalPlayback {
       if (uid.isEmpty) return LocalConversationAudio.none;
       final ledger = ServiceManager.instance().wal.getSyncs().phone;
       final wals = await ledger.getAllWals();
-      var audio = LocalConversationAudio.match(conversation, wals, ownerUid: uid);
+      // One pass over the warm ledger; a cold retry reuses its candidates instead of rescanning it.
+      final warm = LocalConversationAudio.candidates(conversation, wals, ownerUid: uid);
+      var audio = LocalConversationAudio.matchCandidates(conversation, warm);
       if (audio.coverage != LocalAudioCoverage.full) {
         // Older audio can sit outside the ledger's RAM working set: wal_index.sqlite still knows it (SCA-6336).
         final cold = await coldCandidates(ledger, conversation, uid);
-        if (cold.isNotEmpty) audio = LocalConversationAudio.match(conversation, [...wals, ...cold], ownerUid: uid);
+        if (cold.isNotEmpty) {
+          final coldMatches = LocalConversationAudio.candidates(conversation, cold, ownerUid: uid);
+          audio = LocalConversationAudio.matchCandidates(conversation, [...warm, ...coldMatches]);
+        }
       }
       if (audio.coverage != LocalAudioCoverage.full) return audio;
       for (final part in audio.parts) {

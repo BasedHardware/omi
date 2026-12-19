@@ -169,3 +169,18 @@ gateway:
   healthCheckPath: /health
   timeoutSeconds: 30
   connectionDrainingSeconds: 0
+
+# SCA-5987: live /v2/embedding on the batch L4 MPS clients (batch-pipeline-worker
+# liveEmbedding). One switch, percent of /v2/embedding traffic for the batch L4s:
+# 0 renders nothing new. 1-99 weights the shared-Gateway route (the Cloud Run
+# callers) between this release's -gw Service and serviceName; 100 also points
+# this release's ClusterIP Service, which the in-cluster callers (listen, pusher,
+# parakeet) use by DNS, at podSelector on targetPort, so every caller moves.
+# Plain Services cannot weight, so in-cluster callers move only at 100.
+# Rollback: 0 (both paths back to the T4 pods, which stay deployed).
+liveEmbeddingL4:
+  percent: 0
+  serviceName: ""
+  servicePort: 8080
+  podSelector: {}
+  targetPort: embedding

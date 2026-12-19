@@ -130,10 +130,18 @@ def test_failed_post_commit_read_keeps_batch_receipt_and_reconciles_other_rows(m
         )
 
     assert receipt == {'status': 'ok', 'updated_count': 2}
-    assert len(reminders) == 1
-    assert reminders[0]['action_item_id'] == 't2'
-    assert reminders[0]['completed'] is True
-    assert reminders[0]['status'] == 'completed'
+    assert len(reminders) == 2
+    # The unreadable row was committed as completed: its reminder is still cancelled.
+    assert reminders[0] == {
+        'user_id': 'u1',
+        'action_item_id': 't1',
+        'description': '',
+        'completed': True,
+        'due_at': None,
+    }
+    assert reminders[1]['action_item_id'] == 't2'
+    assert reminders[1]['completed'] is True
+    assert reminders[1]['status'] == 'completed'
     fallback.assert_called_once_with(
         component='other',
         from_mode='task_reminder_state_read',
@@ -141,3 +149,32 @@ def test_failed_post_commit_read_keeps_batch_receipt_and_reconciles_other_rows(m
         reason='other',
         outcome='degraded',
     )
+
+
+def test_failed_post_commit_read_on_a_rename_does_not_cancel_the_reminder(monkeypatch, reminders):
+    before = {'id': 't1', 'description': 'Synthetic task', 'completed': False}
+    monkeypatch.setattr(action_items_router, 'record_fallback', MagicMock())
+    with patch.object(action_items_router, 'action_items_db') as mock_db:
+        mock_db.get_action_item.side_effect = [before, RuntimeError('synthetic post-commit read unavailable')]
+        mock_db.batch_sync_update_action_items.return_value = _batch_result(['t1'])
+
+        sync_batch_update(SyncBatchRequest(items=[SyncBatchItem(id='t1', description='Renamed task')]), uid='u1')
+
+    assert reminders == []
+
+
+def test_failed_reminder_cancel_after_failed_read_keeps_batch_receipt(monkeypatch, reminders):
+    before = {'id': 't1', 'description': 'Synthetic task', 'completed': False}
+    monkeypatch.setattr(action_items_router, 'record_fallback', MagicMock())
+
+    def _raise(**_kwargs):
+        raise RuntimeError('synthetic fcm unavailable')
+
+    monkeypatch.setattr(action_items_router, 'sync_action_item_reminder', _raise)
+    with patch.object(action_items_router, 'action_items_db') as mock_db:
+        mock_db.get_action_item.side_effect = [before, RuntimeError('synthetic post-commit read unavailable')]
+        mock_db.batch_sync_update_action_items.return_value = _batch_result(['t1'])
+
+        receipt = sync_batch_update(SyncBatchRequest(items=[SyncBatchItem(id='t1', completed=True)]), uid='u1')
+
+    assert receipt == {'status': 'ok', 'updated_count': 1}

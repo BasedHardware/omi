@@ -6,11 +6,14 @@ on:
     branches: [main]
 permissions: {}
 jobs:
+  # Schedule runs only: Mobile App Checks uploads mobile-outcomes from its
+  # schedule-only post-merge-failure-issues job, so a main push run (restored
+  # for release evidence, SCA-9202) has no artifact to reconcile.
   report:
     if: >-
       github.event.workflow_run.path == '.github/workflows/mobile-app-checks.yml'
       && github.event.workflow_run.head_repository.full_name == github.repository
-      && contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.event == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

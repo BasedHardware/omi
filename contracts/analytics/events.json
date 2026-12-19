@@ -3682,7 +3682,13 @@
             "send_in_flight",
             "audio_save_failed",
             "auto_end_grace",
-            "codec_lookup_failed"
+            "codec_lookup_failed",
+            "tutorial_consumed",
+            "chat_quota",
+            "send_failed",
+            "unknown_button_state",
+            "no_flutter_engine",
+            "no_button_listener"
           ]
         }
       },
