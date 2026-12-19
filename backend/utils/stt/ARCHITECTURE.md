@@ -9,7 +9,10 @@ Parakeet runtime lives in `backend/parakeet/`.
 
 ```text
 routers/listen/receiver.py
-  -> streaming.py                 provider sockets and fallback selection
+  -> streaming.py                 fallback selection, circuits, Deepgram, facade re-exports
+     -> streaming_types.py        shared STT enums, typed rejections, language sets, pure helpers
+     -> streaming_modulate.py     Modulate Velma-2 WebSocket socket and rejection classifiers
+     -> streaming_parakeet.py     Parakeet batch-windowed and WebSocket streaming sockets
   -> vad_gate.py                  optional audio admission/remapping
   -> speaker_identity.py          provider epoch and conversation-local IDs
   -> routers/listen/transcripts.py
