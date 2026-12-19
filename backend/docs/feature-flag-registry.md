@@ -1089,7 +1089,7 @@ and an explicit empty literal renders as `''`.
 | `JOBSTORE_SHADOW_QUERY_PARITY` | Default off; literal on observes actual serving-query results on the dark PG copy without claiming or waking | backend | env | closed | — | — | — | — | keep | keep | — | margin |
 | `LISTEN_BATCH_RECONNECT_GRACE_SECONDS` | Mobile server-batch reconnect grace, default 120 seconds, clamped to 1..120; quiet/calendar/day/span deadlines win | backend | env | closed | — | — | — | — | keep | keep | — | capture-quality / Release |
 | `LISTEN_EDGE_ENABLED` | Default on for trusted LEP1 peers; disables LEP1 admission on new sockets | backend | env | closed | — | — | 1 (backend-listen (chart)) | — | keep | keep | — | Goal: Margin |
-| `LISTEN_EDGE_SHADOW_VAD` | Default off; measures LEP1 VAD decisions and rotations during the listen canary | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
+| `LISTEN_EDGE_SHADOW_VAD` | Default off; measures LEP1 VAD decisions and rotations during the listen canary | backend | env | closed | — | — | 1 (backend-listen (chart)) | — | keep | keep | — | Goal: Margin |
 | `LISTEN_EXTERNAL_FINALIZATION_NOTICE_ENABLED` | Default off. Send opcode 104 close notices for externally finalized live captures. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `LISTEN_FINALIZATION_DISPATCH_MODE` | Select conversation finalization dispatch lane | backend | env | closed | — | — | cloud_tasks | — | keep | keep | — | unowned |
 | `LISTEN_LOCAL_BYOK_FINALIZATION_ENABLED` | Default off. A key-bearing listener claims and runs Python BYOK finalization at process scope. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
@@ -1796,7 +1796,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `LEGAL_HOLD_DEFER_SINGLE_DELETE` — Default on; a conversation delete on an account under an active legal hold is accepted for the user (hidden, tombstoned, 204) and physically retained until release. false/off/0/no restores the previous behavior (non-cascade deletes erase; cascade deletes answer 409). (fail: open)
 - `LIFECYCLE_V2_MODE_SERVE_UID_SHA256S` — Serve cohort account digests in shadow mode, default empty; never raw account identifiers (fail: closed)
 - `LISTEN_BATCH_RECONNECT_GRACE_SECONDS` — Mobile server-batch reconnect grace, default 120 seconds, clamped to 1..120; quiet/calendar/day/span deadlines win (fail: closed)
-- `LISTEN_EDGE_SHADOW_VAD` — Default off; measures LEP1 VAD decisions and rotations during the listen canary (fail: closed)
 - `LISTEN_EXTERNAL_FINALIZATION_NOTICE_ENABLED` — Default off. Send opcode 104 close notices for externally finalized live captures. (fail: closed)
 - `LISTEN_FINALIZATION_EMPTY_STRUCTURE_MINIMUM_ENABLED` — Default on; a kept, decoded recovery with no enriched structure completes on the deterministic minimum instead of dead-lettering; false/0/off restores the typed refusal (fail: open)
 - `LISTEN_LOCAL_BYOK_FINALIZATION_ENABLED` — Default off. A key-bearing listener claims and runs Python BYOK finalization at process scope. (fail: closed)
