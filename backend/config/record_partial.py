@@ -38,7 +38,3 @@ def repair_due(row, now):
     return bool(
         isinstance(stamp, datetime) and stamp.tzinfo is not None and now - stamp.timestamp() >= INVENTORY_POLL_SECONDS
     )
-
-
-def workerd_enabled():
-    return os.getenv('GO_BATCH_PARTIAL_RECORD_ROUTE') == 'on'

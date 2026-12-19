@@ -39,7 +39,6 @@ type Intake struct {
 
 // UploadDetails holds upload metadata used for status polling.
 type UploadDetails struct {
-	PartialContent string
 	// EngineEpoch comes from the authenticated edge request, even on a
 	// retry whose existing chunk still carries older metadata.
 	EngineEpoch int64
@@ -112,14 +111,14 @@ type Ready func(context.Context, queue.Admitting) (*PlanObservation, error)
 // and owns chunk deduplication across distinct uploads with overlapping audio.
 func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails, ready Ready) (UploadReceipt, error) {
 	if a.Err() != nil || details.ContentID == "" || ready == nil {
-		return UploadReceipt{}, ErrAdmitScope
+		return UploadReceipt{}, ErrInvalid
 	}
 	return s.admit(ctx, a.Tenant(), input, details, &a, ready)
 }
 
 func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting, ready Ready) (UploadReceipt, error) {
 	if !details.ValidManifest() {
-		return UploadReceipt{}, ErrIngestManifest
+		return UploadReceipt{}, ErrInvalid
 	}
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
@@ -129,7 +128,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	if details.Kind != "" && details.Kind != ExternalUpload {
 		for _, key := range details.Keys {
 			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
-				return UploadReceipt{}, ErrRecordManifestKey
+				return UploadReceipt{}, ErrInvalid
 			}
 		}
 	}
@@ -162,7 +161,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 
 func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chunk, []IdempotencyKey, error) {
 	if uid == "" || len(input) == 0 || len(input) > 128 {
-		return nil, nil, ErrPrepareEnvelope
+		return nil, nil, ErrInvalid
 	}
 	chunks := make([]Chunk, len(input))
 	keys := make([]IdempotencyKey, len(input))
@@ -170,12 +169,9 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
 			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
 			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
-			return nil, nil, ErrPrepareAudio
+			return nil, nil, ErrInvalid
 		}
-		key, err := audioKey(uid, in)
-		if err != nil {
-			return nil, nil, err
-		}
+		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
 		keys[i] = key
 		chunks[i] = Chunk{UID: uid, Key: key, CaptureStart: in.CaptureStart, CaptureEnd: in.CaptureStart + in.Duration,
 			Metadata: in.Metadata, State: Silent}
@@ -186,7 +182,7 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 	if len(manifest) > 0 {
 		for _, key := range keys {
 			if !slices.Contains(manifest, key) {
-				return nil, nil, ErrPrepareManifestKey
+				return nil, nil, ErrInvalid
 			}
 		}
 		keys = manifest
@@ -216,7 +212,7 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 		return nil
 	}
 	if s.Objects == nil {
-		return ErrStageObjects
+		return ErrInvalid
 	}
 	// A concurrent admission can reuse this generation. Leave abandoned
 	// objects to the staging lifecycle even if our transaction fails.
@@ -242,19 +238,4 @@ func UploadHandle(keys []IdempotencyKey) string {
 func OriginalKey(content string, epoch int64) IdempotencyKey {
 	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
 	return IdempotencyKey(hex.EncodeToString(digest[:]))
-}
-
-func audioKey(uid string, in Audio) (IdempotencyKey, error) {
-	key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
-	// A partial fill and a later authoritative replacement can contain
-	// identical audio. They have different publication obligations.
-	var meta Metadata
-	if len(in.Metadata) > 0 && json.Unmarshal(in.Metadata, &meta) != nil {
-		return "", ErrInvalid
-	}
-	if meta.PartialContent != "" {
-		sum := sha256.Sum256([]byte("partial:" + meta.PartialContent + ":" + string(key)))
-		key = IdempotencyKey(hex.EncodeToString(sum[:]))
-	}
-	return key, nil
 }

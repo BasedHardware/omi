@@ -97,7 +97,6 @@ UPLOAD_FIELDS = {
     'record_partial_generation',
     'record_partial_page',
     'record_partial_content',
-    'record_partial_retry',  # Retry indices address the original page, independent of the surviving segment list.
     'server_batch_only',
 }
 WRITERS = ('utils/batch_pipeline/intake.py', 'utils/batch_pipeline/record_partial.py', 'utils/batch_pipeline/live.py')

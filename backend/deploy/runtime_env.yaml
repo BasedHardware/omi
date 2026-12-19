@@ -6851,7 +6851,6 @@ environments:
             GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
-            GO_BATCH_PARTIAL_RECORD_ROUTE: {value: 'off', category: rollout}
             GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED:
               value: 'true'
               category: ops_kill

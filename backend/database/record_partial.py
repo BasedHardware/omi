@@ -190,7 +190,6 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
             not config.enabled()
             or job.get('state') != 'record_pending'
             or not job.get('partial_coordinator')
-            or job.get('go_partial_page')
             or job.get('partial_run') != expected_run
         ):
             return False
@@ -202,8 +201,6 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         mark['generation'] = run['generation']
         if applied:
             mark['applied_generation'] = run['generation']
-        if expected_run and run['page'] != expected_run['page']:
-            job.pop('partial_retry', None)
         job.update(partial_run=run, available_at=run['next_inventory_at'] if run.get('complete') else now + 60)
         if run.get('retired_at'):
             job['state'] = 'partial_retired'

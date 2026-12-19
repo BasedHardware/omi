@@ -88,8 +88,6 @@ class Upload:
             _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
         key = chunk_key(self._owner, audio, capture_at)
-        if metadata.get('partial_content'):
-            key = hashlib.sha256(f"partial:{metadata['partial_content']}:{key}".encode()).hexdigest()
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -103,9 +101,6 @@ class Upload:
 
     def close(self):
         self._file.close()
-
-    def ordered_keys(self):
-        return [key for key, _ in self._chunks]
 
     def keys(self):
         return sorted({key for key, _ in self._chunks})
@@ -144,8 +139,7 @@ class Upload:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
             wire['kind'] = 'native_record'
-            if 'ranges' in record:
-                wire['record_ranges'] = record['ranges']
+            wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
                 wire['finish'] = record['finish']
         envelope = _json_bytes(wire)
@@ -212,24 +206,15 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _submit_failure(status, phase, error, detail=None):
+def _submit_failure(status, phase, error):
     """Classify the edge failure independently of the workerd rejection tag."""
-    if status == 422:
-        if phase == 'receipt_conflict':
-            return AdmissionFailure.RECEIPT_CONFLICT
-        if phase != 'http' and detail:
-            # Only the closed 422 subset may reach logs and metrics, even with a newer workerd.
-            try:
-                return AdmissionFailure(f'invalid_{detail}')
-            except ValueError:
-                pass
-        return AdmissionFailure.INVALID
     if status not in (0, 200):
         return {
             401: AdmissionFailure.UNAUTHORIZED,
             403: AdmissionFailure.FORBIDDEN,
             404: AdmissionFailure.MISSING,
             410: AdmissionFailure.GONE,
+            422: AdmissionFailure.INVALID,
         }.get(status, AdmissionFailure.HTTP)
     if phase == 'identity':
         return AdmissionFailure.IDENTITY
@@ -274,7 +259,6 @@ def _call(
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     status = 0
     reason = 'identity'
-    detail = None
     try:
         token = fetch_id_token(
             GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
@@ -303,8 +287,6 @@ def _call(
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
                 reason = tag if tag in _REJECTION_TAGS else 'http'
-                if path == ADMISSION_PATH and status == 422:
-                    detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -314,7 +296,7 @@ def _call(
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
-        failure = _submit_failure(status, reason, error, detail)
+        failure = _submit_failure(status, reason, error)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
@@ -350,7 +332,7 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
-def native_record_ready(uid: str, *, partial=False, declared_server_batch=False) -> bool:
+def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
@@ -361,7 +343,6 @@ def native_record_ready(uid: str, *, partial=False, declared_server_batch=False)
         and type(reply.get('version')) is int
         and reply['version'] == 1
         and reply.get('native_record') is True
-        and (not partial or reply.get('partial_record') is True)
         and (not declared_server_batch or reply.get('declared_server_batch') is True)
     )
 

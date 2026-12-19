@@ -2484,10 +2484,7 @@ overlay:
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           # SCA-9468 / SCA-7495: enable external Record settlement alongside GO_BATCH_RECORD_WAL_ROUTE=on. Rollback: 'false'.
           GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: {value: 'true', category: rollout}
-          GO_BATCH_PARTIAL_RECORD_ROUTE:
-            value: 'off'
-            category: rollout
-          # SCA-7495 (David approved 2026-12-19): default-on ops_kill for routing declared server_batch_only Record into Go workerd. Rollback: 'false'.
+          # SCA-7495 (David approved 2026-12-19, event:ev-97b5fa7d254b8e7381fa): default-on ops_kill for routing declared server_batch_only Record into Go workerd. Rollback: 'false'.
           GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'true', category: ops_kill}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
             value: 'on'

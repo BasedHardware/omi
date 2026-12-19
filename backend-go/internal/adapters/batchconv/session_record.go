@@ -84,10 +84,6 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 		if err != nil {
 			return err
 		}
-		// A silent gap fill cannot remove provisional text or stamp an empty recording.
-		if request.Plan.Binding.Partial && request.Plan.Span.TerminalEmptyOutcome != "" {
-			continue
-		}
 		_, err = w.ReplaceRecord(ctx, a, request)
 		if isTerminalRecordError(err) {
 			return session.ErrDeleted
@@ -115,7 +111,6 @@ func (w RecordWriter) recordRequest(row session.Session, binding RecordBinding, 
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return RecordRequest{}, session.ErrInvalid
 	}
-	binding.Partial = meta.PartialContent != ""
 	media, err := decodeSpeech(c, meta, row.ConversationID)
 	if err != nil {
 		return RecordRequest{}, err

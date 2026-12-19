@@ -187,29 +187,25 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return err
 	}
 	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids, c.metadata->>'partial_content' IS NOT NULL,
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL
-        AND c.metadata->>'partial_published' IS NULL`, a.Tenant(), id)
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
 	if err != nil {
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
-	var handles, fills []string
+	var handles []string
 	for results.Next() {
 		var c session.Chunk
 		var ids []string
-		var fill bool
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &fill, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
 		}
 		if c.Kind == session.ExternalUpload {
 			handles = append(handles, ids...)
-		} else if fill {
-			fills = append(fills, string(c.Key))
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
@@ -225,9 +221,6 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return tx.Commit(ctx)
 	}
 	if err != nil {
-		return err
-	}
-	if err = markFillsPublished(ctx, tx, a.Tenant(), fills); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
@@ -278,18 +271,6 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func markFillsPublished(ctx context.Context, tx pgx.Tx, uid string, fills []string) error {
-	// Once a fill is visible, rebuilding a later revision must never
-	// reinsert it over a subsequent user edit or complete replacement.
-	if len(fills) > 0 {
-		if _, err := tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"partial_published":true}'::jsonb
-            WHERE uid=$1 AND chunk_key=ANY($2)`, uid, fills); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

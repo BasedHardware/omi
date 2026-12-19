@@ -139,7 +139,7 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
 			return err
 		}
-		if hydrateErr := hydrateDetailMultipart(tx, id, &row, includeDiscarded); hydrateErr != nil {
+		if hydrateErr := s.hydrateDetailMultipart(tx, owner, id, &row, includeDiscarded); hydrateErr != nil {
 			return hydrateErr
 		}
 		wait := row.wait
@@ -178,13 +178,13 @@ func (row storedDetail) checkSource(source *string) error {
 	return nil
 }
 
-func hydrateDetailMultipart(tx docstore.TenantReadTx, id string, row *storedDetail, includeDiscarded bool) error {
+func (s *Store) hydrateDetailMultipart(tx docstore.TenantReadTx, owner, id string, row *storedDetail, includeDiscarded bool) error {
 	manifest, ok := row.Transcript.(map[string]any)
 	if !ok || manifest["format"] != multipartFormat || row.Protection != "standard" ||
 		rules.Detail(row.access(), includeDiscarded) != rules.Visible {
 		return nil
 	}
-	parts, err := readMultipart(tx, id, manifest)
+	parts, err := readMultipart(tx, owner, id, manifest, s.codec)
 	if err != nil {
 		return err
 	}

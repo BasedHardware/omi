@@ -430,35 +430,3 @@ func TestNativeRecordSoftDeletedTargetRetiresSession(t *testing.T) {
 		t.Fatalf("retired session must not retry: %v %v", err, f.ops)
 	}
 }
-
-func TestPartialRecordPreservesTextUntilAuthoritativeFinish(t *testing.T) {
-	f := openRecordFixture(t, nil)
-	before := f.rawTranscript()
-	page := recordAdmission(f.audio, sessionRecordWire{Kind: session.NativeRecord})
-	page.Chunks[0].Meta.PartialContent = strings.Repeat("a", 64)
-	if code := f.post(f.uid, page); code != http.StatusOK {
-		t.Fatalf("page: %d", code)
-	}
-	f.settle()
-	f.scope(func(a queue.Admitting) error {
-		for range 2 {
-			if err := f.store.Publish(t.Context(), a, f.sid, time.Now().Add(time.Minute), f.runtime.records.writer); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if got := f.rawTranscript(); got != before || f.state().dirty || len(f.state().finish) > 0 {
-		t.Fatalf("partial: %v %+v", got, f.state())
-	}
-	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
-		t.Fatal(code)
-	}
-	f.settle()
-	if err := f.runtime.publish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.transcript(); len(got) != 1 || got[0] != "Batch words." || f.ops["record/write"] != 2 {
-		t.Fatalf("reseal: %v %v", got, f.ops)
-	}
-}

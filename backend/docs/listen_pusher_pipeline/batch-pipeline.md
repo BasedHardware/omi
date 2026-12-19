@@ -300,10 +300,6 @@ transport failure keeps the upload retryable. Native record custody is unchanged
 Vendor speech evidence ends at the decoded WAV duration, before the minimum
 speech check.
 
-HTTP 422 adds an optional, fixed `X-Omi-Session-Rejection-Detail` for
-[diagnostics](changes/2026-12-19-go-session-422.md). Sync still returns 503
-with `Retry-After: 30`.
-
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing

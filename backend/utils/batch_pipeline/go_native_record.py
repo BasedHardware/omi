@@ -1,4 +1,4 @@
-"""Route a sealed native recording or an independently fenced partial page to the Go session log (Go Batch Phase 2a, SCA-4373).
+"""Route a sealed native recording to the Go session log (Go Batch Phase 2a, SCA-4373).
 
 Protected and external owners have separate default-off switches. An external
 live-only owner can start a handoff atomically with the first native claim.
@@ -311,13 +311,13 @@ def _server_batch_marked(pending, current) -> bool:
     )
 
 
-def _declared_server_batch_eligible(pending, current, *, page=None) -> bool:
+def _declared_server_batch_eligible(pending, current) -> bool:
     """Declared-language server_batch_only captures route to Go workerd behind its ops_kill."""
     from config.server_batch import SUPPORTED
     from config.stt_provider_policy import normalized_stt_language
     from utils.batch_pipeline import live_receipt_overlap
 
-    if page is not None or not declared_server_batch_native_record_enabled():
+    if not declared_server_batch_native_record_enabled():
         return False
     snapshot = pending.get('record_snapshot') or {}
     language = snapshot.get('language') if snapshot else current.get('language')
@@ -332,7 +332,7 @@ def _declared_server_batch_eligible(pending, current, *, page=None) -> bool:
     return True
 
 
-def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> str | None:
+def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
@@ -340,10 +340,7 @@ def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> st
     revision = current.get('record_upload_revision')
     if current.get('record_lane_owner') != 'batch_live_v1':
         return 'not_native'
-    if page is None and (
-        current.get('record_audio_partial')
-        or (pending.get('partial_coordinator') and not (pending.get('partial_run') or {}).get('complete'))
-    ):
+    if current.get('record_audio_partial') or pending.get('partial_coordinator'):
         return 'partial'
     # A discarded target has a restore obligation workerd cannot honor yet.
     if current.get('deleted') or current.get('discarded'):
@@ -356,7 +353,7 @@ def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> st
     # WAL custody stays on Python; never mix lanes for one recording.
     if current.get('record_wal_handoff_present'):
         return 'wal_present'
-    if type(revision) is not int or revision < (0 if page is not None else 1):
+    if type(revision) is not int or revision < 1:
         return 'revision'
     # Profile distrust forces multi. Otherwise Python proves the snapshot's auto language only.
     if untrusted_pin:
@@ -366,7 +363,7 @@ def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> st
         language = snapshot.get('language') if snapshot else current.get('language')
         if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
             return 'server_batch_only_auto'
-        if not _declared_server_batch_eligible(pending, current, page=page):
+        if not _declared_server_batch_eligible(pending, current):
             return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
@@ -448,7 +445,6 @@ def _claim(
     lease_until,
     external_evidence=None,
     enroll=False,
-    page=None,
     declared_server_batch=False,
 ):
     """Write the Go fence and marker before workerd sees audio.
@@ -468,8 +464,6 @@ def _claim(
     def body(tx):
         latest = tx.get('jobs', segment)
         fence = tx.get('content', _fence_key(uid, content))
-        if latest.get('go_partial_page'):
-            return 'live'
         if latest.get('state') != 'record_pending' or (fence and not go_owned(fence)):
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
@@ -495,28 +489,17 @@ def _claim(
         if (
             not cid
             or latest.get('owner_id') != uid
-            or (
-                page is None
-                and latest.get('partial_coordinator')
-                and not (latest.get('partial_run') or {}).get('complete')
-            )
-            or record_identity(uid, cid) != (latest.get('record_content_id'), segment)
-            or (page is None and latest.get('record_content_id') != content)
+            or latest.get('partial_coordinator')
+            or latest.get('record_content_id') != content
+            or record_identity(uid, cid) != (content, segment)
         ):
             return 'stale'
         row = tx.get('conversations', f'{uid}/{cid}')
         barrier = require_record_audio_barrier(row)
-        if page is not None:
-            from utils.batch_pipeline.go_partial_record import valid_claim
-
-            if not (
-                external and (enroll or EXTERNAL_PIN in owner) and valid_claim(tx, latest, row, page, content, barrier)
-            ):
-                return 'stale'
         if (
             barrier['record_upload_revision'] != marker['upload_revision']
             or barrier['record_lane_owner'] != 'batch_live_v1'
-            or (page is None and barrier['record_audio_partial'])
+            or barrier['record_audio_partial']
             or row.get('record_wal_handoff_present')
             or row.get('deleted')
             or row.get('discarded')
@@ -542,8 +525,7 @@ def _claim(
                 from config.stt_provider_policy import normalized_stt_language
 
                 if (
-                    page is not None
-                    or not declared_server_batch_native_record_enabled()
+                    not declared_server_batch_native_record_enabled()
                     or not (snapshot_server_batch or row_server_batch)
                     or normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED
                 ):
@@ -556,7 +538,7 @@ def _claim(
                 or row.get('language') != language
                 or (not byok and (latest.get('policy') or {}).get('provider_reason') == 'byok')
                 or not row.get('private_cloud_sync_enabled')
-                or (page is None and record_intake_priority(barrier['finished_at'], now, gpu=True) != Priority.FRESH)
+                or record_intake_priority(barrier['finished_at'], now, gpu=True) != Priority.FRESH
             ):
                 return 'stale'
             if enroll:
@@ -579,13 +561,18 @@ def _claim(
                         'handoff_started_at': datetime.fromtimestamp(now, timezone.utc),
                     },
                 )
+        preserved_usage = (
+            {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
+            if fence.get('usage_committed_at') is not None
+            else {}
+        )
         tx.put(
             'content',
             _fence_key(uid, content),
             {
+                **preserved_usage,
                 'engine': 'go',
                 'kind': KIND,
-                **({'partial_content': content, 'page_keys': marker['page_keys']} if page is not None else {}),
                 **({'server_batch_only': True, 'byok': bool(marker.get('byok'))} if declared_server_batch else {}),
                 'engine_epoch': marker['engine_epoch'],
                 'job_id': marker['handle'],
@@ -597,10 +584,7 @@ def _claim(
                 'routed_at': now,
             },
         )
-        if page is None:
-            latest[MARKER] = marker
-        else:
-            latest['go_partial_page'] = content
+        latest[MARKER] = marker
         latest['available_at'] = now + POLL_SECONDS
         tx.put('jobs', segment, latest)
         return 'claimed'
@@ -644,8 +628,14 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
                 return 'held'
         elif in_flight(fence, now) or (observed != 'failed' and not absence_terminal(fence)):
             return 'held'
-        # Python's admit treats an empty ledger row like no row.
-        tx.put('content', _fence_key(uid, content), {})
+        # Python's admit treats an empty ledger row like no row; preserve committed
+        # usage fields across reseal handback so neither engine double-bills.
+        preserved_usage = (
+            {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
+            if fence.get('usage_committed_at') is not None
+            else {}
+        )
+        tx.put('content', _fence_key(uid, content), preserved_usage)
         latest = tx.get('jobs', segment)
         if MARKER in latest:
             latest.pop(MARKER)
@@ -692,17 +682,31 @@ def _valid_declared_speech_seconds(status) -> float | None:
     return float(seconds)
 
 
+_PRESERVED_USAGE_FIELDS = (
+    'usage_committed_at',
+    'usage_committed_seconds',
+    'usage_steps',
+    'usage_step_times',
+    'allowance_billed_seconds',
+    'allowance_billing_started_at',
+)
+
+
 def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, now):
-    """Commit paid-once usage for a declared server_batch_only Go native Record completion."""
+    """Commit paid-once usage for a declared server_batch_only Go native Record completion.
+
+    Reseals carry prior committed usage on the content ledger and bill only any
+    incremental whole-second speech delta above ``usage_committed_seconds``.
+    """
     client = getattr(store, 'client', None) or getattr(getattr(store, 'store', None), 'client', None)
     if client is not None and hasattr(client, 'transaction'):
         from database.batch_pipeline_backfill_usage import publish, usage_updates
-        from database.batch_pipeline_projection_usage import charge_chain, commit_usage
+        from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain
         from database.llm_usage import resolve_usage_plan_id
         from database.monthly_usage_totals import queue_increment
         from database.sync_content_documents import collection_name
         from utils.batch_pipeline.contracts import ProjectionBinding
-        from utils.batch_pipeline.projection import record_speech_steps
+        from utils.batch_pipeline.speech_steps import record_speech_steps
 
         ledger_ref = (
             client.collection('users')
@@ -712,22 +716,51 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
         )
         binding = ProjectionBinding(uid, handle, content, (content,), record_origin=True, native_record=True)
         stamp = datetime.fromtimestamp(now, timezone.utc)
+        hour_key = stamp.strftime('%Y-%m-%d-%H')
         plan = resolve_usage_plan_id(uid, firestore_client=client) if int(speech_seconds) else None
-        accounting = {
-            'hour': stamp.strftime('%Y-%m-%d-%H'),
-            'updates': (
-                usage_updates(stamp, int(speech_seconds), plan, source='record_batch') if int(speech_seconds) else {}
-            ),
-        }
 
         def debit(tx):
             ledger = ledger_ref.get(transaction=tx).to_dict() or {}
             if not _same_fence(ledger, handle, token):
                 raise RuntimeError('declared native record fence changed')
-            if ledger.get('usage_committed_at') is not None:
+            if ledger.get('usage_committed_at') is None:
+                accounting = {
+                    'hour': hour_key,
+                    'updates': (
+                        usage_updates(stamp, int(speech_seconds), plan, source='record_batch')
+                        if int(speech_seconds)
+                        else {}
+                    ),
+                }
+                commit_usage(client, tx, ledger_ref, ledger, binding, accounting, speech_seconds, now, queue_increment)
+                return ([0.0, speech_seconds], [now]) if speech_seconds > 0 else ([0.0], [])
+            prior_seconds = float(ledger.get('usage_committed_seconds') or 0.0)
+            if speech_seconds <= prior_seconds:
                 return charge_chain(ledger)
-            commit_usage(client, tx, ledger_ref, ledger, binding, accounting, speech_seconds, now, queue_increment)
-            return [0.0, speech_seconds], [now]
+            delta = max(0, int(speech_seconds) - int(prior_seconds))
+            updates = usage_updates(stamp, delta, plan, source='record_batch') if delta > 0 else {}
+            if updates:
+                owner_ref = client.collection('users').document(uid)
+                tx.set(owner_ref.collection('hourly_usage').document(hour_key), updates, merge=True)
+                queue_increment(tx, owner_ref, datetime.strptime(hour_key, '%Y-%m-%d-%H'), updates)
+            steps, times = extend_chain(*charge_chain(ledger), speech_seconds, now)
+            previous_billed = ledger.get('allowance_billed_seconds')
+            billed = (
+                previous_billed + delta
+                if type(previous_billed) is int and 0 <= previous_billed <= int(prior_seconds)
+                else None
+            )
+            tx.update(
+                ledger_ref,
+                {
+                    'usage_committed_at': stamp,
+                    'usage_committed_seconds': speech_seconds,
+                    'usage_steps': steps,
+                    'usage_step_times': times,
+                    'allowance_billed_seconds': billed,
+                },
+            )
+            return steps, times
 
         steps, times = publish(client, uid, debit)
         record_speech_steps(binding, 'record_batch', steps, times, now)
@@ -737,9 +770,10 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
         fence = tx.get('content', _fence_key(uid, content))
         if not _same_fence(fence, handle, token):
             return False
-        if fence.get('usage_committed_at') is None:
+        prior_seconds = float(fence.get('usage_committed_seconds') or 0.0)
+        if fence.get('usage_committed_at') is None or speech_seconds > prior_seconds:
             fence['usage_committed_at'] = datetime.fromtimestamp(now, timezone.utc)
-            fence['usage_committed_seconds'] = speech_seconds
+            fence['usage_committed_seconds'] = max(prior_seconds, speech_seconds)
             tx.put('content', _fence_key(uid, content), fence)
         return True
 
@@ -776,7 +810,7 @@ async def _settle(store, uid, content, segment, fence, now):
             return await held('held_unconfirmed', 'absent' if state is None else 'failed')
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
-    if state == 'completed':
+    if state in ('completed', 'partial_failure'):
         declared_server_batch = fence.get('server_batch_only') is True
         speech_seconds = _valid_declared_speech_seconds(status)
         if declared_server_batch and not fence.get('byok'):
@@ -789,7 +823,9 @@ async def _settle(store, uid, content, segment, fence, now):
                 _observe('fence_lost', content)
                 return {'outcome': 'go_fence_lost'}
         if await run_blocking(db_executor, _close, store, segment, handle, status, now):
-            outcome = 'completed_partial' if status.get('failed_segments') else 'completed'
+            outcome = (
+                'completed_partial' if (state == 'partial_failure' or status.get('failed_segments')) else 'completed'
+            )
             mode = 'server_batch_declared' if declared_server_batch else 'live'
             _observe(outcome, content)
             _count(COMPLETIONS.labels(mode, outcome))
@@ -820,23 +856,8 @@ async def _terminal(uid, fence, now) -> bool:
     state, _ = await _status(uid, fence.get('job_id'))
     if not absence_terminal(fence):
         # No accepted reply is recorded: only workerd's own terminal status counts.
-        return state in ('completed', 'failed')
-    return state in (None, 'completed', 'failed')
-
-
-async def settle_page(store, pending, now):
-    from utils.batch_pipeline.go_partial_record import release
-
-    uid, content = pending['owner_id'], pending['go_partial_page']
-    fence = await _read_fence(store, uid, content)
-    if not go_owned(fence) or fence.get('partial_content') != content:
-        return
-    state, status = await _status(uid, fence['job_id'])
-    if state not in {'completed', 'failed', 'partial_failure'}:
-        _observe('stalled' if _stalled(fence, now) else 'pending', content)
-        return
-    if await run_blocking(db_executor, release, store, pending, content, fence['claim_token'], now, status=status):
-        _observe('completed_partial' if status.get('failed_page_keys') else 'completed', content)
+        return state in ('completed', 'partial_failure', 'failed')
+    return state in (None, 'completed', 'partial_failure', 'failed')
 
 
 async def resume(store, pending, current, *, now=None):
@@ -847,9 +868,6 @@ async def resume(store, pending, current, *, now=None):
     may replace exactly the named terminal fence; otherwise the Go outcome.
     """
     uid = pending['owner_id']
-    if pending.get('go_partial_page'):
-        await settle_page(store, pending, time.time() if now is None else now)
-        return {'outcome': 'partial'}
     if not pending.get(MARKER) and not native_record_owner_listed(uid):
         return None
     now = time.time() if now is None else now
@@ -886,7 +904,6 @@ async def route(
     *,
     untrusted_pin=False,
     provider_finish=False,
-    page=None,
     verified_terminal_handle=None,
     verified_terminal_token=None,
     now=None,
@@ -902,14 +919,9 @@ async def route(
         _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
-    if page is None:
-        observe_serving_effect(now, completed=False)
+    observe_serving_effect(now, completed=False)
     content, segment = pending['record_content_id'], pending['segment_id']
-    if page is not None:
-        content = page.content
     fence = await _read_fence(store, uid, content)
-    if page is not None and fence:
-        return {'outcome': 'partial'}
     if fence and not go_owned(fence):
         _observe('python_owned', content)
         return None
@@ -935,15 +947,16 @@ async def route(
         return {'outcome': 'go_held'}
 
     byok = pending.get('record_validated_byok') is True
-    fresh = record_intake_priority(current.get('finished_at'), now, gpu=True) == Priority.FRESH
     external_evidence = None
-    if external_native_record_enabled(uid) and not provider_finish and (fresh or page is not None):
+    if (
+        external_native_record_enabled(uid)
+        and not provider_finish
+        and record_intake_priority(current.get('finished_at'), now, gpu=True) == Priority.FRESH
+    ):
         external_evidence = (pending['privacy_generation'], current.get('language'), byok)
     if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
         return await decline('ineligible', 'external_route')
-    if page is not None and (byok or external_evidence is None):
-        return None
-    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin, page=page)
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
@@ -956,13 +969,8 @@ async def route(
 
     pin = await run_blocking(db_executor, owner_pin, uid, store)
     enroll = external_evidence is not None and not fence and pin.engine == 'python' and pin.epoch < 2**63 - 1
-    declared_server_batch = page is None and _server_batch_marked(pending, current)
-    if page is not None:
-        if not (enroll or pin.admits_go) or not await run_blocking(
-            sync_executor, go_session.native_record_ready, uid, partial=True
-        ):
-            return None
-    elif declared_server_batch:
+    declared_server_batch = _server_batch_marked(pending, current)
+    if declared_server_batch:
         if not (enroll or pin.admits_go):
             return await decline('pin_not_go')
         if not await run_blocking(sync_executor, go_session.native_record_ready, uid, declared_server_batch=True):
@@ -995,21 +1003,15 @@ async def route(
                         'client_device_id': current.get('client_device_id') or '',
                         'conversation_id': pending['conversation_id'],
                         'is_locked': False,
-                        'fresh': fresh if page is not None else True,
-                        **({'partial_content': content} if page is not None else {}),
+                        'fresh': True,
                         'untrusted_capture': False,
                     },
                 )
         except Exception as error:
             return await decline('audio_unavailable', type(error).__name__)
         # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
-        if page is None:
-            finish = await run_blocking(sync_executor, finish_evidence, current, revision)
-            record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
-        else:
-            record = {}
-            if len(set(upload.ordered_keys())) != len(units):
-                return None
+        finish = await run_blocking(sync_executor, finish_evidence, current, revision)
+        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
         handle = upload.handle()
         token = uuid.uuid4().hex
         # Minted from the clock now, after audio preparation; never earlier than ``now``.
@@ -1022,8 +1024,6 @@ async def route(
             'routed_at': now,
             **({'server_batch_only': True, 'byok': byok} if declared_server_batch else {}),
         }
-        if page is not None:
-            marker['page_keys'] = upload.ordered_keys()
         claimed = await run_blocking(
             db_executor,
             _claim,
@@ -1038,7 +1038,6 @@ async def route(
             lease_until=lease_until,
             external_evidence=external_evidence,
             enroll=enroll,
-            page=page,
             declared_server_batch=declared_server_batch,
         )
         if claimed == 'stale':
@@ -1055,18 +1054,12 @@ async def route(
                 sync_executor,
                 upload.submit,
                 len(units),
-                'backfill' if page is not None and not fresh else 'fresh',
+                'fresh',
                 record=record,
                 send_by=send_deadline(lease_until),
             )
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
-            if page is not None:
-                from utils.batch_pipeline.go_partial_record import release
-
-                if await run_blocking(db_executor, release, store, pending, content, token, now, refused=True):
-                    _observe('fallback_refused', content)
-                return {'outcome': 'partial'}
             result = await run_blocking(
                 db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True
             )

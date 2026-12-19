@@ -3,25 +3,20 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -309,58 +304,5 @@ func TestCrashAfterStagePreservesSharedGeneration(t *testing.T) {
 	if err != nil || !receipt.Inserted || len(receipt.Chunks) != 1 || receipt.Chunks[0].Object.Generation != 1 ||
 		objects.creates != 1 || objects.deletes != 0 {
 		t.Fatalf("retry failed to reuse generation: %+v %v", receipt, err)
-	}
-}
-
-func TestPartialRecordReplayThenCompleteReseal(t *testing.T) {
-	b := openRecordBench(t, true)
-	audio := speechSessionWAV(1)
-	page := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord})
-	content := strings.Repeat("a", 64)
-	page.Chunks[0].Meta.PartialContent = content
-	fullKey := session.Key("owner", recordCapture, sha256.Sum256(audio))
-	sum := sha256.Sum256([]byte("partial:" + content + ":" + string(fullKey)))
-	page.Keys = []session.IdempotencyKey{session.IdempotencyKey(fmt.Sprintf("%x", sum))}
-	for range 2 {
-		if code := b.post("owner", page); code != http.StatusOK {
-			t.Fatalf("page: %d", code)
-		}
-	}
-	if b.count("SELECT count(*) FROM session_chunks WHERE metadata->>'partial_content' IS NOT NULL") != 1 || b.count("SELECT count(*) FROM sessions WHERE finish IS NOT NULL OR record_ranges != '[]'::jsonb") != 0 {
-		t.Fatal("replay changed custody or created seal evidence")
-	}
-	page.Finish = &session.Finish{JobID: "finish", Revision: 1, UploadRevision: 2, SealedAt: recordCapture + 60}
-	page.RecordRanges = []session.RecordRange{{Start: recordCapture, End: recordCapture + 1, Revision: 2}}
-	if code := b.post("owner", page); code != http.StatusUnprocessableEntity {
-		t.Fatal("partial page claimed Finish")
-	}
-	full := recordAdmission(audio, page.sessionRecordWire)
-	full.Keys = []session.IdempotencyKey{fullKey}
-	if code := b.post("owner", full); code != http.StatusOK {
-		t.Fatalf("reseal: %d", code)
-	}
-	if b.count("SELECT count(*) FROM session_chunks") != 2 || b.count("SELECT count(*) FROM sessions WHERE finish IS NOT NULL") != 1 {
-		t.Fatal("lost full replacement or Finish")
-	}
-}
-
-func TestPartialRecordReadiness(t *testing.T) {
-	const path = "/internal/batch/session-native-ready"
-	secret := []byte("synthetic-edge-key-at-least-32-bytes")
-	subject := base64.RawURLEncoding.EncodeToString([]byte("owner")) + ":125"
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(http.MethodGet + "\n" + path + "\n" + subject))
-	for _, enabled := range []bool{false, true} {
-		edge := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}, nativeRecord: enabled}
-		mux := http.NewServeMux()
-		edge.mount(mux)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
-		req.Header.Set("X-Omi-Session-Owner", subject+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
-		response := httptest.NewRecorder()
-		mux.ServeHTTP(response, req)
-		var ready map[string]any
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil || ready["partial_record"] != enabled || ready["declared_server_batch"] != enabled {
-			t.Fatal("partial and declared_server_batch readiness did not match native admission")
-		}
 	}
 }

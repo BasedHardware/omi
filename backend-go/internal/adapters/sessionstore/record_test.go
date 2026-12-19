@@ -74,24 +74,22 @@ func TestRecordKindsKeepTheirOwnSessionsAndEvidence(t *testing.T) {
 	refused := map[string]struct {
 		details session.UploadDetails
 		chunk   session.Chunk
-		detail  string
 	}{
-		"unknown kind":           {session.UploadDetails{Files: 1, Lane: "fresh", Kind: "phone"}, recordChunk(103, "a", ""), "store_envelope"},
-		"external with ranges":   {session.UploadDetails{Files: 1, Lane: "fresh", RecordRanges: ranges}, recordChunk(103, "b", ""), "record_external"},
-		"native without ranges":  {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord}, recordChunk(103, "c", "recording"), "record_ranges"},
-		"WAL without ranges":     {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL}, recordChunk(103, "c2", ""), "record_ranges"},
-		"native all silent":      {native, session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, 103, sha256.Sum256([]byte("silent"))), CaptureStart: 103, CaptureEnd: 104, State: session.Silent}, "record_unbound"},
-		"native without target":  {native, recordChunk(103, "d", ""), "bind_target"},
-		"outside the seal":       {native, recordChunk(500, "e", "recording"), "record_coverage"},
-		"WAL with a Finish":      {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 9}}, recordChunk(103, "f", ""), "record_finish"},
-		"Finish of another seal": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 2, SealedAt: 9}}, recordChunk(103, "g", "recording"), "record_finish"},
-		"replay as another kind": {native, recordChunk(101, "wal", "recording"), "chunk_kind"},
-		"target of another kind": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges}, recordChunk(103, "h", "recording"), "bind_kind"},
+		"unknown kind":           {session.UploadDetails{Files: 1, Lane: "fresh", Kind: "phone"}, recordChunk(103, "a", "")},
+		"external with ranges":   {session.UploadDetails{Files: 1, Lane: "fresh", RecordRanges: ranges}, recordChunk(103, "b", "")},
+		"native without ranges":  {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord}, recordChunk(103, "c", "recording")},
+		"WAL without ranges":     {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL}, recordChunk(103, "c2", "")},
+		"native all silent":      {native, session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, 103, sha256.Sum256([]byte("silent"))), CaptureStart: 103, CaptureEnd: 104, State: session.Silent}},
+		"native without target":  {native, recordChunk(103, "d", "")},
+		"outside the seal":       {native, recordChunk(500, "e", "recording")},
+		"WAL with a Finish":      {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 9}}, recordChunk(103, "f", "")},
+		"Finish of another seal": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 2, SealedAt: 9}}, recordChunk(103, "g", "recording")},
+		"replay as another kind": {native, recordChunk(101, "wal", "recording")},
+		"target of another kind": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges}, recordChunk(103, "h", "recording")},
 	}
 	for name, c := range refused {
-		_, err := admitRecord(t, s, q, c.details, c.chunk)
-		if !errors.Is(err, session.ErrInvalid) || session.AdmissionDetail(err) != c.detail {
-			t.Errorf("%s: %v, detail %q, want %q", name, err, session.AdmissionDetail(err), c.detail)
+		if _, err := admitRecord(t, s, q, c.details, c.chunk); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -141,7 +139,7 @@ func TestNativeFinishIsOrderedAndPromotionIsRecordedOnce(t *testing.T) {
 	}
 	conflict := first
 	conflict.JobID = "other"
-	if _, err := admitRecord(t, s, q, details(&conflict), chunk); !errors.Is(err, session.ErrFinishConflict) {
+	if _, err := admitRecord(t, s, q, details(&conflict), chunk); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("conflicting Finish: %v", err)
 	}
 	resealed := first

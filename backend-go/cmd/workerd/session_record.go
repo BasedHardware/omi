@@ -11,7 +11,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -51,37 +50,33 @@ type sessionRecordWire struct {
 // returns the admitted kind, or the refusal status. Malformed evidence is
 // 422 whether or not record kinds are enabled; well-formed record evidence
 // is 403 while they are off.
-func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int, string) {
+func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int) {
 	kind, known := w.Kind.Normalize()
 	if !known {
-		return "", http.StatusUnprocessableEntity, "record_kind"
-	}
-	page, valid := w.partialPage(kind, chunks)
-	if !valid {
-		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
+		return "", http.StatusUnprocessableEntity
 	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
-			return "", http.StatusUnprocessableEntity, "record_external_evidence"
+			return "", http.StatusUnprocessableEntity
 		}
-		return kind, 0, ""
+		return kind, 0
 	}
-	if _, ok := rules.MergeRanges(nil, w.RecordRanges); page == "" && (!ok || len(w.RecordRanges) == 0) {
-		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
+	if _, ok := rules.MergeRanges(nil, w.RecordRanges); !ok || len(w.RecordRanges) == 0 {
+		return "", http.StatusUnprocessableEntity
 	}
 	if f := w.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
 		!slices.ContainsFunc(w.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
-		return "", http.StatusUnprocessableEntity, "record_invalid_finish"
+		return "", http.StatusUnprocessableEntity
 	}
 	if kind == session.NativeRecord && slices.ContainsFunc(chunks, func(c sessionAudioWire) bool {
 		return c.Meta.ConversationID == "" || c.Meta.UntrustedCapture
 	}) {
-		return "", http.StatusUnprocessableEntity, "record_target"
+		return "", http.StatusUnprocessableEntity
 	}
 	if !enabled {
-		return "", http.StatusForbidden, ""
+		return "", http.StatusForbidden
 	}
-	return kind, 0, ""
+	return kind, 0
 }
 
 // recordPublisher publishes sessions by kind and promotes finished
@@ -142,22 +137,4 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
-}
-
-func (w sessionRecordWire) partialPage(kind session.Kind, chunks []sessionAudioWire) (string, bool) {
-	var page, target string
-	for i, c := range chunks {
-		if i == 0 {
-			page, target = c.Meta.PartialContent, c.Meta.ConversationID
-		}
-		if c.Meta.PartialContent != page || (page != "" && (c.Meta.ConversationID != target || c.Route != session.GPU)) {
-			return "", false
-		}
-	}
-	if page != "" {
-		if kind != session.NativeRecord || !sessionstore.ValidKey(session.IdempotencyKey(page)) || len(w.RecordRanges) != 0 || w.Finish != nil {
-			return "", false
-		}
-	}
-	return page, true
 }

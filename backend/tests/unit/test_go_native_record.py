@@ -1699,7 +1699,7 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
     import database.batch_pipeline_backfill_usage as backfill_usage
     import database.llm_usage as llm_usage
     import database.monthly_usage_totals as monthly_usage
-    import utils.batch_pipeline.projection as projection_mod
+    import utils.batch_pipeline.speech_steps as speech_steps_mod
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     handle = 'bp_go_' + 'e' * 64
@@ -1746,9 +1746,9 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
         monthly_usage, 'queue_increment', lambda tx, owner, hour, updates: monthly_calls.append((hour, updates))
     )
     monkeypatch.setattr(
-        projection_mod,
+        speech_steps_mod,
         'record_speech_steps',
-        lambda binding, source, steps, times, now: fair_use_calls.append((source, steps)),
+        lambda binding, source, steps, times, now: fair_use_calls.append((source, list(steps))),
     )
 
     assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
@@ -1759,6 +1759,7 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
     assert len(monthly_calls) == 1
     assert client.rows[ledger_key]['usage_committed_seconds'] == 37.5
     assert client.rows[ledger_key]['usage_committed_at'] is not None
+    assert client.rows[ledger_key]['allowance_billed_seconds'] == 37
     assert fair_use_calls == [('record_batch', [0.0, 37.5])]
 
     # Replay is idempotent: zero second hourly/monthly debit, replays existing charge chain only.
@@ -1766,3 +1767,138 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
     assert len(hourly_writes) == 1
     assert len(monthly_calls) == 1
     assert len(fair_use_calls) == 2
+
+    # Reseal with new handle/token carrying preserved usage fields: unchanged speech bills zero.
+    handle2 = 'bp_go_' + 'f' * 64
+    token2 = 'tok-declared-2'
+    client.rows[ledger_key] = {
+        **{
+            k: client.rows[ledger_key][k]
+            for k in go_native_record._PRESERVED_USAGE_FIELDS
+            if k in client.rows[ledger_key]
+        },
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'job_id': handle2,
+        'claim_token': token2,
+        'server_batch_only': True,
+    }
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle2, token2, 37.5, NOW + 60) is True
+    assert len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+
+    # Reseal with additional speech bills ONLY the incremental whole-second delta (50 - 37 = 13s).
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle2, token2, 50.2, NOW + 120) is True
+    assert len(hourly_writes) == 2
+    assert len(monthly_calls) == 2
+    assert client.rows[ledger_key]['usage_committed_seconds'] == 50.2
+    assert client.rows[ledger_key]['allowance_billed_seconds'] == 50
+    assert fair_use_calls[-1] == ('record_batch', [0.0, 37.5, 50.2])
+
+
+def test_claim_preserves_prior_committed_usage_across_reseal(external_record):
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'server_batch_only': True, 'language': 'en'}
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[TARGET]['record_upload_revision'] = 2
+    store.rows[PIN]['batch_engine'] = 'go'
+    store.rows[PIN]['batch_engine_epoch'] = 7
+    store.rows[PIN]['go_batch_external_pin'] = True
+    prior_handle = 'bp_go_' + '1' * 64
+    prior_token = 'tok-prior'
+    committed_at = datetime.fromtimestamp(NOW - 30, timezone.utc)
+    store.rows[FENCE] = {
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'server_batch_only': True,
+        'engine_epoch': 7,
+        'job_id': prior_handle,
+        'claim_token': prior_token,
+        'submit_state': 'submitted',
+        'submit_lease_until': NOW - 20,
+        'status': 'go_session_receipt',
+        'upload_revision': 1,
+        'routed_at': NOW - 60,
+        'usage_committed_at': committed_at,
+        'usage_committed_seconds': 30.0,
+        'usage_steps': [0.0, 30.0],
+        'usage_step_times': [NOW - 30],
+        'allowance_billed_seconds': 30,
+        'allowance_billing_started_at': committed_at,
+    }
+    marker = {
+        'handle': 'bp_go_' + '2' * 64,
+        'claim_token': 'tok-reseal',
+        'engine_epoch': 7,
+        'upload_revision': 2,
+        'routed_at': SEALED.timestamp() + 1,
+        'byok': False,
+    }
+    claimed = go_native_record._claim(
+        store,
+        OWNER,
+        CONTENT,
+        SEGMENT,
+        marker,
+        SEALED.timestamp() + 1,
+        prior_handle,
+        prior_token,
+        lease_until=SEALED.timestamp() + 181,
+        external_evidence=(4, 'en', False),
+        declared_server_batch=True,
+    )
+    assert claimed == 'claimed'
+    new_fence = store.rows[FENCE]
+    assert new_fence['job_id'] == marker['handle']
+    assert new_fence['usage_committed_at'] == committed_at
+    assert new_fence['usage_committed_seconds'] == 30.0
+    assert new_fence['usage_steps'] == [0.0, 30.0]
+    assert new_fence['allowance_billed_seconds'] == 30
+
+
+def test_partial_failure_settles_declared_capture_and_is_terminal(external_record, monkeypatch):
+    store = external_record
+    handle = 'bp_go_' + 'd' * 64
+    token = 'tok-partial-fail'
+    store.rows[JOB]['record_snapshot'] = {'server_batch_only': True, 'language': 'en'}
+    store.rows[JOB][go_native_record.MARKER] = {
+        'handle': handle,
+        'claim_token': token,
+        'upload_revision': 3,
+        'routed_at': NOW - 20,
+    }
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[FENCE] = {
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'server_batch_only': True,
+        'byok': False,
+        'engine_epoch': 1,
+        'job_id': handle,
+        'claim_token': token,
+        'submit_state': 'submitted',
+        'submit_lease_until': NOW - 5,
+        'status': 'go_session_receipt',
+        'upload_revision': 3,
+        'routed_at': NOW - 20,
+    }
+    monkeypatch.setattr(
+        go_session,
+        'status',
+        lambda uid, h: {
+            'job_id': h,
+            'status': 'partial_failure',
+            'failed_segments': 1,
+            'successful_segments': 2,
+            'speech_seconds': 24.5,
+        },
+    )
+    conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
+    before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get()
+    assert asyncio.run(go_native_record._terminal(OWNER, store.rows[FENCE], NOW)) is True
+    outcome = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert outcome == {'outcome': 'go_completed', 'job_id': handle}
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[JOB][go_native_record.MARKER]['failed_segments'] == 1
+    assert store.rows[FENCE]['usage_committed_seconds'] == 24.5
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get() == before + 1

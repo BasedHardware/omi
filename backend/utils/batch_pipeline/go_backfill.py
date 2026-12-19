@@ -104,7 +104,7 @@ def settle_journal(repo, uid, key, dispatch, handle):
     from database.llm_usage import resolve_usage_plan_id
     from database.monthly_usage_totals import queue_increment
     from utils.batch_pipeline.contracts import ProjectionBinding
-    from utils.batch_pipeline.projection import record_speech_steps
+    from utils.batch_pipeline.speech_steps import record_speech_steps
 
     row = receipt(uid, dispatch.id)
     seconds = row.get('journal_seconds')
