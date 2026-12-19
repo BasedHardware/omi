@@ -1,5 +1,8 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
+import { fileURLToPath } from 'node:url';
 
 process.env.NEXT_PUBLIC_API_BASE_URL = 'https://cases.example.test';
 const { REF_RE, STAGE_META, SUPPORT_EMAIL, daysSince, formatDate, getCaseStatus, safeEmail } =
@@ -117,6 +120,20 @@ describe('daysSince', () => {
 });
 
 describe('STAGE_META', () => {
+  it('emits every stage color in compiled Tailwind CSS', async () => {
+    const config = fileURLToPath(new URL('../../tailwind.config.ts', import.meta.url));
+    const result = await postcss([tailwindcss(config)]).process('@tailwind utilities;', {
+      from: undefined,
+    });
+    const selectors = new Set();
+    result.root.walkRules(rule => selectors.add(rule.selector));
+    for (const { dot, text, bg } of Object.values(STAGE_META)) {
+      for (const className of [dot, text, bg]) {
+        const selector = '.' + className.replace(/[^a-zA-Z0-9_-]/g, char => '\\' + char);
+        assert.ok(selectors.has(selector), `missing compiled stage color: ${className}`);
+      }
+    }
+  });
   it('has all four stages', () => {
     for (const stage of ['none', 'warning', 'throttle', 'restrict']) {
       assert.ok(STAGE_META[stage], `missing stage: ${stage}`);
