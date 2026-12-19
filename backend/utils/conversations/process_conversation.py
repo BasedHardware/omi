@@ -3591,9 +3591,10 @@ def _process_conversation_steps(
                 )
             memories_ran = False
             owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
-            if owed and defer_memory_extraction and memory_deferred_observer is not None:
-                memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
-            if owed and not defer_memory_extraction:
+            if owed and defer_memory_extraction:
+                if memory_deferred_observer is not None:
+                    memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
+            elif owed:
                 # Canonical source replacement is universal and intentionally
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.

@@ -525,14 +525,11 @@ def get_conversation_notes(
     *,
     uid: Optional[str] = None,
     open_loop_out: Optional[dict[str, Any]] = None,
-    memory_candidates_out: Optional[dict[str, Any]] = None,
     **kwargs: Any,
 ) -> Structured:
     if route_for_uid(uid) != 'new':
         raise RuntimeError('Shaped notes disabled; restore the previous image for legacy serving')
-    return _get_shaped_conversation_notes(
-        prefix, uid=uid, open_loop_out=open_loop_out, memory_candidates_out=memory_candidates_out, **kwargs
-    )
+    return _get_shaped_conversation_notes(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
 
 
 def _get_shaped_conversation_notes(prefix: ConversationPromptPrefix, **kwargs: Any) -> Structured:

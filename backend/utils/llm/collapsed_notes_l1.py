@@ -160,7 +160,7 @@ def to_canonical_l1_candidates(
     has_role_projection = speaker_role_projection(seg_list) is not None
     candidates: list[CanonicalL1MemoryCandidate] = []
     for item in raw_candidates[:MAX_WORKING_OBSERVATION_ITEMS]:
-        quotes = [q.strip() for q in (item.evidence_quotes or []) if isinstance(q, str) and q.strip()]
+        quotes = [q.strip() for q in item.evidence_quotes if q.strip()]
         attribution = (
             quote_source_attribution(quotes, seg_list)
             if has_role_projection

@@ -117,7 +117,7 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
         # notes-18 adds optional server-only inline L1 memory_candidates on one-shot background notes
         # (SCA-9685 / LLM-3, OMI_LLM3_COLLAPSED_NOTES_L1). Existing notes-17 checkpoints stay reusable.
-        'notes-18': '80559ccabbd6cd836eddc2e14b75f9a3e671b539e4635be8be447c8c232600f5',
+        'notes-18': '8048cd47ec065a321f23ef615f52e9da940b37f790b00a329fe5bd2b8a53da11',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
