@@ -55,6 +55,10 @@ cryptographic device authentication; strengthening that boundary is a separate
 security decision.
 
 User exports include frame-request metadata, durable vision/keyframe receipts,
-and explicit conversation-photo manifests. When the dedicated object is readable, the manifest carries
-`bytes_base64`; if it is unavailable, `bytes_available: false` makes that
-limitation explicit rather than silently omitting the image.
+and explicit conversation-photo manifests. When the dedicated object is
+readable, the manifest carries `bytes_base64`. If the temporary-bucket
+lifecycle has removed an object for a terminal frame request, the export
+preserves its metadata and reports `bytes_available: false` with
+`bytes_unavailable_reason: object_not_found`. Transient storage errors still
+fail the export so a temporary outage does not become a successful partial
+archive.

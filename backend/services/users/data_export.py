@@ -245,15 +245,19 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
 
 
 def _export_photo_manifest(
-    uid: str, conversation_id: str, photo: Mapping[str, Any], *, require_bytes: bool = True
+    uid: str,
+    conversation_id: str,
+    photo: Mapping[str, Any],
+    *,
+    require_bytes: bool = True,
+    allow_missing_object: bool = False,
 ) -> JsonRecord:
     """Return a portable photo manifest, including durable bytes when present.
 
-    ``require_bytes`` controls the no-reference case: frame requests in a
-    retained state must abort (their bytes are known to exist, so omitting
-    them would silently drop durable data), while legacy conversation photo
-    rows can legitimately hold no bytes anywhere and must not permanently
-    deny the user their export.
+    ``require_bytes`` controls the no-reference case. ``allow_missing_object``
+    applies only when a storage object is definitively absent, as can happen
+    after the temporary bucket's lifecycle rule removes a terminal frame
+    request. Transient storage failures still abort the export.
     """
 
     result: JsonRecord = {
@@ -284,12 +288,17 @@ def _export_photo_manifest(
         return result
     storage_id = photo.get("storage_id")
     if isinstance(storage_id, str) and storage_id:
-        # A retained image is part of the portability boundary.  If its bytes
-        # cannot be read, abort the export so the job can retry; returning a
-        # nominally successful archive with ``bytes_available: false`` would
-        # silently omit durable user data.
+        # Durable conversation images and active frame requests are part of
+        # the portability boundary. Only terminal temporary requests may
+        # tolerate a definite not-found after bucket lifecycle expiry.
         check_portability_read()
-        payload = download_frame_request_pixels(uid, storage_id)
+        try:
+            payload = download_frame_request_pixels(uid, storage_id)
+        except Exception as exc:
+            if allow_missing_object and exc.__class__.__name__ in {"NotFound", "NotFoundError"}:
+                result["bytes_unavailable_reason"] = "object_not_found"
+                return result
+            raise
         if not payload:
             raise PortabilityExportIncomplete("retained image object is empty")
         result["bytes_base64"] = base64.b64encode(payload).decode("ascii")
@@ -531,6 +540,13 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                 # deletion, so that stale identifier alone is not byte authority.
                 cleanup_converged = cleanup_state in {"deleted", "not_required"}
                 if state in {"uploaded", "attached"} or (not cleanup_converged and storage_id is not None):
+                    terminal_temporary_request = state in {
+                        "offline",
+                        "pruned",
+                        "failed",
+                        "expired",
+                        "cancelled",
+                    } and cleanup_state in {"pending", "failed"}
                     request["image_manifest"] = _export_photo_manifest(
                         uid,
                         str(request.get("conversation_id") or ""),
@@ -540,6 +556,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                             "content_type": request.get("content_type"),
                             "created_at": request.get("created_at"),
                         },
+                        allow_missing_object=terminal_temporary_request,
                     )
                 yield request
         finally:
