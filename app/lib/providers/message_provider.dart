@@ -932,7 +932,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // If Omi was still speaking a prior voice reply, stop it — the user's
     // typed message takes precedence.
     if (OmiVoicePlaybackService.instance.isSpeaking) {
-      await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
+      // A failed TTS stop must never abort the send or leave the composer locked.
+      try {
+        await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
+      } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
     }
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;

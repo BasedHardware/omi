@@ -32,22 +32,9 @@ func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, er
 		if !found {
 			return rules.ErrSubscription
 		}
-		sub, err := rules.ParseSubscription(user, false)
-		if err != nil {
-			return err
-		}
-		id, err := sub.ValidPlan(now, nil)
-		if err != nil {
-			return err
-		}
-		plan = AudioPlan{Plan: id, Now: now}
-		if id != "" && id != rules.Basic && sub.End != nil {
-			plan.PaidUntil = *sub.End
-		} else {
-			plan.Plan = rules.Basic
-			plan.NewFree = user["new_free_transcription_grant"] == true
-		}
-		return nil
+		observed, err := rules.ObserveAccountPlan(user, now)
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		return err
 	})
 	return plan, err
 }

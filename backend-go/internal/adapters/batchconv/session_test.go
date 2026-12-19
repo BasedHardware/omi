@@ -44,6 +44,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+	row.Metadata.ClientDeviceID = "ios_01234567"
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != row.ID || target.Live {
 		t.Fatalf("initialize: %+v %v", target, setupErr)
@@ -112,6 +113,36 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 }
 
+func TestTargetlessSessionRequiresMatchingDevice(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	live := user.Collection("conversations").Doc("live")
+	if _, err := live.Set(ctx, map[string]any{
+		"recording": true, "client_device_id": "ios_01234567", "data_protection_level": "standard",
+		"started_at": time.Unix(100, 0), "finished_at": time.Unix(103, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer := testSessionWriter(t, db, map[string]int{})
+	a := queuetest.Admitting(t, testSessionOwner)
+	for _, tc := range []struct{ id, device string }{{"missing", ""}, {"other", "android_01234567"}} {
+		row := session.Session{UID: testSessionOwner, ID: tc.id, CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+		row.Metadata.ClientDeviceID = tc.device
+		target, err := writer.Initialize(ctx, a, row)
+		if err != nil || target.Live || target.ID != row.ID {
+			t.Fatalf("%s device: expected a separate placeholder, got %+v, %v", tc.id, target, err)
+		}
+	}
+	snap, err := live.Get(ctx)
+	if err != nil || snap.Data()[sessionBinding] != nil {
+		t.Fatalf("unexpected live binding: %v, %v", snap, err)
+	}
+}
+
 func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
@@ -121,7 +152,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}
 	live := user.Collection("conversations").Doc("live")
 	if _, err := live.Set(ctx, map[string]any{
-		"id": "live", "recording": true, "status": "processing", "data_protection_level": "standard",
+		"id": "live", "client_device_id": "ios_01234567", "recording": true, "status": "processing", "data_protection_level": "standard",
 		"started_at": time.Unix(100, 0), "finished_at": time.Unix(103, 0),
 		"transcript_segments": []any{map[string]any{
 			"id": "edited", "text": "edited by owner", "start": 0.0, "end": 0.75,
@@ -134,6 +165,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+	row.Metadata.ClientDeviceID = "ios_01234567"
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {
 		t.Fatalf("live initialize: %+v %v", target, setupErr)
