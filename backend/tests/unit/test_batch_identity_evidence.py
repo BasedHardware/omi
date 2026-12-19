@@ -662,3 +662,68 @@ def test_check_all_reports_its_queue_wait():
     waits = []
     assert evidence.check_all([lambda: True] * 3, waits.append)
     assert len(waits) == 1 and waits[0] >= 0
+
+
+def _with_gaps(lane, monkeypatch, gap_seconds=1.0):
+    """Each unit: 3 s of named speech, then ``gap_seconds`` no diarizer turn covers (a ``batch_abstention`` row)."""
+    from utils.batch_pipeline.projection_segments import projection_segments
+
+    monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': np.eye(2, 256)[1]})
+    lane.payload['diarization']['turns'] = [{'start': 0, 'end': 2.9, 'speaker': 'SPEAKER_00'}]
+    segments = [s for item in lane.items.values() for s in projection_segments(item, lane.binding, lane.payload)]
+    for i, segment in enumerate(segments):
+        segment.start, segment.end = 900 + i * 4, 900 + i * 4 + (gap_seconds if i % 2 else 3)
+    lane.conversation.transcript_segments = segments
+    assert [s.speaker_match_source for s in segments] == ['batch_pyannote', 'batch_abstention'] * 2
+    return segments
+
+
+def test_diarizer_gaps_do_not_hold_back_resolved_but_owner_receipt_stays_raw(original, monkeypatch):
+    from utils.conversations.admission import blocks_personal_extraction, owner_absence_conclusive
+    from utils.conversations.v3.quality_guards import _owner_compared
+
+    lane, cache, calls = original
+    gaps = [s.id for s in _with_gaps(lane, monkeypatch) if s.speaker_match_source == 'batch_abstention']
+    conversation = resolve(lane)
+    resolution = conversation.speaker_resolution
+    diag = conversation.owner_recognition_diagnostics['current_resolver']
+    # A quarter of the speech is gap speech: raw coverage 0.75, status counted on the named speech only.
+    assert resolution.status == 'resolved' and diag['reason'] == 'resolved' and diag['coverage'] == 0.75
+    # The owner comparison still needs every row placed.
+    assert resolution.owner_profile_compared is None and not _owner_compared(resolution)
+    rows = {s.id: s for s in conversation.transcript_segments}
+    assert all(rows[g].speaker_identity_status == 'ambiguous' for g in gaps)
+    assert all(rows[g].speaker_match_source == 'batch_abstention' and not rows[g].is_user for g in gaps)
+    # Gap speech abstains even under a compared receipt: memories and action items are never blocked by it.
+    assert not owner_absence_conclusive(conversation.transcript_segments, resolution)
+    assert not owner_absence_conclusive(
+        conversation.transcript_segments, {'status': 'resolved', 'owner_profile_compared': True}
+    )
+    assert not blocks_personal_extraction(conversation, 'memories')
+    assert not blocks_personal_extraction(conversation, 'action_items')
+
+
+def test_conversation_with_over_a_third_gap_speech_stays_partial(original, monkeypatch):
+    lane, cache, calls = original
+    _with_gaps(lane, monkeypatch, gap_seconds=1.6)
+    conversation = resolve(lane)
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert conversation.owner_recognition_diagnostics['current_resolver']['reason'] == 'partial'
+
+
+def test_gapless_non_owner_conversation_still_gets_the_owner_receipt(original, monkeypatch):
+    lane, cache, calls = original
+    monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': np.eye(2, 256)[1]})
+    resolution = resolve(lane).speaker_resolution
+    assert resolution.status == 'resolved' and resolution.owner_profile_compared is True
+
+
+def test_uncovered_speech_that_is_not_a_gap_still_counts(original, monkeypatch):
+    lane, cache, calls = original
+    lost, _, heard, gap = _with_gaps(lane, monkeypatch)
+    lost.text = 'Synthetic corrected sentence.'  # No vector, not a diarizer gap.
+    # 1.5 s lost, 8 s heard, 2 s gaps: lost plus gaps stays under the ceiling, so only the rule can tell them apart.
+    lost.end, heard.end, gap.start, gap.end = lost.start + 1.5, heard.start + 8, heard.start + 9, heard.start + 10
+    conversation = resolve(lane)
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert conversation.owner_recognition_diagnostics['current_resolver']['reason'] == 'partial'

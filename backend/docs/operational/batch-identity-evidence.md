@@ -91,3 +91,15 @@ speech hour, processing time and existing dependency/cost metrics. Lower
 fragmentation or higher owner-label share alone does not establish correct-owner
 recall or false-owner precision. Those need separately authorized labeled audio
 fixtures; this change does not replay private audio.
+
+## Resolved status
+
+`resolved` needs voice evidence or a manual label on at least 90% (`MIN_RESOLVED_COVERAGE`) of the
+embeddable speech. Diarizer gap rows (`speaker_match_source='batch_abstention'`, words no diarizer turn
+covers) leave that total while unplaced, because this pass can never name them. They keep no speaker and
+stay `ambiguous`. The owner receipt (`owner_profile_compared`) still needs every row placed, gap rows
+included. So gap speech never lets `no_match` decide memory and action-item admission or v3 card
+filtering. `resolver_exit.coverage` stays the raw share.
+
+When unplaced gap rows hold more than a third of that speech (`MAX_EXEMPT_SHARE`), none of them leave the
+total: too much is unknown to call the conversation resolved, and it stays partial.
