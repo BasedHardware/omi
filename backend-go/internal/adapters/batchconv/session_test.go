@@ -260,7 +260,7 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 	row.FirstFlush = true
 	chunk := sessionResult(row, captureStart, "factory test audio")
 	chunk.ReceivedAt = now.Add(-10 * time.Second)
-	if err := writer.Flush(ctx, a, row, []session.Chunk{chunk}); err != nil {
+	if err = writer.Flush(ctx, a, row, []session.Chunk{chunk}); err != nil {
 		t.Fatal(err)
 	}
 	if len(observed) != 0 {
@@ -291,7 +291,7 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 		t.Fatal(err)
 	}
 	emptyRow.ConversationID = emptyTarget.ID
-	if err := writer.DiscardEmpty(ctx, a, emptyRow); err != nil {
+	if err = writer.DiscardEmpty(ctx, a, emptyRow); err != nil {
 		t.Fatal(err)
 	}
 	if !db.Exists(t, "users/"+testSessionOwner+"/conversations/"+emptyTarget.ID) {
@@ -352,7 +352,7 @@ func TestUntrustedPrePairingLegalHoldOmitsExpiryAndRespectsAnchorPrecedence(t *t
 	preRow.ConversationVersion = target.Version
 	preRow.Protection = target.Protection
 	preRow.FirstFlush = true
-	if err := writer.Flush(ctx, a, preRow, []session.Chunk{sessionResult(preRow, preRow.CaptureStart, "held")}); err != nil {
+	if err = writer.Flush(ctx, a, preRow, []session.Chunk{sessionResult(preRow, preRow.CaptureStart, "held")}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ref.Get(ctx)

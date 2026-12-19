@@ -77,45 +77,60 @@ func resolvePairingAnchor(policy map[string]any, clientDeviceID string) time.Tim
 	if policy == nil {
 		return time.Time{}
 	}
-	pendants, _ := policy["paired_pendants"].(map[string]any)
-	if len(pendants) > 0 && strings.TrimSpace(clientDeviceID) != "" {
-		candidates := []string{
-			hashDeviceKey(clientDeviceID),
-			strings.ToLower(strings.TrimSpace(clientDeviceID)),
-			strings.TrimSpace(clientDeviceID),
-		}
-		for _, key := range candidates {
-			if key == "" {
-				continue
-			}
-			if entry, ok := pendants[key].(map[string]any); ok {
-				if pairedAt := parsePolicyTime(entry["first_paired_at"]); !pairedAt.IsZero() {
-					return pairedAt
-				}
-			}
-		}
+	pendants, ok := policy["paired_pendants"].(map[string]any)
+	if !ok {
+		pendants = nil
 	}
-
-	var earliest time.Time
-	consider := func(t time.Time) {
-		if !t.IsZero() && (earliest.IsZero() || t.Before(earliest)) {
-			earliest = t
-		}
+	if pairedAt := devicePairingAnchor(pendants, clientDeviceID); !pairedAt.IsZero() {
+		return pairedAt
 	}
-	consider(parsePolicyTime(policy["first_device_paired_at"]))
-	for _, key := range slicesSortedKeys(pendants) {
-		if entry, ok := pendants[key].(map[string]any); ok {
-			consider(parsePolicyTime(entry["first_paired_at"]))
-		}
-	}
-	if !earliest.IsZero() {
+	if earliest := earliestPendantPairingAnchor(policy, pendants); !earliest.IsZero() {
 		return earliest
 	}
-
 	if seenAt := parsePolicyTime(policy["first_pairing_seen_at"]); !seenAt.IsZero() {
 		return seenAt
 	}
 	return parsePolicyTime(policy["created_at"])
+}
+
+func devicePairingAnchor(pendants map[string]any, clientDeviceID string) time.Time {
+	trimmed := strings.TrimSpace(clientDeviceID)
+	if len(pendants) == 0 || trimmed == "" {
+		return time.Time{}
+	}
+	candidates := []string{
+		hashDeviceKey(trimmed),
+		strings.ToLower(trimmed),
+		trimmed,
+	}
+	for _, key := range candidates {
+		if key == "" {
+			continue
+		}
+		entry, ok := pendants[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		if pairedAt := parsePolicyTime(entry["first_paired_at"]); !pairedAt.IsZero() {
+			return pairedAt
+		}
+	}
+	return time.Time{}
+}
+
+func earliestPendantPairingAnchor(policy, pendants map[string]any) time.Time {
+	earliest := parsePolicyTime(policy["first_device_paired_at"])
+	for _, key := range slicesSortedKeys(pendants) {
+		entry, ok := pendants[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		pairedAt := parsePolicyTime(entry["first_paired_at"])
+		if !pairedAt.IsZero() && (earliest.IsZero() || pairedAt.Before(earliest)) {
+			earliest = pairedAt
+		}
+	}
+	return earliest
 }
 
 func slicesSortedKeys(m map[string]any) []string {
