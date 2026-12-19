@@ -287,6 +287,10 @@ def transcribe(
                     raise SonioxBatchError('timeout')
                 try:
                     try:
+                        from utils.batch_pipeline.vendor_admission import before_post
+
+                        if (method, path) == ('POST', '/transcriptions'):
+                            before_post('soniox', duration)
                         response = client.request(method, BASE_URL + path, timeout=min(20, remaining), **kwargs)
                     except Exception:
                         if (method, path) == ('POST', '/transcriptions'):
@@ -391,6 +395,10 @@ async def transcribe_async(
                             remaining = deadline - clock()
                             if remaining <= 0:
                                 raise SonioxBatchError('timeout')
+                            from utils.batch_pipeline.vendor_admission import before_post_async
+
+                            if (method, path) == ('POST', '/transcriptions'):
+                                await before_post_async('soniox', duration)
                             response = await client.request(
                                 method,
                                 BASE_URL + path,
