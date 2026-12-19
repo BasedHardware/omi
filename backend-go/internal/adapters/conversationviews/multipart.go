@@ -6,10 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
-	"unicode/utf16"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -35,7 +34,7 @@ func readMultipart(tx docstore.TenantReadTx, owner, id string, manifest map[stri
 		if kind != "owner_encrypted_binary_v2" {
 			return nil, crypt.ErrUnreadable
 		}
-		aad = multipartAAD(owner, id)
+		aad = storedcodec.MultipartAAD(owner, id)
 	}
 	limits, err := partLimits(manifest["decoded_sizes"], len(partIDs)+1)
 	if err != nil {
@@ -122,14 +121,8 @@ func appendPart(parts *[]any, total *int, blob []byte, limit int, codec crypt.Co
 		return crypt.ErrUnreadable
 	}
 	if aad != nil {
-		for _, item := range decoded {
-			turn, ok := item.(map[string]any)
-			if !ok {
-				return crypt.ErrUnreadable
-			}
-			if _, present := turn["is_user"]; !present {
-				turn["is_user"] = false
-			}
+		if err := normalizeEncryptedTurns(decoded); err != nil {
+			return err
 		}
 	}
 	*parts = append(*parts, decoded...)
@@ -153,21 +146,15 @@ func checkedPart(tx docstore.TenantReadTx, id, key string) ([]byte, error) {
 	return row.Blob, nil
 }
 
-// Match json.dumps(..., separators=(',', ':')) including ASCII escaping.
-func multipartAAD(owner, id string) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode([]string{multipartFormat, "owner_encrypted_binary_v2", owner, id})
-	var out bytes.Buffer
-	for _, r := range string(bytes.TrimSuffix(buf.Bytes(), []byte{10})) {
-		if r < 127 {
-			out.WriteRune(r)
-			continue
+func normalizeEncryptedTurns(decoded []any) error {
+	for _, item := range decoded {
+		turn, ok := item.(map[string]any)
+		if !ok {
+			return crypt.ErrUnreadable
 		}
-		for _, unit := range utf16.Encode([]rune{r}) {
-			fmt.Fprintf(&out, "\\u%04x", unit)
+		if _, present := turn["is_user"]; !present {
+			turn["is_user"] = false
 		}
 	}
-	return out.Bytes()
+	return nil
 }

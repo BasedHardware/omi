@@ -106,7 +106,7 @@ func TestCompactOwnerDetail(t *testing.T) {
 	digest := sha256.Sum256(part)
 	key := hex.EncodeToString(digest[:])
 	card := b.Raw.Doc("users/" + ownerID + "/conversations/" + id)
-	if _, err := card.Collection("transcript_parts").Doc(key).Set(t.Context(), map[string]any{"blob": part}); err != nil {
+	if _, err = card.Collection("transcript_parts").Doc(key).Set(t.Context(), map[string]any{"blob": part}); err != nil {
 		t.Fatal(err)
 	}
 	seedDetail(t, b, id, map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{

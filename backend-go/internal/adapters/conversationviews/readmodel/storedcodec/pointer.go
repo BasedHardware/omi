@@ -223,7 +223,7 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	}
 	var aad []byte
 	if man.coded {
-		aad = bodyAAD(owner, man.cid)
+		aad = MultipartAAD(owner, man.cid)
 	}
 	remaining := int64(maxDecodedBytes)
 	for i, b := range append(blobs, man.tail) {
@@ -258,9 +258,9 @@ func sealedBody(v any) bool {
 	return ok && len(b) >= minEncryptedBody
 }
 
-// bodyAAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
+// MultipartAAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
 // separators=(',', ':')) with Python's default ASCII escaping.
-func bodyAAD(owner, cid string) []byte {
+func MultipartAAD(owner, cid string) []byte {
 	var b strings.Builder
 	b.WriteByte('[')
 	for i, s := range []string{multipartFormat, encryptedBodyCodec, owner, cid} {

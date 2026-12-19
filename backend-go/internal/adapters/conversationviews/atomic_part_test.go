@@ -28,10 +28,10 @@ func sealTestPart(t *testing.T, raw string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(w, raw); err != nil {
+	if _, err = io.WriteString(w, raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Close(); err != nil {
+	if err = w.Close(); err != nil {
 		t.Fatal(err)
 	}
 	key, err := hkdf.Key(sha256.New, []byte(listSecret), []byte(ownerID), "user-data-encryption", 32)
@@ -46,7 +46,7 @@ func sealTestPart(t *testing.T, raw string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gcm.Seal(nil, nil, buf.Bytes(), multipartAAD(ownerID, "row"))
+	return gcm.Seal(nil, nil, buf.Bytes(), storedcodec.MultipartAAD(ownerID, "row"))
 }
 
 func TestStoredCodecAtomicPart(t *testing.T) {
