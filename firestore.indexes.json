@@ -5099,6 +5099,24 @@
       ]
     },
     {
+      "collectionGroup": "hourly_usage",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "month",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "year",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "import_jobs",
       "queryScope": "COLLECTION",
       "fields": [
@@ -7877,6 +7895,72 @@
     {
       "collectionGroup": "batch_pipeline_prod_results",
       "fieldPath": "projection",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "transcript_segments",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "apps_results",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "audio_files",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.title",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.overview",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.gist",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.sections",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.events",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.participants",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.insights",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "conversations",
+      "fieldPath": "structured.note_claims",
       "ttl": false,
       "indexes": []
     }

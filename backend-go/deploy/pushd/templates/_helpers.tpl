@@ -54,12 +54,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
+{{- if not (has .Values.recordProducerProofCoverage (list "pusher" "pusher,pushd")) -}}
+{{- fail "recordProducerProofCoverage must be \"pusher\" or \"pusher,pushd\"" -}}
+{{- end -}}
 {{- if eq .Values.custody "live" -}}
 {{- if or (ne .Values.mode "serve") (ne .Values.settings "live") -}}
 {{- fail "live custody needs mode=serve and settings=live" -}}
 {{- end -}}
 {{- if or (not .Values.redisSecret) (not .Values.custodyServiceAccount) -}}
 {{- fail "live custody needs redisSecret and custodyServiceAccount" -}}
+{{- end -}}
+{{- if or (not .Values.privateCloudBucket) (not .Values.encryptionSecret) -}}
+{{- fail "live custody needs privateCloudBucket and encryptionSecret" -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.regionalRawLive) -}}
+{{- fail "regionalRawLive: expected a boolean" -}}
+{{- end -}}
+{{- if ne .Values.recordProducerProofCoverage "pusher,pushd" -}}
+{{- fail "live custody needs recordProducerProofCoverage=pusher,pushd, set only after record seal repair lists pushd pods" -}}
 {{- end -}}
 {{- /* cmd/pushd/adapters.go checkServeMemory: reserve 128 MiB, then 20 + 8 MiB per socket. */ -}}
 {{- $memory := toString .Values.resources.limits.memory -}}
@@ -81,6 +93,32 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if lt (int .Values.replicas) 0 -}}
 {{- fail "replicas must not be negative" -}}
 {{- end -}}
+{{- $learning := default dict .Values.speakerLearning -}}
+{{- range $key, $value := dict "devWebhooks" .Values.devWebhooks "fcm" .Values.fcm "speakerLearning.mode" $learning.mode -}}
+{{- if not (has $value (list "shadow" "live")) -}}
+{{- fail (printf "%s must be shadow or live" $key) -}}
+{{- end -}}
+{{- if and (eq $value "live") (ne $.Values.mode "serve") -}}
+{{- fail (printf "%s=live needs mode=serve" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $learning.mode "live") (or (ne $learning.readback "approved") (not $learning.handlerUrl) (not $learning.invokerServiceAccount)) -}}
+{{- fail "live speaker learning needs readback=approved, handlerUrl and invokerServiceAccount" -}}
+{{- end -}}
+{{- if include "pushd.autoscaling" . -}}
+{{- $min := int .Values.autoscaling.minReplicas -}}
+{{- if or (lt $min 1) (lt (int .Values.autoscaling.maxReplicas) $min) (lt (int .Values.autoscaling.targetCPUUtilizationPercentage) 1) -}}
+{{- fail "autoscaling needs 1 <= minReplicas <= maxReplicas and a positive targetCPUUtilizationPercentage" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pushd.autoscaling" -}}
+{{- $autoscaling := default dict .Values.autoscaling -}}
+{{- if and (hasKey $autoscaling "enabled") (not (kindIs "bool" $autoscaling.enabled)) -}}
+{{- fail "autoscaling.enabled: expected a boolean" -}}
+{{- end -}}
+{{- if $autoscaling.enabled }}true{{ end -}}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}

@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from .clients import get_llm
 import logging
 
@@ -294,7 +296,18 @@ def synthesize_ai_user_profile(
     # Bound the text the stage-2 merge receives; the stored profile is capped the
     # same way, so this only trims a wild stage-1 overshoot.
     profile_text = enforce_char_cap(profile_text)
-    if past:
+    # The daily refresh supplies a single previous profile. When today's
+    # entire short profile reproduces it exactly there is no history to add.
+    # Never infer equality from a truncated profile or skip an edit merge.
+    if (
+        past == [profile_text]
+        and not latest_past_user_edited
+        and len(profile_text) < 2000
+        and all(line.startswith('- ') for line in profile_text.splitlines())
+        and memory_model_call_reuse_enabled()
+    ):
+        memory_call_reuse.SKIPPED.labels('memories', 'identical_profile').inc()
+    elif past:
         try:
             consolidated = _invoke(
                 uid,

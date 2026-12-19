@@ -123,6 +123,7 @@ void main() {
     await tester.pumpWidget(_app(provider, const DeviceSettings()));
     await tester.pump();
 
+    expect(find.byKey(const Key('connect_device_button')), findsNothing);
     final forget = find.byKey(const Key('forget_device_button'));
     await _scrollTo(tester, forget);
     expect(find.descendant(of: forget, matching: find.text('Forget Device')), findsOneWidget);
@@ -165,13 +166,41 @@ void main() {
     expect(provider.setIsConnectedCalls, 1);
     expect(find.byType(DeviceSettings), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 5));
-    // The page now offers to connect again, and the device is kept (no forget, no confirm).
-    expect(find.byKey(const Key('connect_device_button')), findsOneWidget);
     expect(find.byKey(const Key('disconnect_device_button')), findsNothing);
+    // Connect is back by the disconnected message, above the current scroll position.
+    final connect = find.byKey(const Key('connect_device_button'));
+    await tester.scrollUntilVisible(connect, -200, scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+    expect(connect.hitTestable(), findsOneWidget);
     expect(provider.connectedDevice?.id, 'pendant-1');
   });
 
-  testWidgets('a disconnected device offers Connect Device, not Disconnect', (tester) async {
+  for (final type in DeviceType.values) {
+    testWidgets('a saved disconnected ${type.name} shows Connect Device without scrolling', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final provider = _StubDeviceProvider(
+        connected: false,
+        paired: BtDevice(id: 'saved-1', name: 'Saved device', type: type, rssi: -60),
+      );
+      addTearDown(provider.dispose);
+
+      await tester.pumpWidget(_app(provider, const DeviceSettings()));
+      await tester.pump();
+
+      final connect = find.byKey(const Key('connect_device_button'));
+      expect(connect.hitTestable(), findsOneWidget);
+      final l10n = AppLocalizations.of(tester.element(connect));
+      expect(tester.getTopLeft(connect).dy, greaterThan(tester.getBottomLeft(find.text(l10n.connectDeviceMessage)).dy));
+      expect(tester.getBottomRight(connect).dy, lessThanOrEqualTo(874));
+      expect(find.byKey(const Key('disconnect_device_button')), findsNothing);
+    });
+  }
+
+  testWidgets('the full disconnected page offers just one Connect Device and keeps Forget below', (tester) async {
+    // Build the entire lazy list so a second action at the bottom cannot escape the count.
+    await tester.binding.setSurfaceSize(const Size(402, 3000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final provider = _StubDeviceProvider(connected: false);
     addTearDown(provider.dispose);
 
@@ -179,8 +208,10 @@ void main() {
     await tester.pump();
 
     final connect = find.byKey(const Key('connect_device_button'));
-    await _scrollTo(tester, connect);
     expect(connect, findsOneWidget);
+    expect(find.text('Connect Device'), findsOneWidget);
+    final forget = find.byKey(const Key('forget_device_button'));
+    expect(tester.getTopLeft(forget).dy, greaterThan(tester.getBottomRight(connect).dy));
     expect(find.byKey(const Key('disconnect_device_button')), findsNothing);
   });
 

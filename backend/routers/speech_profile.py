@@ -179,15 +179,23 @@ def _store_profile_sample(uid: str, file_path: str):
 # ******************************************************
 
 
+def _validate_sample_path_id(value: str, parameter: str) -> None:
+    if not value or value in ('.', '..') or '/' in value or '\\' in value:
+        raise HTTPException(status_code=422, detail=f'Invalid {parameter}')
+
+
 @router.delete('/v3/speech-profile/expand', tags=['v3'], response_model=SpeechProfileMutationResponse)
 def delete_extra_speech_profile_sample(
     memory_id: str, segment_idx: int, person_id: Optional[str] = None, uid: str = Depends(auth.get_current_user_uid)
 ):
-    logger.info(f'delete_extra_speech_profile_sample {memory_id} {segment_idx} {person_id} {uid}')
-    file_name = f'{memory_id}_segment_{segment_idx}.wav'
+    _validate_sample_path_id(memory_id, 'memory_id')
     if person_id == 'null':
         person_id = None
+    if person_id:
+        _validate_sample_path_id(person_id, 'person_id')
 
+    logger.info(f'delete_extra_speech_profile_sample {memory_id} {segment_idx} {person_id} {uid}')
+    file_name = f'{memory_id}_segment_{segment_idx}.wav'
     if person_id:
         delete_user_person_speech_sample(uid, person_id, file_name)
         segment_ids = teaching_segment_ids_for_deleted_sample(get_person(uid, person_id), memory_id)
@@ -203,5 +211,6 @@ def delete_extra_speech_profile_sample(
 @router.get('/v3/speech-profile/expand', tags=['v3'], response_model=List[str])
 def get_extra_speech_profile_samples(person_id: Optional[str] = None, uid: str = Depends(auth.get_current_user_uid)):
     if person_id:
+        _validate_sample_path_id(person_id, 'person_id')
         return get_user_person_speech_samples(uid, person_id)
     return get_additional_profile_recordings(uid)

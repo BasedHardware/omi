@@ -490,6 +490,52 @@ def test_row_budget_overflow_publishes_bounded_ring_census(monkeypatch):
     assert totals[Priority.RECENT][None] == 0 and totals[Priority.DEEP] == {None: 1}
 
 
+def test_bounded_census_counts_foreground_before_idle_only_deep(monkeypatch):
+    """SCA-5987 (2026-12-18): a 175k DEEP backlog filled the 1,024 cap in shard order, so the
+    walk could stop before a later shard's RECENT FIFO. The HPA sizes on FRESH + RECENT only,
+    so those rings are walked first; DEEP keeps the remaining cap."""
+    from dataclasses import replace
+    from config.batch_pipeline import SCHEDULER_SHARDS, scheduler_control_key
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    def shard(owner):
+        return scheduler_control_key(owner_key(owner))
+
+    last = f'scheduler_{SCHEDULER_SHARDS - 1:02d}'
+    candidates = (f'owner-{index}' for index in range(100_000))
+    recent_owner = next(owner for owner in candidates if shard(owner) == last)
+    # One batch of ring heads (64) of DEEP FIFOs, all in shards walked before the RECENT one.
+    deep_owners = [owner for owner in (f'deep-{index}' for index in range(400)) if shard(owner) != last][:64]
+    assert len(deep_owners) == census.IDLE_PROBE_HEAD_BATCH
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for owner in deep_owners:
+        scheduler.enqueue(replace(item(f'{owner}-unit', owner), priority=Priority.DEEP), 99)
+    for index in range(2):
+        scheduler.enqueue(replace(item(f'recent-{index}', recent_owner), priority=Priority.RECENT), 99)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    monkeypatch.setattr(census.protected, 'enabled', lambda: False)
+    extra = {}
+    for owner in (*deep_owners, recent_owner):
+        extra['users/' + owner] = {}
+        extra['batch_pipeline_privacy/' + owner_key(owner)] = {'generation': 0}
+
+    # Shard order alone would stop on the 64 DEEP heads and report RECENT as 0.
+    monkeypatch.setattr(census, 'BOUNDED_MAX_UNITS', 64)
+    totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert budget.bounded is True
+    assert totals[Priority.RECENT] == {None: 2}
+    assert totals[Priority.DEEP] == {None: 62}
+    assert totals[Priority.FRESH] == {}
+
+    # Uncapped, every unit counts, as before.
+    monkeypatch.setattr(census, 'BOUNDED_MAX_UNITS', 1_024)
+    totals, _ = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert totals[Priority.RECENT] == {None: 2} and totals[Priority.DEEP] == {None: 64}
+
+
 def test_bounded_ring_census_still_fails_closed(monkeypatch):
     from utils.batch_pipeline import claimable_ready as census
 
