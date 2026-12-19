@@ -17,6 +17,7 @@ admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 # from the live Deployment, so Release moves it from unset to "60" with worker-env-primary; an open window
 # takes precedence over dispatch receipts. Rollback: the same writer to unset.
 dispatchGrantMaxAgeSeconds: "60"
+parakeetPhraseBoostingEnabled: "true"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 audioCanonicalRegionalRawLiveEnabled: true
 dataPlaneProject: based-hardware

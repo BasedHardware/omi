@@ -282,7 +282,12 @@ spec:
             # SCA-9157: per-owner phrase boosting; the flag store rule batch_parakeet_phrase_boost picks the owners.
             # Preserved from the live Deployment where listed: only worker-env-primary moves it.
             {{- if not (has "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" $preserveLiveEnv) }}
+            {{- /* With no live binding to preserve, only the primary gets the reviewed value. */}}
+            {{- if eq .instance.name .Release.Name }}
             - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}
+            {{- else }}
+            - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: ""}
+            {{- end }}
             {{- end }}
             {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
             {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
