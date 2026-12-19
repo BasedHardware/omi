@@ -1666,14 +1666,6 @@ _add(DriverEntry('database.conversations.count_conversations_with_geolocation', 
 _add(DriverEntry('database.conversations.delete_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
 _add(
     DriverEntry(
-        'database.conversations.get_action_items',
-        base={'uid': UID},
-        domains={'include_completed': [True, False], 'start_date': [None, T0], 'end_date': [None, T1]},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
-    )
-)
-_add(
-    DriverEntry(
         'database.conversations.get_closest_conversation_to_timestamps',
         base={'uid': UID, 'start_timestamp': 1767225600, 'end_timestamp': 1767312000},
         neutrals={
@@ -2735,7 +2727,6 @@ _add(
 )
 _add(DriverEntry('database.memories.delete_all_memories', base={'uid': UID}))
 _add(DriverEntry('database.memories.delete_memories', base={'uid': UID}))
-_add(DriverEntry('database.memories.delete_memories_for_conversation', base={'uid': UID, 'memory_id': 'mem-1'}))
 _add(
     DriverEntry(
         'database.memories.get_memories',
@@ -2849,7 +2840,6 @@ _add(
     )
 )
 _add(DriverEntry('database.memories.recent_search_memories', base={'uid': UID}, neutrals={'budget': _BUDGET}))
-_add(DriverEntry('database.memories.ripple_source_deletion', base={'uid': UID, 'source_id': 'src-1'}))
 _add(
     DriverEntry(
         'database.memories.scan_memories_created_at_page',

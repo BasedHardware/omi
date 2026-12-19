@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from html import escape
 from datetime import datetime, timezone
 
@@ -541,6 +542,31 @@ def _write_file(path: str, data: bytes):
         f.write(data)
 
 
+def _upload_logo(app_id: str, contents: bytes) -> str:
+    """Stage the logo only for the upload; the staging file never outlives the call."""
+    os.makedirs('_temp/apps', exist_ok=True)
+    # Unique per call: concurrent uploads for one app must not unlink each other's staging file.
+    file_path = f"{_logo_temp_path(app_id)[:-len('.png')]}-{uuid.uuid4().hex}.png"
+    try:
+        _write_file(file_path, contents)
+        return upload_app_logo(file_path, app_id)
+    finally:
+        try:
+            os.unlink(file_path)
+        except FileNotFoundError:
+            pass
+
+
+def _delete_replaced_logo(old_url: Optional[str], new_url: str) -> None:
+    """Drop the previous GCS logo once the record points at the new one; same URL means it was overwritten."""
+    if not old_url or old_url == new_url or not old_url.startswith('https://storage.googleapis.com/'):
+        return
+    try:
+        delete_app_logo(old_url)
+    except Exception as e:
+        logger.warning('delete_replaced_logo failed: %s', type(e).__name__)
+
+
 def _set_instructions_url_flag(external_integration: dict) -> None:
     if path := (external_integration.get('setup_instructions_file_path') or '').strip():
         external_integration['setup_instructions_file_path'] = path
@@ -1006,12 +1032,7 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
                         status_code=422,
                         detail=f'Unsupported action type. Supported types: {", ".join([action_type.value for action_type in ActionType])}',
                     )
-    os.makedirs('_temp/apps', exist_ok=True)
-    file_path = _logo_temp_path(data['id'])
-    with open(file_path, 'wb') as f:
-        f.write(file.file.read())
-    img_url = upload_app_logo(file_path, data['id'])
-    data['image'] = img_url
+    data['image'] = _upload_logo(data['id'], file.file.read())
     data['created_at'] = datetime.now(timezone.utc)
     # Backward compatibility: Set app_home_url from first auth step if not provided
     if isinstance(data.get('external_integration'), dict):
@@ -1065,12 +1086,7 @@ async def create_persona(
         data['connected_accounts'] = ['omi']
     data['persona_prompt'] = await generate_persona_prompt(uid, data)
     data['description'] = await run_blocking(llm_executor, generate_persona_desc, uid, data['name'])
-    os.makedirs('_temp/apps', exist_ok=True)
-    file_path = _logo_temp_path(data['id'])
-    contents = await file.read()
-    await run_blocking(storage_executor, _write_file, file_path, contents)
-    img_url = await run_blocking(storage_executor, upload_app_logo, file_path, data['id'])
-    data['image'] = img_url
+    data['image'] = await run_blocking(storage_executor, _upload_logo, data['id'], await file.read())
     data['created_at'] = datetime.now(timezone.utc)
 
     try:
@@ -1108,25 +1124,14 @@ async def update_persona(
 
     needs_generation = (
         'name' in data and data['name'] and data['name'] != persona.get('name') and 'description' not in data
-    ) or ('omi' in data.get('connected_accounts', []) and 'omi' not in persona.get('connected_accounts', []))
+    ) or ('omi' in (data.get('connected_accounts') or []) and 'omi' not in (persona.get('connected_accounts') or []))
     if needs_generation:
         if generated_compute_configured():
             await run_blocking(db_executor, require_generated_compute, uid, 'persona_clone')
 
-    # Image
+    # Image: upload first, and delete the old logo only after the record points at the new one.
     if file:
-        if (
-            'image' in persona
-            and len(persona['image']) > 0
-            and persona['image'].startswith('https://storage.googleapis.com/')
-        ):
-            await run_blocking(storage_executor, delete_app_logo, persona['image'])
-        os.makedirs('_temp/apps', exist_ok=True)
-        file_path = _logo_temp_path(persona_id)
-        contents = await file.read()
-        await run_blocking(storage_executor, _write_file, file_path, contents)
-        img_url = await run_blocking(storage_executor, upload_app_logo, file_path, persona_id)
-        data['image'] = img_url
+        data['image'] = await run_blocking(storage_executor, _upload_logo, persona_id, await file.read())
 
     # Partial update: released clients PATCH the whole persona, but a client that
     # sends only the fields it changed must not have the rest silently rewritten.
@@ -1146,7 +1151,7 @@ async def update_persona(
     data['updated_at'] = datetime.now(timezone.utc)
 
     # Update 'omi' connected_accounts
-    if 'omi' in data.get('connected_accounts', []) and 'omi' not in persona.get('connected_accounts', []):
+    if 'omi' in (data.get('connected_accounts') or []) and 'omi' not in (persona.get('connected_accounts') or []):
         data['persona_prompt'] = await generate_persona_prompt(uid, persona)
 
     try:
@@ -1157,6 +1162,8 @@ async def update_persona(
     update_dict = update_app.model_dump(exclude_unset=True)
     _prepare_owner_app_update(persona, update_dict)
     await run_blocking(db_executor, update_app_in_db, update_dict)
+    if file:
+        await run_blocking(storage_executor, _delete_replaced_logo, persona.get('image'), data['image'])
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
@@ -1255,15 +1262,9 @@ def update_app(
         raise HTTPException(status_code=404, detail='App not found')
     if app['uid'] != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    if file:
-        if 'image' in app and len(app['image']) > 0 and app['image'].startswith('https://storage.googleapis.com/'):
-            delete_app_logo(app['image'])
-        os.makedirs('_temp/apps', exist_ok=True)
-        file_path = _logo_temp_path(app_id)
-        with open(file_path, 'wb') as f:
-            f.write(file.file.read())
-        img_url = upload_app_logo(file_path, app_id)
-        data['image'] = img_url
+    new_logo = _upload_logo(app_id, file.file.read()) if file else None
+    if new_logo:
+        data['image'] = new_logo
     # Ownership was checked on the path id; a body `id` must not retarget the write to another app.
     data['id'] = app_id
     data['updated_at'] = datetime.now(timezone.utc)
@@ -1302,6 +1303,8 @@ def update_app(
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
     update_app_in_db(update_dict)
+    if new_logo:
+        _delete_replaced_logo(app.get('image'), new_logo)
     try:
         upsert_app_payment_link(
             app_id,
@@ -2101,20 +2104,22 @@ async def update_omi_persona_connected_accounts(uid: str):
         personas = await run_blocking(db_executor, get_omi_persona_apps_by_uid_db, uid)
 
         for persona in personas:
-            connected_accounts = persona.get('connected_accounts', [])
-            if 'omi' not in connected_accounts:
-                connected_accounts.append('omi')
-
+            connected_accounts = persona.get('connected_accounts') or []
+            if 'omi' in connected_accounts:
+                continue
+            try:
                 update_data = persona
-                update_data['connected_accounts'] = connected_accounts
+                update_data['connected_accounts'] = [*connected_accounts, 'omi']
                 update_data['updated_at'] = datetime.now(timezone.utc)
                 update_data['persona_prompt'] = await generate_persona_prompt(uid, update_data)
                 update_data['description'] = await run_blocking(
                     llm_executor, generate_persona_desc, uid, update_data['name']
                 )
-
                 await run_blocking(db_executor, update_app_in_db, update_data)
                 await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
+            except Exception as e:
+                # One bad persona must not stop the rest of the migration.
+                logger.error(f"Error updating persona connected accounts for {persona.get('id')}: {type(e).__name__}")
     except Exception as e:
         logger.error(f"Error updating persona connected accounts: {e}")
 

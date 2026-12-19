@@ -1,0 +1,305 @@
+import Foundation
+import GRDB
+import XCTest
+
+@testable import Omi_Computer
+
+/// Answers the finalization upload like the backend and 404s everything else,
+/// so finalization and list reloads in these tests never reach a real backend.
+private final class StubBackendURLProtocol: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url else { return }
+    let created = url.path == "/v1/conversations/from-segments"
+    let body =
+      created
+      ? #"{"id":"stop-conversation","status":"processing","discarded":false}"#
+      : #"{"detail":"not found"}"#
+    guard
+      let response = HTTPURLResponse(
+        url: url, statusCode: created ? 200 : 404, httpVersion: nil, headerFields: nil)
+    else { return }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+}
+
+private actor FinishAttempts {
+  private(set) var count = 0
+  func record() -> Int {
+    count += 1
+    return count
+  }
+}
+
+private struct TransientDBError: Error {}
+
+/// Transcript persistence across the session-row lifecycle: segments captured
+/// before the row exists, stops that race its creation, failed finishes, and
+/// rows a stop left in `recording`.
+@MainActor
+final class TranscriptSessionPersistenceTests: XCTestCase {
+  private var testUserId = ""
+  private var userDir: URL?
+
+  override func setUp() async throws {
+    testUserId = "transcript-session-persistence-\(UUID().uuidString)"
+    await RewindDatabase.shared.close()
+    await TranscriptionStorage.shared.invalidateCache()
+    RewindDatabase.currentUserId = testUserId
+    await RewindDatabase.shared.configure(userId: testUserId)
+    try await RewindDatabase.shared.initialize()
+    // Any reload or finalization these tests trigger resolves to a local,
+    // unroutable host; finalization uses a stubbed client.
+    setenv("OMI_PYTHON_API_URL", "https://transcript-session.test/", 1)
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StubBackendURLProtocol.self]
+    let client = APIClient(session: URLSession(configuration: config))
+    await client.setTestAuthHeader("Bearer test-token")
+    await ConversationFinalizationService.shared.setAPIClientForTesting(client)
+    await ConversationFinalizationService.shared.setLocalProjectionHooksForTesting(
+      LocalProjectionTestHooks(
+        flagEnabled: false, entitlement: .planGated, thermalState: .nominal, summarizer: nil))
+
+    let appSupport = try XCTUnwrap(
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+    userDir =
+      appSupport
+      .appendingPathComponent("Omi", isDirectory: true)
+      .appendingPathComponent(testUserId, isDirectory: true)
+  }
+
+  override func tearDown() async throws {
+    LiveNotesMonitor.shared.endSession()
+    await ConversationFinalizationService.shared.setLocalProjectionHooksForTesting(nil)
+    await ConversationFinalizationService.shared.setAPIClientForTesting(nil)
+    unsetenv("OMI_PYTHON_API_URL")
+    await RewindDatabase.shared.close()
+    await TranscriptionStorage.shared.invalidateCache()
+    RewindDatabase.currentUserId = nil
+    if let userDir {
+      try? FileManager.default.removeItem(at: userDir)
+    }
+  }
+
+  // MARK: - Segments before the session row exists
+
+  func testSegmentsBeforeSessionAreBufferedAndFlushedWhenTheRowBinds() async throws {
+    let state = AppState()
+    state.sttSession.activeMode = .local
+    state.isTranscribing = true
+
+    state.handleBackendSegments([segment("opening", text: "first words of the take")])
+
+    XCTAssertNil(state.currentSessionId)
+    XCTAssertEqual(state.pendingSegmentsBeforeSession.map(\.id), ["opening"])
+
+    let sessionId = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    XCTAssertFalse(
+      state.bindCreatedSession(sessionId, recordingGeneration: state.recordingGeneration &+ 1),
+      "a row created for a superseded recording must not bind")
+    XCTAssertNil(state.currentSessionId)
+    XCTAssertEqual(state.pendingSegmentsBeforeSession.count, 1)
+
+    XCTAssertTrue(state.bindCreatedSession(sessionId, recordingGeneration: state.recordingGeneration))
+    XCTAssertEqual(state.currentSessionId, sessionId)
+    XCTAssertTrue(state.pendingSegmentsBeforeSession.isEmpty)
+
+    state.handleBackendSegments([segment("later", text: "words after the row exists")])
+    await state.flushTranscriptPersistence()
+
+    let stored = try await TranscriptionStorage.shared.getSegments(sessionId: sessionId)
+    XCTAssertEqual(stored.map(\.segmentId), ["opening", "later"], "opening words persist first, in order")
+  }
+
+  // MARK: - On-device stop
+
+  func testOnDeviceStopAdoptsInFlightSessionShowsSavingAndReloadsConversations() async throws {
+    let state = AppState()
+    state.sttSession.activeMode = .local
+    state.isTranscribing = true
+    state.recordingStartTime = Date()
+    let sessionId = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    // The row exists but its creation task has not bound it yet: a short take
+    // stopped while `startSession` was still in flight.
+    state.sessionCreationTask = Task { sessionId }
+    state.handleBackendSegments([segment("short-take", text: "a short take")])
+    XCTAssertNil(state.currentSessionId)
+
+    let reloaded = expectation(forNotification: .conversationsPageDidLoad, object: nil)
+    let teardown = try XCTUnwrap(state.stopTranscription())
+    await teardown.value
+
+    XCTAssertFalse(state.isTranscribing)
+    XCTAssertNil(state.currentSessionId)
+    XCTAssertTrue(state.isFinalizingCapture, "the Saving card holds the slot until the list reloads")
+    let stored = try await TranscriptionStorage.shared.getSegments(sessionId: sessionId)
+    XCTAssertEqual(stored.map(\.segmentId), ["short-take"], "the stop adopts the row and persists its segments")
+
+    await fulfillment(of: [reloaded], timeout: 30)
+    XCTAssertFalse(state.isFinalizingCapture)
+    let session = try await TranscriptionStorage.shared.getSession(id: sessionId)
+    XCTAssertNotEqual(session?.status, .recording, "the stop finishes the adopted row")
+    XCTAssertEqual(session?.finalizationReason, .userStop)
+  }
+
+  // MARK: - Stop during an on-device rotation
+
+  func testStopDuringOnDeviceRotationRebuildAdoptsTheNextConversationsRow() async throws {
+    let state = AppState()
+    state.sttSession.activeMode = .local
+    state.isTranscribing = true
+    state.recordingStartTime = Date()
+    let finishedId = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    XCTAssertTrue(state.bindCreatedSession(finishedId, recordingGeneration: state.recordingGeneration))
+    state.handleBackendSegments([segment("before-rotation", text: "the finished conversation")])
+    await state.flushTranscriptPersistence()
+
+    // The stop lands while the rotation is suspended re-arming capture, after it
+    // cleared `currentSessionId`; a segment arriving there is buffered.
+    let duringRebuild = segment("during-rebuild", text: "words during the rebuild")
+    var teardown: Task<Void, Never>?
+    var nextCreation: Task<Int64?, Never>?
+    state.localRotationRearmOverrideForTesting = { [weak state] in
+      guard let state else { return }
+      XCTAssertNil(state.currentSessionId)
+      nextCreation = state.sessionCreationTask
+      XCTAssertNotNil(nextCreation, "the next row's creation is registered before the rebuild await")
+      state.handleBackendSegments([duringRebuild])
+      teardown = state.stopTranscription()
+    }
+
+    let result = await state.finishConversation(finalizationReason: .finishAndContinue)
+    guard case .error = result else { return XCTFail("a stop mid-rotation aborts the rotation, got \(result)") }
+    let stop = try XCTUnwrap(teardown)
+    await stop.value
+
+    XCTAssertFalse(state.isTranscribing)
+    XCTAssertTrue(state.pendingSegmentsBeforeSession.isEmpty)
+    let finishedSegments = try await TranscriptionStorage.shared.getSegments(sessionId: finishedId)
+    XCTAssertEqual(finishedSegments.map(\.segmentId), ["before-rotation"], "the retired row gets nothing new")
+    let nextRow = await nextCreation?.value
+    let nextId = try XCTUnwrap(nextRow)
+    XCTAssertNotEqual(nextId, finishedId)
+    let adopted = try await TranscriptionStorage.shared.getSegments(sessionId: nextId)
+    XCTAssertEqual(adopted.map(\.segmentId), ["during-rebuild"], "the stop adopts the next conversation's row")
+  }
+
+  // MARK: - Failed finish on stop
+
+  func testFinishStoppedSessionRetriesTransientFailures() async {
+    let attempts = FinishAttempts()
+    var pauses: [Int] = []
+
+    let finished = await AppState.finishStoppedSession(
+      id: 7, reason: .userStop, finishedAt: nil,
+      finish: { _, _, _ in
+        if await attempts.record() < 3 { throw TransientDBError() }
+      },
+      pause: { pauses.append($0) })
+
+    XCTAssertTrue(finished)
+    let count = await attempts.count
+    XCTAssertEqual(count, 3)
+    XCTAssertEqual(pauses, [1, 2])
+  }
+
+  func testFinishStoppedSessionGivesUpAfterBoundedAttemptsAndOnMissingRow() async {
+    let attempts = FinishAttempts()
+    let exhausted = await AppState.finishStoppedSession(
+      id: 7, reason: .userStop, finishedAt: nil,
+      finish: { _, _, _ in
+        _ = await attempts.record()
+        throw TransientDBError()
+      },
+      pause: { _ in })
+    XCTAssertFalse(exhausted)
+    let exhaustedCount = await attempts.count
+    XCTAssertEqual(exhaustedCount, 3)
+
+    let missing = FinishAttempts()
+    let vanished = await AppState.finishStoppedSession(
+      id: 7, reason: .userStop, finishedAt: nil,
+      finish: { _, _, _ in
+        _ = await missing.record()
+        throw TranscriptionStorageError.sessionNotFound
+      },
+      pause: { _ in })
+    XCTAssertFalse(vanished)
+    let missingCount = await missing.count
+    XCTAssertEqual(missingCount, 1, "a deleted row is not retried")
+  }
+
+  // MARK: - Abandoned `recording` rows
+
+  func testAbandonedRecordingSweepRecoversStaleRowsButNeverTheActiveSession() async throws {
+    // Whole seconds: the store round-trips dates at millisecond precision.
+    let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    let launch = now.addingTimeInterval(-3_600)
+    let stale = now.addingTimeInterval(-20 * 60)
+
+    let stuck = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    let active = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    let empty = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    let previousLaunch = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    let fresh = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    for id in [stuck, active, previousLaunch, fresh] {
+      try await TranscriptionStorage.shared.appendSegment(
+        sessionId: id, speaker: 0, text: "captured", startTime: 0, endTime: 45)
+    }
+    let pool = try await TranscriptionStorage.shared.ensureInitialized()
+    try await pool.write { database in
+      try database.execute(
+        sql: """
+          UPDATE transcription_sessions SET startedAt = ?, createdAt = ?, updatedAt = ?
+          WHERE id IN (?, ?, ?)
+          """,
+        arguments: [stale, stale, stale, stuck, active, empty])
+      try database.execute(
+        sql: "UPDATE transcription_segments SET createdAt = ? WHERE sessionId IN (?, ?)",
+        arguments: [stale, stuck, active])
+      let beforeLaunch = launch.addingTimeInterval(-60)
+      try database.execute(
+        sql: "UPDATE transcription_sessions SET startedAt = ?, createdAt = ?, updatedAt = ? WHERE id = ?",
+        arguments: [beforeLaunch, beforeLaunch, beforeLaunch, previousLaunch])
+      try database.execute(
+        sql: "UPDATE transcription_segments SET createdAt = ? WHERE sessionId = ?",
+        arguments: [beforeLaunch, previousLaunch])
+    }
+
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
+      activeSessionId: active, createdOnOrAfter: launch)
+
+    let recovered = try await TranscriptionStorage.shared.getSession(id: stuck)
+    XCTAssertEqual(recovered?.status, .pendingUpload)
+    XCTAssertEqual(recovered?.finalizationReason, .crashRecovery)
+    XCTAssertEqual(recovered?.finishedAt, stale.addingTimeInterval(45), "the end comes from captured evidence")
+    let emptyRow = try await TranscriptionStorage.shared.getSession(id: empty)
+    XCTAssertNil(emptyRow, "an empty abandoned row is deleted like an empty crashed one")
+    let activeRow = try await TranscriptionStorage.shared.getSession(id: active)
+    XCTAssertEqual(activeRow?.status, .recording, "the live session is never finalized")
+    let previousLaunchRow = try await TranscriptionStorage.shared.getSession(id: previousLaunch)
+    XCTAssertEqual(previousLaunchRow?.status, .recording, "earlier launches' rows belong to launch recovery")
+    let freshRow = try await TranscriptionStorage.shared.getSession(id: fresh)
+    XCTAssertEqual(freshRow?.status, .recording, "a row active inside the window may still be finishing")
+  }
+
+  private func segment(_ id: String, text: String) -> TranscriptionService.BackendSegment {
+    TranscriptionService.BackendSegment(
+      id: id, text: text, speaker: "SPEAKER_00", speaker_id: 0,
+      is_user: true, person_id: nil, start: 0, end: 1, translations: nil)
+  }
+}

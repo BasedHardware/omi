@@ -547,6 +547,19 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     );
   }
 
+  /// Stops an unfinished download: the request, its stream and the zip bytes held so far.
+  void Function()? _cancelFirmwareDownload;
+
+  @override
+  void dispose() {
+    _cancelFirmwareDownload?.call();
+    super.dispose();
+  }
+
+  @visibleForTesting
+  Future<http.StreamedResponse> requestFirmwareZip(String url, Future<void> abortTrigger) =>
+      makeRawApiCall(method: 'GET', url: url, abortTrigger: abortTrigger);
+
   /// Downloads the firmware. Returns false (and sets [updateFailure]) when it could not.
   Future<bool> downloadFirmware() async {
     final zipUrl = latestFirmwareDetails['zip_url'];
@@ -565,15 +578,31 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       updateFailure = null;
     });
 
+    final abort = Completer<void>();
+    final completer = Completer<void>();
+    // Cancelled before the response arrives, nothing awaits this; keep that error from going uncaught.
+    completer.future.ignore();
+    StreamSubscription<List<int>>? subscription;
+    List<List<int>> chunks = [];
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+      unawaited(subscription?.cancel());
+      chunks = [];
+      if (!completer.isCompleted) completer.completeError(StateError('firmware download cancelled'));
+    }
+
+    _cancelFirmwareDownload = cancel;
     try {
-      final r = await makeRawApiCall(method: 'GET', url: zipUrl);
-      final completer = Completer<void>();
+      final r = await requestFirmwareZip(zipUrl, abort.future);
+      if (abort.isCompleted) {
+        unawaited(r.stream.listen(null).cancel());
+        await completer.future;
+      }
       final int? totalBytes = r.contentLength;
 
-      List<List<int>> chunks = [];
       int downloaded = 0;
 
-      r.stream.listen(
+      subscription = r.stream.listen(
         (List<int> chunk) {
           chunks.add(chunk);
           downloaded += chunk.length;
@@ -602,14 +631,14 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
                 downloadProgress = 100;
               });
             }
-            completer.complete();
+            if (!completer.isCompleted) completer.complete();
           } catch (e) {
-            completer.completeError(e);
+            if (!completer.isCompleted) completer.completeError(e);
           }
         },
         onError: (error) {
           Logger.debug('Download error: $error');
-          completer.completeError(error);
+          if (!completer.isCompleted) completer.completeError(error);
         },
       );
 
@@ -619,6 +648,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('Download error: $e');
       _fail(FirmwareUpdateFailure.download);
       return false;
+    } finally {
+      if (identical(_cancelFirmwareDownload, cancel)) _cancelFirmwareDownload = null;
     }
   }
 }

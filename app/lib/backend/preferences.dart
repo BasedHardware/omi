@@ -1304,7 +1304,13 @@ class SharedPreferencesUtil {
     );
   }
 
-  bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
+  /// In-memory confirmations are cleared by [init]; the owner's persisted evictions are what keep a
+  /// confirmed delete hidden across a restart, so both are read (as [_excludeConfirmedConversationDeletes] does).
+  bool isConversationDeleteConfirmed(String id) {
+    if (_confirmedConversationDeletes.contains(id)) return true;
+    final ownerUid = uid;
+    return ownerUid.isNotEmpty && getStringList(_conversationCacheEvictionKey(ownerUid)).contains(id);
+  }
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
   Future<void> recordConfirmedConversationDelete(String id) async {

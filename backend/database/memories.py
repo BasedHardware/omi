@@ -28,7 +28,6 @@ from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknow
 from utils.memory.index_window_cursor import BookmarkDict, decode_cursor, query_scope
 from utils.observability.fallback import record_fallback
 
-from config.memory_confidence import SOURCE_SIGNAL_CAPTURE_PRIORS
 from config import firestore_read_levers
 from database import memory_ledger, memory_source_index
 from database.released_memory_projection import projected_stream_list
@@ -1401,167 +1400,6 @@ def edit_memory(uid: str, memory_id: str, value: str, *, firestore_client: Any =
     )
 
 
-@_historical_scan_write
-def refine_memory(
-    uid: str, memory_id: str, arg_changes: Dict[str, Any], *, firestore_client: Any = None
-) -> Optional[Dict[str, Any]]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    memory_ref = memories_ref.document(memory_id)
-    update_time = datetime.now(timezone.utc)
-
-    def write_projection(transaction: Any) -> None:
-        snapshot = memory_ref.get(transaction=transaction)
-        if not snapshot.exists:
-            return
-        update_payload = projection_update_for_refine(_typed_doc(snapshot) or {}, arg_changes, update_time)
-        transaction.update(memory_ref, update_payload)
-
-    return memory_ledger.append_commit(
-        uid,
-        None,
-        [memory_ledger.refine_fact(memory_id, arg_changes)],
-        commit_time=update_time,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-
-
-@set_data_protection_level(data_arg_name='new_memory')
-@prepare_for_write(data_arg_name='new_memory', prepare_func=_prepare_data_for_write)
-@_historical_scan_write
-def merge_contradict_memory(
-    uid: str,
-    new_memory: Dict[str, Any],
-    superseded_ids: List[str],
-    valid_interval: Optional[Dict[str, Any]] = None,
-    *,
-    firestore_client: Any = None,
-) -> Dict[str, Any]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    new_ref = memories_ref.document(new_memory['id'])
-    superseded_refs = [memories_ref.document(memory_id) for memory_id in superseded_ids]
-    update_time = datetime.now(timezone.utc)
-    valid_interval = valid_interval or {}
-    invalid_at = valid_interval.get('valid_to') or update_time
-
-    def build_commit(transaction: Any) -> Dict[str, Any]:
-        new_snapshot = new_ref.get(transaction=transaction)
-        existing_new: Optional[Dict[str, Any]] = _typed_doc(new_snapshot) if new_snapshot.exists else None
-        merged_new = _merge_memory_for_write(uid, existing_new, new_memory)
-
-        def write_projection(write_transaction: Any) -> None:
-            write_transaction.set(new_ref, merged_new)
-            for memory_ref in superseded_refs:
-                write_transaction.update(
-                    memory_ref,
-                    {
-                        'invalid_at': invalid_at,
-                        'superseded_by': merged_new['id'],
-                        'updated_at': update_time,
-                    },
-                )
-
-        return {
-            'mutations': [memory_ledger.add_fact(merged_new)]
-            + [
-                memory_ledger.supersede_fact(
-                    memory_id,
-                    by=merged_new['id'],
-                    kind='contradict',
-                    valid_interval=valid_interval,
-                )
-                for memory_id in superseded_ids
-            ],
-            'projection_writer': write_projection,
-        }
-
-    return memory_ledger.append_commit_with_builder(
-        uid,
-        None,
-        build_commit,
-        use_current_head=True,
-        firestore_client=database,
-    )
-
-
-def projection_update_for_refine(
-    memory_data: Dict[str, Any], arg_changes: Dict[str, Any], updated_at: datetime
-) -> Dict[str, Any]:
-    update_payload: Dict[str, Any] = {'updated_at': updated_at}
-    arguments = copy.deepcopy(memory_data.get('arguments') or {})
-    for key, change in arg_changes.items():
-        value: Any = change
-        if isinstance(change, dict) and 'to' in change:
-            value = cast(Dict[str, Any], change).get('to')
-        if key == 'content':
-            update_payload['content'] = value
-        elif key == 'edited':
-            update_payload['edited'] = value
-        else:
-            arguments[key] = value
-    update_payload['arguments'] = arguments
-    return update_payload
-
-
-@_historical_scan_write_without_new_sources
-def invalidate_memory(
-    uid: str,
-    memory_id: str,
-    superseded_by: Optional[str] = None,
-    invalid_at: Optional[datetime] = None,
-    *,
-    firestore_client: Any = None,
-) -> Optional[Dict[str, Any]]:
-    """Soft-invalidate a memory that has been superseded or retracted.
-
-    Unlike delete_memory this keeps the document (history) but stamps invalid_at so
-    every retrieval path excludes it — the "constantly updated brain" stops surfacing
-    a fact the moment it stops being true. Callers should also drop the Pinecone vector
-    so the memory disappears from semantic search too.
-    """
-    if invalid_at is None:
-        invalid_at = datetime.now(timezone.utc)
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    memory_ref = memories_ref.document(memory_id)
-    update_payload: Dict[str, Any] = {'invalid_at': invalid_at, 'updated_at': datetime.now(timezone.utc)}
-    if superseded_by is not None:
-        update_payload['superseded_by'] = superseded_by
-
-    if superseded_by is not None:
-        ledger_mutation = memory_ledger.supersede_fact(
-            memory_id,
-            by=superseded_by,
-            kind='contradict',
-            valid_interval={'valid_to': invalid_at},
-        )
-    else:
-        ledger_mutation = memory_ledger.retract_fact(memory_id, reason='invalidated')
-
-    def write_projection(transaction: Any) -> None:
-        try:
-            transaction.update(memory_ref, update_payload)
-        except FirestoreNotFound:
-            # Missing legacy projection docs are already invalidated from the caller's
-            # perspective. Keep the operation idempotent; the ledger mutation still
-            # records the invalidation for canonical state.
-            return
-
-    return memory_ledger.append_commit(
-        uid,
-        None,
-        [ledger_mutation],
-        commit_time=invalid_at,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-
-
 @_historical_scan_write_without_new_sources
 def delete_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
@@ -1618,94 +1456,6 @@ def delete_all_memories(uid: str, *, firestore_client: Any = None) -> None:
         batch.commit()
 
 
-@_historical_scan_write
-def ripple_source_deletion(uid: str, source_id: str, *, firestore_client: Any = None) -> Dict[str, Any]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    now = datetime.now(timezone.utc)
-    affected: List[Dict[str, Any]] = []
-
-    for doc in memories_ref.stream():
-        raw_memory = _typed_doc(doc)
-        memory = _prepare_memory_for_read(raw_memory, uid) or raw_memory
-        evidence = _evidence_for_source_ripple(memory, source_id, doc.id)
-        if not _evidence_has_source(evidence, source_id):
-            continue
-        tombstoned_evidence = tombstone_evidence_for_source(evidence, source_id, now)
-        active_evidence = active_evidence_items(tombstoned_evidence)
-        affected.append(
-            {
-                'ref': doc.reference,
-                'id': doc.id,
-                'memory': memory,
-                'evidence': tombstoned_evidence,
-                'active_evidence': active_evidence,
-            }
-        )
-
-    if not affected:
-        short_term_ids = short_term_db.tombstone_source(uid, source_id)
-        return {
-            'updated_memory_ids': [],
-            'retracted_memory_ids': [],
-            'tombstoned_evidence_ids': [],
-            'vector_delete_ids': [],
-            'short_term_tombstoned_ids': short_term_ids,
-            'commit': None,
-        }
-
-    retracted_ids = [item['id'] for item in affected if not item['active_evidence']]
-    updated_ids = [item['id'] for item in affected if item['active_evidence']]
-    tombstoned_evidence_ids: List[Any] = [
-        cast(Dict[str, Any], evidence).get('evidence_id')
-        for item in affected
-        for evidence in item['evidence']
-        if isinstance(evidence, dict)
-        and cast(Dict[str, Any], evidence).get('source_id') == source_id
-        and cast(Dict[str, Any], evidence).get('evidence_id')
-    ]
-
-    def write_projection(transaction: Any) -> None:
-        for item in affected:
-            if item['active_evidence']:
-                update_payload = _source_survival_update(item['memory'], item['evidence'], item['active_evidence'], now)
-            else:
-                update_payload = _payload_tombstone_update(item['evidence'], now)
-            transaction.update(
-                item['ref'],
-                _prepare_data_for_write(update_payload, uid, item['memory'].get('data_protection_level', 'standard')),
-            )
-
-    mutations: List[Dict[str, Any]] = []
-    for item in affected:
-        for evidence in item['evidence']:
-            if isinstance(evidence, dict):
-                ev = cast(Dict[str, Any], evidence)
-                if ev.get('source_id') == source_id and ev.get('evidence_id'):
-                    mutations.append(memory_ledger.tombstone_evidence(item['id'], ev['evidence_id'], now))
-        if not item['active_evidence']:
-            mutations.append(memory_ledger.retract_fact(item['id'], reason='source_tombstoned'))
-
-    commit_result = memory_ledger.append_commit(
-        uid,
-        None,
-        mutations,
-        commit_time=now,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-    short_term_ids = short_term_db.tombstone_source(uid, source_id)
-    return {
-        'updated_memory_ids': updated_ids,
-        'retracted_memory_ids': retracted_ids,
-        'tombstoned_evidence_ids': tombstoned_evidence_ids,
-        'vector_delete_ids': retracted_ids,
-        'short_term_tombstoned_ids': short_term_ids,
-        'commit': (commit_result or {}).get('commit'),
-    }
-
-
 def tombstone_evidence_for_source(
     evidence: List[Dict[str, Any]], source_id: str, tombstoned_at: datetime
 ) -> List[Dict[str, Any]]:
@@ -1728,64 +1478,6 @@ def active_evidence_items(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]
         for item in evidence or []
         if isinstance(item, dict)  # type: ignore[reportUnnecessaryIsInstance]  # defensive: legacy evidence rows may not be dicts
         and item.get('redaction_status', 'active') != 'tombstoned'
-    ]
-
-
-def _source_survival_update(
-    memory: Dict[str, Any],
-    tombstoned_evidence: List[Dict[str, Any]],
-    active_evidence: List[Dict[str, Any]],
-    updated_at: datetime,
-) -> Dict[str, Any]:
-    update_payload: Dict[str, Any] = {
-        'evidence': tombstoned_evidence,
-        'updated_at': updated_at,
-        'redaction_status': 'active',
-    }
-    update_payload.update(
-        confidence_fields_for_evidence(
-            active_evidence,
-            memory.get('subject_attribution', 'unknown'),
-            existing_capture_confidence=memory.get('capture_confidence'),
-        )
-    )
-    return update_payload
-
-
-def _payload_tombstone_update(tombstoned_evidence: List[Dict[str, Any]], updated_at: datetime) -> Dict[str, Any]:
-    return {
-        'content': None,
-        'headline': None,
-        'arguments': {},
-        'evidence': tombstoned_evidence,
-        'invalid_at': updated_at,
-        'redaction_status': 'payload_tombstoned',
-        'updated_at': updated_at,
-    }
-
-
-def _evidence_has_source(evidence: List[Dict[str, Any]], source_id: str) -> bool:
-    return any(
-        isinstance(item, dict)  # type: ignore[reportUnnecessaryIsInstance]  # defensive: legacy evidence rows may not be dicts
-        and item.get('source_id') == source_id
-        for item in evidence or []
-    )
-
-
-def _evidence_for_source_ripple(memory: Dict[str, Any], source_id: str, memory_id: str) -> List[Dict[str, Any]]:
-    evidence: List[Any] = memory.get('evidence') or []
-    if evidence or memory.get('memory_id') != source_id:
-        return evidence
-    return [
-        {
-            'evidence_id': f'legacy:{source_id}:{memory_id}',
-            'source_id': source_id,
-            'source_type': 'conversation',
-            'source_signal': 'legacy',
-            'independence_group': source_id,
-            'capture_confidence': SOURCE_SIGNAL_CAPTURE_PRIORS['legacy'],
-            'redaction_status': 'active',
-        }
     ]
 
 
@@ -1837,12 +1529,6 @@ def linked_conversation_ids(
             if linked == conversation_ids:
                 return linked
     return linked
-
-
-def delete_memories_for_conversation(uid: str, memory_id: str, *, firestore_client: Any = None) -> Dict[str, Any]:
-    result = ripple_source_deletion(uid, memory_id, firestore_client=firestore_client)
-    logger.info(f"delete_memories_for_conversation {memory_id} {len(result['retracted_memory_ids'])}")
-    return result
 
 
 class MemoryUnlockCount(int):
