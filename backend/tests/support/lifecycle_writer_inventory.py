@@ -3076,7 +3076,6 @@ FIELD_SITES = {
             "{'$eq': 'open'}",
             ('account_generation', 'schema_version', 'status', 'uid'),
         ),
-        ('upsert_memory_vector', 'status', "'accepted'", ('category', 'id', 'status', 'subject_entity_id')),
         (
             'upsert_memory_vectors_batch',
             'status',
