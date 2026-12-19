@@ -144,6 +144,8 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
 ):
     cancel_world.retrieve.return_value = sub
     cancel_world.schedule_retrieve.return_value = schedule_result
+    if schedule_result:
+        cancel_world.schedule_modify.return_value = {'end_behavior': 'cancel', 'phases': schedule_result['phases'][:1]}
 
     if sub.get('discount') and sub['discount']['coupon']['id'] == PREPAID_YEAR_COUPON:
         cancel_world.modify.return_value = {**sub, 'cancel_at': YEAR_END, 'cancel_at_period_end': False}
@@ -157,9 +159,14 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
     assert body['status'] == 'ok'
     assert 'contact support' not in body['message'].lower()
     assert 'Cancelling would remove your upcoming discount' not in body['message']
-    cancel_world.modify.assert_called_once()
+    cancel_world.schedule_release.assert_not_called()
     if sub.get('schedule'):
-        cancel_world.schedule_release.assert_called_once_with('sub_sched_1')
+        cancel_world.modify.assert_not_called()
+        cancel_world.schedule_modify.assert_called_once_with(
+            'sub_sched_1', end_behavior='cancel', phases=schedule_result['phases'][:1], proration_behavior='none'
+        )
+    else:
+        cancel_world.modify.assert_called_once()
     if expect_forfeiture_warning:
         assert 'forfeited' in body['message'].lower()
         assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
@@ -190,13 +197,15 @@ def test_active_with_schedule_metadata_read_error(cancel_world):
     'discount',
     [
         {'coupon': {'id': PREPAID_YEAR_COUPON}},
-        {'promotion_code': {'coupon': {'id': PREPAID_YEAR_COUPON}}},
+        {'promotion_code': {'id': 'promo_year', 'coupon': {'id': PREPAID_YEAR_COUPON}}},
     ],
 )
 def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, discount, retry):
     cancel_world.retrieve.return_value = _base_sub(status=status, schedule='sub_sched_1')
     reads = [payment.stripe.APIConnectionError('transient failure')] if retry else []
-    cancel_world.schedule_retrieve.side_effect = [*reads, _future_schedule([discount])]
+    schedule = _future_schedule([discount])
+    cancel_world.schedule_retrieve.side_effect = [*reads, schedule]
+    cancel_world.schedule_modify.return_value = {**schedule, 'end_behavior': 'cancel'}
 
     response = cancel_world.client.delete('/v1/payments/subscription')
 
@@ -205,7 +214,11 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
     assert 'contact support' not in response.json()['message'].lower()
     assert 'Cancelling would remove your upcoming discount' not in response.json()['message']
     assert 'X-Omi-Cancel-Warning' not in response.headers
-    cancel_world.schedule_modify.assert_called_once_with('sub_sched_1', end_behavior='cancel')
+    cancel_world.schedule_modify.assert_called_once_with(
+        'sub_sched_1',
+        end_behavior='cancel',
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon'],
+    )
     cancel_world.schedule_release.assert_not_called()
     cancel_world.modify.assert_not_called()
     cancel_world.update.assert_called_once_with(
@@ -213,26 +226,70 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
     )
 
 
-@pytest.mark.parametrize('landed', [False, True])
-def test_cancel_connection_failure_restores_schedule_only_if_still_renewing(cancel_world, landed):
-    cancel_world.retrieve.side_effect = [
-        _base_sub(schedule='sub_sched_1'),
-        _base_sub(cancel_at_period_end=landed),
-    ]
-    promo = {'promotion_code': 'promo_annual_switch'}
-    cancel_world.schedule_retrieve.return_value = _future_schedule([promo])
-    cancel_world.modify.side_effect = payment.stripe.APIConnectionError('connection lost')
+@pytest.mark.parametrize('outcome', ['confirmed', 'paid_phase_remains', 'coupon_missing', 'still_renewing'])
+def test_cancel_truncates_paid_phase_after_prepaid_year(cancel_world, outcome):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
+    schedule = _future_schedule([{'coupon': {'id': PREPAID_YEAR_COUPON}}])
+    schedule['phases'].append(
+        {'start_date': YEAR_END, 'end_date': YEAR_END + 365 * DAY, 'items': [{'price': 'price_full'}]}
+    )
+    cancel_world.schedule_retrieve.return_value = schedule
+    result = schedule['phases'][:2]
+    if outcome == 'paid_phase_remains':
+        result = schedule['phases']
+    elif outcome == 'coupon_missing':
+        result[1] = {**result[1], 'discounts': []}
+    confirmed = outcome == 'confirmed'
+    cancel_world.schedule_modify.return_value = {
+        'end_behavior': 'release' if outcome == 'still_renewing' else 'cancel',
+        'phases': result,
+    }
 
     response = cancel_world.client.delete('/v1/payments/subscription')
 
-    cancel_world.schedule_release.assert_called_once_with('sub_sched_1')
-    if landed:
+    assert response.status_code == (200 if confirmed else 503)
+    cancel_world.schedule_modify.assert_called_once_with(
+        'sub_sched_1',
+        end_behavior='cancel',
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon'],
+        proration_behavior='none',
+        phases=[
+            schedule['phases'][0],
+            {
+                'end_date': YEAR_END,
+                'items': [{'price': 'price_pro_year'}],
+                'discounts': [{'coupon': PREPAID_YEAR_COUPON}],
+            },
+        ],
+    )
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    assert cancel_world.update.called == confirmed
+
+
+@pytest.mark.parametrize('outcome', ['confirmed', 'renewing', 'unreadable'])
+def test_lost_cancel_response_never_detaches_schedule(cancel_world, outcome):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
+    schedule = _future_schedule([{'promotion_code': 'promo_annual_switch'}])
+    confirmation = {
+        'confirmed': {'end_behavior': 'cancel', 'phases': schedule['phases'][:1]},
+        'renewing': schedule,
+        'unreadable': payment.stripe.APIConnectionError('read failed'),
+    }
+    cancel_world.schedule_retrieve.side_effect = [schedule, confirmation[outcome]]
+    cancel_world.schedule_modify.side_effect = payment.stripe.APIConnectionError('connection lost')
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    cancel_world.schedule_modify.assert_called_once()
+    assert cancel_world.schedule_retrieve.call_count == 2
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.schedule_create.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    if outcome == 'confirmed':
         assert response.status_code == 200
         assert response.headers['X-Omi-Cancel-Warning'] == 'upcoming_discount_forfeited'
-        cancel_world.schedule_create.assert_not_called()
+        cancel_world.update.assert_called_once()
     else:
-        assert response.status_code == 500
+        assert response.status_code == 503
         cancel_world.update.assert_not_called()
-        cancel_world.schedule_create.assert_called_once_with(from_subscription='sub_active_1')
-        assert cancel_world.schedule_modify.call_args.args == ('sched_restored',)
-        assert cancel_world.schedule_modify.call_args.kwargs['phases'][1]['discounts'] == [promo]

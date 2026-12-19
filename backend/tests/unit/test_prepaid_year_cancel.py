@@ -165,7 +165,7 @@ def cancellation(monkeypatch):
 def _annual_switch(discount):
     return {
         'phases': [
-            {'start_date': REDEEMED, 'end_date': TRIAL_END},
+            {'start_date': REDEEMED, 'end_date': TRIAL_END, 'items': [{'price': 'price_pro_month'}]},
             {
                 'start_date': TRIAL_END,
                 'end_date': PAID_YEAR_END,
@@ -180,11 +180,13 @@ def _annual_switch(discount):
     'discount',
     [{'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_1'}],
 )
-def test_cancel_releases_future_discounted_schedule_with_warning(monkeypatch, cancellation, discount):
+def test_cancel_removes_future_discounted_phase_with_warning(monkeypatch, cancellation, discount):
     cancellation.retrieve.return_value = _sub(
         coupon=None, status='active', schedule='sched_1', items={'data': [{'price': {'id': 'price_pro_month'}}]}
     )
-    cancellation.modify.return_value = _sub(coupon=None, status='active', cancel_at_period_end=True)
+    current = _annual_switch(discount)['phases'][:1]
+    update = Mock(return_value={'end_behavior': 'cancel', 'phases': current})
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
     schedule = Mock(return_value=_annual_switch(discount))
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
 
@@ -199,8 +201,9 @@ def test_cancel_releases_future_discounted_schedule_with_warning(monkeypatch, ca
     schedule.assert_called_once_with(
         'sched_1', expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
     )
-    payment.stripe.SubscriptionSchedule.release.assert_called_once_with('sched_1')
-    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+    payment.stripe.SubscriptionSchedule.release.assert_not_called()
+    update.assert_called_once_with('sched_1', end_behavior='cancel', phases=current, proration_behavior='none')
+    cancellation.modify.assert_not_called()
     cancellation.update.assert_called_once_with(
         'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
     )
@@ -299,13 +302,15 @@ async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypat
     modify = Mock()
     build, _ = _webhook(monkeypatch, Mock(side_effect=[cancelled, kept]), modify)
     schedule = Mock(return_value=_annual_switch(discount))
-    update = Mock()
+    update = Mock(return_value={**schedule.return_value, 'end_behavior': 'cancel'})
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
 
     await payment._handle_stripe_event(_updated(cancelled, {'cancel_at_period_end': False}))
 
-    update.assert_called_once_with('sched_1', end_behavior='cancel')
+    update.assert_called_once_with(
+        'sched_1', end_behavior='cancel', expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+    )
     modify.assert_not_called()
     assert build.call_args.args[0] == kept
 
