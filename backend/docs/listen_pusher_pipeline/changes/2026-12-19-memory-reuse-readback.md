@@ -7,8 +7,11 @@ Only the lookup changes. New successful extractions store the ordinary digest.
 Set `MEMORY_MODEL_CALL_REUSE_ENABLED=false` to keep ordinary exact checkpoint
 reuse and restore the [three optional calls](2026-12-18-memory-call-reuse.md).
 
-After all workers serve the change, check for samples on each active revision
-before interpreting a zero. Workers initialize each fixed series at import.
+Verify both the code and the collector configuration before starting the
+window. The old sync, integration and backfill keep rules dropped the skip
+counter. The new rules admit both counters (22 samples per scrape) without
+changing the scrape interval or limit. Check coverage per service and, where
+available, revision. Workers initialize each fixed series at import.
 Missing series, a scrape gap or fewer than two samples are unknown. A first
 event before the first scrape can still be missed. For the same covered
 workers and 24 hours, compare the following aggregates.
