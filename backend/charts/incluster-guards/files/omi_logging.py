@@ -140,7 +140,7 @@ class InfoBurstFilter(logging.Filter):
         self.lock = threading.Lock()
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if record.levelno != logging.INFO:
+        if record.levelno != logging.INFO or _is_memory_search_outcome(record):
             return True
         with self.lock:
             now = time.monotonic()
@@ -150,6 +150,18 @@ class InfoBurstFilter(logging.Filter):
                 return False
             self.tokens -= 1
             return True
+
+
+def _is_memory_search_outcome(record: logging.LogRecord) -> bool:
+    """Keep the fixed default-search outcome event visible even when INFO is capped."""
+    return (
+        record.name == 'routers.memory_product'
+        and record.msg == 'memory search outcome route=/memory/search outcome=%s'
+        and isinstance(record.args, tuple)
+        and len(record.args) == 1
+        and type(record.args[0]) is str
+        and record.args[0] in ('complete', 'truncated')
+    )
 
 
 class BelowWarningFilter(logging.Filter):
