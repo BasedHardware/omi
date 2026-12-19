@@ -1,0 +1,30 @@
+story_id: e01s04
+title: "Navigable citations"
+spec: e01s04-navigable-citations.md
+status: passing
+bcps: 5
+tasks:
+  - id: e01s04-t01
+    description: "Citation model: chat and recap citations carry a resolvable reference to the exact transcript turn (session id + turn id), not a text search."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["unit", "storage"]
+  - id: e01s04-t02
+    description: "Clicking a citation in chat or recap navigates the session view to that transcript turn (scroll + highlight)."
+    verify-script: "Follow e01s04-navigable-citations.md#citation-navigation in the running omi-coach bundle. Record observed results; procedure text alone is not passing evidence."
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]
+  - id: e01s04-t03
+    description: "Deletion semantics: a citation whose session was deleted reads as removed (consistent with 'Source Removed' task behavior) and never resolves to a different turn."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: passing
+    allure:
+      severity: high
+      categories: ["unit"]

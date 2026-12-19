@@ -114,10 +114,15 @@ final class LocalTranscriptionService: @unchecked Sendable {
   private var recentFrameRMS: [Float] = []
 
   private var pumpTask: Task<Void, Never>?
+  /// Private workspace mode when set: recognized text never reaches the log, the music
+  /// gate (which writes a temp WAV) is skipped, and a failed window is reported to the
+  /// owner as a visible gap (start, end seconds) instead of vanishing.
+  private let onPrivateWindowFailure: (@MainActor (Double, Double) -> Void)?
 
   init(
     language: STTLanguageCapability.Selection = .english, isUser: Bool = true,
-    transcribeWindow: WindowTranscriber? = nil, onSegments: SegmentsHandler? = nil
+    transcribeWindow: WindowTranscriber? = nil, onSegments: SegmentsHandler? = nil,
+    onPrivateWindowFailure: (@MainActor (Double, Double) -> Void)? = nil
   ) {
     self.language = language
     self.isUser = isUser
@@ -125,6 +130,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.speakerId = isUser ? 0 : 1
     self.transcribeWindow = transcribeWindow
     self.onSegments = onSegments
+    self.onPrivateWindowFailure = onPrivateWindowFailure
   }
 
   /// Begin loading the model (async) and start the periodic flush loop.
@@ -325,7 +331,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     // "conversations" — only real conversations/calls should be transcribed. Applied to the
     // system channel only; the mic channel (the user's own voice) is never gated. Runs Apple's
     // on-device SoundAnalysis classifier *before* Parakeet, so music also costs us no transcription.
-    if !isUser, Self.windowIsMusic(snapshot.window, sampleRate: sampleRate) {
+    if !isUser, onPrivateWindowFailure == nil, Self.windowIsMusic(snapshot.window, sampleRate: sampleRate) {
       log(
         String(
           format: "LocalTranscriptionService[sys]: skipped %.1fs music/video window (rms=%.4f)", snapshot.durSec, rms))
@@ -363,12 +369,24 @@ final class LocalTranscriptionService: @unchecked Sendable {
         let segs = [segment]
         await MainActor.run { self.onSegments?(segs) }
       }
-      log(
-        String(
-          format: "LocalTranscriptionService[%@]: %.1fs rms=%.4f conf=%.2f rtfx=%.0fx → %@",
-          isUser ? "mic" : "sys", snapshot.durSec, rms, result.confidence, result.rtfx, text))
+      if onPrivateWindowFailure != nil {
+        log(
+          String(
+            format: "LocalTranscriptionService[%@]: %.1fs rms=%.4f rtfx=%.0fx chars=%d",
+            isUser ? "mic" : "sys", snapshot.durSec, rms, result.rtfx, text.count))
+      } else {
+        log(
+          String(
+            format: "LocalTranscriptionService[%@]: %.1fs rms=%.4f conf=%.2f rtfx=%.0fx → %@",
+            isUser ? "mic" : "sys", snapshot.durSec, rms, result.confidence, result.rtfx, text))
+      }
     } catch {
       logError("LocalTranscriptionService: transcribe failed", error: error)
+      if let onPrivateWindowFailure {
+        let start = snapshot.startSec
+        let end = snapshot.startSec + snapshot.durSec
+        await MainActor.run { onPrivateWindowFailure(start, end) }
+      }
     }
     return true
   }

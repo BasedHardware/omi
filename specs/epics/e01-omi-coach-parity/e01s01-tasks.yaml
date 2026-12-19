@@ -1,0 +1,38 @@
+story_id: e01s01
+title: "Verify WIP diff end-to-end"
+spec: e01s01-verify-wip.md
+status: failing
+bcps: 3
+tasks:
+  - id: e01s01-t01
+    description: "Audit the six uninspected WIP files for unfinished work, stubs, and error-path gaps: CoachChatWindowObserver.swift, CoachCommitmentExtractor.swift, CoachModels.swift, CoachStore.swift, CoachViews.swift, PrivateCoachTests.swift. Audit means reading each file's working diff; a marker grep alone is not the audit."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "audit"]
+  - id: e01s01-t02
+    description: "Run the adapter test suites the provider guide names for loopback transport."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'LocalServerInferenceAdapterTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit"]
+  - id: e01s01-t03
+    description: "Fix any failures surfaced by t01/t02; keep the 25 green PrivateCoach*Tests green."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit"]
+  - id: e01s01-t04
+    description: "Exercise the review/dedupe/bulk-accept flow in a running omi-coach bundle via the synthetic meeting: accept creates a task, dismiss and unrelated lines create none."
+    verify-script: "Follow e01s01-verify-wip.md#review-flow in the running omi-coach bundle. Record observed results; procedure text alone is not passing evidence."
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]

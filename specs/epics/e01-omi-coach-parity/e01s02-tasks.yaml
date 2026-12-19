@@ -1,0 +1,47 @@
+story_id: e01s02
+title: "User-selectable local model"
+spec: e01s02-loopback-model.md
+status: failing
+bcps: 5
+tasks:
+  - id: e01s02-t01
+    description: "Settings field for loopback model: base URL + model name, persisted locally (no keychain; no remote provider). Default = Apple Foundation Models on-device."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "settings"]
+  - id: e01s02-t02
+    description: "Route all Coach inference (cards, commitments, recap, chat) through the selected provider; provider identity fixed at operation start so a mid-operation settings change cannot corrupt in-flight work. Loopback-only: redirects to other hosts never followed."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'LocalServerInferenceAdapterTests'"
+    risk: P0
+    status: failing
+    allure:
+      severity: critical
+      categories: ["unit", "Security Review"]
+  - id: e01s02-t03
+    description: "Fail-visible surface: unavailable server or unstructured/unverifiable output shows an error in place; nothing falls back to another endpoint and nothing writes free text into the store."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit"]
+  - id: e01s02-t04
+    description: "Audit the inference adapter's logging so Coach prompts never echo into logs, per omi-coach-custom-ai-providers.md."
+    verify-script: "Follow e01s02-loopback-model.md#logging-audit. This is a manual data-flow audit, not a grep-based pass/fail check."
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["manual", "Security Review"]
+  - id: e01s02-t05
+    description: "Require a Coach-level automated test exercising the settings-selected provider through inference: record every transport destination and assert the exact selected loopback URL and model, zero requests to a second configured-but-unselected loopback endpoint, and zero fallback requests after selected-server failure. Add this behavioral case if absent. Retain and run adapter cases testRedirectPolicyRefusesEveryRedirect (external and alternate-loopback targets) and testRejectsNonLoopbackURLWithoutSendingHTTP. These adapter cases alone do not prove Coach selection routing."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests|LocalServerInferenceAdapterTests'"
+    risk: P0
+    security: high
+    status: failing
+    allure:
+      severity: critical
+      categories: ["unit", "Security Review"]
