@@ -244,6 +244,18 @@ checks:
     triggers: [".github/scripts/check_issue_pr_duplicates.py", ".github/scripts/test_check_issue_pr_duplicates.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, a replacement passing only once the old PR is closed, ISSUE_PR_SPLIT and the cutoff"
+  - id: pr-file-overlap-guard
+    command: ["python3", ".github/scripts/check_pr_file_overlap.py", "--changed-files", "{changed_files}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Advisory Hygiene warning when another open non-draft PR touches >=3 identical non-generated files or shares an SCA-NNNN ticket ID (fails open on API errors)"
+  - id: pr-file-overlap-guard-tests
+    command: ["python3", ".github/scripts/test_check_pr_file_overlap.py"]
+    triggers: [".github/scripts/check_pr_file_overlap.py", ".github/scripts/test_check_pr_file_overlap.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify PR file-overlap threshold, generated-file exclusion, draft skipping, SCA ticket collision, and API fail-open behavior"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -1458,6 +1470,18 @@ checks:
     triggers: [".github/scripts/check_firestore_collection_budget.py", ".github/scripts/test_check_firestore_collection_budget.py", ".github/firestore-collection-budgets.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "offline fixtures pin both directions on both surfaces: an unbudgeted new queue/job/lease collection fails, a budgeted one passes, an existing collection is grandfathered, and a computed name fails until its family budget is declared"
+  - id: storage-retention-registry
+    command: ["python3", ".github/scripts/check_storage_retention_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["backend/database/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Require every new Firestore collection literal in backend/database/ and every new GCS prefix in backend/deploy/storage-lifecycle/ to declare a retention_class (user_data | internal_ttl:<Nd> | coldline:<Nd>) in backend/config/storage_retention_registry.yaml"
+  - id: storage-retention-registry-tests
+    command: ["python3", ".github/scripts/test_check_storage_retention_registry.py"]
+    triggers: [".github/scripts/check_storage_retention_registry.py", ".github/scripts/test_check_storage_retention_registry.py", "backend/config/storage_retention_registry.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify diff-scoped storage retention registry guard for new Firestore collections, GCS prefixes, and retention_class validation"
   - id: lifecycle-header-checker-tests
     command: ["python3", ".github/scripts/test_check_lifecycle_headers.py"]
     triggers: [".github/scripts/check_lifecycle_headers.py", ".github/scripts/test_check_lifecycle_headers.py", ".github/checks-manifest.yaml"]
