@@ -387,7 +387,8 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
-        assert 'topologySpreadConstraints' not in pod['spec']
+        # No hard spread: a zonal stockout must never hold a pool's scale-up Pending.
+        assert {c['whenUnsatisfiable'] for c in pod['spec']['topologySpreadConstraints']} == {'ScheduleAnyway'}
         assert d['spec']['strategy'] == NO_SURGE_ROLL
         assert pod['spec']['terminationGracePeriodSeconds'] == 480
         env = {v['name']: v.get('value') for v in pod['spec']['containers'][0]['env']}
@@ -721,6 +722,38 @@ def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     # Parakeet itself never gets a class, so it keeps priority 0 over borrowers.
     parakeet = yaml.safe_load((CHART.parent / 'parakeet' / 'prod_omi_parakeet_values.yaml').read_text())
     assert not parakeet.get('priorityClassName')
+
+
+def test_prod_workers_prefer_zone_spread_but_never_wait_on_a_zonal_stockout():
+    # SCA-5987: workers lean toward an even a/b/c spread, but a zonal L4 stockout
+    # must never hold a scale-up or a roll replacement Pending, so the spread is soft.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    workers = {
+        name: d
+        for name, d in by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment').items()
+        if d['spec']['template']['spec']['containers'][0]['name'] == 'worker'
+    }
+    assert set(workers) == {'synthetic-worker', 'synthetic-worker-t4', 'synthetic-worker-borrow'}
+    for name, deployment in workers.items():
+        assert deployment['spec']['template']['spec']['topologySpreadConstraints'] == [
+            {
+                'maxSkew': 1,
+                'topologyKey': 'topology.kubernetes.io/zone',
+                'whenUnsatisfiable': 'ScheduleAnyway',
+                'labelSelector': {
+                    'matchLabels': {
+                        'app.kubernetes.io/name': 'batch-pipeline-worker',
+                        'app.kubernetes.io/instance': name,
+                    }
+                },
+                'matchLabelKeys': ['pod-template-hash'],
+            }
+        ]
+        assert deployment['spec']['selector']['matchLabels'] == {
+            'app.kubernetes.io/name': 'batch-pipeline-worker',
+            'app.kubernetes.io/instance': name,
+        }
 
 
 def test_borrowing_off_renders_exactly_the_od_worker():
@@ -1576,6 +1609,8 @@ def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector(tmp
         spec.pop('selector')
         spec['template']['metadata']['labels'].pop('app.kubernetes.io/instance')
         spec['template']['metadata']['labels'].pop('canary', None)
+        for spread in spec['template']['spec']['topologySpreadConstraints']:
+            spread['labelSelector']['matchLabels'].pop('app.kubernetes.io/instance')
         pod = spec['template']['spec']['containers'][0]
         for bound in ('requests', 'limits'):
             pod['resources'][bound].pop('cpu')
