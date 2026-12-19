@@ -51,6 +51,7 @@ from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
 from config import historical_tier
+from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold
@@ -148,7 +149,7 @@ from utils.executors import (
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
-from utils.metrics import record_lazy_desktop_deferral
+from utils.metrics import OMI_CONVERSATION_LIST_PAGES_TOTAL, record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
 from utils import byok
@@ -1532,6 +1533,10 @@ def get_conversations(
     wall_budget = wall_budget and budget is not None
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
+    day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
+    day_cursor_enabled = day_cursor_opt_in and lever_enabled('conversation_day_list_cursor', uid)
+    if day_cursor_opt_in and not day_cursor_enabled:
+        cursor = None
     page: Dict[str, Any] = {}
     reveal = include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
     default_home = not (reveal or start_date or end_date)
@@ -1739,6 +1744,8 @@ def get_conversations(
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
         list_page_headers.apply(response, page_result)
+        if day_cursor_enabled:
+            response.headers['X-Omi-Day-Cursor'] = '1'
 
     preserve_unknown = accepts_compact and indexed_list_reads_enabled()
     for row in conversations:
@@ -1750,6 +1757,8 @@ def get_conversations(
     if budget.truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
     budget.observe('truncated' if budget.truncated else 'complete')
+    paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
+    OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '

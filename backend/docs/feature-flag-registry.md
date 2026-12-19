@@ -123,6 +123,10 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md](../../backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md) | 2027-01-02 |
+| `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md](../../backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md) | 2027-01-02 |
+| `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md](../../backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md) | 2027-01-02 |
+| `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` | undecided | Goal: Margin | [backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md](../../backend/docs/listen_pusher_pipeline/changes/2026-12-19-firestore-origin-reads.md) | 2027-01-02 |
 | `cancel-flow-offer` | undecided | Subscription | [product/experiments/cancel-flow-offer.md](../../product/experiments/cancel-flow-offer.md) | 2027-01-09 |
 | `first-week-daily-silence-push` | undecided | MUX / Nik | [product/experiments/first-week-daily-silence-push.md](../../product/experiments/first-week-daily-silence-push.md) | 2027-02-12 |
 | `mobile-home-ai-card` | undecided | MUX / Nik | [product/experiments/home-discovery-prompts.md](../../product/experiments/home-discovery-prompts.md) | 2027-01-30 |
@@ -160,6 +164,10 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` | Default off. Resume mobile day pages with a keyset cursor and an offset fallback. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-02 | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` | Default off. Reuse linked recording snapshots from the same live pending scan. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-02 | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` | Default off. Share user snapshots within a single status transaction attempt. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-02 | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` | Default off. Share user snapshots within a single upload transaction attempt. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-02 | Goal: Margin |
 | `cancel-flow-offer` | Server-assigned control/offer test on the last cancel step for Stripe trial cancellers and paid yearly cancellers, by reason: too_expensive gets the yearly plan at US$199 for the first or next year (coupon omi-yearly-switch-first-year-199; a monthly trial switches to yearly), any other reason in a trial gets 14 more free trial days; paid yearly with another reason and paid monthly are not in the test. Absent, inactive, 0% or a payload without exclusive_with enrolls nobody and keeps today's screen | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-09 | Subscription |
 | `first-week-daily-silence-push` | Server-assigned control/test split of a new Omi owner's first week: test gets one push at 10:00 local on every day of days 1 to 7 on which no conversation ended in the previous 24 hours (at most 6), control gets no new push and keeps the 24 to 72 h silent-device push. Absent, inactive or 0% enrolls nobody | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-02-12 | MUX / Nik |
 | `mobile-home-ai-card` | Mobile Home Connect an Agent prompt in its scheduled slot | mobile | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-30 | MUX / Nik |
@@ -1756,6 +1764,10 @@ their code default (`fail` tells you which way a missing value resolves).
 - `EXPLICIT_CALENDAR_REQUEST_KEEP` — Default on; preserve direct put-on-calendar and add-content-to-calendar requests through short-clip and relevance thinning (fail: open)
 - `FAIR_USE_THROTTLE_DECAY_ENABLED` — Decay expired throttle and quiet warnings on read; set off to restore restrict-only decay (fail: open)
 - `FIRESTORE_CACHE_ENABLED` — Enable Firestore response cache (fail: closed)
+- `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` — Default off. Resume mobile day pages with a keyset cursor and an offset fallback. (fail: closed)
+- `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` — Default off. Reuse linked recording snapshots from the same live pending scan. (fail: closed)
+- `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` — Default off. Share user snapshots within a single status transaction attempt. (fail: closed)
+- `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` — Default off. Share user snapshots within a single upload transaction attempt. (fail: closed)
 - `FIRESTORE_WRITE_PROBE_ENABLED` — Default on; count committed Firestore writes by collection, op, caller and origin at the GAPIC Commit/BatchWrite boundary (fail: open)
 - `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` — Default empty. Digest cohort for continued keyed iOS and macOS from-segments processing in shadow mode. (fail: closed)
 - `FSR_KG_CITATION_INDEX` — Default on; query native reverse citations for KG node pruning; off restores the node scan (fail: open)
