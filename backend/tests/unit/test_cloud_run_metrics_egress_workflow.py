@@ -1,7 +1,7 @@
 """Static ownership contract for the Cloud Run metrics Helm releases.
 
-The egress values are inert until a credentialed workflow installs both the
-Cloud Monitoring exporter and the Prometheus scrape configuration.
+The production workflow installs the monitoring stack and probes the direct
+GMP query path without recreating either Cloud Run exporter.
 """
 
 from pathlib import Path
@@ -14,6 +14,8 @@ import sys
 import pytest
 
 import yaml
+
+from scripts import provision_monitoring_alerts
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/gcp_cloud_run_metrics_egress.yml'
@@ -160,6 +162,11 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     )
     assert step['if'] == "github.event.inputs.environment == 'prod'"
     assert 'provision_monitoring_alerts.py --probe-datasources' in step['run']
+    # The workflow's probe skips paused canaries. Verify its default export
+    # actually exercises the direct Cloud Run datasource.
+    canary = provision_monitoring_alerts.load_rules(provision_monitoring_alerts.RULES)['omi-datasource-gmp']
+    assert canary['isPaused'] is False
+    assert canary['data'][0]['model']['datasource']['uid'] == 'gmp-cloud-run'
     assert '--context gke_based-hardware_us-central1_prod-omi-gke' in step['run']
     assert step['env']['MONITOR_GRAFANA_TOKEN'] == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
     dashboard = yaml.load(

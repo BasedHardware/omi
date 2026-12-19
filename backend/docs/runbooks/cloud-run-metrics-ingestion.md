@@ -144,9 +144,16 @@ contact checks and incident recorder. If Pipeline changes the live route or
 timing first, stop, get explicit joint acceptance, update the candidate and
 replay the new live policy. Never restore a stale policy over a later approval.
 
-Both worker deployments had `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`.
-The promotion scan publishes the idle age with a 1,200s expiry. The other
-held legs cannot stand in for idle backlog. Require positive producer proof.
+Both worker deployments and Cloud Run `backend-integration` had
+`BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off` on Dec 19. The promotion scan
+publishes the idle age with a 1,200s expiry. The other held legs cannot
+stand in for idle backlog. Check the raw `leg="idle_backlog"` series, then
+verify the same instance survives the alert's newest-clock join. Promotion
+and timeliness use separate leases. In both the live and GMP expressions,
+a breach on the promotion worker disappears if another worker owns the
+newest timeliness clock. Require a positive control across a leadership
+handoff and reconcile any change to this policy with Pipeline.
+
 Verify dispatch increments for `enqueue_uncertain` and total attempts. The
 counter has a declaration but no increment site in the reviewed backend.
 For legacy sync transcription require real job outcomes and the 200-job
