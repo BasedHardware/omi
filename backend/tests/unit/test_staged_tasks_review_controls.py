@@ -171,6 +171,52 @@ def test_candidate_by_id_promotion_never_calls_historical_promoter(monkeypatch):
     assert retired == ['compat-1']
 
 
+@pytest.mark.parametrize(('unavailable_field', 'http_status'), [('is_locked', 402), ('deleted', 404)])
+def test_promotion_replay_applies_action_item_access(monkeypatch, unavailable_field, http_status):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.auth.get_current_user_uid] = lambda: 'user-1'
+    candidate = _candidate('candidate-1').model_copy(
+        update={'status': CandidateStatus.accepted, 'result_task_id': 'task-1', 'resolved_at': NOW}
+    )
+    monkeypatch.setattr(router.candidates_db, 'get_candidate', lambda uid, candidate_id: candidate)
+    monkeypatch.setattr(
+        router.action_items_db,
+        'get_action_item',
+        lambda uid, task_id: {'id': task_id, 'description': 'private marker', unavailable_field: True},
+    )
+    monkeypatch.setattr(
+        router.candidate_service, 'accept_candidate', lambda *a, **kw: pytest.fail('terminal candidate resolved again')
+    )
+    monkeypatch.setattr(
+        router.staged_tasks_db, 'delete_staged_task', lambda *a: pytest.fail('retired row for unavailable item')
+    )
+
+    with TestClient(app) as client:
+        response = client.post('/v1/staged-tasks/candidate-1/promote')
+    assert response.status_code == http_status
+    assert 'private marker' not in response.text
+
+
+def test_batch_scores_rejects_non_document_id_before_storage(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.auth.get_current_user_uid] = lambda: 'user-1'
+    monkeypatch.setattr(router, '_control', lambda *args: pytest.fail('entered storage path'))
+
+    with TestClient(app) as client:
+        response = client.patch(
+            '/v1/staged-tasks/batch-scores', json={'scores': [{'id': 'a/b/c', 'relevance_score': 1}]}
+        )
+    assert response.status_code == 422
+
+
 def test_non_staged_candidate_is_not_mutable_through_compatibility_route(monkeypatch):
     proposal = CandidateCreate.model_validate(
         {

@@ -194,7 +194,8 @@ class BYOKMiddleware(BaseHTTPMiddleware):
             value = request.headers.get(header)
             if value:
                 keys[provider] = value
-        token = _byok_ctx.set(keys)
+        # Keep raw headers local until the authenticated enrollment check succeeds.
+        token = _byok_ctx.set(None)
         uid_token = _byok_uid_ctx.set(None)
         validated_token = _byok_validated_ctx.set(False)
         try:
