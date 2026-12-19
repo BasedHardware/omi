@@ -667,34 +667,26 @@ marker, a get.
 
 ### Sync upload
 
-The `sync-upload` wave is dark. The checked-in production install still loads through D1.
-Only POST on `/v2/sync-local-files` can move at priority 210. Guards at 205 leave
-known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
+`#28956`). `values-prod.yaml` loads `wave_plan.py values --wave sync-upload` at weight zero,
+and `backend/deploy/runtime_env/prod.overlay.yaml` sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
+on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
+leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
 on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
 headers and unknown or large bodies to the direct incumbent. It considers only ordinary
 targetless requests up to 64 MiB from established external owners. An unlinked scratch
 file preserves the wire for a single handoff before staging. No retry to Python follows
 a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
 
-Keep the upload weight at zero and leave `GO_BATCH_SESSION_RECEIPT_LOOKUP` unset
-or `off` on backend-sync while workerd rolls. This preserves the existing admission
-path even if Cloud Run deploys first. Require `SERVING: prod-omi-workerd` with
-#28956 and verify the authenticated `POST /internal/batch/session-receipt` route
-before merging #28480 (manual migration 014) or enabling the lookup. In a follow-up
-PR, set `GO_BATCH_SESSION_RECEIPT_LOOKUP` to `'on'` for backend-sync in
-`backend/deploy/runtime_env/prod.overlay.yaml` and regenerate the manifest.
-Verify the setting on every serving revision and confirm receipt replay at zero
-before any upload ramp.
-
-Verify direct origin reachability, SQL admission rights, the staging bucket lifecycle and
-permissions, matching protected-owner and encryption references, and backend-sync
-drift before loading the opt-in `wave_plan.py values --wave sync-upload` overlay.
-The existing reader privileges alone are insufficient. No grants are part of this wave.
-At rollout compare accepted bytes, generic errors, duplicate work, end-to-end reads per
-202 including retries, latency, restarts and memory by arm. Return to zero first.
-Keep lookup enabled for retries of admitted uploads. Before removing the worker
-endpoint, drain those retries and verify all backend-sync callers have disabled lookup.
-The operator must leave the wave at zero until those prerequisites are verified.
+Rollout order (enforced by Release):
+1. Verify `SERVING: prod-omi-workerd` with `#28956` (`POST /internal/batch/session-receipt` live).
+2. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
+3. Verify direct origin reachability, SQL admission rights, staging bucket lifecycle/permissions,
+   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
+   `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
+4. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+   Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
+   `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
 
 ### Activating a wave
 
