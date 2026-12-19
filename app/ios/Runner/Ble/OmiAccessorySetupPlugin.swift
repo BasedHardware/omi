@@ -126,6 +126,45 @@ enum OmiAccessoryCatalog {
         return entries.first { $0.serviceUuid != nil && matches($0) } ?? entries.first(where: matches)
     }
 
+    /// A row the pick's sheet listed: the identifier iOS gave before setup (usually none), the row's name
+    /// and number ("Omi #2"), and the entry its find was classified as.
+    struct PickedRow {
+        let id: UUID?
+        let name: String
+        let number: Int?
+        let entry: Entry?
+    }
+
+    /// The entry the picked accessory's row was classified as: the row with its identifier, else the
+    /// row with its name, else any row the sheet listed, when every one of those rows was classified as
+    /// one device type.
+    static func entry(picked id: UUID?, displayName: String, rows: [PickedRow]) -> Entry? {
+        let byId = id.map { id in rows.filter { $0.id == id } } ?? []
+        let byName = rows.filter { row in
+            row.name == displayName || row.number.map { "\(row.name) #\($0)" } == displayName
+        }
+        let candidates = !byId.isEmpty ? byId : !byName.isEmpty ? byName : rows
+        let entries = candidates.compactMap(\.entry)
+        guard let first = entries.first, entries.count == candidates.count,
+              entries.allSatisfy({ $0.deviceType == first.deviceType })
+        else { return nil }
+        return first
+    }
+
+    /// A picked accessory's description with the filters of [entry] when iOS returned its descriptor
+    /// empty (iOS 26.3: no service, company id or name), so Dart can map it to a device type. A
+    /// description that carries any filter is returned as it is.
+    static func describing(_ description: [String: Any], fallback entry: Entry?) -> [String: Any] {
+        guard let entry, description["serviceUuid"] == nil, description["companyId"] == nil,
+              description["bluetoothName"] == nil
+        else { return description }
+        var result = description
+        if let service = entry.serviceUuid { result["serviceUuid"] = CBUUID(string: service).uuidString }
+        if let company = entry.companyId { result["companyId"] = Int(company) }
+        if let name = entry.bluetoothName { result["bluetoothName"] = name }
+        return result
+    }
+
     /// Migration needs one descriptor for a saved device type; OmiGlass is saved as `openglass`.
     static func entry(forDeviceType type: String) -> Entry? {
         let wanted = type == "openglass" ? "omi" : type
@@ -441,6 +480,8 @@ private final class OmiAccessorySessionCore {
         let rssi: Int
         let number: Int?
         let asset: String
+        /// The entry the find was classified as; a pick whose descriptor iOS returns empty maps by it.
+        let matchedEntry: OmiAccessoryCatalog.Entry?
     }
     private var discoveredForPick: [PickFind] = []
     /// What the current pick's discovery found, reported with its result.
@@ -938,6 +979,7 @@ private final class OmiAccessorySessionCore {
                 result["bluetooth"] = bluetooth
                 OmiBleManager.shared.restoreCentralAfterPicker { report(result) }
             }
+            let finds = discoveredForPick
             discoveredForPick = []
             // What the sheet's discovery found goes with every outcome of a sheet, and with a failure
             // only when something was found (a refused sheet found nothing to report).
@@ -951,7 +993,7 @@ private final class OmiAccessorySessionCore {
             let retry = pickRetry
             pickRetry = nil
             if let picked, picked.bluetoothIdentifier != nil {
-                var result = Self.describe(picked)
+                var result = describePick(picked, among: finds)
                 result["outcome"] = "picked"
                 result["sessionLaunch"] = sessionLaunch
                 result["discovery"] = discovery.payload
@@ -1114,11 +1156,12 @@ private final class OmiAccessorySessionCore {
         if let index = discoveredForPick.firstIndex(where: { $0.key == key }) {
             discoveredForPick[index] = PickFind(
                 key: key, accessory: accessory, name: name, rssi: max(rssi, discoveredForPick[index].rssi),
-                number: number, asset: entry.asset
+                number: number, asset: entry.asset, matchedEntry: matched
             )
         } else {
             discoveredForPick.append(PickFind(
-                key: key, accessory: accessory, name: name, rssi: rssi, number: number, asset: entry.asset
+                key: key, accessory: accessory, name: name, rssi: rssi, number: number, asset: entry.asset,
+                matchedEntry: matched
             ))
         }
         discoveredForPick.sort { $0.rssi > $1.rssi }
@@ -1143,6 +1186,25 @@ private final class OmiAccessorySessionCore {
                 Self.log.error("updatePicker failed: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    /// A picked accessory as Dart reads it. On iOS 26.3 its descriptor comes back empty, so it maps by
+    /// the entry its row was classified as when the sheet listed it.
+    private func describePick(_ picked: ASAccessory, among finds: [PickFind]) -> [String: Any] {
+        let rows = finds.map {
+            OmiAccessoryCatalog.PickedRow(
+                id: UUID(uuidString: $0.key), name: $0.name, number: $0.number, entry: $0.matchedEntry
+            )
+        }
+        let description = Self.describe(picked)
+        let fallback = OmiAccessoryCatalog.entry(
+            picked: picked.bluetoothIdentifier, displayName: picked.displayName, rows: rows
+        )
+        let result = OmiAccessoryCatalog.describing(description, fallback: fallback)
+        if result.count != description.count {
+            Self.log.notice("pick descriptor empty: mapped by find kind=\(fallback?.key ?? "none", privacy: .public)")
+        }
+        return result
     }
 
     static func describe(_ accessory: ASAccessory) -> [String: Any] {
