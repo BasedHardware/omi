@@ -713,11 +713,21 @@ only under `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd` (chart value
 operator file above, cover `pusher` only and always hold a pushd token; run the operator
 scripts only from a checkout whose probe passes
 (`.github/scripts/admit_producer_proof.py contract --source backend --probe .github/scripts/producer_proof_contract_probe.py`).
-Order: C0 `SERVING:` and its 24 h readback, then the permanent floor
-(`producer-proof-floor.json` plus `PRODUCER_PROOF_FLOOR_REQUIRED: "1"` in
-`gcp_diarizer.yml`), then the coverage key, then pushd live custody, which refuses to
-start until the key names pushd. Setting the key back to `pusher` is safe at any time on
-a contract-2 image.
+
+Release verifies C0 `SERVING:` and two continuous clean hours (R-20261215-01) before
+enforcing the permanent floor. The main workflow checkout supplies
+`producer-proof-floor.json` and `PRODUCER_PROOF_FLOOR_REQUIRED: "1"` in
+`gcp_diarizer.yml`. Every distinct Helm digest, preserve-live target and T4 repin
+must pass contract 2 or higher, including rollback and rehearsal. The separate
+record-seal image job checks both pins. If a target fails, use an attested
+compatible digest and keep the floor in place.
+
+Keep worker coverage at `pusher` through floor enforcement. On a subsequent worker
+train, Release can enable dual coverage after checking the index and producer
+labels. Confirm the running repair and sweeper settings, a successful repair and
+a complete LIST covering both populations before considering pushd's separate
+`recordProducerProofCoverage` serve gate. Narrowing coverage holds pushd tokens
+on contract 2. Follow the inventory gate below before retiring dual coverage.
 
 **Pushd rollback inventory (custody C2).** Release first routes capture back to Python,
 confirms that the pushd Deployment has zero desired and observed replicas, and
