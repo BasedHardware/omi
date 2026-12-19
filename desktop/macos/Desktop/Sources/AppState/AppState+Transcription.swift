@@ -1351,78 +1351,11 @@ extension AppState {
     }
     let nextClientConversationId = sttSession.useLocalSTT ? nil : UUID().uuidString.lowercased()
     currentClientConversationId = nextClientConversationId
-    do {
-      let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
-      if sttSession.useLocalSTT {
-        // On-device mode: re-arm fresh local Parakeet instances (mic + system) for the next
-        // conversation — do NOT reconnect the cloud WebSocket. Stopping the old ones flushes
-        // their final tails; the source-routed capture callbacks feed the new instances.
-        let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
-          self?.handleBackendSegments(segments)
-        }
-        // Mirror startTranscription: wire onModelLoadFailed so a Parakeet model
-        // load failure on the re-armed instances falls back to cloud instead of
-        // recording into a void (a silent blank transcript). Without this, every
-        // conversation after the first in a session loses that protection.
-        let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
-          self?.handleLocalSTTModelLoadFailure()
-        }
-        let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
-        mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localMicService = mic
-        let system = LocalTranscriptionService(language: languageSelection, isUser: false)
-        system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localSystemService = system
-        // CoreAudio callbacks capture their local transcription sinks when the
-        // tap starts. Rebuild them so audio reaches these fresh services rather
-        // than the retired instances whose tails were just flushed.
-        await rebuildCoreAudioCaptureStack(reason: "local_conversation_rotation")
-        guard isTranscribing, recordingGeneration == rotationGeneration else {
-          return .error("transcription session changed during reconnect")
-        }
-        log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
-      } else {
-        transcriptionService = try TranscriptionService(
-          language: languageSelection.effective,
-          clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole
-        )
-        transcriptionService?.start(
-          onSegments: { [weak self] segments in
-            Task { @MainActor in
-              self?.handleBackendSegments(segments)
-            }
-          },
-          onEvent: { [weak self] event in
-            Task { @MainActor in
-              self?.handleListenEvent(event)
-            }
-          },
-          onError: { [weak self] error in
-            Task { @MainActor in
-              logError("Transcription error (reconnect)", error: error)
-              // Mirror startTranscription: on cloud reconnect exhaustion, fail
-              // over to on-device Parakeet (Apple Silicon) instead of hard-
-              // stopping capture mid-meeting. Plain stopTranscription() here
-              // dropped the cloud->local resilience for every conversation after
-              // the first.
-              self?.handleCloudSTTReconnectFailure()
-            }
-          },
-          onConnected: {
-            log("Transcription: Reconnected to Python backend for next conversation")
-          },
-          onDisconnected: {
-            log("Transcription: Disconnected from Python backend")
-          }
-        )
-      }
-    } catch {
-      logError("Transcription: Failed to reconnect for next conversation", error: error)
-      return .error(error.localizedDescription)
-    }
 
-    // Start a new DB session for the next conversation
+    // Start the next conversation's DB session before any reconnect await. The
+    // local re-arm suspends in `rebuildCoreAudioCaptureStack` with
+    // `currentSessionId` already nil; a stop landing there must find this task
+    // to adopt, or the segments buffered meanwhile have no row to persist to.
     let lang = AssistantSettings.shared.effectiveTranscriptionLanguage
     let sessionConversationRole = nextConversationRole ?? currentConversationRole
     let sessionGeneration = recordingGeneration
@@ -1476,6 +1409,81 @@ extension AppState {
         logError("Transcription: Failed to create DB session for next conversation", error: error)
       }
       return createdSessionId
+    }
+
+    do {
+      let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
+      if sttSession.useLocalSTT {
+        // On-device mode: re-arm fresh local Parakeet instances (mic + system) for the next
+        // conversation — do NOT reconnect the cloud WebSocket. Stopping the old ones flushes
+        // their final tails; the source-routed capture callbacks feed the new instances.
+        if let rearm = localRotationRearmOverrideForTesting {
+          await rearm()
+        } else {
+          let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
+            self?.handleBackendSegments(segments)
+          }
+          // Mirror startTranscription: wire onModelLoadFailed so a Parakeet model
+          // load failure on the re-armed instances falls back to cloud instead of
+          // recording into a void (a silent blank transcript). Without this, every
+          // conversation after the first in a session loses that protection.
+          let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
+            self?.handleLocalSTTModelLoadFailure()
+          }
+          let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
+          mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
+          localMicService = mic
+          let system = LocalTranscriptionService(language: languageSelection, isUser: false)
+          system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
+          localSystemService = system
+          // CoreAudio callbacks capture their local transcription sinks when the
+          // tap starts. Rebuild them so audio reaches these fresh services rather
+          // than the retired instances whose tails were just flushed.
+          await rebuildCoreAudioCaptureStack(reason: "local_conversation_rotation")
+        }
+        guard isTranscribing, recordingGeneration == rotationGeneration else {
+          return .error("transcription session changed during reconnect")
+        }
+        log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
+      } else {
+        transcriptionService = try TranscriptionService(
+          language: languageSelection.effective,
+          clientConversationId: nextClientConversationId,
+          conversationRole: nextConversationRole ?? currentConversationRole
+        )
+        transcriptionService?.start(
+          onSegments: { [weak self] segments in
+            Task { @MainActor in
+              self?.handleBackendSegments(segments)
+            }
+          },
+          onEvent: { [weak self] event in
+            Task { @MainActor in
+              self?.handleListenEvent(event)
+            }
+          },
+          onError: { [weak self] error in
+            Task { @MainActor in
+              logError("Transcription error (reconnect)", error: error)
+              // Mirror startTranscription: on cloud reconnect exhaustion, fail
+              // over to on-device Parakeet (Apple Silicon) instead of hard-
+              // stopping capture mid-meeting. Plain stopTranscription() here
+              // dropped the cloud->local resilience for every conversation after
+              // the first.
+              self?.handleCloudSTTReconnectFailure()
+            }
+          },
+          onConnected: {
+            log("Transcription: Reconnected to Python backend for next conversation")
+          },
+          onDisconnected: {
+            log("Transcription: Disconnected from Python backend")
+          }
+        )
+      }
+    } catch {
+      logError("Transcription: Failed to reconnect for next conversation", error: error)
+      return .error(error.localizedDescription)
     }
 
     // Refresh the conversations list to show the new conversation

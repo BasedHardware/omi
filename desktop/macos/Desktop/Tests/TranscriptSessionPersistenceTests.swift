@@ -150,6 +150,49 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(session?.finalizationReason, .userStop)
   }
 
+  // MARK: - Stop during an on-device rotation
+
+  func testStopDuringOnDeviceRotationRebuildAdoptsTheNextConversationsRow() async throws {
+    let state = AppState()
+    state.sttSession.activeMode = .local
+    state.isTranscribing = true
+    state.recordingStartTime = Date()
+    let finishedId = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", finalizationStrategy: .localSegments)
+    XCTAssertTrue(state.bindCreatedSession(finishedId, recordingGeneration: state.recordingGeneration))
+    state.handleBackendSegments([segment("before-rotation", text: "the finished conversation")])
+    await state.flushTranscriptPersistence()
+
+    // The stop lands while the rotation is suspended re-arming capture, after it
+    // cleared `currentSessionId`; a segment arriving there is buffered.
+    let duringRebuild = segment("during-rebuild", text: "words during the rebuild")
+    var teardown: Task<Void, Never>?
+    var nextCreation: Task<Int64?, Never>?
+    state.localRotationRearmOverrideForTesting = { [weak state] in
+      guard let state else { return }
+      XCTAssertNil(state.currentSessionId)
+      nextCreation = state.sessionCreationTask
+      XCTAssertNotNil(nextCreation, "the next row's creation is registered before the rebuild await")
+      state.handleBackendSegments([duringRebuild])
+      teardown = state.stopTranscription()
+    }
+
+    let result = await state.finishConversation(finalizationReason: .finishAndContinue)
+    guard case .error = result else { return XCTFail("a stop mid-rotation aborts the rotation, got \(result)") }
+    let stop = try XCTUnwrap(teardown)
+    await stop.value
+
+    XCTAssertFalse(state.isTranscribing)
+    XCTAssertTrue(state.pendingSegmentsBeforeSession.isEmpty)
+    let finishedSegments = try await TranscriptionStorage.shared.getSegments(sessionId: finishedId)
+    XCTAssertEqual(finishedSegments.map(\.segmentId), ["before-rotation"], "the retired row gets nothing new")
+    let nextRow = await nextCreation?.value
+    let nextId = try XCTUnwrap(nextRow)
+    XCTAssertNotEqual(nextId, finishedId)
+    let adopted = try await TranscriptionStorage.shared.getSegments(sessionId: nextId)
+    XCTAssertEqual(adopted.map(\.segmentId), ["during-rebuild"], "the stop adopts the next conversation's row")
+  }
+
   // MARK: - Failed finish on stop
 
   func testFinishStoppedSessionRetriesTransientFailures() async {
