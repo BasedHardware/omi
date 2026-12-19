@@ -442,13 +442,13 @@ def cancel_scheduled_subscription(
     """Cancel self-serve, preserving purchased time and reporting any forfeited promotion."""
     schedule_id = _schedule_id(subscription['schedule'])
     # Releasing an unread schedule can forfeit a prepaid year. Keeping it can bill a paid phase.
-    for attempt in range(2):
+    try:
+        attached = _read_schedule(schedule_id)
+    except stripe.StripeError:
         try:
             attached = _read_schedule(schedule_id)
-            break
         except stripe.StripeError as error:
-            if attempt == 1:
-                raise CancellationUnconfirmed from error
+            raise CancellationUnconfirmed from error
 
     future = _future_phases(attached, now)
     prepaid = any(_phase_has_prepaid_year_coupon(phase) for phase in future)
