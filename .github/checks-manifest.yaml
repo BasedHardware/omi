@@ -39,6 +39,11 @@ checks:
     triggers: ["backend/scripts/notifications_job_env_only.py", "backend/scripts/notifications_job_image_only.py", ".github/scripts/test_notifications_job_env_only.py", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-5350: prove the prod notifications env-only path changes exactly the two mode keys, fails closed on a stale etag or moved generation, and emits a terminal receipt"
+  - id: side-service-image-tests
+    command: ["python3", ".github/scripts/test_side_service_image.py"]
+    triggers: [".github/scripts/side_service_*.py", ".github/scripts/test_side_service_image.py", ".github/actions/side-service-image/action.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_diarizer.yml", ".github/scripts/worker_image_only.py", "backend/scripts/messaging_operations.py", "backend/scripts/notifications_job_image_only.py", "backend/deploy/messaging/maintenance-job.json", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9793: prove both image rolls and their inverses reject stale writes, unrelated configuration changes and unready workers"
   - id: worker-image-only-tests
     command: ["python3", ".github/scripts/test_worker_image_only.py"]
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
@@ -246,12 +251,19 @@ checks:
     reason: "#19941/#20113: undeclared serving queries fail in production; advisory Backend unit suite can be merged over. Run only the selector-owned hermetic guard so the exact offending main SHA cannot acquire Release Eligibility proof. @firestore-index-guard reuses the serving inventory and guard inputs instead of a second path list"
   - id: feature-flag-registry
     command: ["python3", "scripts/check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/services/experiments/**", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "The 2026-09-24 inventory found an incorrect notes-v2 default and missing calendar, memory and JIT gates in the handwritten catalog; code reads and deploy declarations now require reviewed registry entries and a deterministic rendered doc"
+  - id: feature-flag-registry-admission
+    command: ["python3", "scripts/check_feature_flag_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-admission-baseline.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.6
+    reason: "Dark-code ruling (David 2026-12-18): the Dec 17 OMI_AUTO_FOLDER_ENABLED config_switch merged default-off and an unregistered backend-go flag went unseen; the pre-push tier refuses new fail-closed rows without typed human intent or an executable rollout, non-canonical owners, and unregistered flag reads in the changed files. ci_p90_s is the local wall time (0.5 s) until Hygiene logs record a CI p90"
   - id: feature-flag-registry-fixtures
     command: ["python3", "scripts/test_check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
