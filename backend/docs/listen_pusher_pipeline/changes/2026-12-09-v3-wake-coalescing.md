@@ -39,6 +39,9 @@ and settlement deadline.
   a free name, a later or missing `schedule_time` and any error keep the follow-up. HTTP 403 stops probing for
   the process.
 
+`passes` (the ramp's first stage, set only on the runtime serving reconcile) turns on C2 and C3 alone. C1 runs
+where writes land, and that runtime's own C4 probe stays off until the busy-dispatch pre-canary check passes.
+
 ## Readback
 
 - `omi_conversations_v3_wakes_total{result="skipped"}`: wakes coalescing never attempted (C2 ordinary wakes under

@@ -73,14 +73,24 @@ def bounded_pending_enabled() -> bool:
 
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+WAKE_COALESCE_PASSES = 'passes'
 
 
 def wake_coalesce_enabled() -> bool:
     """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
     every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
     settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
-    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    follow-up. Read per call, so a change applies at the next wake without a restart. C1 and C4 (writes to owed
+    work, the probed follow-up) need ``on``; ``passes`` turns on only C2 and C3 (``pass_wakes_coalesced``)."""
+    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+        return False
     return default_off(WAKE_COALESCE_ENV)
+
+
+def pass_wakes_coalesced() -> bool:
+    """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
+    leaves C1 and C4 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
+    return os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES or wake_coalesce_enabled()
 
 
 def commit_lease_renewal_enabled() -> bool:
