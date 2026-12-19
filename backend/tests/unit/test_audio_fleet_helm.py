@@ -303,3 +303,46 @@ def test_optional_missing_configmap_is_not_an_unresolved_runtime_binding(monkeyp
     container['env'][0]['valueFrom']['configMapKeyRef']['optional'] = False
     with pytest.raises(RuntimeError):
         audit.effective_env(['kubectl', '--context=explicit'], 'prod', container, {})
+
+
+_DIGEST = 'sha256:' + 'a' * 64
+_ZONE_EXCLUDED = [
+    (
+        'backend/charts/llm-gateway',
+        ['-f', 'backend/charts/llm-gateway/prod_omi_llm_gateway_values.yaml', '--set', 'image.tag=t'],
+    ),
+    (
+        'backend-go/deploy/apid',
+        ['-f', 'backend-go/deploy/apid/values-prod.yaml', '--set-string', f'image.digest={_DIGEST}'],
+    ),
+    (
+        'backend-go/deploy/pushd',
+        [
+            '-f',
+            'backend-go/deploy/pushd/values-prod.yaml',
+            '--set',
+            'enabled=true',
+            '--set-string',
+            f'image.digest={_DIGEST}',
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize('chart,args', _ZONE_EXCLUDED, ids=['llm-gateway', 'apid', 'pushd'])
+def test_prod_go_and_gateway_pods_exclude_zone_f(chart, args):
+    # SCA-5987: us-central1-f has no pusher, workerd or batch nodes, so every hop from it crosses zones.
+    out = subprocess.check_output(
+        ['helm', 'template', 'prod-omi-' + Path(chart).name, chart, '--namespace', 'prod-omi-backend', *args],
+        cwd=ROOT,
+        text=True,
+    )
+    (deployment,) = [o for o in yaml.safe_load_all(out) if o and o['kind'] == 'Deployment']
+    terms = deployment['spec']['template']['spec']['affinity']['nodeAffinity'][
+        'requiredDuringSchedulingIgnoredDuringExecution'
+    ]['nodeSelectorTerms']
+    assert terms and all(
+        {'key': 'topology.kubernetes.io/zone', 'operator': 'NotIn', 'values': ['us-central1-f']}
+        in t['matchExpressions']
+        for t in terms
+    )
