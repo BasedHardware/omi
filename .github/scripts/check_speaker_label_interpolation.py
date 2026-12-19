@@ -137,14 +137,14 @@ def _main_ratchet(argv: list[str] | None = None) -> int:
     parser.add_argument('--base', required=True)
     args = parser.parse_args(argv)
     failures = []
-    for path in Path(args.changed_files).read_text().splitlines():
+    for path in Path(args.changed_files).read_text(encoding='utf-8').splitlines():
         file = Path(path)
         if not file.is_file() or not (path.endswith('.py') or path.endswith('.dart')):
             continue
-        result = subprocess.run(['git', 'show', f'{args.base}:{path}'], text=True, capture_output=True)
+        result = subprocess.run(['git', 'show', f'{args.base}:{path}'], encoding='utf-8', capture_output=True)
         failures.extend(
             f'{path}:{line}: raw speaker interpolation; use display_participants / SpeakerNames'
-            for line in regressions(path, result.stdout if result.returncode == 0 else '', file.read_text())
+            for line in regressions(path, result.stdout if result.returncode == 0 else '', file.read_text(encoding='utf-8'))
         )
     print('\n'.join(failures) if failures else 'OK: no new raw speaker interpolation')
     return int(bool(failures))

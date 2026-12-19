@@ -19,6 +19,29 @@ def projection():
     }}}}
 
 
+def test_openapi_json_uses_utf8_on_disk_and_in_sparse_checkouts(tmp_path, monkeypatch):
+    import subprocess
+
+    relative = 'openapi.json'
+    head = '{"title": "HEAD \u2014 API"}'
+    working = '{"title": "working \u2014 API"}'
+    read_text = Path.read_text
+
+    def legacy_read_text(path, encoding=None, **kwargs):
+        return read_text(path, encoding=encoding or 'cp936', **kwargs)
+
+    def git_show(command, **kwargs):
+        assert command[-1] == f'HEAD:{relative}'
+        assert kwargs.get('encoding') == 'utf-8'
+        return subprocess.CompletedProcess(command, 0, stdout=head)
+
+    monkeypatch.setattr(subprocess, 'run', git_show)
+    assert catalog.read_repo_json(tmp_path, relative) == json.loads(head)
+    (tmp_path / relative).write_text(working, encoding='utf-8')
+    monkeypatch.setattr(Path, 'read_text', legacy_read_text)
+    assert catalog.read_repo_json(tmp_path, relative) == json.loads(working)
+
+
 def test_only_adopted_request_and_response_shapes_constrain_head():
     old = projection()
     head = copy.deepcopy(old)
@@ -35,7 +58,7 @@ def test_only_adopted_request_and_response_shapes_constrain_head():
 
 
 def test_no_retirement_without_server_minimum_and_both_platforms():
-    policy = json.loads((ROOT / catalog.POLICY).read_text())
+    policy = json.loads((ROOT / catalog.POLICY).read_text(encoding='utf-8'))
     release = {'build': 990, 'platforms': ['ios', 'android']}
     assert catalog.supported(release, policy)
     policy['minimum_build']['ios'] = 991
@@ -47,7 +70,7 @@ def test_no_retirement_without_server_minimum_and_both_platforms():
 
 
 def test_captured_release_rows_cannot_be_deleted_or_rewritten():
-    policy = json.loads((ROOT / catalog.POLICY).read_text())
+    policy = json.loads((ROOT / catalog.POLICY).read_text(encoding='utf-8'))
     assert catalog.validate_catalog({'releases': []}, policy, prior={'releases': [{'id': 'old'}]})
 
 
@@ -61,13 +84,13 @@ def test_fixture_paths_cannot_escape(tmp_path):
 
 
 def test_candidates_are_not_mislabeled_releases():
-    doc = json.loads((ROOT / 'contracts/client-compat/candidate-source.json').read_text())
+    doc = json.loads((ROOT / 'contracts/client-compat/candidate-source.json').read_text(encoding='utf-8'))
     assert len(doc['candidates']) == 2
     assert all(c['distribution'] == 'unverified-build-candidate' for c in doc['candidates'])
 
 
 def test_case_schema_is_executable_and_preserves_duplicates():
-    schema = json.loads((ROOT / 'contracts/client-compat/case.schema.json').read_text())
+    schema = json.loads((ROOT / 'contracts/client-compat/case.schema.json').read_text(encoding='utf-8'))
     case = {'id': 'one', 'platform': 'ios', 'decoder': 'frozen', 'observations': {'id': 'synthetic'}, 'status': 200,
             'request': {'method': 'GET', 'path': '/v1/conversations', 'query': [['statuses', ''], ['statuses', 'processing']], 'headers': [], 'body': ''}}
     catalog.validate_case(case, schema)
@@ -104,8 +127,8 @@ def test_fixture_bytes_and_released_source_are_pinned(tmp_path):
         {'id': 'one', 'platform': 'ios', 'decoder': 'decoder.dart', 'observations': {'id': 'synthetic'}, 'status': 200,
          'request': {'method': 'GET', 'path': '/v1/conversations', 'query': [], 'headers': [], 'body': ''}}])}
     for name, body in files.items():
-        (directory / name).write_text(body)
-    paths = {name: str((directory / name).relative_to(tmp_path)) for name in files}
+        (directory / name).write_text(body, encoding='utf-8')
+    paths = {name: (directory / name).relative_to(tmp_path).as_posix() for name in files}
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     source = subprocess.check_output(['git', 'show', f'{sha}:AGENTS.md'], cwd=ROOT)
     row = {'id': 'synthetic', 'build': 1, 'platforms': ['ios'], 'commit': sha,
@@ -113,7 +136,7 @@ def test_fixture_bytes_and_released_source_are_pinned(tmp_path):
            'files': {paths[name]: hashlib.sha256(body.encode()).hexdigest() for name, body in files.items()},
            'source_files': {'AGENTS.md': hashlib.sha256(source).hexdigest()},
            'projection': paths['projection.json'], 'cases': paths['cases.json'], 'decoder': paths['decoder.dart']}
-    proof_path = str((directory / 'distribution.json').relative_to(tmp_path))
+    proof_path = (directory / 'distribution.json').relative_to(tmp_path).as_posix()
     proof = {'version': 1, 'commit': sha, 'build': 1, 'platforms': ['ios'],
              'provider': 'codemagic', 'artifact_id': 'synthetic-unit-fixture',
              'receipt_url': 'https://codemagic.io/app/synthetic/build/unit-fixture',
@@ -124,7 +147,7 @@ def test_fixture_bytes_and_released_source_are_pinned(tmp_path):
     row['distribution'] = {'kind': 'distributed', 'receipt_url': proof['receipt_url'], 'attestation': proof_path}
     row['files'][proof_path] = hashlib.sha256(raw).hexdigest()
     doc = {'releases': [row]}
-    policy = json.loads((ROOT / catalog.POLICY).read_text())
+    policy = json.loads((ROOT / catalog.POLICY).read_text(encoding='utf-8'))
     assert catalog.validate_catalog(doc, policy, tmp_path) == []
     for key, value in [('build', 2), ('commit', '0' * 40), ('platforms', ['android'])]:
         wrong = copy.deepcopy(doc)
@@ -138,7 +161,7 @@ def test_fixture_bytes_and_released_source_are_pinned(tmp_path):
     extra['id'] = 'synthetic-second-capture'
     widened['releases'].append(extra)
     assert catalog.validate_catalog(widened, policy, tmp_path, prior=doc) == []
-    (directory / 'decoder.dart').write_text('void main() { print("fake success"); }')
+    (directory / 'decoder.dart').write_text('void main() { print("fake success"); }', encoding='utf-8')
     assert any('hash mismatch' in e for e in catalog.validate_catalog(doc, policy, tmp_path))
     row['files'][paths['decoder.dart']] = hashlib.sha256((directory / 'decoder.dart').read_bytes()).hexdigest()
     old = copy.deepcopy(doc)
@@ -149,7 +172,7 @@ def test_fixture_bytes_and_released_source_are_pinned(tmp_path):
 def test_retired_shapes_do_not_constrain_head_but_one_supported_platform_does(tmp_path):
     directory = tmp_path / 'contracts/client-compat'
     directory.mkdir(parents=True)
-    (directory / 'projection.json').write_text(json.dumps(projection()))
+    (directory / 'projection.json').write_text(json.dumps(projection()), encoding='utf-8')
     doc = {'releases': [{'id': 'captured', 'build': 990, 'platforms': ['ios', 'android'],
                          'projection': 'contracts/client-compat/projection.json'}]}
     policy = {'minimum_build': {'ios': 991, 'android': 991}}
