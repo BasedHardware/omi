@@ -85,7 +85,7 @@ def test_grouped_idle_export_with_omitted_zero_hold_is_still_unproven_when_empty
     assert not row['route_diff']
 
 
-def test_warning_chunks_preserve_phase_and_propagate_proxy_error(monkeypatch):
+def test_warning_chunks_preserve_phase_and_retry_502_once(monkeypatch):
     node = RULES['omi-slo-chat-warning']['data'][0]
     monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture')
     calls = []
@@ -97,9 +97,40 @@ def test_warning_chunks_preserve_phase_and_propagate_proxy_error(monkeypatch):
         return {'status': 'success', 'data': {'resultType': 'matrix', 'result': [], 'stats': {}}}
 
     monkeypatch.setattr(replay, 'query_range', read)
-    with pytest.raises(replay.Unproven, match='502'):
+    assert replay.read_frames(node, range(17, 1000, 60)) == {}
+    assert calls == [(17, 857, 60), (917, 977, 60), (917, 917, 60), (977, 977, 60)]
+
+    def fail(*args):
+        raise replay.Unproven('query HTTP status 502')
+
+    monkeypatch.setattr(replay, 'query_range', fail)
+    with pytest.raises(replay.Unproven, match='gmp-cloud-run/A 17..377: query HTTP status 502'):
         replay.read_frames(node, range(17, 1000, 60))
-    assert calls == [(17, 857, 60), (917, 977, 60)]
+
+
+def test_idle_null_matrix_names_failed_chunk_without_reporting_parity(monkeypatch):
+    node = RULES['omi-batch-idle-50d']['data'][0]
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture')
+    payload = {'status': 'success', 'data': {'resultType': 'matrix', 'result': None}}
+    monkeypatch.setattr(replay, 'query_range', lambda *args: payload)
+    with pytest.raises(replay.Unproven, match='gmp-cloud-run/A 50..110: null matrix'):
+        replay.read_frames(node, range(50, 120, 60))
+
+
+def test_control_probes_keep_the_actual_scopes_and_missing_numerators():
+    selected = {uid: replay.selectors(r) for uid, r in RULES.items() if replay.selectors(r)}
+    assert len(selected) == 11 + 27
+    for uid in replay.census_age_readers.reviewed():
+        (expr,) = selected[uid]
+        assert 'or vector' not in expr and ' < 1800' in expr
+    assert all('project_id="based-hardware"' in expr for exprs in selected.values() for expr in exprs)
+    assert any('mode="enqueue_uncertain"' in s for s in selected['bfobs1syncenq01'])
+    assert any('outcome!="success"' in s for s in selected['omi-sync-total-failure-share-ceiling'])
+    assert any('leg="idle_backlog"' in s for s in selected['omi-batch-idle-50d'])
+    for uid, exprs in selected.items():
+        if uid.startswith('omi-device-'):
+            assert len(exprs) == 4
+            assert sum('signal="' in s for s in exprs) == 2
 
 
 @pytest.mark.parametrize(
@@ -139,18 +170,18 @@ def test_chat_reports_both_directions_even_when_firing_totals_match():
 
 
 @pytest.mark.parametrize('present', [True, False])
-def test_live_only_age_rule_blocks_removal_even_if_reader_matches(tmp_path, monkeypatch, capsys, present):
+def test_missing_or_paused_age_reader_blocks_removal(tmp_path, monkeypatch, capsys, present):
     uid = 'omi-slo-chat-critical'
     age = 'omi-census-age-test'
-    monkeypatch.setattr(replay.census_age_retirement, 'reviewed', lambda: {age: 'reviewed'})
+    monkeypatch.setattr(replay.census_age_readers, 'reviewed', lambda: {age: 'reviewed'})
     rule = RULES[uid]
     baseline = dict(rule, data=[])
-    live = [rule, {'uid': age, 'isPaused': False}] if present else [rule]
+    live = [rule, {'uid': age, 'isPaused': True}] if present else [rule]
     for name, data in [
         ('baseline', [baseline]),
         ('live', live),
         ('schedule', {uid: {'interval': 60, 'anchor': 0}}),
-        ('alert-rules.json', [rule]),
+        ('alert-rules.json', [rule, dict(rule, uid=age)]),
     ]:
         (tmp_path / name).write_text(json.dumps(data))
     monkeypatch.chdir(tmp_path)
@@ -160,6 +191,7 @@ def test_live_only_age_rule_blocks_removal_even_if_reader_matches(tmp_path, monk
     args = 'replay --baseline baseline --live live --schedule schedule --start 0 --end 60'
     monkeypatch.setattr(replay.sys, 'argv', args.split())
     assert replay.main() == 1
-    blocked, matched = map(json.loads, capsys.readouterr().out.splitlines())
+    blocked, missing_schedule, matched = map(json.loads, capsys.readouterr().out.splitlines())
+    assert missing_schedule['uid'] == age
     assert blocked['uid'] == age and blocked['blocked']
     assert matched['uid'] == uid

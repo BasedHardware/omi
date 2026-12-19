@@ -423,7 +423,7 @@ def pinned_origin(tmp_path, uid, split_file):
         'backend/scripts/provision_retry_cap_alert.py',
         'backend/scripts/provision_batch_idle_backlog.py',
         'backend/scripts/provision_monitoring_alerts.py',
-        'backend/scripts/census_age_retirement.py',
+        'backend/scripts/census_age_readers.py',
         'backend/scripts/monitoring_scope.py',
         'backend/scripts/redis_pager_route.py',
         'backend/paging/queue_routes.py',

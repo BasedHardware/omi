@@ -11,9 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 
+from config.batch_census import ENTRIES, CensusEntry
 from config.queue_flow import HOLDS
 from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
-from scripts.redis_pager_route import CENSUS_INFO_RECEIVER
+from scripts.census_age_readers import reviewed
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
@@ -34,6 +35,110 @@ FRESH_SECONDS = 1800
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
 QUEUE_SILENT_REVIEW_BY = '2026-12-23'
+
+
+# Grafana rejects a UID longer than 40 characters at create time.
+MACHINE_TAGS = {
+    'batch': 'b',
+    'batch_projection': 'p',
+    'batch_recovery': 'r',
+    'provider_outbox': 'po',
+    'memory_outbox': 'mo',
+    'enrichment_outbox': 'eo',
+    'speaker_outbox': 'so',
+    'cap_hold': 'ch',
+    'pipeline_ledger': 'pl',
+}
+
+# One sentence per family explains the human consequence of a stuck stock.
+IMPACT = {
+    'batch': 'A recorded unit is not progressing through the batch pipeline, so its conversation may never appear.',
+    'batch_projection': 'A committed transcript has not been projected, so the user cannot see that conversation yet.',
+    'batch_recovery': 'A recovery attempt is stalled, leaving a unit neither recovered nor terminated.',
+    'provider_outbox': 'A provider-STT obligation is not being delivered, so its audio waits without a result.',
+    'memory_outbox': 'A memory write is waiting, so a fact the user recorded is not searchable or applied.',
+    'enrichment_outbox': 'A conversation enrichment obligation is waiting, so its summary or notepad result is late.',
+    'speaker_outbox': 'The speaker final pass is waiting, so a conversation may keep unlabeled speakers.',
+    'cap_hold': 'Held audio is not advancing, so that recording is not being transcribed.',
+    'pipeline_ledger': 'A capture is stuck in the live ledger between admission and its terminal projection.',
+}
+
+
+def _age_rule(entry: CensusEntry) -> dict:
+    threshold = int(entry.age_alarm_seconds or 0)
+    uid = f'omi-census-age-{MACHINE_TAGS[entry.machine]}-{entry.state}'
+    selector = CENSUS[:-1] + f',machine="{entry.machine}",state="{entry.state}"}}'
+    # Age and freshness must come from the same source, and only from the
+    # newest snapshot. `A and B` matches on the full label set, so a stale
+    # replica's retained age can never borrow a newer replica's observation
+    # (the failure the batch-timeliness rules already guard against).
+    age_expr = (
+        f'max((omi_batch_pipeline_census_state_oldest_age_seconds{selector}) and '
+        f'(omi_batch_pipeline_census_state_observed_at_seconds{selector} == scalar(max('
+        f'omi_batch_pipeline_census_state_observed_at_seconds{selector}))) and '
+        f'(time() - omi_batch_pipeline_census_state_observed_at_seconds{selector} < {FRESH_SECONDS})) or vector(0)'
+    )
+    severity = entry.age_alarm_severity or 'warning'
+    tier = 'page' if severity == 'critical' else 'agent'
+    return {
+        'uid': uid,
+        'orgID': 1,
+        'folderUID': FOLDER_UID,
+        'ruleGroup': RULE_GROUP,
+        'title': f'Batch {entry.machine} {entry.state}: oldest row older than {threshold}s',
+        'condition': 'C',
+        'data': [
+            _query('A', age_expr),
+            _math('B', f'$A > {threshold}'),
+            _reduce('C', 'B'),
+        ],
+        'updated': '2026-11-14T00:00:00Z',
+        'noDataState': 'OK',
+        'execErrState': 'KeepLast',
+        'for': '10m',
+        'keep_firing_for': '0s',
+        'annotations': {
+            'summary': f'The oldest {entry.machine} {entry.state} row is older than {threshold}s with a fresh census sample.',
+            'user_impact': IMPACT[entry.machine],
+            'scope': (
+                'Exact count and one oldest-clock projection over the registered stock; no document content, '
+                'transcript, audio reference, uid or email is read. Age is measured from '
+                f'{entry.clock or "no clock"}{"" if entry.clock_verified else " (unverified clock)"}.'
+            ),
+            'verification': (
+                f'Open {DASHBOARD_URL} and read the {entry.machine}:{entry.state} count and oldest age; '
+                'confirm omi_batch_pipeline_census_state_observed_at_seconds for that state is newer than '
+                f'{FRESH_SECONDS}s. A -1 age means rows exist but none carries an ageable clock.'
+            ),
+            'safe_next_action': (
+                'Follow backend/docs/runbooks/batch-stuck-census.md for this state; never delete staged audio, '
+                'held content or a lease by hand. Silence only a broken sample, never a real breach.'
+            ),
+            'dashboard_url': DASHBOARD_URL,
+            'runbook': RUNBOOK,
+            'threshold': f'oldest age > {threshold}s from the newest, fresh (<{FRESH_SECONDS}s) census source, for 10m',
+        },
+        'labels': {
+            'alert_identity': uid,
+            'component': 'batch-census',
+            'impact': 'product',
+            'severity': severity,
+            'tier': tier,
+            'audience': 'human' if tier == 'page' else 'agent',
+            'instatus_component': 'speech-processing',
+            'owner': 'batch-pipeline',
+        },
+        'isPaused': False,
+        'notification_settings': {
+            'receiver': 'Omi - Services Alerting (Telegram)',
+            'group_by': ['alertname'],
+            'group_wait': '30s' if severity == 'critical' else '5m',
+            'group_interval': '5m' if severity == 'critical' else '1h',
+            'repeat_interval': '4h' if severity == 'critical' else '24h',
+            'mute_time_intervals': [] if tier == 'page' else ['omi-tier-silent'],
+        },
+        'record': None,
+    }
 
 
 def _query(ref_id: str, expr: str) -> dict:
@@ -207,7 +312,15 @@ def rules() -> list[dict]:
         'waste': 'Over half the visits made no progress in 6 hours, across at least 20 visits.',
         'silence': 'No input or fresh depth sample in twice the drain window.',
     }
-    rendered = []
+    # Account deletion has its own queue deadline. Preserve exactly the
+    # deployed age readers, including their original UIDs and page tiers.
+    rendered = [
+        _age_rule(entry)
+        for entry in ENTRIES
+        if entry.age_alarm_seconds and entry.key != 'privacy_late_erasure:account_deleted'
+    ]
+    if {rule['uid'] for rule in rendered} != reviewed().keys():
+        raise ValueError('census age readers differ from the reviewed live set')
     for kind, threshold, owner, critical, names, expr in flow_alerts():
         suffix = '-page' if critical else ''
         uid = f'omi-flow-{kind}-{threshold}{suffix}'
@@ -332,24 +445,16 @@ def rules() -> list[dict]:
         f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})) or vector(1e9)',
         'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
     )
-    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
-    snapshot_blind['annotations'].update(owner='Pipeline')
-    snapshot_blind['notification_settings'].update(
-        receiver=CENSUS_INFO_RECEIVER,
-        group_wait='30s',
-        group_interval='1h',
-        repeat_interval='24h',
-        mute_time_intervals=[],
-    )
     rendered.append(snapshot_blind)
     # A partial export can have a current clock without a usable stock.
-    # Require the three readings on one replica before collapsing labels.
+    # publish() retains a failed stock's previous readings on the same
+    # replica. Require its observation clock to equal the winning pass.
     # The producer uses -1 for a nonempty stock with no ageable clock.
     complete = (
         f'(omi_batch_pipeline_census_state_observed_at_seconds{CENSUS} > (time() - {FRESH_SECONDS})) '
+        f'== ignoring(machine, state) group_left() {newest} '
         f'and (omi_batch_pipeline_census_state_units{CENSUS} >= 0) '
-        f'and (omi_batch_pipeline_census_state_oldest_age_seconds{CENSUS} >= -1) '
-        f'and ignoring(machine, state) {newest}'
+        f'and (omi_batch_pipeline_census_state_oldest_age_seconds{CENSUS} >= -1)'
     )
     rendered.append(
         _blind_rule(
@@ -374,8 +479,6 @@ def check() -> int:
     problems = []
     if json.loads(RECORDING_PATH.read_text()) != recording_rules():
         problems.append('queue-flow recording rules differ')
-    if any(uid.startswith('omi-census-age-') for uid in combined):
-        problems.append('combined export still contains an old census age alarm')
     if split != expected:
         problems.append(f'{SPLIT_PATH.relative_to(ROOT)} does not match the registry')
     missing = [uid for uid in expected if uid not in combined]

@@ -19,7 +19,6 @@ import yaml
 
 from scripts.alert_backtest import metric_names, prometheus
 from scripts.redis_pager_route import (
-    CENSUS_INFO_RECEIVER,
     CENSUS_INFO_UID,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
@@ -598,8 +597,7 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
         receiver = (rule.get('notification_settings') or {}).get('receiver')
         expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
         if uid == CENSUS_INFO_UID:
-            expected_receiver = CENSUS_INFO_RECEIVER
-            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert labels.get('tier') == 'page' and labels.get('audience') == 'human'
             assert labels.get('paging_target') is None
             assert (rule.get('notification_settings') or {}).get('mute_time_intervals', []) == []
         elif uid in QUEUE_SILENT_UIDS:
@@ -641,7 +639,7 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
 
 def test_every_alert_rule_declares_tier_owner_and_audience():
     # Agent-tier Telegram rules keep evaluating under the always-on mute.
-    # Census exporter loss uses a dedicated silent Telegram contact instead.
+    # The Pipeline info profile stays staged during the reader migration.
     # The Redis pilot uses a direct receiver and retains its agent labels.
     routing = _load_inventory()['routing']
     silent = routing['agent_tier_mute_timing']
@@ -652,8 +650,8 @@ def test_every_alert_rule_declares_tier_owner_and_audience():
         assert labels.get('owner'), f"{uid}: missing owner label"
         assert labels.get('tier') in {'page', 'agent'}, f"{uid}: tier must be page or agent"
         if uid == CENSUS_INFO_UID:
-            assert labels['tier'] == labels.get('audience') == 'agent', uid
-            assert settings.get('receiver') == CENSUS_INFO_RECEIVER, uid
+            assert labels['tier'] == 'page' and labels.get('audience') == 'human', uid
+            assert settings.get('receiver') == routing['default_receiver'], uid
             assert settings.get('mute_time_intervals', []) == [], uid
             profile = json.loads((MONITORING / 'notifications/telegram-census-info-settings.json').read_text())
             assert profile['disable_notification'] is True

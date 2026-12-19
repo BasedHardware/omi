@@ -71,8 +71,16 @@ python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
 ```
 
 The read-only comparison warms pending state before each window, includes
-both endpoints and emits one JSON row per changed reader. It also reports
-active, missing or unreviewed historical census age UIDs as removal blockers.
+both endpoints and emits one JSON row per changed reader. Expect **90 unique
+readers per window**, including the 27 active census ages absent from the old
+source export. Missing, paused or unreviewed age rules block removal. Re-run
+both commands with `--controls` for the exact sync numerator and denominator,
+eight device signals and baselines, positive reporting owners, idle leg and
+worker clock, and each fresh age before its historical zero fallback. Require
+real producer events and uninterrupted age coverage. Inspect stderr for
+502s. The reader splits a failing range once at a tick boundary. A repeated
+failure, null result, warning or annotation remains unproven. Record the
+reported datasource, ref and UTC epoch range for targeted investigation.
 Check `route_diff` independently of the decision counts. The two directional
 firing counts can overlap when different instances fire. Differences, shared
 empty ticks, missing schedules, unsupported queries and proxy errors give
@@ -81,20 +89,21 @@ Compare instance eviction, NoData alerts, live state history and delivery
 separately. This replay estimates condition and hold transitions and cannot
 certify those Grafana behaviors.
 
-#### Dec 18 release hold
+#### Dec 19 release hold
 
-The Dec 18 grouped export has 277 live rules. Of the 63 changed readers,
-61 are active. There are also 27 active historical census age rules outside
-both source exports. The candidate contains 31 definitions absent from live,
-including 28 census and queue replacements. Review those separately before
-any full import. Keep all 27 active until queue coverage and delivery are
-verified. Only then use the reviewed hash-checked pause procedure in
-`scripts/census_age_retirement.py`. Never delete the rules.
+Keep both exporters at 120s. The Dec 18 grouped export had 277 rules, including
+27 active census age rules, 12 page and 15 agent. The draft moves those 27
+in place with unchanged UIDs, 10m holds, thresholds and routes. Compare each
+live definition with the reviewed preimage from `e94f1d96ee20` before applying.
+The 31 source definitions absent from that live export need separate approval
+before any full import. Refresh the live inventory and include independent
+changes on main, especially the two SCA-3922 device routes.
 
-Release replayed the two 24h windows beginning at 01:00 UTC on Dec 16 and
-17 against `9159bce3503`. These are simulated firing differences at the
-live evaluation phase, including pending warmup. They do not count messages.
-The snapshot row was blocked before comparison and needs a new proxy replay.
+Owners replayed the original 63 readers on `45a985b6fd18` with 26 and 11
+firing differences by reader in the two windows. These are simulations, not
+delivery receipts. The additional age readers and the changed stocks join
+require a fresh comparison. Reconcile every directional difference before
+release, including differences on the following readers.
 
 | Reader | Dec 16–17 | Dec 17–18 | What to check |
 | --- | ---: | ---: | --- |
@@ -105,6 +114,10 @@ The snapshot row was blocked before comparison and needs a new proxy replay.
 | Enrichment fresh dwell / record pending dwell | 19 / 16 | 0 / 0 | Verify handoff and input gaps in the earlier window. |
 | Chat critical | 26 | 16 | Later window had one live-only and 15 candidate-only firing ticks. Compare counter resets and increases in both burn windows. |
 | Chat warning | 170 | HTTP 502 | Repeat through both proxies. Keep the long lookbacks and 15m hold. |
+| Pair stock / stale | 149 / 153 | 412 / 28 | Check the newest clock per leg and same-instance bulk payload. In window two, 25 condition differences become 412 stock firing differences after the 30m hold. |
+| Firestore read step | 1 | 58 | Identify which families crossed both filters and check replica selection against the earlier 13-tick result. |
+| Scrape / egress | 545 / 260 | 0 / 0 | Old exporter availability and direct backend-sync / backend coverage measure different failures. Require explicit acceptance and loss probes for each namespace. |
+| Journey signal dead | 27 | 0 | Check both gateway volume gates and accepted traffic per journey. |
 
 For held, drain and unpublished, inspect the newest worker clock and matching
 payload on each side of every handoff. Both backend-integration and GKE
@@ -116,24 +129,31 @@ hide a measurement difference.
 
 The live snapshot condition is **age > 0 for 15m**. A new timestamp that
 still has positive age does not reset pending. Keep that behavior during
-migration. The checked-in silent route differs from the live human page.
-Do not apply it here. SCA-2119 owns the separate move to age > 900s with
-zero pending after silent delivery proof. If that change lands first, refresh
-the baseline and replay the new live policy before proceeding. Never roll
-back an approved timing or route change with a stale export.
+migration. Retain the critical human page to `Omi - Services Alerting (Telegram)`,
+owner `batch-pipeline`, 30s wait, 5m grouping and 4h repeat. SCA-2119 owns
+the separate info contact and age > 900s with zero pending. Preserve the
+contact checks and incident recorder. If Pipeline changes the live route or
+timing first, stop, get explicit joint acceptance, update the candidate and
+replay the new live policy. Never restore a stale policy over a later approval.
 
 Both worker deployments had `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`.
 The promotion scan publishes the idle age with a 1,200s expiry. The other
 held legs cannot stand in for idle backlog. Require positive producer proof.
-For the 11 mostly empty comparisons, two sync counters and the hourly device
-family used by eight rules were absent on both paths. Verify real events and
-NoData behavior. Firestore had source samples on both sides, but different
+Verify dispatch increments for `enqueue_uncertain` and total attempts. The
+counter has a declaration but no increment site in the reviewed backend.
+For legacy sync transcription require real job outcomes and the 200-job
+volume gate. For each device signal verify a covered hour with positive
+reporting owners, current counts and baseline counts on the same replica.
+The collector omits those per-signal gauges when no owners report. Do not
+accept matching empty results as evidence of functioning detection. Firestore had source samples on both sides, but different
 families crossed the doubling and 100/s filters. Compare 2h rates and their
 24h offsets. Keep all thresholds intact.
 
 Require a completed scheduled pass with count, oldest age (including the
-documented −1 sentinel) and a fresh observation on the same winning replica.
-SCA-2119 owns the failed aggregations for `batch:committed`,
+documented −1 sentinel) and an observation timestamp equal to the winning
+snapshot on that replica. A failed sample can retain a recent reading from
+an earlier pass. Confirm the stricter same-pass check with Owners. SCA-9670
+owns the failed aggregations for `batch:committed`,
 `batch:ready_runnable` and `batch_projection:completed`. A fresh snapshot
 alone is insufficient. Keep the companion alarm for a fresh lifecycle leg
 with no matching bulk value. Owners accepted these two detection corrections.
@@ -146,8 +166,10 @@ Reconcile the other differences and replacement probe semantics separately.
    page and normal human delivery paths. Require a completed scheduled
    census with 61/61 fresh keys, units, oldest ages and observation clocks,
    snapshot age below 900 seconds and per-stock observations below 1800.
-   Test loss and recovery on isolated fixtures. Confirm the 27 old age rules
-   are paused only through the existing verified queue replacement procedure.
+   Test loss and recovery on isolated fixtures. Verify all 27 age rules remain
+   active on the same UIDs. Never pause or retire them during this cutover.
+   Require independent receipts for the live human page and staged silent
+   contact. Verifying that contact does not authorize switching the rule.
 2. Use the protected `grafana_dashboard_provisioning.yml` production writer
    on reviewed main with `alert_scope=all`, `scope=full` only after approving
    the full diff. Preserve its backups. Read back split/combined UIDs, both

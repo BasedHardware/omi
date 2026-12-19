@@ -62,6 +62,7 @@ def census():
         ('missing age', base + second[:2], 1),
         ('missing clock', base + second[1:], 1),
         ('wrong replica', base + second[:2] + other, 1),
+        ('retained from preceding pass', base + readings('ready_runnable', clock=300), 1),
         ('expired at 1800s', base + readings('ready_runnable', clock=0), 1),
         ('missing registry', base[:1] + base[2:], None),
         ('silent publisher', [], None),
@@ -70,6 +71,27 @@ def census():
         if name == 'missing count':
             case['alert_rule_test'] = [page(STOCKS, '14m'), page(STOCKS, '15m', {})]
         yield case
+
+
+def age_reader():
+    uid = 'omi-census-age-b-committed_hidden'
+    for name, age, clock, fires in [
+        ('over threshold', 7201, 600, True),
+        ('at threshold', 7200, 600, False),
+        ('missing age on newest replica', None, 600, False),
+        ('expired', 7201, -1200, False),
+    ]:
+        rows = []
+        for instance, observed, seconds in [('old', clock - 1, 9999), ('new', clock, age)]:
+            labels = dict(instance=instance, machine='batch', state='committed_hidden')
+            rows.append(sample('batch_pipeline_census_state_observed_at_seconds', f'{observed}x30', **labels))
+            if seconds is not None:
+                rows.append(sample('batch_pipeline_census_state_oldest_age_seconds', f'{seconds}x30', **labels))
+        yield {
+            'name': f'age reader {name}',
+            'input_series': rows,
+            'alert_rule_test': [page(uid, '9m'), page(uid, '10m', {} if fires else None)],
+        }
 
 
 def pipeline():
@@ -140,12 +162,12 @@ def main():
     parser.add_argument('--promtool', required=True, type=Path)
     args = parser.parse_args()
     alerts = []
-    for uid in (STOCKS, HELD, CHAT):
+    for uid in (STOCKS, HELD, CHAT, 'omi-census-age-b-committed_hidden'):
         condition = next(
             node['model']['expression'] for node in RULES[uid]['data'] if node['model'].get('type') == 'math'
         )
         alerts.append({'alert': uid, 'expr': condition.replace('$A', f'({query(uid)})'), 'for': RULES[uid]['for']})
-    cases = [*census(), *pipeline(), *chat(), quiet_inputs()]
+    cases = [*census(), *age_reader(), *pipeline(), *chat(), quiet_inputs()]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / 'rules.yml').write_text(yaml.safe_dump({'groups': [{'name': 'pages', 'rules': alerts}]}))

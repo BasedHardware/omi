@@ -678,19 +678,31 @@ def test_snapshot_migration_preserves_live_condition_and_pending():
     )
     assert rule['data'][1]['model']['expression'] == '$A > 0'
     assert rule['for'] == '15m' and rule['isPaused'] is False
-    assert rule['labels']['severity'] == 'warning'
-    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
-    assert rule['labels']['owner'] == 'goal-pipeline'
-    assert rule['notification_settings']['receiver'] == module.CENSUS_INFO_RECEIVER
-    assert rule['notification_settings']['group_wait'] == '30s'
-    assert rule['notification_settings']['group_interval'] == '1h'
-    assert rule['notification_settings']['repeat_interval'] == '24h'
-    assert rule['notification_settings']['mute_time_intervals'] == []
+    assert rule['labels']['severity'] == 'critical'
+    assert rule['labels']['tier'] == 'page'
+    assert rule['labels']['audience'] == 'human'
+    assert rule['labels']['owner'] == 'batch-pipeline'
+    assert rule['notification_settings'] == {
+        'receiver': 'Omi - Services Alerting (Telegram)',
+        'group_by': ['alertname'],
+        'group_wait': '30s',
+        'group_interval': '5m',
+        'repeat_interval': '4h',
+        'mute_time_intervals': [],
+    }
     assert 'paging_target' not in rule['labels']
 
 
-def test_queue_rules_retire_the_blanket_age_alarms():
-    assert not any(rule['uid'].startswith('omi-census-age-') for rule in _rendered_rules().rules())
+def test_all_live_age_alarms_keep_their_hold_and_read_directly():
+    module = _rendered_rules()
+    ages = {r['uid']: r for r in module.rules() if r['uid'].startswith('omi-census-age-')}
+    assert len(ages) == 27 and ages.keys() == module.reviewed().keys()
+    for rule in ages.values():
+        node = rule['data'][0]
+        assert rule['isPaused'] is False and rule['for'] == '10m'
+        assert rule['noDataState'] == 'OK' and rule['execErrState'] == 'KeepLast'
+        assert node['datasourceUid'] == node['model']['datasource']['uid'] == 'gmp-cloud-run'
+        assert node['model']['expr'].count(module.CENSUS[:-1] + ',machine=') == 4
 
 
 def test_alert_uids_fit_grafana_and_name_their_identity():
@@ -699,9 +711,7 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['uid'] == module.SNAPSHOT_BLIND_UID:
-            receiver = module.CENSUS_INFO_RECEIVER
-        elif rule['labels']['component'] == 'queue-flow':
+        if rule['labels']['component'] == 'queue-flow':
             receiver = (
                 'Omi - Goal Pipeline (Telegram)'
                 if rule['uid'] in module.QUEUE_SILENT_UIDS

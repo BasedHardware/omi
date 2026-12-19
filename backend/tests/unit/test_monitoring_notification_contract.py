@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from scripts.redis_pager_route import (
-    CENSUS_INFO_RECEIVER,
     CENSUS_INFO_UID,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
@@ -63,12 +62,11 @@ def test_severity_timing_and_actionable_annotations():
                 assert settings.pop('mute_time_intervals', []) == [], uid
                 receiver = REDIS_PAGER_RECEIVER
             elif uid == CENSUS_INFO_UID:
-                assert labels['owner'] == 'goal-pipeline'
-                assert labels['tier'] == labels['audience'] == 'agent'
-                assert severity == 'warning'
+                assert labels['owner'] == 'batch-pipeline'
+                assert labels['tier'] == 'page' and labels['audience'] == 'human'
+                assert severity == 'critical'
                 assert labels.get('paging_target') is None
                 assert settings.pop('mute_time_intervals', []) == [], uid
-                receiver = CENSUS_INFO_RECEIVER
             elif uid in QUEUE_SILENT_UIDS:
                 assert labels['owner'] == 'goal-pipeline'
                 assert labels['tier'] == labels['audience'] == 'agent'

@@ -32,21 +32,26 @@ from provision_retry_cap_alert import digest
 
 SCOPE = 'batch-idle-backlog'
 ORG_ID = 1
-# Canonical write definitions from the #27016 merge.
+# #27016 promoted definition and SCA-9660 direct GMP age reader. An old
+# backup must still be restorable, never eligible for a new apply.
+COPYBACK_50D = '5db2781df62fd3383955de6b59e36e2b4da44cb7bb4182f8e39ad8bc505ef816'
 REVIEWED_DIGESTS = {
     'omi-batch-idle-promoted': '45eedb41131c64a227562946824a6793a39edaa9b778960f1dda58b326ee34e9',
-    'omi-batch-idle-50d': '5db2781df62fd3383955de6b59e36e2b4da44cb7bb4182f8e39ad8bc505ef816',
+    'omi-batch-idle-50d': 'f326961b42ed3961e43bdbac15ed8f884a220a77087c56c605fd6a92456e1973',
 }
 UIDS = tuple(REVIEWED_DIGESTS)
 PREIMAGE_FIELDS = {'uid', 'orgID', 'title', 'condition', 'data', 'for', 'noDataState', 'execErrState', 'isPaused'}
 
 
-def check_definitions(desired: dict) -> None:
+def check_definitions(desired: dict, *, restore: bool = False) -> None:
     if not isinstance(desired, dict) or set(desired) != set(UIDS):
         raise ValueError('expected exactly the two reviewed idle-backlog rules')
     for uid in UIDS:
-        if digest(desired[uid]) != REVIEWED_DIGESTS[uid]:
-            raise ValueError(f'{uid}: definition differs from the reviewed #27016 definition')
+        actual = digest(desired[uid])
+        if restore and uid == 'omi-batch-idle-50d' and actual == COPYBACK_50D:
+            continue
+        if actual != REVIEWED_DIGESTS[uid]:
+            raise ValueError(f'{uid}: definition differs from the reviewed idle-backlog definition')
 
 
 def source_definitions(path: Path) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -173,14 +178,14 @@ def prepare(api: Grafana, desired: dict, path: Path, identity: dict, *, canaries
         print(f'Preview for {uid}: {json.dumps(preview[uid], indent=2)}')
 
 
-def load_snapshot(path: Path, identity: dict) -> dict:
+def load_snapshot(path: Path, identity: dict, *, restore: bool = False) -> dict:
     if path.stat().st_size > 8_000_000:
         raise ValueError('idle-backlog backup exceeds size limit')
     snapshot = json.loads(path.read_text())
     if not isinstance(snapshot, dict) or any(snapshot.get(key) != value for key, value in identity.items()):
         raise ValueError('idle-backlog backup does not match the selected apply run')
     desired = snapshot.get('desired')
-    check_definitions(desired)
+    check_definitions(desired, restore=restore)
     provenance = snapshot.get('provenance')
     if provenance not in ('', 'api'):
         raise ValueError('backup contains unsupported rule provenance')
@@ -275,7 +280,7 @@ def main() -> int:
 
         identity = snapshot_identity(args.source_sha, args.source_run_id)
         if args.operation != 'prepare':
-            snapshot = load_snapshot(args.backup_file, identity)
+            snapshot = load_snapshot(args.backup_file, identity, restore=args.operation == 'restore')
             if args.operation == 'apply' and snapshot['desired'] != desired:
                 raise ValueError('backup definitions differ from the pinned apply source')
         token = os.environ.get('MONITOR_GRAFANA_TOKEN', '').strip()

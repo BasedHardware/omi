@@ -61,8 +61,7 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
     if not isinstance(labels, dict) or labels.get('alert_identity') != uid or rule.get('uid') != uid:
         return f'{uid}: invalid alert_identity or UID'
     pilot = uid == REDIS_PAGER_UID
-    snapshot_info = uid == CENSUS_INFO_UID
-    expected = REDIS_PAGER_RECEIVER if pilot else (CENSUS_INFO_RECEIVER if snapshot_info else TELEGRAM_RECEIVER)
+    expected = REDIS_PAGER_RECEIVER if pilot else TELEGRAM_RECEIVER
     settings = rule.get('notification_settings')
     if uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
         critical = uid in QUEUE_PAGE_INSTANCES and uid not in QUEUE_SILENT_UIDS
@@ -85,18 +84,22 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
                 return f'{uid}: silent queue alert must use omi-tier-silent'
         elif (rule.get('notification_settings') or {}).get('mute_time_intervals'):
             return f'{uid}: queue receiver is muted'
-    if snapshot_info:
+    if uid == CENSUS_INFO_UID:
         if (
-            labels.get('tier') != 'agent'
-            or labels.get('audience') != 'agent'
-            or labels.get('severity') != 'warning'
-            or labels.get('owner') != 'goal-pipeline'
+            labels.get('tier') != 'page'
+            or labels.get('audience') != 'human'
+            or labels.get('severity') != 'critical'
+            or labels.get('owner') != 'batch-pipeline'
+            or labels.get('paging_target') is not None
         ):
-            return f'{uid}: census info alert must be an agent-tier warning owned by Pipeline'
-        if labels.get('paging_target') is not None:
-            return f'{uid}: census info alert must not declare a paging_target'
-        if not isinstance(settings, dict) or settings.get('mute_time_intervals'):
-            return f'{uid}: census info alert must route without a Grafana mute'
+            return f'{uid}: preserve the live batch-pipeline human page'
+        if (
+            not isinstance(settings, dict)
+            or settings.get('mute_time_intervals')
+            or (settings.get('group_wait'), settings.get('group_interval'), settings.get('repeat_interval'))
+            != ('30s', '5m', '4h')
+        ):
+            return f'{uid}: preserve unmuted snapshot page timings'
     if not isinstance(settings, dict) or settings.get('receiver') != expected:
         return f'{uid}: unexpected notification receiver (expected {expected})'
     if pilot and labels.get('paging_target') != REDIS_PAGER_TARGET:
