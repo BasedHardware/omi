@@ -66,6 +66,10 @@
       "why": "Reviewed 2026-10-18: the worker imports projection only transitively (Pump/Scheduler never call Projection); the flag is not executed there."
     },
     {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED",
+      "why": "Reviewed 2026-12-18 (SCA-7612): David's GO scoped the 'false' flip to the three Cloud Run batch committers. The GKE worker keeps the code default 'true', which only keeps pause_on_fresh on for worker-side merges (the more conservative behaviour); its env-only route cannot set this key, so wiring it needs a chart change. Delete this entry if the worker is flipped."
+    },
+    {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PACKING_SAMPLE_RATE",
       "why": "SCA-3548: preserve the live GPU worker's unset sampling rate on the depth-only roll. Cloud Run's sampling policy remains independent."
     },

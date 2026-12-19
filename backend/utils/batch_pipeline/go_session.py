@@ -107,7 +107,7 @@ class Upload:
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -119,6 +119,9 @@ class Upload:
         custody lease ends. Passed before any body byte is sent, the request is
         refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
         every request of the upload, and no owner proof outlives it.
+
+        ``byok`` signs BYOK funding into every request's owner proof; workerd
+        stamps it on each chunk (#27933). No key is sent.
         """
         keys = self.keys()
         handle = self.handle()
@@ -150,7 +153,12 @@ class Upload:
             if length + bool(part) > remaining:
                 accepted = (
                     _submit(
-                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                        self.uid,
+                        b''.join([head, b','.join(part), tail]),
+                        handle,
+                        allow_staged=True,
+                        send_by=send_by,
+                        byok=byok,
                     )
                     or accepted
                 )
@@ -158,7 +166,9 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
+        accepted = (
+            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+        )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
@@ -319,9 +329,9 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None

@@ -283,8 +283,11 @@ const touchesUI = files => uiFiles(files).length > 0;
 // counts for nothing). A command names a full SHA or a 7-39 character prefix that
 // matches exactly one of the PR head and its commits. An unresolvable prefix still
 // counts as the newest decision (so it ends any carry) but names no head, and a
-// rejection whose prefix could name the head rejects it (fail closed).
+// rejection whose prefix could name the head rejects it (fail closed). The command
+// must be the whole first non-empty line; later lines (a rationale) are ignored,
+// and a command after other text is not one.
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{7,40})\s*$/;
+const commandLine = body => body.trim().split(/\r?\n/, 1)[0];
 const FULL_SHA = /^[a-f0-9]{40}$/;
 function resolveSha(verb, prefix, headSha, commits) {
   if (prefix.length === 40) return prefix;
@@ -297,7 +300,7 @@ const approverName = user => user?.login || APPROVER_NAMES.get(user?.id);
 function approverDecisions(comments, reviews, headSha, commits) {
   const decisions = [];
   for (const c of comments || []) {
-    const [, verb, prefix] = APPROVER_IDS.has(c.user?.id) && typeof c.body === 'string' && c.body.trim().match(COMMAND) || [];
+    const [, verb, prefix] = APPROVER_IDS.has(c.user?.id) && typeof c.body === 'string' && commandLine(c.body).match(COMMAND) || [];
     if (!verb) continue;
     decisions.push({verb, sha:resolveSha(verb, prefix, headSha, commits), login:approverName(c.user),
       at:Date.parse(c.updated_at || c.created_at) || 0, kind:0, id:c.id});

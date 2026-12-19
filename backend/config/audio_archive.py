@@ -6,6 +6,7 @@ for every owner. The remaining phases stay staged dark rollouts behind their
 flag plus a percent cohort.
 """
 
+from config.refactor_modes import default_on as kill_switch_on
 from config.refactor_switches import default_off as rollout_default_off, default_on as rollout_default_on
 
 import os
@@ -78,6 +79,23 @@ def derived_audio_bucket() -> str:
     return os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
 
 
+def derived_chunk_bucket() -> str:
+    """The derived bucket when encoded ``chunks/`` objects may live there, else ``''``.
+
+    SCA-6215: no deployed writer routes chunk batches to the derived bucket
+    (pusher serves AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT=0, and on 2026-12-18
+    omi-audio-derived-uc1 held no ``chunks/`` object, live or noncurrent), yet
+    every chunk inventory listed it and every exact chunk read probed it:
+    3.8M empty LISTs and 2.3M missing-object GETs a day. Writers and readers
+    share this one gate, so a chunk can only be routed where readers look.
+    Rollback: AUDIO_DERIVED_CHUNKS_SKIP_ENABLED=false on every service restores
+    the dual-bucket route for both sides.
+    """
+    if kill_switch_on('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED'):
+        return ''
+    return derived_audio_bucket()
+
+
 def regional_bucket(uid: str, legacy: str | None) -> str | None:
     if admitted(uid, 'REGIONAL_CACHE'):
         configured = derived_audio_bucket()
@@ -106,7 +124,7 @@ def regional_chunk_bucket(uid: str, legacy: str) -> str:
     """
     if not uid or not _phase_enabled('REGIONAL_CACHE'):
         return legacy
-    configured = derived_audio_bucket()
+    configured = derived_chunk_bucket()
     if not configured:
         return legacy
     return configured if cohort_bucket(uid, 'audio-archive', bits=64) < _regional_chunks_percent() else legacy
