@@ -18,6 +18,7 @@ from config.policy.stages import STAGE_TYPES
 from config.policy.parts import PolicyPart
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,9 @@ def candidate_once(candidates, key, resolve):
 def check_unit_privacy(tx, job):
     binding = job.get('projection_binding') or {}
     ids: set[str] = set(job.get('conversation_ids') or ())
-    ids.update(value for value in (job.get('conversation_id'), binding.get('target_conversation_id')) if value)
+    ids.update(job_privacy_conversation_ids(job))
+    if binding.get('target_conversation_id'):
+        ids.add(binding['target_conversation_id'])
     if binding and 'capture_at' in job:
         from utils.sync.capture import chunk_identity
 

@@ -2,6 +2,7 @@
 
 from config.batch_pipeline import scheduler_control_key
 from database.batch_pipeline_store import Transaction
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from utils.batch_pipeline.control import field, read_control
 
 
@@ -46,7 +47,7 @@ def probe_queue_head(tx, job: dict) -> None:
     """The pre-policy privacy and journal fences shared by pulls and their read-only shadow."""
     tx.probe_write_privacy(
         job['owner_id'],
-        (job['conversation_id'],) if job.get('conversation_id') else (),
+        job_privacy_conversation_ids(job),
         job.get('privacy_generation'),
     )
     tx.check_journal(job['owner_id'], job.get('journal_generation'))
