@@ -2,11 +2,13 @@ import os
 import re
 import time
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 from urllib.parse import urljoin
 
 import pycountry
 import stripe
+from dateutil.relativedelta import relativedelta
 
 from config import prepaid_year
 from database import redis_db
@@ -435,24 +437,32 @@ def _read_schedule(schedule_id: str) -> Mapping:
 
 def _cancel_schedule(
     schedule_id: str, schedule: Mapping, subscription: Mapping, keep_until: Optional[int], now: int
-) -> Optional[str]:
+) -> tuple[Optional[str], bool]:
     """Set the final phase and cancellation together so a lost response never detaches a renewing plan."""
     phases = subscription_schedule_discounts.active_schedule_phases(schedule)
     if not phases or phases[0]['start_date'] > now:
         raise CancellationUnconfirmed
 
-    # Keep the current phase and consecutive prepaid years, never a subsequent paid renewal.
+    # Skip billable phases. A later purchase starts immediately after the preceding entitlement.
     retained = phases[:1]
+    if len(phases) == 1 or not _phase_has_prepaid_year_coupon(phases[1]):
+        retained[0]['end_date'] = keep_until or subscription['current_period_end']
+    removed = []
     for phase in phases[1:]:
         if not _phase_has_prepaid_year_coupon(phase):
-            break
+            removed.append(phase)
+            continue
+        if removed:
+            start = retained[-1]['end_date']
+            # The coupon covers 12 calendar months, including any leap day in the new interval.
+            end_date = int((datetime.fromtimestamp(start, timezone.utc) + relativedelta(years=1)).timestamp())
+            if phase.get('trial_end') == phase['end_date']:
+                phase['trial_end'] = end_date
+            elif phase.get('trial_end'):
+                phase['trial_end'] += start - phase['start_date']
+            phase['start_date'] = start
+            phase['end_date'] = end_date
         retained.append(phase)
-    removed = phases[len(retained) :]
-    if any(_phase_has_prepaid_year_coupon(phase) for phase in removed):
-        # A paid gap cannot be retained or silently skipped to reach a later purchase.
-        raise CancellationUnconfirmed
-    if len(retained) == 1:
-        retained[0]['end_date'] = keep_until or subscription['current_period_end']
     end = retained[-1].get('end_date')
     if not end or end <= now:
         raise CancellationUnconfirmed
@@ -481,14 +491,20 @@ def _cancel_schedule(
     if updated.get('end_behavior') != 'cancel' or not result or result[-1].get('end_date') != end:
         raise CancellationUnconfirmed
     for phase in retained[1:]:
-        if not any(p.get('end_date') == phase['end_date'] and _phase_has_prepaid_year_coupon(p) for p in result):
+        if not any(
+            p.get('start_date') == phase['start_date']
+            and p.get('end_date') == phase['end_date']
+            and _phase_has_prepaid_year_coupon(p)
+            for p in result
+        ):
             raise CancellationUnconfirmed
-    return schedule_id if any(_phase_has_discount(phase) for phase in removed) else None
+    forfeited = schedule_id if any(_phase_has_discount(phase) for phase in removed) else None
+    return forfeited, len(retained) > 1
 
 
 def cancel_scheduled_subscription(
     subscription_id: str, subscription: Mapping, keep_until: Optional[int], now: int
-) -> tuple[Mapping, Optional[str]]:
+) -> tuple[Mapping, Optional[str], bool]:
     """Cancel self-serve, preserving purchased time and reporting any forfeited promotion."""
     schedule_id = _schedule_id(subscription['schedule'])
     # Releasing an unread schedule can forfeit a prepaid year. Keeping it can bill a paid phase.
@@ -501,13 +517,13 @@ def cancel_scheduled_subscription(
             raise CancellationUnconfirmed from error
 
     try:
-        forfeited = _cancel_schedule(schedule_id, attached, subscription, keep_until, now)
+        forfeited, kept_prepaid = _cancel_schedule(schedule_id, attached, subscription, keep_until, now)
     except stripe.InvalidRequestError:
         live = stripe.Subscription.retrieve(subscription_id)
         if live.get('status') in TERMINAL_SUBSCRIPTION_STATUSES:
-            return live, None
+            return live, None, False
         raise
-    return subscription, forfeited
+    return subscription, forfeited, kept_prepaid
 
 
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:

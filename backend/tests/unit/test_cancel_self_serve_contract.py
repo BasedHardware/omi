@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -219,6 +220,60 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
         end_behavior='cancel',
         expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon'],
     )
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    cancel_world.update.assert_called_once_with(
+        'uid_contract', 'sub_active_1', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+@pytest.mark.parametrize('promo', [False, True])
+def test_cancel_moves_prepaid_year_ahead_of_paid_gap(cancel_world, status, promo):
+    # Moving the year from March to January must include February 29.
+    start = int(datetime(2032, 1, 1, tzinfo=timezone.utc).timestamp())
+    end = int(datetime(2033, 1, 1, tzinfo=timezone.utc).timestamp())
+    cancel_world.retrieve.return_value = _base_sub(
+        status=status,
+        schedule='sub_sched_1',
+        current_period_end=start,
+        trial_end=start if status == 'trialing' else None,
+    )
+    current = {'start_date': STARTED, 'end_date': start, 'items': [{'price': 'price_current'}]}
+    if status == 'trialing':
+        current['trial_end'] = start
+    gap = {'start_date': start, 'end_date': start + 60 * DAY, 'items': [{'price': 'price_paid'}]}
+    if promo:
+        gap['discounts'] = [{'coupon': 'SAVE20'}]
+    prepaid = {
+        'start_date': gap['end_date'],
+        'end_date': gap['end_date'] + 365 * DAY,
+        'items': [{'price': 'price_year'}],
+        'discounts': [{'coupon': PREPAID_YEAR_COUPON}],
+    }
+    cancel_world.schedule_retrieve.return_value = {'phases': [current, gap, prepaid]}
+    cancel_world.schedule_modify.return_value = {
+        'end_behavior': 'cancel',
+        'phases': [current, {**prepaid, 'start_date': start, 'end_date': end}],
+    }
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 200
+    assert 'prepaid year' in response.json()['message']
+    if promo:
+        assert 'promotion was forfeited' in response.json()['message']
+        assert response.headers['X-Omi-Cancel-Warning'] == 'upcoming_discount_forfeited'
+    else:
+        assert 'X-Omi-Cancel-Warning' not in response.headers
+    cancel_world.schedule_modify.assert_called_once()
+    params = cancel_world.schedule_modify.call_args.kwargs
+    assert params['end_behavior'] == 'cancel'
+    assert params['proration_behavior'] == 'none'
+    first, last = params['phases']
+    assert first['end_date'] == start
+    assert first.get('trial', False) == (status == 'trialing')
+    assert last == {'items': prepaid['items'], 'discounts': prepaid['discounts'], 'end_date': end}
     cancel_world.schedule_release.assert_not_called()
     cancel_world.modify.assert_not_called()
     cancel_world.update.assert_called_once_with(

@@ -1563,6 +1563,7 @@ def cancel_subscription_endpoint(
 
     stripe_status = 'unknown'
     forfeited_discount_schedule: Optional[str] = None
+    kept_prepaid = False
     try:
         renewal_state = users_db.stripe_renewal_state(uid)
         renewal_revision = renewal_state.get('revision')
@@ -1587,7 +1588,7 @@ def cancel_subscription_endpoint(
                 raise ValueError('Missing Stripe subscription status')
 
             if stripe_sub.get('schedule'):
-                stripe_sub, forfeited_discount_schedule = stripe_utils.cancel_scheduled_subscription(
+                stripe_sub, forfeited_discount_schedule, kept_prepaid = stripe_utils.cancel_scheduled_subscription(
                     subscription.stripe_subscription_id, stripe_sub, keep_until, int(time.time())
                 )
             else:
@@ -1619,6 +1620,10 @@ def cancel_subscription_endpoint(
             if response is not None:
                 response.headers['X-Omi-Cancel-Warning'] = 'upcoming_discount_forfeited'
             message = "Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited."
+            if kept_prepaid:
+                message = "Your upcoming promotion was forfeited. Your subscription will end after your prepaid year."
+        elif kept_prepaid:
+            message = "Your subscription will end after your prepaid year. You will not be charged for renewal."
         else:
             message = "Subscription scheduled for cancellation."
         return {"status": "ok", "message": message}
