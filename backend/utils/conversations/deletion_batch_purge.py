@@ -22,7 +22,7 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, TooManyRequests
 
 from config.firestore_read_levers import lever_enabled
 from database import conversation_batch_purge_jobs as purge_jobs
@@ -139,9 +139,9 @@ def _task_pending(job: str, generation: int, erasure: bool, counts: dict[str, in
         return False
 
 
-def _enqueue(job: str, generation: int, erasure: bool) -> None:
+def _enqueue(job: str, generation: int, erasure: bool) -> bool:
     try:
-        enqueue_conversation_batch_purge(job, generation, erasure=erasure)
+        return enqueue_conversation_batch_purge(job, generation, erasure=erasure)
     except NotFound:
         queues = conversation_erasure_queues()
         if len(queues) < 2:
@@ -155,7 +155,7 @@ def _enqueue(job: str, generation: int, erasure: bool) -> None:
             outcome='degraded',
             log=logger,
         )
-        enqueue_conversation_batch_purge(job, generation, erasure=erasure, queue=queues[-1])
+        return enqueue_conversation_batch_purge(job, generation, erasure=erasure, queue=queues[-1])
 
 
 def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
@@ -194,15 +194,24 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
             generation,
             attempts,
         )
+    delay = ENQUEUE_RETRY_SECONDS
     try:
-        _enqueue(job, generation, erasure)
+        created = _enqueue(job, generation, erasure)
     except Exception as error:
         counts['enqueue_failed'] += 1
         logger.warning('conversation batch purge enqueue failed job=%s exception_type=%s', job, type(error).__name__)
         if erasure:
-            purge_jobs.defer(job, ENQUEUE_RETRY_SECONDS, collection=collection)
-        else:
-            purge_jobs.defer(job, ENQUEUE_RETRY_SECONDS, generation=generation, observed=row)
-        return False
-    counts['dispatched'] += 1
-    return True
+            purge_jobs.defer(job, delay, collection=collection)
+            return False
+        if isinstance(error, TooManyRequests):
+            counts['enqueue_throttled'] = counts.get('enqueue_throttled', 0) + 1
+            delay = purge_jobs.throttle_seconds(attempts)
+    else:
+        if erasure or created is not False:
+            counts['dispatched'] += 1
+            return True
+        # AlreadyExists also covers spent names. The next pass probes both queues.
+        counts['enqueue_duplicate'] = counts.get('enqueue_duplicate', 0) + 1
+        logger.warning('conversation batch purge duplicate task name job=%s generation=%d', job, generation)
+    purge_jobs.defer(job, delay, generation=generation, observed=row)
+    return False
