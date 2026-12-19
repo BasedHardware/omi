@@ -1,3 +1,26 @@
+{{- /*
+SCA-5987: fail closed before any caller moves to the batch L4 clients. On a live
+install (this release's Service exists), a positive liveEmbeddingL4.percent needs
+a ready endpoint behind the L4 Service; otherwise roll batch-pipeline-worker with
+preserve_live_worker=false first. helm template has no cluster: lookup is empty
+and the check is skipped.
+*/}}
+{{- $l4guard := .Values.liveEmbeddingL4 | default dict }}
+{{- if and (gt (int ($l4guard.percent | default 0)) 0) (lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .)) }}
+{{- $ready := 0 }}
+{{- range $slice := (lookup "discovery.k8s.io/v1" "EndpointSlice" .Release.Namespace "").items }}
+{{- if eq (get ($slice.metadata.labels | default dict) "kubernetes.io/service-name") $l4guard.serviceName }}
+{{- range $endpoint := ($slice.endpoints | default list) }}
+{{- if get (get $endpoint "conditions" | default dict) "ready" }}
+{{- $ready = add1 $ready }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if lt $ready 1 }}
+{{- fail (printf "liveEmbeddingL4.percent %v needs a ready endpoint behind %s: roll batch-pipeline-worker with preserve_live_worker=false first" $l4guard.percent $l4guard.serviceName) }}
+{{- end }}
+{{- end }}
 {{- if .Values.backendConfig.enabled }}
 apiVersion: cloud.google.com/v1
 kind: BackendConfig

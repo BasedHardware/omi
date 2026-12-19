@@ -211,3 +211,13 @@ def test_diarizer_batch_release_never_takes_the_live_switch():
     assert service['spec']['selector']['app.kubernetes.io/name'] == 'diarizer'
     assert service['spec']['ports'][0]['targetPort'] == 8080
     assert len(route_rules(docs, 'prod-omi-diarizer-batch-gw')) == 1
+
+
+def test_service_fails_closed_on_a_live_install_without_ready_l4_endpoints():
+    # helm template has no cluster, so lookup is empty and the guard is skipped offline; on a
+    # live install a positive percent needs a ready endpoint behind the L4 Service (ro-prod
+    # helm template --dry-run=server, 2026-12-19: percent 10 and 100 refused, 0 rendered).
+    guard = (DIARIZER / 'templates' / 'service.yaml').read_text()
+    assert 'lookup "discovery.k8s.io/v1" "EndpointSlice"' in guard
+    assert 'lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .)' in guard
+    assert 'needs a ready endpoint behind' in guard

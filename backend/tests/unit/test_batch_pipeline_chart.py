@@ -532,6 +532,11 @@ def test_production_cutover_preserves_single_od_hpa_min3_max12():
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
     assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 3
+    # The floor keeps one worker per zone (a/b/c) and alone carries the 7-day live /v2/embedding
+    # peak (16.05 req/s, ro-prod 2026-12-19) inside the 6 req/s per-L4 Bench B proof (SCA-5987).
+    assert values['autoscaling']['minReplicas'] >= len(('us-central1-a', 'us-central1-b', 'us-central1-c'))
+    assert values['liveEmbedding']['enabled'] is True
+    assert 16.05 / values['autoscaling']['minReplicas'] <= 6.0
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
