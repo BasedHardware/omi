@@ -875,16 +875,11 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
         from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain
         from database.llm_usage import resolve_usage_plan_id
         from database.monthly_usage_totals import queue_increment
-        from database.sync_content_documents import collection_name
+        from database.sync_content_documents import sync_content_document
         from utils.batch_pipeline.contracts import ProjectionBinding
         from utils.batch_pipeline.speech_steps import record_speech_steps
 
-        ledger_ref = (
-            client.collection('users')
-            .document(uid)
-            .collection(collection_name('sync_content_ledger'))
-            .document(content)
-        )
+        ledger_ref = sync_content_document(client, uid, content)
         binding = ProjectionBinding(uid, handle, content, (content,), record_origin=True, native_record=True)
         stamp = datetime.fromtimestamp(now, timezone.utc)
         hour_key = stamp.strftime('%Y-%m-%d-%H')

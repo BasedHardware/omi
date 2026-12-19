@@ -89,6 +89,11 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	if status.Total == 0 {
 		return UploadStatus{}, session.ErrAbsent
 	}
+	status.finalize(result, speechSeconds, parked)
+	return status, nil
+}
+
+func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked int) {
 	if status.Processed == status.Total {
 		status.Status = "completed"
 		if status.Failed == status.Total {
@@ -115,7 +120,6 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Reason = "allowance_held"
 		status.PollAfter = 300000
 	}
-	return status, nil
 }
 
 func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates bool) {
