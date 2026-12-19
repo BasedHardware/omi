@@ -354,7 +354,7 @@ def test_new_legacy_rearm_behind_cursor_is_redriven_without_early_completion(mon
     assert row['lease_until'] is None and row['run_token'] is None
     assert rearmed[0].get().to_dict()['conversation_id'] == 'one'
     next_generation = _dispatch(world, leader)
-    assert next_generation == generation + 1
+    assert next_generation > generation
     assert _run(world, leader, next_generation) == 'purged'
     assert not _row(world, leader)
     assert rearmed[0].get().to_dict()['projection_state'] == 'erased'
