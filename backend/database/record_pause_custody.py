@@ -12,6 +12,7 @@ import os
 from prometheus_client import Counter
 
 from config.record_audio import record_identity
+from utils.observability.reasons import BackgroundSttCustodyOutcome, ReasonFamily, reason_label
 
 EXPOSED = 'record_background_stt_exposed'
 SEALED = 'record_background_stt_sealed'
@@ -30,7 +31,7 @@ FINALIZED = Counter(
 )
 OUTCOMES = ('go_claimed', 'python_fallback_fresh', 'python_fallback_existing', 'unknown')
 for _label in OUTCOMES:
-    FINALIZED.labels(outcome=_label)
+    FINALIZED.labels(outcome=reason_label(ReasonFamily.LIVE_STT, _label, BackgroundSttCustodyOutcome))
 
 
 def enabled():
@@ -53,7 +54,7 @@ def observe(counter):
 def finalized(outcome):
     if outcome is not None and enabled():
         try:
-            FINALIZED.labels(outcome=outcome if outcome in OUTCOMES else 'unknown').inc()
+            FINALIZED.labels(outcome=reason_label(ReasonFamily.LIVE_STT, outcome, BackgroundSttCustodyOutcome)).inc()
         except (Exception, asyncio.CancelledError):
             observe(FAULTS)
 

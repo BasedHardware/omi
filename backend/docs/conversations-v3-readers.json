@@ -243,6 +243,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/record_pause_custody.py:collection": {
+    "policy": "storage",
+    "reason": "Paused-capture custody telemetry: one transactional by-id read of lane, close and deletion flags to stamp an exposure marker; never reads transcript or user content and never serves a product read."
+  },
   "backend/database/record_notes_hold.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
