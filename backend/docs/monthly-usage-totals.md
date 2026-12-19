@@ -209,6 +209,11 @@ contention before considering shards or booking savings.
 ## Monthly usage shadow (SCA-4276 step 1)
 
 Set `OMI_USAGE_MONTH_TOTAL_SHADOW_ENABLED=false` to stop these checks.
+Since SCA-6427 (2026-12-19) the key is bound `false` on listen, pusher and the four Cloud Run
+backends, dev and prod: SCA-4276 closed with its Step 1 readback and no reader ramp is planned.
+The prod `backend`, `backend-sync` and `backend-integration` readers stay at 100 without this
+sample; unset the key (or set it `true`) on a service before changing either lever there, and
+before any qualification window below.
 By default, `OMI_USAGE_MONTH_TOTAL_SHADOW_RATE=0.01` samples each eligible call.
 The shadow uses the existing cache-shadow pool (two workers per process, no
 queue). Each job issues one hourly query with the served cutoff, at the serving

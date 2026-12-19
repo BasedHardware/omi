@@ -14,12 +14,15 @@ The `0` bindings cover these runtimes:
 
 Over the 24 hours to 2026-12-03 08:10Z, `omi_firestore_billed_reads_by_caller_total` showed ledger reads only
 from `backend-integration`, `backend-sync` and `backend-listen`.
+Over the 24 hours to 2026-12-19 07:05Z the same three runtimes read the ledger 132,363 times and wrote it
+8,173 times.
 
 **Contract.** A rollout env var, read through `config.refactor_modes.shadow_sampled`. With the sample at 0, a uid
 outside the serve cohort gets `coverage.query` answered as uncovered without a store read, `coverage.record`
 writes nothing, and `coverage_crossdevice.reconcile` returns before its snapshot reads. A uid in
 `CAPTURE_COVERAGE_MODE_SERVE_UID_SHA256S` or `CAPTURE_COVERAGE_MODE_SERVE_PERCENT` still keeps a complete
-ledger. No production revision binds either key (read 2026-12-03).
+ledger. No production revision binds either key (read 2026-12-03, and again 2026-12-19 on every Cloud Run
+revision receiving traffic and on both Deployments).
 
 **Why.** The measurement-cost audit of 2026-12-02 (SCA-6427) found the ledger shadow costing about 0.5M
 Firestore reads and 0.17M writes a day with no serve cohort to act on the answer.
@@ -50,3 +53,29 @@ everyone else; no client calls it and it received no requests in the 24 hours ch
 serving, `sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~"database.capture_coverage:.*"}[24h]))`
 and the same for `omi_firestore_billed_writes_by_caller_total` are 0, and
 `omi_capture_coverage_admit_total{outcome=~"covered|partial"}` stops increasing.
+
+## Monthly-usage comparison off (added 2026-12-19)
+
+**What changed.** `OMI_USAGE_MONTH_TOTAL_SHADOW_ENABLED` is bound to `false` on the same runtimes. The key was
+unset, so the code default applied: 1% of monthly-usage reads and free-allowance baselines re-ran the hourly
+query to compare (`database.user_usage:read_hourly_usage_for_shadow`).
+
+**Why now.** The comparison was SCA-4276's Step 1 signal for ramping the monthly readers on listen and pusher.
+SCA-4276 closed on 2026-12-18 with its readback and no ramp. Both levers read 0 on all 29 listen and 32 pusher
+pods on 2026-12-19 07:06Z.
+
+**Measured.** Over the 24 hours to 2026-12-19 07:05Z the comparison cost 417,282 billed reads: 354,398 on
+`backend-integration`, 57,348 on `backend-sync`, 3,833 on `backend-listen`, 1,703 on `backend`, none on
+pusher. `omi_usage_month_total_shadow_total` counted 10,112 matches, 0 mismatches, 182 errors and 64 skips.
+
+**What is given up.** Prod `backend`, `backend-sync` and `backend-integration` serve monthly usage from the
+total and its cache at 100. With the comparison off nothing samples them against the hourly rows. Turn it back
+on for a service before changing either lever there.
+
+**Output.** Unchanged. The comparison ran on a background pool and only fed counters.
+
+**Rollback.** Unset the key or set it `true`.
+
+**Readback.** Over 24 hours after serving,
+`sum(increase(omi_firestore_billed_reads_by_caller_total{caller="database.user_usage:read_hourly_usage_for_shadow"}[24h]))`
+is 0 and `omi_usage_month_total_shadow_total` stops increasing.
