@@ -228,9 +228,10 @@ class PurePollingSocket implements IPureSocket {
   // plain frames only when the buffer is over its cap and the oldest audio has to go.
   ({List<Uint8List> frames, Uint8List audio})? _retry;
 
-  int get _totalBufferBytes =>
-      _audioFrames.fold<int>(0, (sum, frame) => sum + frame.length) +
-      (_retry?.frames.fold<int>(0, (sum, frame) => sum + frame.length) ?? 0);
+  // Bytes in [_audioFrames], kept as a running total: send() checks the cap on every frame.
+  int _frameBytes = 0;
+
+  int get _totalBufferBytes => _frameBytes + (_retry?.frames.fold<int>(0, (sum, frame) => sum + frame.length) ?? 0);
 
   /// Sends the oldest buffered audio once. Returns true only when the provider accepted it.
   /// [force] skips the wait a failure set; the timer never forces.
@@ -294,25 +295,27 @@ class PurePollingSocket implements IPureSocket {
     }
 
     final serviceId = config.serviceId ?? 'Polling';
+    final audioStartSeconds = _audioOffsetSeconds;
     try {
       // Providers own deadlines and resource cleanup. Timing out only this
       // Future would release the processing flag while recognition is still
       // running, allowing the next flush to submit the same audio again.
-      final audioStartSeconds = _audioOffsetSeconds;
       final result = await sttProvider.transcribe(audioData, audioOffsetSeconds: audioStartSeconds);
       if (generation != _connectionGeneration) return false;
       _bufferingSince = null;
       _consecutiveFailures = 0;
       _nextAttemptAt = null;
+      // send() trims newer audio past the cap while a slow request is out; that skipped time stays.
+      final trimmedSeconds = _audioOffsetSeconds - audioStartSeconds;
       // The next request starts where this one's audio ended, silence included. Providers that
       // report no end time are moved by the source duration actually sent: the last segment's end
       // would place everything after a quiet stretch too early, more so now that a backlog is
       // split into several requests. Formats with no source clock keep the segment-end fallback.
       final sentSeconds = _sourceSeconds(frames);
       if (result?.audioEndSeconds != null) {
-        _audioOffsetSeconds = result!.audioEndSeconds!;
+        _audioOffsetSeconds = result!.audioEndSeconds! + trimmedSeconds;
       } else if (sentSeconds > 0) {
-        _audioOffsetSeconds = audioStartSeconds + sentSeconds;
+        _audioOffsetSeconds = audioStartSeconds + sentSeconds + trimmedSeconds;
       }
       if (result != null && result.isNotEmpty) {
         if (result.segments.isNotEmpty && result.audioEndSeconds == null && sentSeconds == 0) {
@@ -337,6 +340,10 @@ class PurePollingSocket implements IPureSocket {
       _bufferingReason = bufferingReasonFor(failure);
       if (failure?.kind == SttFailureKind.rejected) {
         _dropRejectedFrames(frames, failure!);
+      } else if (_audioOffsetSeconds != audioStartSeconds) {
+        // The cap already dropped newer audio while this request was out, so this older audio
+        // goes too: kept, it would be sent again with a start time past the dropped stretch.
+        _dropOverCapRequest(frames);
       } else {
         _retry = (frames: frames, audio: audioData);
         _trimToCap();
@@ -385,6 +392,7 @@ class PurePollingSocket implements IPureSocket {
     if (restBytes < config.minBufferSizeBytes) count = _audioFrames.length;
     final frames = _audioFrames.sublist(0, count);
     _audioFrames.removeRange(0, count);
+    _frameBytes -= frames.fold<int>(0, (sum, frame) => sum + frame.length);
     return frames;
   }
 
@@ -429,31 +437,41 @@ class PurePollingSocket implements IPureSocket {
   /// Trims the oldest audio once the buffer, the kept retry included, exceeds
   /// [AudioPollingConfig.maxBufferBytes]. The retry is the oldest audio held, so it goes back to
   /// the front of the frames first and is trimmed frame by frame like the rest.
+  void _dropOverCapRequest(List<Uint8List> frames) {
+    _audioOffsetSeconds += _sourceSeconds(frames);
+    _logBufferOverflow(frames.fold<int>(0, (sum, frame) => sum + frame.length));
+  }
+
   void _trimToCap() {
     if (_totalBufferBytes <= config.maxBufferBytes) return;
     final retry = _retry;
     if (retry != null) {
       _audioFrames.insertAll(0, retry.frames);
+      _frameBytes += retry.frames.fold<int>(0, (sum, frame) => sum + frame.length);
       _retry = null;
     }
 
     var droppedBytes = 0;
     while (_totalBufferBytes > config.maxBufferBytes && _audioFrames.isNotEmpty) {
       final dropped = _audioFrames.removeAt(0);
+      _frameBytes -= dropped.length;
       droppedBytes += dropped.length;
       _audioOffsetSeconds += (config.transcoder ?? PassThroughTranscoder()).sourceSeconds(dropped);
     }
-    if (droppedBytes > 0) {
-      final serviceId = config.serviceId ?? 'Polling';
-      CustomSttLogService.instance.warning(
-        serviceId,
-        'Buffer cap exceeded while offline, dropped $droppedBytes bytes of oldest audio',
-      );
-      DebugLogManager.logWarning('polling_socket_buffer_overflow', {
-        'service_id': serviceId,
-        'dropped_bytes': droppedBytes,
-      });
-    }
+    _logBufferOverflow(droppedBytes);
+  }
+
+  void _logBufferOverflow(int droppedBytes) {
+    if (droppedBytes <= 0) return;
+    final serviceId = config.serviceId ?? 'Polling';
+    CustomSttLogService.instance.warning(
+      serviceId,
+      'Buffer cap exceeded while transcription was behind, dropped $droppedBytes bytes of oldest audio',
+    );
+    DebugLogManager.logWarning('polling_socket_buffer_overflow', {
+      'service_id': serviceId,
+      'dropped_bytes': droppedBytes,
+    });
   }
 
   @override
@@ -478,6 +496,7 @@ class PurePollingSocket implements IPureSocket {
     await disconnect();
     _bufferFlushTimer?.cancel();
     _audioFrames.clear();
+    _frameBytes = 0;
     _retry = null;
     _audioOffsetSeconds = 0;
     sttProvider.dispose();
@@ -515,10 +534,12 @@ class PurePollingSocket implements IPureSocket {
   void send(dynamic message) {
     if (message is Uint8List) {
       _audioFrames.add(message);
-      if (localFailure != null) _trimToCap();
+      _frameBytes += message.length;
+      _trimToCap();
     } else if (message is List<int>) {
       _audioFrames.add(Uint8List.fromList(message));
-      if (localFailure != null) _trimToCap();
+      _frameBytes += message.length;
+      _trimToCap();
     } else {
       Logger.debug("[Polling] Unsupported message type: ${message.runtimeType}");
     }

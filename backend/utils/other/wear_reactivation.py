@@ -18,8 +18,8 @@ owners and new recordings.
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
 ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
-after step 2, and a further step every 14 days, each in the 10:00 hour of the owner's stored time
-zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
+after step 2, and a further step every 14 days, each between 10:00 and 13:59 in the owner's stored
+time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
 sequence, records ``Wear Reactivation Recorded`` when a step had been taken, and starts over from
 that row (a later silence begins at step 1). A step is not taken, and is looked at again later,
 when notifications are off, there is no push token or time zone, another wear push went in the
@@ -88,7 +88,7 @@ FEATURE_PROPERTY = f'$feature/{REACTIVATION_FLAG_KEY}'
 # Steps per UTC day, both arms together: the launch's first day, and the most the rule's payload
 # may ask for. Raise the day's cap with the rule (``--payload '{"daily_cap": 10000}'``), not here.
 DEFAULT_DAILY_CAP = 3000
-MAX_DAILY_CAP = 10000
+MAX_DAILY_CAP = 30000
 
 SILENT_AFTER = timedelta(hours=72)
 STEP_GAPS = (timedelta(days=4), timedelta(days=7))
@@ -96,7 +96,10 @@ LATER_GAP = timedelta(days=14)
 # A step goes out some minutes into its 10:00 hour, so the next is looked at from a little before
 # the full gap: the 10:00 hour that many days later.
 GAP_SLACK = timedelta(hours=2)
+# A step goes out from 10:00 to 13:59 where the owner is. Owners who took a step the same morning
+# fall due together (thousands in one time zone), and one hour is four passes.
 SEND_LOCAL_HOUR = 10
+SEND_LOCAL_HOURS = 4
 
 # The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; a test pins the two).
 OLD_PUSH_GAP = timedelta(days=7)
@@ -109,13 +112,17 @@ CAPTURE_WINDOW = timedelta(hours=24)
 SETTING_RETRY = timedelta(days=7)
 DAY = timedelta(days=1)
 
-# The sweep. Rows read per account, accounts per page, accounts per pass during the first sweep
-# (about 180k accounts: under 4 hours) and after it (a sweep about every 15 hours).
+# The sweep. Rows read per account, accounts per page, and the most accounts a pass reads during
+# the first sweep and after it. Its 40 seconds read 2,500 to 6,500 accounts: a sweep takes 8 hours
+# to a day.
 PENDANT_ROWS = 5
 SWEEP_PAGE_ACCOUNTS = 1000
 SWEEP_ACCOUNTS_FIRST_LOOP = 12000
 SWEEP_ACCOUNTS_PER_PASS = 3000
 SWEEP_BUDGET_SECONDS = 40.0
+# With more owners than this waiting, the pass is busy: the sweep gets this much and the steps the rest.
+BUSY_WAITING = 300
+BUSY_SWEEP_SECONDS = 10.0
 _SWEEP_BATCH = 16
 # Ceiling on the waiting owners one pass reads from Redis, above every owner there is.
 MAX_WAITING_PER_PASS = 100000
@@ -124,8 +131,8 @@ PASS_BUDGET_SECONDS = 100.0
 PASS_TIMEOUT_SECONDS = PASS_BUDGET_SECONDS + 30.0
 _CLAIM_GRACE_SECONDS = 20.0
 assert PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS < PASS_TIMEOUT_SECONDS
-assert SWEEP_BUDGET_SECONDS < PASS_BUDGET_SECONDS
-_BATCH_SIZE = 8
+assert BUSY_SWEEP_SECONDS < SWEEP_BUDGET_SECONDS < PASS_BUDGET_SECONDS
+_BATCH_SIZE = 16
 
 SENT, NOT_DELIVERED, CONTROL_HELD = 'sent', 'not_delivered', 'control_held'
 WOULD_SEND, WOULD_HOLD = 'would_send', 'control_would_hold'
@@ -301,7 +308,7 @@ def _epoch_time(epoch: int) -> datetime:
 
 
 def in_send_hour(at: datetime, zone: pytz.BaseTzInfo) -> bool:
-    return at.astimezone(zone).hour == SEND_LOCAL_HOUR
+    return SEND_LOCAL_HOUR <= at.astimezone(zone).hour < SEND_LOCAL_HOUR + SEND_LOCAL_HOURS
 
 
 def next_send_hour(after: datetime, zone: pytz.BaseTzInfo) -> datetime:
@@ -476,11 +483,13 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
         later(tomorrow)
         return 'already_today'
     history = reactivation_db.get_pendant_history(uid, PENDANT_ROWS)
-    if history is None:
+    stored = state.owner(uid)
+    if history is None and stored.lapse is None:
         state.forget(uid)
         return 'no_pendant_row'
-    stored = state.owner(uid)
-    last_end = int(history.last_end.timestamp())
+    # An owner indexed with no pendant conversation (one who paired a pendant and never recorded
+    # with it, or whose conversations are gone) keeps their place: their silence has not ended.
+    last_end = int(history.last_end.timestamp()) if history is not None else int(stored.lapse or 0)
     if stored.lapse is None or last_end > stored.lapse:
         # Wearing again: the sequence ends here and starts over from this recording.
         return _observe(uid, str(time_zone), stored, last_end)
@@ -630,17 +639,22 @@ async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[
         within_a_day = await run_blocking(db_executor, state.waiting_count, now_epoch + int(DAY.total_seconds()))
         share = min(1.0, max(room, 0) / max(within_a_day, 1))
     admitted: List[str] = []
+    hours_left: Dict[str, int] = {}
     left_out: Dict[str, int] = {}
     for uid, zone, steps in in_hour:
+        local = now.astimezone(zone)
         # Only the first step waits its turn: an owner already in the sequence keeps their days.
-        if steps == 0 and _draw(uid, now.astimezone(zone).date().isoformat()) >= share:
+        if steps == 0 and _draw(uid, local.date().isoformat()) >= share:
             left_out[uid] = int(next_send_hour(now, zone).timestamp())
         else:
             admitted.append(uid)
+            hours_left[uid] = SEND_LOCAL_HOUR + SEND_LOCAL_HOURS - local.hour
     if left_out:
         outcomes['not_drawn_today'] += len(left_out)
         await run_blocking(db_executor, state.look_again, left_out)
-    admitted.sort(key=lambda uid: _tick_order(uid, now))
+    # Owners whose send hours end soonest go first: a pass that runs out of time leaves out those
+    # with hours still to go, not those who would wait a day.
+    admitted.sort(key=lambda uid: (hours_left[uid], _tick_order(uid, now)))
     return admitted
 
 
@@ -660,7 +674,8 @@ async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Coun
         logger.error('wear_reactivation pass mode=%s skipped reason=posthog_unconfigured', current_mode)
         outcomes['posthog_unconfigured'] = 1
         return outcomes
-    await _sweep(min(deadline, started + SWEEP_BUDGET_SECONDS), outcomes)
+    due = await run_blocking(db_executor, state.waiting_count, int(now.timestamp()))
+    await _sweep(started + (BUSY_SWEEP_SECONDS if due > BUSY_WAITING else SWEEP_BUDGET_SECONDS), outcomes)
     day = _utc_day(now)
     room = cap - await run_blocking(db_executor, state.daily_count, day)
     if not dry_run and room <= 0:

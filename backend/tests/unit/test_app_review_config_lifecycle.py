@@ -691,7 +691,7 @@ def test_alert_rules_cover_lifecycle_events_and_dead_sweeper():
     page = rules['omi-app-review-config-alert']
     assert not page['isPaused']
     expression = page['data'][0]['model']['expr']
-    expected_reasons = "credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected"
+    expected_reasons = "credentials_unavailable|store_api_error"
     assert f'reason=~"{expected_reasons}"' in expression
     assert f'reason=~"{expected_reasons}"' in page['annotations']['threshold']
     assert "[3h])) >= bool 3" in expression
@@ -703,36 +703,30 @@ def test_alert_rules_cover_lifecycle_events_and_dead_sweeper():
     assert 'omi_app_review_config_last_sweep_timestamp_seconds' in deadman['data'][0]['model']['expr']
 
 
-def test_submission_endpoint_rejects_missing_and_wrong_token(monkeypatch):
-    monkeypatch.setattr(router, "load_submission_token", lambda: 'expected-token')
-    alerts = Mock()
-    monkeypatch.setattr(router, 'report_lifecycle_alert', alerts)
-    monkeypatch.setattr(
-        router,
-        'submit_review_version',
-        Mock(side_effect=AssertionError('must not write')),
-    )
-    body = router.ReviewSubmission(platform='ios', version='2.1.0', submitted_at=datetime.now(timezone.utc))
-
-    for token in (None, 'wrong-token', "nøt-the-token"):
-        with pytest.raises(HTTPException) as error:
-            asyncio.run(router.record_review_submission(body, token))
-        assert error.value.status_code == 401
-    assert alerts.call_count == 3
-    assert all(call.args[1] == 'submission_token_rejected' for call in alerts.call_args_list)
-
-
-def test_submission_endpoint_fails_closed_when_credential_is_missing(monkeypatch):
-    monkeypatch.setattr(
-        router,
-        "load_submission_token",
-        lambda: (_ for _ in ()).throw(lifecycle.StoreCredentialsUnavailable('missing')),
-    )
+@pytest.mark.parametrize('token', [None, 'wrong-token', 'nøt-the-token'])
+@pytest.mark.parametrize('credentials_available', [True, False])
+def test_submission_endpoint_rejects_unauthenticated_requests_without_alerting(
+    monkeypatch, token, credentials_available
+):
+    load_token = Mock(return_value='expected-token')
+    if not credentials_available:
+        load_token.side_effect = lifecycle.StoreCredentialsUnavailable('synthetic unavailable')
+    monkeypatch.setattr(router, 'load_submission_token', load_token)
+    monkeypatch.setattr(router, 'submit_review_version', Mock(side_effect=AssertionError('must not write')))
+    labels = [
+        lifecycle.OMI_APP_REVIEW_CONFIG_ALERT_TOTAL.labels(platform='ios', reason=reason)
+        for reason in ('submission_token_rejected', 'submission_token_unavailable')
+    ]
+    before = [series._value.get() for series in labels]
     body = router.ReviewSubmission(platform='ios', version='2.1.0', submitted_at=datetime.now(timezone.utc))
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(router.record_review_submission(body, 'token'))
+        router.record_review_submission(body, token)
+
     assert error.value.status_code == 401
+    assert error.value.detail == 'invalid submission token'
+    assert [series._value.get() for series in labels] == before
+    assert load_token.call_count == int(token is not None)
 
 
 @pytest.mark.parametrize(

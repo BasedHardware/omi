@@ -1,0 +1,38 @@
+[
+  {
+    "guard": "cache",
+    "ref": "0c471b19a8",
+    "path": "backend/utils/batch_pipeline/admission_vocabulary.py",
+    "source": "def load(uid: str) -> dict[str, Any]:\n    \"\"\"Blocking: the shared Redis entry, else one vocabulary read stored for every pod.\"\"\"\n    path = _SHARED_PREFIX + uid\n    cached = redis_db.get_generic_cache(path)\n    if isinstance(cached, dict) and _valid(cached):\n        VOCABULARY.labels('shared').inc()\n        return cached\n    vocabulary = user_vocabulary(uid, None, component='firestore_read', shared_seed=True, include_memory=False)\n    value = entry(vocabulary.terms())\n    redis_db.set_generic_cache(path, value, SHARED_TTL_SECONDS)\n    VOCABULARY.labels('loaded').inc()\n    return value"
+  },
+  {
+    "guard": "cache",
+    "ref": "94eaf36a319d",
+    "path": "backend/utils/llm/known_spellings.py",
+    "source": "def _shared_seed(uid: str, source: str, read: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:\n    \"\"\"A seed source shared across pods for six hours, so reconnects never re-read it.\"\"\"\n    path = f'user_vocabulary_seed:v1:{source}:{uid}'\n    rows = redis_db.get_generic_cache(path)\n    if not isinstance(rows, list):\n        rows = read()\n        redis_db.set_generic_cache(path, rows, SEED_CACHE_TTL)\n    return [row for row in rows if isinstance(row, dict)]"
+  },
+  {
+    "guard": "cache",
+    "ref": "01acd2c5b87d",
+    "path": "backend/utils/batch_pipeline/retention.py",
+    "source": "def _legal_held_owners(state: _CleanupState, clock: Callable[[], float], tally) -> frozenset[str] | None:\n    \"\"\"Owners under an active legal hold; None (unreadable, or over the cap) stops the pass.\"\"\"\n    mono = clock()\n    if state.legal_read_at is not None and mono - state.legal_read_at < CLEANUP_LEGAL_HOLDS_SECONDS:\n        return state.legal_held\n    state.legal_read_at = mono\n    state.legal_held = None\n    try:\n        holds = _read_legal_holds(CLEANUP_LEGAL_HOLDS_CAP + 1)\n    except Exception as error:\n        tally['legal_holds_error'] += 1\n        logger.warning(\n            'event=batch_cleanup action=legal_holds outcome=delete_none exception_type=%s', type(error).__name__\n        )\n        return None\n    CLEANUP_READS.labels(source='legal_holds').inc(max(1, len(holds)))\n    if len(holds) > CLEANUP_LEGAL_HOLDS_CAP:\n        logger.warning('event=batch_cleanup action=legal_holds outcome=delete_none reason=over_cap')\n        return None\n    state.legal_held = frozenset(\n        hold['uid'] for hold in holds if hold.get('active') is True and isinstance(hold.get('uid'), str) and hold['uid']\n    )\n    tally['legal_holds'] = len(state.legal_held)\n    return state.legal_held"
+  },
+  {
+    "guard": "datetime",
+    "ref": "af74b6936557",
+    "path": "backend/utils/conversations/task_export_age.py",
+    "source": "def too_old_to_auto_export(ended_at: datetime | None, now: datetime | None = None) -> bool:\n    if ended_at is None or not auto_export_age_guard_enabled():\n        return False\n    return (now or datetime.now(timezone.utc)) - ended_at > AUTO_EXPORT_MAX_AGE"
+  },
+  {
+    "guard": "datetime",
+    "ref": "66ac40513f7a^1",
+    "path": "backend/utils/mcp_daily_rollup.py",
+    "source": "def _day(now: datetime) -> str:\n    return now.strftime(\"%Y%m%d\")\n\ndef record_success(\n    *,\n    uid: str,\n    client: str,\n    tool: str,\n    initiator: str,\n    now: Optional[datetime] = None,\n    redis: Any = None,\n    clock_s: Optional[int] = None,\n) -> bool:\n    \"\"\"Accumulate one successful call; returns False when skipped or Redis failed.\"\"\"\n    if not enabled() or not uid:\n        return False\n    r = redis if redis is not None else redis_db.r\n    day = _day(now or datetime.now(timezone.utc))\n    eligible = \"1\" if initiator in QUALIFYING_INITIATORS else \"0\"\n    try:\n        r.eval(\n            _RECORD,\n            2,\n            stats_key(day, uid, client),\n            dirty_key(day),\n            tool,\n            eligible,\n            FLUSH_DELAY_SECONDS,\n            KEY_TTL_SECONDS,\n            \"\" if clock_s is None else str(int(clock_s)),\n        )\n    except Exception:  # noqa: BLE001 - telemetry must fail open\n        record_rollup_degradation('redis_record', 'skip', 'unavailable')\n        return False\n    return True"
+  },
+  {
+    "guard": "body",
+    "ref": "49011978449^1",
+    "path": "backend/routers/users.py",
+    "source": "@router.post('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserStatusResponse)\ndef set_user_webhook_endpoint(wtype: WebhookType, data: dict, uid: str = Depends(auth.get_current_user_uid)):\n    url = data.get('url')\n    if url is None:\n        raise HTTPException(status_code=400, detail='url is required')\n    if url == '' or url == ',':\n        disable_user_webhook_db(uid, wtype)\n    set_user_webhook_db(uid, wtype, url)\n    return {'status': 'ok'}"
+  }
+]

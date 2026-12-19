@@ -42,7 +42,6 @@ _DISABLED_CALLS = {
     'query_workstream_association_candidates': (('u', 'summary'), {}, []),
     'delete_workstream_association_vector': (('u', 'w'), {}, False),
     'reset_workstream_association_vectors': (('u',), {}, False),
-    'upsert_memory_vector': (('u', 'm', 'content', 'cat'), {}, None),
     'upsert_memory_vectors_batch': (('u', [{'memory_id': 'm', 'content': 'c', 'category': 'x'}]), {}, 0),
     'find_similar_memories': (('u', 'q'), {'timeout_seconds': 1.0}, []),
     'upsert_canonical_memory_vector': ((object(),), {}, None),

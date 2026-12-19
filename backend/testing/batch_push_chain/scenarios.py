@@ -30,6 +30,7 @@ def boot(
     wake: str = 'random',
     faults: tuple[dict | None, ...] = (None, None),
     wake_ports=None,
+    serialize_transactions: bool = False,
     pace_seconds: float | None = None,
 ) -> World:
     """A world with its writing instances listening and its worker seeded and pumping; nothing admitted yet.
@@ -48,6 +49,8 @@ def boot(
         settings=timing.settings(),
         tick=timing.tick,
     )
+    if serialize_transactions:
+        world.transaction_lock = str(world.dir / 'transactions.lock')
     for index, fault in enumerate(faults):
         if index:
             time.sleep(timing.pass_period / len(faults))  # instances of a fleet do not tick in phase
@@ -207,9 +210,13 @@ def run_arms(stack: Stack, timing: Timing) -> dict:
         'accounts': {'rules': RULES, 'paced': False},
         'new': {'rules': RULES, 'paced': True},
     }
+
+    def start_arm(name: str) -> World:
+        return boot(stack, name, timing, plan, serialize_transactions=True, **shapes[name])
+
     marks = {'begin': time.monotonic()}
     with ThreadPoolExecutor(max_workers=len(shapes)) as pool:
-        arms = dict(zip(shapes, pool.map(lambda name: boot(stack, name, timing, plan, **shapes[name]), shapes)))
+        arms = dict(zip(shapes, pool.map(start_arm, shapes)))
         marks['booted'] = time.monotonic()
         list(pool.map(lambda world: wait_stock_written(world, plan, 60 + 6 * timing.pass_period), arms.values()))
         time.sleep(timing.pass_period)  # one more pass each, so the stock's follow-up attempts have been made
@@ -554,6 +561,7 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     discovery_unit = plan['units'][0]['sid']
+    plan['units'][0]['gate'] = 'discovery'
     pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
     backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
     fault = {
@@ -561,8 +569,17 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
         'discover_first_close': discovery_unit,
         **({'backoff_base': backoff} if timing.tick else {}),
     }
-    world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace)
-    started = world.go()
+    world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace, serialize_transactions=True)
+    # Let the hintless receipt trigger the first discovery on its own. Otherwise discovery can
+    # fail another receipt between its write and the walk's handoff, and a late hint closes it
+    # before the expected discovery retry. An empty world need not run follow-up discovery.
+    started = world.go('discovery')
+    wait_for(
+        lambda: discovery_unit in world.instances[0].state()['first_close_failures'],
+        scenario_budget(timing, plan),
+        'first discovered close to fail before admitting the walk cases',
+    )
+    world.go()
     seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(
         world,

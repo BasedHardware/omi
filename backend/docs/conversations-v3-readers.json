@@ -511,6 +511,10 @@
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
   },
+  "backend/routers/users.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Owner-scoped existence and deletion projection, with no conversation data returned on the wire."
+  },
   "backend/routers/users.py:get_in_progress_conversation": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
@@ -895,6 +899,10 @@
     "policy": "both",
     "reason": "Owner-scoped v3 projection/summary/pending transactions through the explicit recording-aware storage helper."
   },
+  "backend/utils/conversations/v3/unopened.py:user_conversations": {
+    "policy": "conversations",
+    "reason": "An explicit GUI open of a validated visible detail releases only its owner's pending V3 projection at the same revision."
+  },
   "backend/utils/developer_item_reads.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
@@ -1138,5 +1146,13 @@
   "backend/scripts/missing_target_release.py:collection": {
     "policy": "operator",
     "reason": "Operator release of one account's held missing-target units: lists that owner's cards of one placement run (recovery_run_id) by state, and undo or redo sets only their Home flag; never returns conversation content."
+  },
+  "backend/database/device_pairing_state.py:collection": {
+    "policy": "both",
+    "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set; never reads transcript or user content."
+  },
+  "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
+    "policy": "operator",
+    "reason": "Operator mixed daily-summary regeneration script: inspects carried conversation IDs solely to strip pre_pairing_quarantined IDs from preserved recap window metadata; never prints or exposes conversation content."
   }
 }

@@ -4336,12 +4336,32 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   @visibleForTesting
   static int drainPendingFullScansForTesting = 0;
 
+  @visibleForTesting
+  static int get drainCandidateVisitsForTesting => SyncUploadDrain.candidateVisits;
+  @visibleForTesting
+  static set drainCandidateVisitsForTesting(int value) => SyncUploadDrain.candidateVisits = value;
+
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
     Duration? burstBudget,
   }) async {
+    final drain = SyncUploadDrain();
+    try {
+      return await _drainUploads(drain, progress, liveCaptureOnly, maxCaptureAge, burstBudget);
+    } finally {
+      drain.dispose();
+    }
+  }
+
+  Future<SyncLocalFilesResponse?> _drainUploads(
+    SyncUploadDrain drain,
+    IWalSyncProgressListener? progress,
+    bool liveCaptureOnly,
+    Duration? maxCaptureAge,
+    Duration? burstBudget,
+  ) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
@@ -4381,21 +4401,24 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final holdLabel =
         batchHold?.label ?? (MobileBatchUploadHoldGate.enabled() ? MobileBatchUploadHold.indexedLabel : null);
     final initialNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-    final eligibleWals = _autoUploadCandidateWals()
-        .where(
-          (wal) =>
-              isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) &&
-              !_isDiscardedRecording(wal) &&
-              (!liveCaptureOnly || isLiveCaptureWal(wal, initialNowSeconds)) &&
-              withinAge(wal, initialNowSeconds),
-        )
-        .toList();
-    final wals = eligibleWals.where((wal) => !(batchHold?.isHeld(wal) ?? false)).toList();
+    final wals = drain.initial;
+    var eligibleCount = 0;
+    for (final wal in _autoUploadCandidateWals()) {
+      SyncUploadDrain.candidateVisits++;
+      if (!isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) ||
+          _isDiscardedRecording(wal) ||
+          (liveCaptureOnly && !isLiveCaptureWal(wal, initialNowSeconds)) ||
+          !withinAge(wal, initialNowSeconds)) {
+        continue;
+      }
+      eligibleCount++;
+      if (!(batchHold?.isHeld(wal) ?? false)) wals.add(wal);
+    }
     if (wals.isEmpty) {
-      final heldOnly = eligibleWals.isNotEmpty;
+      final heldOnly = eligibleCount > 0;
       if (heldOnly) {
         DebugLogManager.logEvent('local_upload_held', {
-          'walCount': eligibleWals.length,
+          'walCount': eligibleCount,
         });
       } else {
         Logger.debug("All synced!");
@@ -4449,6 +4472,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final isolateAfterRefusal = <String>{};
     var refusalRetries = 0;
     String walAttemptKey(Wal wal) => captureEvidenceWalClaimable(wal) ? _durableKey(wal) : wal.id;
+    bool attempted(Wal wal) => attemptedBaseIds.contains(wal.id) && attemptedWalIds.contains(walAttemptKey(wal));
     // A conversation whose first batch uploaded unclaimed stays unclaimable for
     // the rest of the drain: the manifest is immutable per conversation, so a
     // later remainder must not claim one covering only part of it.
@@ -4471,15 +4495,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
     // Each turn reads coverage waits from memory; load the durable copy first.
     await syncWalCoverageReady();
-    // WALs the last full scan found waiting (coverage/recording pacing, holds,
-    // ineligible). A batch turn changes only its own batch's WALs, so between
-    // full scans a turn re-checks every other candidate (new WALs included)
-    // and skips these with one identity lookup instead of re-evaluating
-    // thousands of paced WALs per batch. Waits that expire with time, or
-    // change outside this drain, are seen at the next full scan: at most
-    // [drainPendingRescanSeconds] later, and always before the drain ends.
-    var excluded = Set<Wal>.identity();
+    // Keep wait decisions for at most 30s. Recheck the selected batch before
+    // upload, newly stamped siblings before claim, and all waits before exit.
     int? lastFullScanSeconds;
+    var forceRescan = false;
+    var staleStreak = 0;
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
@@ -4491,14 +4511,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final hasRecordingWaits = _uploadGate.hasActiveRecordingWaits;
       final checkWait = hasCoverageWaits || hasRecordingWaits;
       final groupWaits = <String, bool>{};
+      // [admits] without the wait-store lookups: per-WAL fields only.
+      bool eligible(Wal wal) =>
+          (!liveCaptureOnly || isLiveCaptureWal(wal, batchNowSeconds)) &&
+          withinAge(wal, batchNowSeconds) &&
+          isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
+          !(batchHold?.isHeld(wal) ?? false) &&
+          !_isDiscardedRecording(wal) &&
+          !attempted(wal) &&
+          (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain);
       bool admits(Wal wal) {
         drainPendingChecksForTesting++;
-        return (!liveCaptureOnly || isLiveCaptureWal(wal, batchNowSeconds)) &&
-            withinAge(wal, batchNowSeconds) &&
-            isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
-            !(batchHold?.isHeld(wal) ?? false) &&
-            !_isDiscardedRecording(wal) &&
-            (!attemptedBaseIds.contains(wal.id) || !attemptedWalIds.contains(walAttemptKey(wal))) &&
+        return eligible(wal) &&
             (!checkWait ||
                 !_isRecordingWaitingWith(
                   wal,
@@ -4506,70 +4530,71 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
                   recordingWaits: hasRecordingWaits,
                   groupWaits: groupWaits,
                 )) &&
-            !_recordWaitHolds(wal, batchNowSeconds, coverage) &&
-            (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain);
+            !_recordWaitHolds(wal, batchNowSeconds, coverage);
       }
 
-      List<Wal> fullScan() {
+      void fullScan() {
         drainPendingFullScansForTesting++;
         lastFullScanSeconds = batchNowSeconds;
-        final next = Set<Wal>.identity();
-        final admitted = <Wal>[];
-        for (final wal in _autoUploadCandidateWals()) {
-          if (admits(wal)) {
-            admitted.add(wal);
-          } else {
-            next.add(wal);
-          }
-        }
-        excluded = next;
-        return admitted;
+        forceRescan = false;
+        staleStreak = 0;
+        drain.refresh(_activeWals, batchNowSeconds, admits, fullScan: true);
       }
 
-      final rescanDue = lastFullScanSeconds == null ||
+      var scanned = forceRescan ||
+          lastFullScanSeconds == null ||
           batchNowSeconds < lastFullScanSeconds! ||
           batchNowSeconds - lastFullScanSeconds! >= drainPendingRescanSeconds;
-      var scanned = rescanDue;
-      var pending = rescanDue
-          ? fullScan()
-          : [
-              for (final wal in _autoUploadCandidateWals())
-                if (!excluded.contains(wal) && admits(wal)) wal,
-            ];
-      // Nothing left between scans: a wait may have lapsed since the last one.
-      if (pending.isEmpty && !rescanDue) {
-        pending = fullScan();
+      if (scanned) {
+        fullScan();
+      } else {
+        drain.refresh(_activeWals, batchNowSeconds, admits, fullScan: false);
+      }
+
+      bool pending(Wal wal) {
+        if (!drain.admitted(wal)) return false;
+        if (scanned) return true;
+        if (!eligible(wal)) {
+          // Isolated retries remove their attempt keys before this turn.
+          // A temporary hold can lift again, so only retire spent attempts.
+          if (attempted(wal)) drain.retire(wal);
+          return false;
+        }
+        return !wal.recordWaitHolds(batchNowSeconds) || admits(wal);
+      }
+
+      if (!scanned && drain.pending(pending).isEmpty) {
+        fullScan();
         scanned = true;
       }
-      if (pending.isEmpty) break;
-      // Compute full-list group keys only when a group is deferred or hits its share cap.
-      var groupKeys = deferredGroups.isEmpty ? null : recordingGroupKeysForTargets(_wals, pending);
-      final clockRecoveryTurn = pending.any(
-        (wal) =>
-            walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown &&
-            wal.clockRecoveryValidBatches >= maxValidBatchesBeforeClockRecovery,
-      );
-      final turnPending = clockRecoveryTurn
-          ? [
-              for (final wal in pending)
-                if (walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown) wal,
-            ]
-          : pending;
-      // A deferred group waits only while another group can still be served in
-      // this pass. Once nothing else is pending it rejoins the candidates, so
-      // a capped recording finishes in the same drain instead of stranding its
-      // tail until a later pass — a custom-STT user confirms one sync, and a
-      // recording near the server's backfill deadline must not wait for a second
-      // confirmation the deadline may not survive (#14688).
-      final waiting = groupKeys == null
-          ? turnPending
-          : [
-              for (final wal in turnPending)
-                if (!deferredGroups.contains(groupKeys[wal])) wal,
-            ];
-      final candidates = waiting.isNotEmpty ? waiting : turnPending;
-      var batch = nextSyncUploadBatch(candidates, batchNowSeconds, holdLabel: holdLabel);
+      final clockRecoveryTurn = drain.recoveryDue(pending);
+      bool inTurn(Wal wal) =>
+          !clockRecoveryTurn || walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown;
+      // Deferred groups rejoin once all other groups in this turn have drained.
+      final turn = drain.pending(pending).where(inTurn);
+      bool waiting(Wal wal) => !deferredGroups.contains(drain.group(wal));
+      final yieldDeferred = deferredGroups.isNotEmpty && turn.any(waiting);
+      bool selected(Wal wal) => inTurn(wal) && (!yieldDeferred || waiting(wal));
+      final first = turn.where(selected).firstOrNull;
+      if (first == null) break;
+      var batch = drain.batch(first, batchNowSeconds, pending, selected, holdLabel);
       if (batch.isEmpty) break;
+      // Between scans only the chosen batch re-runs the wait lookups: catches
+      // new coverage/recording waits or a WAL stamped into another recording
+      // without rescanning thousands of backlog rows. If a large group was
+      // newly deferred (3 consecutive stale batches), prune it in one scan.
+      if (!scanned) {
+        final stale = [
+          for (final wal in batch)
+            if (!admits(wal)) wal,
+        ];
+        if (stale.isNotEmpty) {
+          drain.exclude(stale);
+          if (++staleStreak >= 3) forceRescan = true;
+          continue;
+        }
+        staleStreak = 0;
+      }
       final dueRecovery = hasCoverageWaits ? batch.indexWhere((wal) => coverage.recoveryDue(_coverageName(wal))) : -1;
       if (dueRecovery >= 0) {
         batch = [batch[dueRecovery]];
@@ -4584,59 +4609,57 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       // The live-capture manifest is immutable: a sibling skipped since the
       // last scan whose wait has lapsed (including one stamped with this
       // conversationId after the scan) must join before anything is claimed.
-      if (!scanned && batchConversationId != null && excluded.isNotEmpty) {
-        final lapsed = [
-          for (final wal in excluded)
-            if (wal.conversationId == batchConversationId && admits(wal)) wal,
-        ];
-        if (lapsed.isNotEmpty) {
-          excluded.removeAll(lapsed);
+      if (!scanned &&
+          batchConversationId != null &&
+          drain.rejoinSiblings(batchConversationId, batchNowSeconds, admits)) {
+        continue;
+      }
+      final drainGroup = drain.group(batch.first);
+      if (!clockRecoveryTurn && (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain) {
+        final behind = drain.pending(pending).where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
+        if (behind > 0) {
+          deferredGroups.add(drainGroup);
+          DebugLogManager.logEvent('local_upload_recording_deferred', {
+            'group': drainGroup,
+            'batchesAttempted': _drainGroupBatchCounts[drainGroup],
+            'pendingBehind': behind,
+          });
           continue;
         }
       }
-      final drainGroup = groupKeys != null ? groupKeys[batch.first]! : recordingGroupKeyForTarget(_wals, batch.first);
-      if (!clockRecoveryTurn &&
-          (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain &&
-          pending.any(
-            (wal) =>
-                (groupKeys ??= recordingGroupKeysForTargets(_wals, pending))[wal] != drainGroup &&
-                !deferredGroups.contains(groupKeys![wal]),
-          )) {
-        // This recording spent its share while others still wait: defer its
-        // remainder instead of letting it own every interrupted drain. The
-        // waiting groups drain first; oldest-first then resumes this recording
-        // within the same pass, so an uninterrupted drain empties the backlog.
-        deferredGroups.add(drainGroup);
-        DebugLogManager.logEvent('local_upload_recording_deferred', {
-          'group': drainGroup,
-          'batchesAttempted': _drainGroupBatchCounts[drainGroup],
-          'pendingBehind': pending
-              .where(
-                (wal) => groupKeys![wal] != drainGroup && !deferredGroups.contains(groupKeys![wal]),
-              )
-              .length,
-        });
-        continue;
-      }
       _drainGroupBatchCounts[drainGroup] = (_drainGroupBatchCounts[drainGroup] ?? 0) + 1;
       _drainGroupCountedAt[drainGroup] = batchNowSeconds;
+      // Compute same-conversation candidates before updating attempt IDs and
+      // refusalRetries, so a distinct-file sibling sharing wal.id still passes admits().
+      final canClaim = batchConversationId != null &&
+          !unclaimableConversationIds.contains(batchConversationId) &&
+          isLiveCaptureWal(batch.first, batchNowSeconds);
+      final conversationCandidates = <Wal>[];
+      var hasHeldSibling = false;
+      if (canClaim) {
+        // Holds can change without a ledger edit. Check them in the same
+        // conversation walk, including rows outside automatic admission.
+        for (final wal in drain.conversation(batchConversationId)) {
+          if (batchHold?.isHeld(wal) ?? false) {
+            hasHeldSibling = true;
+            break;
+          }
+          if (pending(wal) && selected(wal) && (scanned || batch.contains(wal) || admits(wal))) {
+            conversationCandidates.add(wal);
+            if (conversationCandidates.length > batch.length) break;
+          }
+        }
+      }
       if (batch.first.status == WalStatus.uploadRejected) refusalRetries++;
       for (final wal in batch) {
         attemptedBaseIds.add(wal.id);
         attemptedWalIds.add(walAttemptKey(wal));
       }
-      // A held sibling is absent from candidates but its bytes still belong
-      // to this conversation. Do not claim an immutable partial manifest.
-      final hasHeldSibling = batchConversationId != null &&
-          batchHold != null &&
-          _wals.any(
-            (wal) => wal.conversationId == batchConversationId && batchHold.isHeld(wal),
-          );
-      final claimLiveCapture = !hasHeldSibling &&
-          !unclaimableConversationIds.contains(batchConversationId) &&
+      final claimLiveCapture = canClaim &&
+          !hasHeldSibling &&
           canClaimLiveCapture(
             batch,
-            candidates.where((wal) => wal.conversationId == batchConversationId).toList(),
+            conversationCandidates,
             batchNowSeconds,
           );
       if (!claimLiveCapture && batchConversationId != null) {
@@ -4733,11 +4756,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
       void reportUploadProgress() {
         if (!_isCurrent(generation)) return;
-        final done = wals
-            .where(
-              (w) => w.status == WalStatus.uploaded || w.status == WalStatus.synced,
-            )
-            .length;
+        final done = drain.doneCount;
         progress?.onWalSyncedProgress(
           totalFilesToUpload > 0 ? done / totalFilesToUpload : 0.0,
           phase: SyncPhase.uploadingToCloud,
@@ -4762,11 +4781,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         )) {
           return resp;
         }
-        if (!await reserveClockRecoveryBudget(
-          batchWals,
-          generation,
-          batchNowSeconds,
-        )) {
+        if (drain.needsClockCheck(_activeWals) &&
+            !await reserveClockRecoveryBudget(
+              batchWals,
+              generation,
+              batchNowSeconds,
+            )) {
           return resp;
         }
         if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) {

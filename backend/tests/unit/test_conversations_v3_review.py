@@ -95,8 +95,9 @@ async def test_on_open_scopes_load_and_queues_processing(builder, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('open_suffix', ['', '/summary/stream'], ids=['detail', 'summary-stream'])
 @pytest.mark.parametrize('busy', [False, True], ids=['free', 'busy'])
+@pytest.mark.parametrize('unopened', [False, True])
 async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off(
-    builder, monkeypatch, open_suffix, busy
+    builder, monkeypatch, open_suffix, busy, unopened
 ):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
@@ -111,6 +112,9 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 
     def load(*args, **kwargs):
         rows = {row['id']: row for row in commits[-1][4]} if commits else {}
+        # The builder can read a deferred revision newer than the route's failed-outline snapshot.
+        if unopened and len(commits) == 1:
+            rows = {cid: dict(row, v3_unopened=True) for cid, row in rows.items()}
         return {'r': recording}, rows, commits[-1][5] if commits else []
 
     monkeypatch.setattr(store, 'load', load)
@@ -213,6 +217,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
         assert recovered['status'] == 'processing'
         assert recovered['tile_state'] == 'writing'
         assert recovered['v3_process_pending'] is True
+        assert not recovered.get('v3_unopened')
         assert recovered.get('v3_process_failure_reason') is None
         kept, cached = recovery[5]
         assert kept == unrelated

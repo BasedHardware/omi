@@ -442,6 +442,7 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         CoveredByEntry(
             'utils.conversations.v3.memory.redrive_pending',
             covered_by=('utils.conversations.v3.service.sweep',),

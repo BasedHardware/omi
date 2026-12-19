@@ -9,6 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_outline_compact_reuse_enabled,
     v3_summary_first_open_gating_enabled,
+    v3_unopened_delay_enabled,
 )
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
@@ -30,9 +31,11 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.conversations.v3 import unopened
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
+from utils.conversations.summary_delivery import present
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -834,6 +837,10 @@ async def _outlines_by_lines(
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
+        if not on_open and (stored_outline := unopened.stored_outline(group, ownership)):
+            outlines.append([stored_outline])
+            evidence.visited(False)
+            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         preceding = (
@@ -1000,6 +1007,10 @@ async def _reconcile_outlines(
             group, recordings, quarantine_anchor
         ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
+            evidence.visited(False)
+            continue
+        if not on_open and (stored_outline := unopened.stored_outline(group, ownership)):
+            outlines.append([stored_outline])
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
@@ -1197,6 +1208,7 @@ async def _plan_projection(
     run_id,
     first_open_gating,
     recover_failed_outline=False,
+    explicit_open=False,
     ownership: planner.Ownership | None = None,
     quarantine_anchor=None,
 ):
@@ -1614,8 +1626,16 @@ async def _plan_projection(
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
-                row['v3_process_pending'] = True
-                if tail_rewrite:
+                # Late speech still updates the transcript after rollback. Only the explicitly opened
+                # recovery target (never a neighboring card) or manual Finish can release notes here.
+                opened_recovery = outline_recovered and explicit_open and row['id'] == conversation_id
+                if row.get('v3_unopened') and not (opened_recovery or row.get('manual_end')):
+                    unopened.defer(row)
+                else:
+                    row['v3_process_pending'] = True
+                    if row.get('v3_unopened'):
+                        row['v3_unopened'] = False
+                if tail_rewrite and row['v3_process_pending']:
                     row['end_tail_rewrite'] = True
                     row['v3_process_retry_after'] = now + timedelta(seconds=10)
                     if not derive:
@@ -1705,6 +1725,8 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
+        if not (derive or on_open) and v3_unopened_delay_enabled():
+            await run_blocking(db_executor, unopened.mark, uid, rows, existing, now)
         check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
         over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
         if hard & chose and not last:
@@ -2044,12 +2066,10 @@ async def reconcile(
             else None
         )
         ownership = None
-        # Custom timing can refine multiple published cards from the model's partitions.
-        # Without cohesion a model entry can resume the preceding stretch.
-        if (
-            cohesion
-            and not (derive or on_open or custom_timing)
-            and any(row.get('title_locked') for row in existing.values())
+        # Deferred cards need line ownership even without a locked title or with custom timing.
+        reuse_locked = cohesion and not custom_timing
+        if not (derive or on_open) and any(
+            row.get('v3_unopened') or (reuse_locked and row.get('title_locked')) for row in existing.values()
         ):
             ownership = planner.Ownership(
                 {
@@ -2132,6 +2152,7 @@ async def reconcile(
             run_id=run_id,
             first_open_gating=first_open_gating,
             recover_failed_outline=promote_outline,
+            explicit_open=promote_llm,
             **({'quarantine_anchor': quarantine_anchor} if quarantine_anchor is not None else {}),
         )
 
@@ -2716,7 +2737,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
     manual = policy.manual_intent(row)
-    notes = False
+    notes = transcript_only = False
     result, stored_at = None, []
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
@@ -2816,9 +2837,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             return
         if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
             raise RuntimeError('v3_processing_not_completed')
-        metrics.safe_metric(
-            lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-        )
+        # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open for on-open notes.
+        notes = not (transcript_only := bool(row.get('uses_custom_stt')) and not present(result.structured))
+        if not transcript_only:
+            metrics.safe_metric(
+                lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
+            )
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     # Every account, no experiment: the End request that ended this conversation, for the End request
     # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.
@@ -2835,7 +2859,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         row['id'],
         token,
         row.get('sync_content_revision'),
-        row['finished_at'],
+        None if transcript_only else row['finished_at'],
         notes=notes,
         content_hash=writers.processing_hash(row),
         word_floor_outcomes=word_floor_outcomes,
