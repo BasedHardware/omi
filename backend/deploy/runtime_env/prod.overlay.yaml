@@ -1836,8 +1836,10 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
+          # SCA-9923: backfill-lane jobs go to sync-jobs-fresh on backend-sync so backend-sync-backfill can scale
+          # to zero. Rollback: 'true' in one config train, after backend-sync-backfill is scaled back up.
           SYNC_BACKFILL_ROUTING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           SYNC_BACKFILL_TASKS_HANDLER_URL:
             env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
