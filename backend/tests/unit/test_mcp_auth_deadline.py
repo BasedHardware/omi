@@ -12,7 +12,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers, types
 import pytest
 
-from database import _client, account_cutover, fsr_read_cache, mcp_api_key, mcp_auth_read, mcp_oauth, rpc_deadline
+from database import _client, fsr_read_cache, mcp_api_key, mcp_auth_read, mcp_oauth, redis_db, rpc_deadline
 from routers import mcp_sse
 from utils import db_preflight
 from utils.executors import MonitoredThreadPoolExecutor
@@ -30,6 +30,7 @@ class AuthRPCs:
         self.now = 0.0
         self.calls = []
         self.stall = None
+        self.deletion_status = None
 
     def call(self, name, *, timeout, retry, metadata):
         self.calls.append(name)
@@ -47,7 +48,10 @@ class AuthRPCs:
 
     def run_query(self, request, **options):
         self.call('key', **options)
-        doc = types.Document(name=request['parent'] + '/mcp_api_keys/k', fields=_helpers.encode_dict({'user_id': 'u'}))
+        doc = types.Document(
+            name=request['parent'] + '/mcp_api_keys/k',
+            fields=_helpers.encode_dict({'user_id': 'u', 'last_used_at': datetime.now(timezone.utc)}),
+        )
         return iter([types.RunQueryResponse(document=doc)])
 
     def batch_get_documents(self, request, **options):
@@ -66,6 +70,9 @@ class AuthRPCs:
             doc = types.Document(name=path, fields=_helpers.encode_dict(data))
             return iter([types.BatchGetDocumentsResponse(found=doc)])
         self.call(collection, **options)
+        if collection == 'account_deletions' and self.deletion_status:
+            doc = types.Document(name=path, fields=_helpers.encode_dict({'wipe_status': self.deletion_status}))
+            return iter([types.BatchGetDocumentsResponse(found=doc)])
         if self.stall == 'rollback':
             raise ServiceUnavailable('read rejected')
         return iter([types.BatchGetDocumentsResponse(missing=path)])
@@ -92,26 +99,16 @@ def rpcs(monkeypatch):
     monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 5)
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(mcp_api_key, '_db', lambda: client)
-    monkeypatch.setattr(mcp_api_key.api_key_cache, 'is_revoked', lambda *_: False)
-    monkeypatch.setattr(
-        mcp_api_key,
-        'redis_db',
-        Mock(
-            read_cached_mcp_api_key_auth_context=Mock(return_value=None),
-            claim_mcp_key_first_use=Mock(return_value=False),
-        ),
-    )
-    monkeypatch.setattr(mcp_oauth.mcp_cache_integrity, 'integrity_available', lambda: True)
-    monkeypatch.setattr(mcp_oauth.mcp_token_cache, 'read_access_token', lambda *_: None)
-    monkeypatch.setattr(mcp_oauth.mcp_token_cache, 'grant_revocation_marker_exists', lambda _: False)
-    monkeypatch.setattr(mcp_oauth.mcp_token_cache, 'fill_access_token', Mock())
-    monkeypatch.setattr(mcp_oauth.mcp_token_cache, 'claim_last_used_write', lambda _: True)
+    # Use the real cache clients and signing code against an empty Redis store.
+    redis = Mock()
+    redis.get.return_value = redis.eval.return_value = None
+    redis.exists.return_value = 0
+    redis.set.return_value = True
+    monkeypatch.setattr(redis_db, 'r', redis)
     monkeypatch.setattr(fsr_read_cache, 'lever_enabled', lambda *_: False)
     monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'on')
-    monkeypatch.setattr(account_cutover, 'cutover_cache_epoch', lambda _: None)
     monkeypatch.setattr(transport, 'log_mcp_request', Mock())
     monkeypatch.setattr(transport, 'schedule_mcp_active', Mock())
-    monkeypatch.setattr(auth.agent_reader_db, 'note', Mock())
     monkeypatch.delenv('MCP_AUTH_EXECUTOR', raising=False)
     return api
 
@@ -169,8 +166,8 @@ def test_expired_budget_does_not_send_another_rpc(rpcs, monkeypatch):
     assert mcp_auth_read.mcp_auth_rpc_options() == {}
 
 
-def test_deletion_denial_is_still_forbidden(rpcs, monkeypatch):
-    monkeypatch.setattr(mcp_sse.users_db, 'get_user_deletion_wipe_status', lambda _: 'pending_deletion')
+def test_deletion_denial_is_still_forbidden(rpcs):
+    rpcs.deletion_status = 'pending_deletion'
     with pytest.raises(HTTPException) as exc:
         auth.authenticate_mcp_request(OAUTH)
     assert exc.value.status_code == 403
