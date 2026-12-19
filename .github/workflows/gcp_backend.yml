@@ -24,6 +24,8 @@
 #                       file (enabled: true) that release-identity.sh also receives.
 #   pushd-install       One isolated shadow replica using the exact admitted workerd digest.
 #   pushd-rollback      Reset the dark release to zero replicas at a verified digest.
+#   pushd-mirror        Authenticated shadow endpoint only.
+#   pushd-mirror-stop   Remove the endpoint and restore the isolated replica.
 #   apid-image-only     Publish only the admitted linux/amd64 apid image (Dockerfile.apid).
 #   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
 #                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
@@ -113,6 +115,8 @@ on:
           - apid-rollback
           - pushd-install
           - pushd-rollback
+          - pushd-mirror
+          - pushd-mirror-stop
           - repair-traffic-only
           - operator-qualify-publish
           - recover-split
@@ -185,7 +189,7 @@ on:
         required: false
         default: ''
       pushd_digest:
-        description: 'pushd-install/rollback only. Exact workerd sha256 digest built from release_sha.'
+        description: 'pushd modes only. Exact workerd sha256 digest built from release_sha.'
         required: false
         default: ''
       apid_digest:
@@ -443,7 +447,9 @@ jobs:
       github.event.inputs.mode == 'apid-install' ||
       github.event.inputs.mode == 'apid-rollback' ||
       github.event.inputs.mode == 'pushd-install' ||
-      github.event.inputs.mode == 'pushd-rollback'
+      github.event.inputs.mode == 'pushd-rollback' ||
+      github.event.inputs.mode == 'pushd-mirror' ||
+      github.event.inputs.mode == 'pushd-mirror-stop'
     runs-on: ubuntu-latest
     steps:
       - name: Reject unsupported production deployment boundary before side effects
@@ -749,7 +755,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -1822,7 +1828,7 @@ jobs:
     needs: [validate-production-boundary, firestore_readiness]
     if: >-
       github.ref == 'refs/heads/main' &&
-      (inputs.mode == 'pushd-install' || inputs.mode == 'pushd-rollback') &&
+      (inputs.mode == 'pushd-install' || inputs.mode == 'pushd-rollback' || inputs.mode == 'pushd-mirror' || inputs.mode == 'pushd-mirror-stop') &&
       inputs.environment == 'prod' &&
       needs.firestore_readiness.outputs.break_glass == 'false'
     environment: prod
@@ -1889,29 +1895,67 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
-      - name: Apply and verify the isolated shadow release
+      - name: Check mirror settings and required Secret keys
+        if: inputs.mode == 'pushd-mirror'
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" get configmap prod-omi-backend-config -o name
+          kubectl -n "$NAMESPACE" wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret --timeout=120s
+          kubectl -n "$NAMESPACE" get secret prod-omi-backend-secrets -o json |
+            jq -ce 'select(.data | [.PUSHER_SHARED_SECRET, .REDIS_DB_PASSWORD] | all(type == "string" and length > 0))' |
+            python3 backend/scripts/verify_k8s_secret_keys.py backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml
+
+      - name: Apply and verify the shadow release
         run: |
           set -euo pipefail
           case "$MODE" in
             pushd-install) replicas=1; install=(--install) ;;
             pushd-rollback) replicas=0; install=() ;;
+            pushd-mirror|pushd-mirror-stop) replicas=1; install=() ;;
             *) exit 1 ;;
           esac
           k=(kubectl -n "$NAMESPACE")
           # A differently named Service can target any subset of the pod labels.
           check_isolation() {
-            local labels pods
-            labels="$(jq -ce '.spec.template.metadata.labels | select(type == "object" and length > 0)')"
+            local labels pods allow=false
+            if [[ "$MODE" == pushd-mirror || ( "$MODE" == pushd-mirror-stop && "$1" == before ) ]]; then
+              allow=true
+            fi
+            labels="$(jq -ce --arg mode "$MODE" --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" '
+              if $mode == "pushd-mirror" then
+                select(.spec.replicas == 1 and .spec.template.metadata.labels["pushd-mirror"] == "true") |
+                select(.spec.template.spec.containers | length == 1 and
+                  (.[0] | .image == $image and .command == ["/pushd"] and
+                    (.env | map({key:.name,value:(.value // .valueFrom.secretKeyRef)}) | from_entries |
+                      .PUSHD_MODE == "mirror" and .PUSHD_SETTINGS == "live" and
+                      .PUSHD_CUSTODY == "off" and .PUSHD_APP_INTEGRATIONS == "off" and
+                      .PUSHD_MAX_SESSIONS == "13" and .FIRESTORE_DATABASE_ID == "omi-uc1" and
+                      .PUSHER_SHARED_SECRET.name == "prod-omi-backend-secrets" and
+                      .PUSHER_SHARED_SECRET.key == "PUSHER_SHARED_SECRET" and
+                      .PUSHER_SHARED_SECRET.optional != true)))
+              else . end |
+              .spec.template.metadata.labels | select(type == "object" and length > 0)')"
             # The ReplicaSet hash is unknown before rollout. Treat every hash as
             # possible on the template and also inspect labels on existing Pods.
             pods="$("${k[@]}" get pods -l "app.kubernetes.io/instance=$RELEASE" -o json |
               jq -ce '.items | select(type == "array") | map(.metadata.labels)')"
             "${k[@]}" get services -o json |
-              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" '
+              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" \
+                --argjson allow "$allow" --arg phase "$1" --arg ns "$NAMESPACE" '
                 .items | select(type == "array") |
+                (if $allow and $phase == "after" then any(.[]; .metadata.name == $release) else true end) and
                 all(.[];
                   (.spec.selector // {} | to_entries) as $selector |
-                  if .metadata.name == $release or
+                  if $allow and .metadata.name == $release and
+                    .metadata.annotations["meta.helm.sh/release-name"] == $release and
+                    .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
+                    .spec.type == "ClusterIP" and (.spec.externalIPs // [] | length) == 0 and
+                    (.spec.publishNotReadyAddresses // false) == false and
+                    .spec.selector == {"app.kubernetes.io/instance":$release,"app.kubernetes.io/name":"pushd","pushd-mirror":"true"} and
+                    (.spec.ports | length) == 1 and
+                    (.spec.ports[0] | .port == 8080 and .targetPort == "http" and .protocol == "TCP")
+                  then true
+                  elif .metadata.name == $release or
                     (($selector | length) > 0 and
                       (all($selector[]; .key == "pod-template-hash" or $labels[.key] == .value) or
                        any($pods[]; . as $pod | all($selector[]; $pod[.key] == .value))))
@@ -1924,8 +1968,12 @@ jobs:
             --set "enabled=true,replicas=$replicas,service.enabled=false,shadowSettings.audioApps=false"
             --set-string "mode=shadow,settings=fixed,custody=off,appIntegrations.mode=off,sharedSecretName="
           )
+          if [[ "$MODE" == pushd-mirror ]]; then
+            values=(-f "$CHART/values-prod.yaml" -f "$CHART/values-prod-mirror.yaml"
+              --set-string "image.digest=$PUSHD_DIGEST,mode=mirror")
+          fi
           helm template "$RELEASE" "$CHART" -n "$NAMESPACE" "${values[@]}" --show-only templates/deployment.yaml |
-            "${k[@]}" create --dry-run=client -f - -o json | check_isolation
+            "${k[@]}" create --dry-run=client -f - -o json | check_isolation before
           helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
             --wait --timeout 10m
           "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
@@ -1935,13 +1983,18 @@ jobs:
               (.spec.template.spec.containers | map(select(.name == "pushd").image) == [$image])
             '
           helm get values "$RELEASE" -n "$NAMESPACE" --all -o json |
-            jq -e --arg digest "$PUSHD_DIGEST" --argjson count "$replicas" '
+            jq -e --arg digest "$PUSHD_DIGEST" --argjson count "$replicas" --arg mode "$MODE" '
               .enabled == true and .replicas == $count and .image.digest == $digest and
-              .mode == "shadow" and .settings == "fixed" and .custody == "off" and
+              .custody == "off" and .devWebhooks == "shadow" and .fcm == "shadow" and .speakerLearning.mode == "shadow" and
               .appIntegrations.mode == "off" and .shadowSettings.audioApps == false and
-              .service.enabled == false and .sharedSecretName == ""
+              (if $mode == "pushd-mirror" then
+                .mode == "mirror" and .settings == "live" and .firestoreDatabaseId == "omi-uc1" and
+                .maxSessions == 13 and .service.enabled == true and .sharedSecretName == "prod-omi-backend-secrets"
+              else
+                .mode == "shadow" and .settings == "fixed" and .service.enabled == false and .sharedSecretName == ""
+              end)
             '
-          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation
+          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation after
 
   # SCA-9016: the apid image, published like workerd's. The build context is backend-go/ only,
   # so its git tree identifies the image and a later admitted SHA with the same tree reuses
