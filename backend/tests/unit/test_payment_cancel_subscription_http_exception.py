@@ -78,6 +78,7 @@ def cancellation(monkeypatch):
         client=TestClient(app),
         read=Mock(return_value=payment.Subscription(stripe_subscription_id='sub_123')),
         retrieve=Mock(return_value={'status': 'active', 'customer': 'cus_123'}),
+        schedule=Mock(return_value={'phases': [{'start_date': 1, 'discounts': [{'coupon': 'old'}]}]}),
         release=Mock(),
         modify=Mock(return_value={'status': 'active', 'cancel_at_period_end': True}),
         update=Mock(return_value=True),
@@ -87,6 +88,7 @@ def cancellation(monkeypatch):
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', mocks.schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', mocks.renewal_state)

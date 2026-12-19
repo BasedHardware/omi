@@ -63,6 +63,15 @@ def cancel_end(stripe_sub: Mapping, now: int) -> Optional[int]:
     return end
 
 
+def scheduled_cancel(stripe_sub: Mapping) -> bool:
+    """A period-end cancellation whose future discounts must be checked on the attached schedule."""
+    return (
+        stripe_sub.get('cancel_at_period_end') is True
+        and stripe_sub.get('status') in _RUNNING
+        and bool(stripe_sub.get('schedule'))
+    )
+
+
 def cut_short(stripe_sub: Mapping, now: int) -> bool:
     """A cancel at period end that would end the prepaid year early (portal, Support or Dashboard)."""
     return stripe_sub.get('cancel_at_period_end') is True and cancel_end(stripe_sub, now) is not None
