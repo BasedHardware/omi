@@ -18,6 +18,7 @@ from typing import Any, Callable, Literal, Mapping, NotRequired, TypedDict
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from config.capture_retention import RETAINED_AT
 from config import listen_reconnect, server_batch
 from config.home import home_transcription_deadline_seconds
 from config.firestore_read_levers import lever_enabled
@@ -415,10 +416,10 @@ CLOSED_BATCH_EMPTY = 'closed_batch_empty'
 
 
 def closed_batch_recovery(row: Mapping[str, Any]) -> bool:
-    # The native archive seal is durable even when the listen process died
-    # before publishing its separate close marker.
+    # The native seal survives a listen crash before the separate close marker.
     return (
-        server_batch.owned(row)
+        RETAINED_AT not in row
+        and server_batch.owned(row)
         and row.get('record_audio_closed') is True
         and row.get('recording') is True
         and row.get('private_cloud_sync_enabled') is True
@@ -444,19 +445,15 @@ def recovery_admission_refusal(
     *,
     allow_pilot_clock_fallback: bool = False,
 ) -> str | None:
-    """Bounded refusal reason for one SERVER_RECOVERY admission, or ``None``.
+    """Return the bounded SERVER_RECOVERY refusal for sweep logs and the authoritative outbox transaction.
 
-    Checked against the outbox transaction's authoritative snapshot before writes,
-    and by the sweep for bounded, content-free action logs.
-
-    The one-attempt policy is structural: a row carrying any
-    ``finalization_job_id`` (including a dead-lettered one) is refused rather
-    than minting a second finalization revision, because the deterministic
-    ``(uid, conversation_id, revision)`` identity cannot safely re-admit a
-    terminal generation. Those rows page for manual review instead.
+    Any finalization_job_id, even dead-lettered, requires manual review. A deterministic
+    (uid, conversation_id, revision) cannot safely re-admit a terminal generation.
     """
     if not python_owns_finalization(conversation):
         return FINALIZATION_OWNER_REFUSAL
+    if RETAINED_AT in conversation:
+        return 'retained_without_transcription'
     if recovery_cutoff is None:
         return 'no_cutoff'
     status = getattr(conversation.get('status'), 'value', conversation.get('status'))
@@ -704,6 +701,9 @@ def _create_or_get_finalization_intent_txn(
             if account_deletion_blocks_access(deletion_status):
                 intent = _no_finalization_intent('refused_account_deleting')
                 return intent
+        # Leave conversation unset so even the finally projection cannot write.
+        if is_recovery_trigger(trigger) and RETAINED_AT in loaded:
+            return _no_finalization_intent('refused_retained_without_transcription')
         conversation = loaded
         if trigger is ProcessingTrigger.SILENT_BACKFILL:
             if extra_updates:

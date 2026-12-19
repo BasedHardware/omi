@@ -270,3 +270,45 @@ def test_migration_compares_against_sync_only():
     ])
     assert obs['incumbent']['requests'] == 1 and obs['incumbent']['status_5xx'] == 0
     assert obs['other_backends'] == {BACKEND: 1}
+
+
+def test_short_window_is_refused_before_collection(monkeypatch, capsys):
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: pytest.fail('unexpected collection'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:00:59.999Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and 'at least 1 full minute' in out.err
+    with pytest.raises(ValueError, match='1 full minute'):
+        wave_observe.refusal_queries('c', 0)
+    assert '[1m:1m]' in wave_observe.refusal_queries('c', 1)[0]
+
+
+def test_failed_prom_query_keeps_auth_out_of_argv_and_errors(monkeypatch, capsys):
+    token = 'ya29.synthetic'
+    header = f'Authorization: Bearer {token}'
+    monkeypatch.setattr(wave_observe, '_run', lambda argv: token)
+
+    def fail_curl(argv, **kwargs):
+        assert argv[0] == 'curl' and argv[argv.index('-H') + 1] == '@-'
+        assert token not in str(argv) and 'Authorization' not in str(argv)
+        assert kwargs['input'] == header + '\n' and kwargs['capture_output']
+        raise subprocess.CalledProcessError(56, argv, stderr=header)
+
+    monkeypatch.setattr(subprocess, 'run', fail_curl)
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: wave_observe._prom('up', 'now'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector command exited 56\n'
+
+
+@pytest.mark.parametrize('detail', ['Authorization: Bearer synthetic', 'ya29.synthetic'])
+def test_observer_redacts_exception_details(monkeypatch, capsys, detail):
+    def fail(*_):
+        raise RuntimeError(detail)
+
+    monkeypatch.setattr(wave_observe, '_entries', fail)
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector error (details redacted)\n'

@@ -965,6 +965,7 @@ def test_quiet_empty_switch_is_dark_and_fail_closed(monkeypatch):
 @pytest.mark.parametrize(
     'change',
     [
+        {jobs.RETAINED_AT: NOW},
         {'record_upload_sessions': {'racing': True}},
         {'record_upload_failed': True},
         {'server_batch_audio_received': True},
@@ -1209,3 +1210,40 @@ def test_closed_v3_empty_waits_for_storage_proof_then_deletes(store, monkeypatch
     monkeypatch.setattr(recording_sessions, '_now', checks._now)
     assert quiet.run(job_id, 3, firestore_client=store) == 'empty_deleted'
     assert ROW not in store.rows
+
+
+@pytest.mark.parametrize('audio', [True, False])
+def test_retention_retires_previously_queued_check_without_work(store, monkeypatch, audio):
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=audio)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    row[jobs.RETAINED_AT] = NOW
+    before = dict(row)
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(side_effect=AssertionError))
+    quiet.enqueue_listen_finalization_job.reset_mock()
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    assert not jobs.closed_batch_recovery(row)
+    assert jobs.recovery_admission_refusal('synthetic', row, checks._now()) == 'retained_without_transcription'
+    assert quiet.run(job_id, 1, firestore_client=store) == 'done'
+    assert checks.arm_quiet_check('synthetic', 'old', 120, firestore_client=store) is None
+    assert quiet.run(job_id, 1, firestore_client=store) == 'stale'
+    assert store.rows[ROW] == before
+    quiet.enqueue_listen_finalization_job.assert_not_called()
+    lifecycle.enqueue_listen_finalization_job.assert_not_called()
+
+
+@pytest.mark.parametrize('audio', [True, False])
+def test_retention_after_quiet_evaluation_fences_final_transaction(store, monkeypatch, audio):
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=audio)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
+    before = dict(row)
+    monkeypatch.setattr(quiet, '_dispatch', lambda check: store.rows[ROW].update({jobs.RETAINED_AT: NOW}))
+    result = quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store)
+    assert result == ('refused_retained_without_transcription' if audio else 'deferred')
+    assert store.rows[ROW] == {**before, jobs.RETAINED_AT: NOW}
+    lifecycle.enqueue_listen_finalization_job.assert_not_called()

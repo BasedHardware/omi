@@ -208,7 +208,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
-    'database.conversations_v3.commit_projection': 'af5e9bee95f6876b5534e8f354b30839407db9ada5ff25aab704908035c26ca3',
+    'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -312,7 +312,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': '27bf731f4fc2e8abfd5e473396d6db87352d76cb59e0a6c5d2eff6ed62abf7ae',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'bd7807be3239cb934a24d82a69c88a0b91e55b07c06e70c5485121539546d253',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '33964e3546865aa3738321c205d9997189b758007a34b6fadca3cd55a7f3bb40',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -4074,6 +4074,8 @@ for entry in (
         'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
         'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
+        'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
+        'Readback compares the staged patch against the same by-ID reread. No new query. '
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query.',
         expect_observed=False,

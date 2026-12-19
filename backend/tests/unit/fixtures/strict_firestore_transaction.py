@@ -195,6 +195,12 @@ class StrictFirestoreDocument:
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
+                [
+                    'uses_custom_stt',
+                    'private_cloud_sync_enabled',
+                    'data_protection_level',
+                    'retained_without_transcription_at',
+                ],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',
