@@ -253,12 +253,12 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         or step0_session_cohort_contains(uid)
         or not external_session_cohort_contains(uid)
     ):
-        return pin
+        return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id)
-    except GoCohortRefused:
-        # A concurrent admission will be observed by the Python transaction fence.
-        return pin
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+    except GoCohortRefused as error:
+        # Keep attribution local to this attempt. The transaction fence still decides custody.
+        return pin, error.cause
 
 
 def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> str:
