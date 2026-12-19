@@ -1071,7 +1071,12 @@ _add(
     )
 )
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
-_add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
+_add(
+    DriverEntry(
+        'database.apps.get_unapproved_public_apps_db',
+        neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
 _add(DriverEntry('database.apps.list_api_keys_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.migrate_app_owner_id_db', base={'new_id': 'new-1', 'old_id': 'old-1'}))
@@ -1664,6 +1669,13 @@ _add(
 )
 _add(DriverEntry('database.conversations.count_conversations_with_geolocation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.delete_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.conversations.delete_imported_limitless_conversations',
+        base={'uid': UID},
+        neutrals={'batch_size': (200, 'Firestore WriteBatch commit size; same query and index')},
+    )
+)
 _add(
     DriverEntry(
         'database.conversations.get_closest_conversation_to_timestamps',
@@ -2391,6 +2403,7 @@ _add(
 )
 
 _add(DriverEntry('database.import_jobs.get_import_jobs', base={'uid': UID}, neutrals={'limit': _LIMIT}))
+_add(DriverEntry('database.import_jobs.list_active_import_jobs', neutrals={'limit': _LIMIT}))
 
 _add(
     CoveredByEntry(

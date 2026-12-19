@@ -223,6 +223,8 @@ worker:
   # Kill switch for context retry and positive-VAD custody; ship on.
   emptyAsrSafetyNetEnabled: true
   headPriorityEnabled: false
+  # Match the backend hosts' live-record-admission flag; false keeps the worker on the old default.
+  liveAdmissionEnabled: false
   workerSilenceDispositionEnabled: false
   workerValidationDispositionEnabled: true
   # Ship-on INFO-to-stdout logging (SCA-3664); false restores basicConfig on stderr.

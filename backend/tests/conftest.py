@@ -64,6 +64,7 @@ _import_call = local()
 _cpu_time = time.process_time
 _timing_recheck_dir = None
 _timing_result = None
+_file_failed_marker = None
 _rechecked_node = None
 _failed_timing_nodes = set()
 _collected_unit_files = set()
@@ -227,11 +228,16 @@ def pytest_unconfigure(config):
 
 
 def pytest_sessionstart(session):
-    global _network_guard, _timing_recheck_dir, _timing_result, _rechecked_node
+    global _network_guard, _timing_recheck_dir, _timing_result, _file_failed_marker, _rechecked_node
     # These files belong to this pytest session. Child test subprocesses must
     # not register unrelated timings with the enclosing CI shard.
     _timing_recheck_dir = os.environ.pop('BACKEND_UNIT_TIMING_RECHECK_DIR', None)
     _timing_result = os.environ.pop('BACKEND_UNIT_TIMING_RESULT', None)
+    # test.sh lets a file killed at the wall pass on merge_group/main push only
+    # if no test in it had failed first; this marker records that failure.
+    _file_failed_marker = os.environ.pop('BACKEND_UNIT_FILE_FAILED_MARKER', None)
+    # The CI event's timing policy is the shard's, never a runner test's child.
+    os.environ.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
     _rechecked_node = None
     _failed_timing_nodes.clear()
     _network_guard = block_outbound_network()
@@ -265,6 +271,8 @@ def pytest_runtest_logreport(report):
     global _rechecked_node
     if report.failed and _timing_recheck_dir:
         _failed_timing_nodes.add(report.nodeid)
+    if report.failed and _file_failed_marker:
+        Path(_file_failed_marker).touch()
     if report.when == 'call' and report.passed and _timing_result:
         _rechecked_node = report.nodeid
     test_file = _backend_relative(report.fspath)

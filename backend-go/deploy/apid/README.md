@@ -403,6 +403,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | D1 | none | 1 | plain conversation detail reads below P2, with Python guards (#28744) |
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
+| sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -664,10 +665,41 @@ the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. T
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
 
+### Sync upload
+
+The `sync-upload` wave is dark. The checked-in production install still loads through D1.
+Only POST on `/v2/sync-local-files` can move at priority 210. Guards at 205 leave
+known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
+headers and unknown or large bodies to the direct incumbent. It considers only ordinary
+targetless requests up to 64 MiB from established external owners. An unlinked scratch
+file preserves the wire for a single handoff before staging. No retry to Python follows
+a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
+
+Keep the upload weight at zero and leave `GO_BATCH_SESSION_RECEIPT_LOOKUP` unset
+or `off` on backend-sync while workerd rolls. This preserves the existing admission
+path even if Cloud Run deploys first. Require `SERVING: prod-omi-workerd` with
+#28956 and verify the authenticated `POST /internal/batch/session-receipt` route
+before merging #28480 (manual migration 014) or enabling the lookup. In a follow-up
+PR, set `GO_BATCH_SESSION_RECEIPT_LOOKUP` to `'on'` for backend-sync in
+`backend/deploy/runtime_env/prod.overlay.yaml` and regenerate the manifest.
+Verify the setting on every serving revision and confirm receipt replay at zero
+before any upload ramp.
+
+Verify direct origin reachability, SQL admission rights, the staging bucket lifecycle and
+permissions, matching protected-owner and encryption references, and backend-sync
+drift before loading the opt-in `wave_plan.py values --wave sync-upload` overlay.
+The existing reader privileges alone are insufficient. No grants are part of this wave.
+At rollout compare accepted bytes, generic errors, duplicate work, end-to-end reads per
+202 including retries, latency, restarts and memory by arm. Return to zero first.
+Keep lookup enabled for retries of admitted uploads. Before removing the worker
+endpoint, drain those retries and verify all backend-sync callers have disabled lookup.
+The operator must leave the wave at zero until those prerequisites are verified.
+
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/sync-upload.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
    Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.

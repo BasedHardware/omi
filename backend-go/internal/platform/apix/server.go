@@ -20,6 +20,8 @@ import (
 
 // Config is the shell's typed configuration. The binary fills it in once.
 type Config struct {
+	// UploadProxy keeps excluded multipart requests on their incumbent service.
+	UploadProxy *UploadProxy
 	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics on
 	// a second listener, so metrics are never on the public one. Serve needs both; one
 	// address for both fails at the second listen.

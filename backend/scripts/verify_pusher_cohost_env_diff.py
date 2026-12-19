@@ -351,6 +351,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # Listen-only Soniox idle-close treatment cohort; pusher opens no Soniox stream.
             "SONIOX_CIRCUIT_COOLDOWN_SECONDS",
             "SONIOX_CIRCUIT_FAILURE_THRESHOLD",
+            "SONIOX_IDLE_CLOSE_SECONDS",
             "STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS",
             "STT_CIRCUIT_HALF_OPEN_PROBES",
             "STT_SHED_CONNECT_FAILURES",
