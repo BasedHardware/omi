@@ -1,5 +1,10 @@
 package batchconv
 
+import (
+	"math"
+	"time"
+)
+
 func effectiveField(fields, current map[string]any, key string) any {
 	if raw, ok := fields[key]; ok {
 		return raw
@@ -29,4 +34,30 @@ func deliberateFinish(stored map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func partTime(seconds float64) time.Time {
+	whole, fraction := math.Modf(seconds)
+	return time.Unix(int64(whole), int64(math.Round(fraction*1e6))*1e3).UTC()
+}
+
+func truthy(raw any) bool {
+	switch v := raw.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case map[string]any:
+		return len(v) != 0
+	case []any:
+		return len(v) != 0
+	default:
+		return true
+	}
 }

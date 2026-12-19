@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"strings"
 	"time"
 
@@ -474,30 +473,4 @@ func (s SessionWriter) DiscardEmpty(ctx context.Context, a queue.Admitting, row 
 		}
 		return tx.Delete(ref)
 	})
-}
-
-func partTime(seconds float64) time.Time {
-	whole, fraction := math.Modf(seconds)
-	return time.Unix(int64(whole), int64(math.Round(fraction*1e6))*1e3).UTC()
-}
-
-func truthy(raw any) bool {
-	switch v := raw.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case map[string]any:
-		return len(v) != 0
-	case []any:
-		return len(v) != 0
-	default:
-		return true
-	}
 }
