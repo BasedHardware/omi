@@ -13,6 +13,7 @@ import database.agent_reader as agent_reader_db
 import database.mcp_api_key as mcp_api_key_db
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
+from database.mcp_auth_read import mcp_auth_budget
 from utils.mcp_key_telemetry import schedule_mcp_key_first_used
 from utils.mcp_memories import McpVerifiedAuth, build_mcp_default_memory_read_context
 from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
@@ -145,14 +146,20 @@ def authenticate_mcp_request(
         if malformed:
             raise invalid_mcp_auth_exception(malformed, path_kind=path_kind)
     try:
-        context = _authenticate_mcp_token(token, request)
+        with mcp_auth_budget():
+            context = _authenticate_mcp_token(token, request)
         if context is None and token.startswith("omi_mcp_"):
             raise invalid_mcp_auth_exception(unknown_api_key_detail(MCP_FAMILY), path_kind=path_kind)
         if context is not None:
             # Keeps an active MCP account's V3 summaries eager (SCA-3655) without a Firestore read.
             agent_reader_db.note(context.uid)
         return context
-    except google_api_exceptions.GoogleAPIError as exc:
+    except HTTPException as exc:
+        # The shared deletion fence converts storage errors to its own 503.
+        if exc.status_code == 503 and exc.detail == {"code": "account_deletion_state_unavailable", "retryable": True}:
+            raise mcp_auth_store_unavailable_exception() from exc
+        raise
+    except (google_api_exceptions.GoogleAPIError, TimeoutError) as exc:
         logger.warning("MCP auth lookup failed against the token store: %s", exc)
         raise mcp_auth_store_unavailable_exception() from exc
     except mcp_token_cache_db.McpTokenStoreUnavailable as exc:

@@ -31,8 +31,13 @@ def _sample_workers() -> None:
         return
     _next_sample = now + 60
     try:
-        workers = {thread.ident for thread in threading.enumerate() if thread.name.startswith('db_')}
+        workers = {
+            thread.ident: thread.name
+            for thread in threading.enumerate()
+            if thread.name.startswith('db_') or re.fullmatch(r'mcp_auth_\d+', thread.name)
+        }
         paths: Counter[str] = Counter()
+        auth_stacks: dict[str, str] = {}
         for ident, frame in sys._current_frames().items():  # type: ignore[reportPrivateUsage]
             if ident not in workers:
                 continue
@@ -45,8 +50,18 @@ def _sample_workers() -> None:
                 if re.fullmatch(r'[a-zA-Z0-9_.-]{1,80}\.py', name):
                     locations.append(f'{name}:{frame.f_lineno}')
                 frame = frame.f_back
-            paths[' <- '.join(locations)] += 1
-        logger.warning('event=db_preflight_expired active=%d stacks=%s', db_executor.active_count, paths.most_common(8))
+            stack = ' <- '.join(locations)
+            name = workers[ident]
+            if name.startswith('mcp_auth_'):
+                auth_stacks[name] = stack
+            else:
+                paths[stack] += 1
+        logger.warning(
+            'event=db_preflight_expired active=%d stacks=%s mcp_auth_stacks=%s',
+            db_executor.active_count,
+            paths.most_common(8),
+            auth_stacks,
+        )
     except Exception:
         logger.warning('event=db_preflight_expired sample=unavailable')
 

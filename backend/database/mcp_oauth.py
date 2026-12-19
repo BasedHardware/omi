@@ -13,6 +13,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from google.cloud import firestore
+from google.api_core import exceptions as google_api_exceptions
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
 
 from config.mcp_agents import MUSE_CLIENT_ID, MUSE_REDIRECT_URIS
@@ -24,7 +25,7 @@ import database.mcp_client_metadata as mcp_client_metadata
 import database.mcp_token_cache as mcp_token_cache
 from database._client import data_plane_db as db
 from database._client import is_expired_transaction_error
-from database.mcp_auth_read import mcp_auth_read
+from database.mcp_auth_read import mcp_auth_read, mcp_auth_rpc_options, mcp_auth_transaction
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.memory_app_key_grants import (
     APP_KEY_MEMORY_GRANT_DOC_ID,
@@ -693,10 +694,19 @@ def _ensure_oauth_memory_grant(grant: Dict[str, Any]) -> bool:
 
     @_typed_transactional
     def _create(transaction: Any) -> bool:
-        snapshot = grant_ref.get(transaction=transaction)
+        snapshot = grant_ref.get(transaction=transaction, **mcp_auth_rpc_options())
         return _create_oauth_memory_grant_if_absent(transaction, grant_ref, snapshot, grant)
 
-    return _create(transaction)
+    with mcp_auth_transaction(db):
+        try:
+            return _create(transaction)
+        except ValueError as error:
+            # The SDK can mask a failed begin with "no transaction to roll back",
+            # or wrap an exhausted Aborted retry in ValueError.
+            cause = error.__cause__ or error.__context__
+            if isinstance(cause, (google_api_exceptions.GoogleAPIError, TimeoutError)):
+                raise ServiceUnavailable("OAuth memory grant transaction unavailable") from error
+            raise
 
 
 def _grant_document_id(uid: str, client_id: str, resource: str) -> str:
@@ -1079,7 +1089,9 @@ def _validated_access_token_identity(
 
 
 def _record_grant_last_used(grant_id: str) -> None:
-    db.collection("mcp_oauth_grants").document(grant_id).set({"last_used_at": _now()}, merge=True)
+    db.collection("mcp_oauth_grants").document(grant_id).set(
+        {"last_used_at": _now()}, merge=True, **mcp_auth_rpc_options()
+    )
 
 
 def validate_access_token(access_token: str, resource: str = MCP_RESOURCE_URL) -> Optional[Dict[str, Any]]:

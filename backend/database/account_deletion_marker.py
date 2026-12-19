@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION as ACCOUNT_DELETION_COLLECTION
+from database.mcp_auth_read import mcp_auth_rpc_options
 
 
 def account_deletion_firestore_client(*, firestore_client: Any | None = None) -> Any:
@@ -99,7 +100,9 @@ def _s4_read_deletion_status(uid: str, *, firestore_client: Any | None = None) -
     from database.firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    snapshot = read_snapshot('deletion_marker', account_deletion_document(uid, firestore_client=client), uid=uid)
+    snapshot = read_snapshot(
+        'deletion_marker', account_deletion_document(uid, firestore_client=client), uid=uid, **mcp_auth_rpc_options()
+    )
     record_document_read(
         FirestoreReadSite.USER_DELETION_WIPE_STATUS,
         FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,
