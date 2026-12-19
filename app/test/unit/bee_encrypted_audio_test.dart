@@ -661,6 +661,44 @@ void main() {
       expect(status(), isNull);
       expect(transport.audioSubscriptions, 1);
     });
+
+    test('installKeyOnLiveLink installs a freshly saved key over the live link, no reconnect', () async {
+      // Connect with no key: an unsealed bracelet installs nothing and waits.
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.installedToken, isNull);
+      expect(status(), BeeEncryptionStatus.needsFullToken);
+      expect(transport.audioSubscriptions, 1);
+
+      // The user fetches a key: it is saved, then installed on the live link.
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      await conn.installKeyOnLiveLink();
+
+      // Installed over the existing link: the token went in and audio is awaited.
+      // The link was never dropped, so there is no second audio subscription.
+      expect(transport.installedToken, vToken);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(transport.audioSubscriptions, 1);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('installKeyOnLiveLink does nothing when the link is down, leaving the next connect to install', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      final t = _FakeBeeTransport(sealed: false);
+      transport = t;
+      conn = BeeDeviceConnection(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40), t);
+      t.emit(DeviceTransportState.disconnected);
+
+      await conn.installKeyOnLiveLink();
+
+      // No handshake ran and nothing was installed: a down link is left for the
+      // next connect to install the saved key, so the band is never stranded.
+      expect(t.writes, isEmpty);
+      expect(t.installedToken, isNull);
+      expect(status(), isNull);
+      expect(t.audioSubscriptions, 0);
+    });
   });
 
   group('firmware gate', () {

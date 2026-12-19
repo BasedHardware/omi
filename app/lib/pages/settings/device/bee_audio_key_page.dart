@@ -8,6 +8,7 @@ import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -111,6 +112,17 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     setState(() => _fetching = true);
     try {
       await fetch();
+      // Install the freshly saved key on the live link so audio starts now, not
+      // only on the bracelet's next connect. Reruns the handshake on the
+      // existing connection; never disconnects the band or drops its transport.
+      // When the link is down it is a no-op and the next connect installs the
+      // saved key, so no path can leave the band stuck off.
+      final connection = ServiceManager.instance().device.connectionFor(_deviceId);
+      if (connection is BeeDeviceConnection) {
+        try {
+          await connection.installKeyOnLiveLink();
+        } catch (_) {}
+      }
       _sessionToken.clear();
       _passphrase.clear();
       _proof.clear();

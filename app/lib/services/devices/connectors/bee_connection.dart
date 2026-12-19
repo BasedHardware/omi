@@ -552,6 +552,24 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     return _finishSetup(connectionEpoch);
   }
 
+  /// Install a freshly saved key on the live link, so audio starts now instead
+  /// of only on the bracelet's next connect. The firmware takes a token only at
+  /// the start of a handshake, so this reruns the handshake on the current
+  /// connection: it rereads the stored key, installs it (0xC018) and sets the
+  /// session up, keeping the existing audio subscription (which is safe to
+  /// (re)start). It never disconnects the bracelet or disposes its transport.
+  /// When the link is down, or a connect's own handshake is running, it does
+  /// nothing: the key is already saved, so the next connect installs it. This is
+  /// the same rerun [onPhysicalConnectionEstablished] already does on a live
+  /// link after a native auto-reconnect. Epoch-guarded, so a link that drops
+  /// mid-rerun bails without stranding the band.
+  Future<void> installKeyOnLiveLink() async {
+    if (_inConnect || status != DeviceConnectionState.connected) return;
+    final epoch = connectionEpoch;
+    _resetSession();
+    await _finishSetup(epoch);
+  }
+
   /// The encrypted-audio handshake: GetSecureIds, then either reuse the
   /// key a sealed bracelet already has, or install the Bee-signed token on an
   /// unsealed one (0xC018), then GetSessionNonce. Firmware older than 0.6.1
