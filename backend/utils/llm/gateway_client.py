@@ -25,6 +25,7 @@ from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result
 from utils.llm.gateway_resilience import gateway_circuit, gateway_transport_timeout, observe_gateway_first_byte
 from utils.llm.usage_tracker import get_current_context
+from utils.selfheal_pilot_accounting import gateway_pilot_headers
 
 logger = logging.getLogger(__name__)
 
@@ -1060,6 +1061,7 @@ def _gateway_usage_headers(*, feature: str | None, platform: str | None = None) 
     normalized_platform = platform.strip().lower() if isinstance(platform, str) else None
     if normalized_platform in LLM_GATEWAY_APP_PLATFORMS:
         headers[LLM_GATEWAY_APP_PLATFORM_HEADER] = normalized_platform
+    headers.update(gateway_pilot_headers())
     return headers
 
 

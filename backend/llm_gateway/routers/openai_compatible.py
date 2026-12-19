@@ -24,6 +24,7 @@ from llm_gateway.gateway.accounting import (
     cache_requested_for_openai_request,
     image_usage,
     openai_usage_from_sse_payload,
+    selfheal_pilot_fields,
 )
 from llm_gateway.gateway.proactivity_budget import attempt_scope, context_from_request
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
@@ -182,6 +183,9 @@ async def _create_chat_completion(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved_route.lane.lane_id,
         )
+        pilot_fields = selfheal_pilot_fields(request, caller)
+        if pilot_fields:
+            accounting_context = replace(accounting_context, **pilot_fields)
         if caller.name == 'backend' and resolved_route.lane.lane_id in margin_attribution.LANES and not keyed_request:
             revision, input_size = margin_attribution.parse_header(request.headers.get(margin_attribution.HEADER))
             accounting_context = replace(accounting_context, margin_revision=revision, margin_input_size=input_size)

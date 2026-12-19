@@ -21,6 +21,7 @@ from llm_gateway.gateway.accounting import (
     anthropic_usage_from_response,
     cache_requested_for_anthropic_request,
     cache_write_ttl_for_anthropic_request,
+    selfheal_pilot_fields,
 )
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
 from llm_gateway.gateway.auth import ServiceAuthDependency
@@ -90,6 +91,7 @@ async def create_anthropic_message(
         api_surface='anthropic_messages',
         payer='byok' if _anthropic_credential_source(request) == 'service_forwarded_byok' else 'omi',
         app_platform=caller.app_platform,
+        **selfheal_pilot_fields(request, caller),
     )
     attempt_trace = AttemptTrace()
     body['model'] = route.primary.model
