@@ -10,7 +10,7 @@ can close journal dispatch and release cap reservations after deletion.
 
 ## Enrollment and settlement
 
-Install sessionstore migrations 015 and 016 and upgrade workerd before enrollment. The edge registers possible staging inputs in the same erasable batch bucket and bounds submission by the reader and work leases. Production workerd verifies `journal_bucket`, transient `journal_claim` and per-chunk `journal_generation`. Separate sessions recheck generation at dispatch and publication.
+Install sessionstore migrations 016 and 017 and upgrade workerd before enrollment. The edge registers possible staging inputs in the same erasable batch bucket and bounds submission by the reader and work leases. Production workerd verifies `journal_bucket`, transient `journal_claim` and per-chunk `journal_generation`. Separate sessions recheck generation at dispatch and publication.
 
 Owner-authenticated `GET /internal/batch/session-backfill/{content}` reads the committed manifest by work ID or hold hash. Only the inserting hold owns the debit via `hold_content`, `hold_period` and optional `hold_release` (trial or conversion). Full projection for the matching handle permits atomic debit and reservation release before erasure.
 
