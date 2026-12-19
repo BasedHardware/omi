@@ -29,18 +29,14 @@
 
 ## Summary readback
 
-1. Release applies `015_summary_cohort.sql` only through `migrate-only:<rendered_sha256>`.
-   Check the ledger and six nullable columns before install. Stop on a 5s lock timeout
-   or increased sessions write latency. The [measurement switch](../../../../backend/docs/listen_pusher_pipeline/observability.md#go-batch-first-summary-cohorts)
-   needs the Python receiver of the outbox marker and both workerd replicas serving.
-2. Choose a UTC start S after enablement. Independently pin the actual ramp revision,
-   workerd image, sync and integration revisions through cutoff. In an existing read-only
-   prod-jobs connection, run [summary_cohort.sql](summary_cohort.sql) once with S bound
-   as a timestamptz after S + 18 minutes. For psql, prefix the file with
-   `PREPARE cohort(timestamptz) AS` and follow it with `EXECUTE cohort('<S in UTC>');`.
-   Use a fresh read-only transaction with a bounded statement timeout. No new grants.
-   The observation cutoff is the query's statement time. Save the aggregates then,
-   since a later snapshot cannot reconstruct prior pending status or counters.
+1. Release verifies manual migrations 015 and 020 and the serving Python receiver
+   before installing enabled workerd. Intake enables [measurement](../../../../backend/docs/listen_pusher_pipeline/observability.md#go-batch-first-summary-cohorts)
+   by default. Set `intake.summaryCohort=false` to disable it.
+2. Follow the [Release-only readback](../../../cmd/workerd/README.md#release-only--one-go-batch-summary-cohort-sca-7612).
+   Pin the ramp, workerd, sync and integration revisions from UTC start S
+   through cutoff. Release runs the job once at or after S + 18 minutes.
+   The job checks deletions in the same snapshot. A standalone query cannot
+   establish coverage. Save the aggregates at cutoff.
 3. For external_upload, check the original revision against the monitored image.
    Each row for [S, S + 15 minutes) must satisfy
    `on_time + late + pending + terminal + unobserved = eligible`. Exactly 180s is

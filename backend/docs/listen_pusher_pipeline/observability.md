@@ -427,8 +427,11 @@ Named support operators can post `uid`, a 12-hour UTC `window` and the optional 
 
 ## Go Batch first-summary cohorts
 
-The workerd Helm switch `intake.summaryCohort` defaults to false. When enabled, the
-chart projects the pod's `omi_image_revision` label (40 image-digest characters)
+Workerd measures cohorts by default when intake is enabled. Release must verify
+manual migration 015 and the serving Python receiver before installing enabled
+workerd. Set the Helm boolean `intake.summaryCohort=false` to disable measurement.
+Non-intake pods never mount the revision file. The enabled chart projects the
+pod's `omi_image_revision` label (40 image-digest characters)
 read-only via the Downward API. Workerd reads it once at startup. A missing or
 invalid revision disables measurement. Workerd freezes the first eligible close and that
 revision before enqueue or a racing reopen. The close clock uses the earlier of

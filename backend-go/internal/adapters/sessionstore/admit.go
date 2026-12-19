@@ -419,11 +419,12 @@ type sessionCandidate struct {
 	Kind session.Kind
 }
 
+var reopenBoundSessionSQL = strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
+
 // bindSession picks the chunk's session. Capture-gap binding joins only
 // sessions of the chunk's kind. A native recording must name its recording
 // conversation, and a conversation is owned by sessions of one kind.
 func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
-	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return session.ErrBindMetadata

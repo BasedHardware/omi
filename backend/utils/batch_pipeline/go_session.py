@@ -275,7 +275,7 @@ def _call(
     *,
     byok=None,
     send_by=None,
-    timeout=HTTP_TIMEOUT_SECONDS,
+    timeout: float = HTTP_TIMEOUT_SECONDS,
     token_timeout=None,
     grant=None,
     capture=None,

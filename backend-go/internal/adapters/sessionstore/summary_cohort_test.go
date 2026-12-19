@@ -165,7 +165,7 @@ func TestSummaryCohortReadback(t *testing.T) {
 func TestSummaryCohortFinishReplacement(t *testing.T) {
 	s, q := testStore(t)
 	s.SummaryRevision = "first"
-	chunk := recordChunk(101, "native", "cid")
+	chunk := recordChunk(101, "native", "recording")
 	finish := session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 1764000000}
 	details := session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord,
 		RecordRanges: []session.RecordRange{{Start: 100, End: 400, Revision: 1}}, Finish: &finish}
@@ -174,8 +174,20 @@ func TestSummaryCohortFinishReplacement(t *testing.T) {
 	}
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete';
-		UPDATE sessions SET revision=1,flushed=1,conversation_id='cid',finished_at=now()`); err != nil {
+		UPDATE sessions SET revision=1,flushed=1,conversation_id='recording',finished_at=now()`); err != nil {
 		t.Fatal(err)
+	}
+	// A stale poll cannot stamp a newer revision even with current permission.
+	target := SummaryTarget{UID: recordOwner}
+	if err := s.pool.QueryRow(ctx, "SELECT session_id,generation FROM sessions JOIN session_record_retention USING(uid,conversation_id)").Scan(&target.ID, &target.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.stampObligation(ctx, target, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var unstamped bool
+	if err := s.pool.QueryRow(ctx, "SELECT summary_obligated_at IS NULL FROM sessions").Scan(&unstamped); err != nil || !unstamped {
+		t.Fatalf("stale poll stamped obligation: %v", err)
 	}
 	finish.Revision++
 	if _, err := admitRecord(t, s, q, details, chunk); err != nil {
