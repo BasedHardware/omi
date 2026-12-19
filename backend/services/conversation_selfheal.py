@@ -24,6 +24,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+from config.capture_retention import RETAINED_AT
 import database.conversation_finalization_jobs as jobs_db
 import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -315,6 +316,8 @@ def _evaluate_row(
     """
     uid = row['uid']
     data = row['data']
+    if RETAINED_AT in data:
+        return 'retained_without_transcription'
     finished_at = data.get('finished_at')
     if isinstance(finished_at, datetime):
         finished_at = finished_at if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)

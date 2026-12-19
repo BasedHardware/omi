@@ -10,6 +10,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from config import listen_background_stt
+from database import record_pause_custody as custody
 from routers.listen import receiver as receiver_module
 from routers.listen.contracts import ListenSessionState
 from routers.listen.receiver import ListenReceiver
@@ -21,6 +22,7 @@ from utils.stt.replay_delivery import raw_transport
 from utils.stt import streaming
 from utils.stt.streaming import STTService
 
+REAL_SUBMIT = custody._submit
 FLAG = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
 BACKGROUND = (False, False)
 FOREGROUND = (True, False)
@@ -53,6 +55,7 @@ def anyio_backend():
 
 @pytest.fixture
 def make_receiver(monkeypatch):
+    monkeypatch.setattr(custody, '_submit', Mock())
     monkeypatch.delenv(FLAG, raising=False)
     monkeypatch.setenv('AUDIO_ARCHIVE_READ_ENABLED', 'true')
     monkeypatch.setattr(receiver_module, 'session_recovery_enabled', lambda _: False)
@@ -308,7 +311,7 @@ def test_exported_background_metrics_are_declared_for_gmp():
         for sample in metric.samples
         if sample.name.startswith('omi_listen_background_stt_') and not sample.name.endswith('_created')
     }
-    assert exported == declared and len(declared) == 8
+    assert exported == declared and len(declared) == 12
 
 
 def test_managed_pause_does_not_record_provider_no_text(make_receiver, monkeypatch):
@@ -469,3 +472,49 @@ async def test_admission_counts_selected_sessions_once_without_weakening_coverag
         await report(receiver, BACKGROUND)
     assert [a - b for a, b in zip(counts(), before)] == [1, 1, 1, 1, 0]
     assert not receiver.background_stt.paused
+
+
+@pytest.mark.anyio
+async def test_pause_freezes_binding_and_resumes_without_waiting_for_exposure(make_receiver, monkeypatch):
+    from concurrent.futures import Future
+    from utils import executors
+
+    future = Future()
+    submit = Mock(return_value=future)
+    monkeypatch.setattr(executors, 'submit_with_context', submit)
+    # Use the real dispatcher without performing any cloud I/O.
+    monkeypatch.setattr(custody, '_submit', REAL_SUBMIT)
+    receiver, _ = make_receiver()
+    assert not submit.called
+    await report(receiver, BACKGROUND)
+    await settle(receiver)
+    assert receiver.stt_socket is None
+    assert submit.call_args.args[2:] == ('synthetic-owner', RECORDING)
+    await report(receiver, FOREGROUND)
+    await settle(receiver)
+    assert receiver.stt_socket and not future.done()
+    await report(receiver, BACKGROUND)
+    await settle(receiver)
+    assert submit.call_count == 1
+    assert future.cancel()
+    receiver.host.state.current_conversation_id = 'successor'
+    await report(receiver, FOREGROUND)
+    await settle(receiver)
+    assert receiver.stt_socket and submit.call_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('failure', [TimeoutError(), asyncio.CancelledError()])
+async def test_custody_failure_never_prevents_close_or_resume(make_receiver, monkeypatch, failure):
+    from utils import executors
+
+    monkeypatch.setattr(custody, '_submit', REAL_SUBMIT)
+    monkeypatch.setattr(executors, 'submit_with_context', Mock(side_effect=failure))
+    receiver, _ = make_receiver()
+    original = receiver.stt_socket
+    await report(receiver, BACKGROUND)
+    await settle(receiver)
+    assert original.closed == 1
+    await report(receiver, FOREGROUND)
+    await settle(receiver)
+    assert receiver.stt_socket is not None
