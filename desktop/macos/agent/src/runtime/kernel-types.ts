@@ -28,6 +28,7 @@ import type { DesktopActionQueueItem } from "./desktop-action-queue.js";
 import type { DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
 import type { ResolveSurfaceSessionResult, SurfaceRef } from "./surface-session.js";
 import type { AgentStore } from "./types.js";
+import type { AgentFallbackStamp } from "./agent-fallback.js";
 import type { ContextSnapshotProjection } from "../protocol.js";
 import type {
   DesktopArtifactDelivery,
@@ -100,6 +101,12 @@ export interface ExecuteAgentRunInput extends KernelSessionResolutionInput {
    */
   /** Revokes adapter execution when the authorizing parent invocation expires. */
   authoritySignal?: AbortSignal;
+  /**
+   * Kernel-owned retry stamp, recorded beside the run's metadata. Only
+   * `spawnBackgroundAgent` sets it; every fallback key in `metadata` is
+   * stripped, so a caller cannot steer a retry through metadata.
+   */
+  agentFallback?: AgentFallbackStamp;
   /**
    * Wall-clock deadline for this run in milliseconds, covering every attempt.
    * `0` disables the deadline for this run. Omitted means the kernel default
@@ -407,6 +414,12 @@ export interface SpawnBackgroundAgentInput {
   /** Kernel-admitted producer snapshot for trusted top-level surface spawns. */
   admittedContextSnapshot?: ContextSnapshotProjection;
   authoritySignal?: AbortSignal;
+  /**
+   * Which agents a later failure may be retried on (see `AgentFallbackStamp`).
+   * Ignored for a spawn with `callerSessionId`: that child is pinned to its
+   * coordinator's adapter, and a retry on another agent would escape the pin.
+   */
+  agentFallback?: AgentFallbackStamp;
 }
 
 export interface SpawnBackgroundAgentResult {

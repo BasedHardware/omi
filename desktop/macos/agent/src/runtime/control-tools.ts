@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
-import { isProductionAdapterId } from "../adapters/interface.js";
+import { isProductionAdapterId, PRODUCTION_ADAPTER_IDS } from "../adapters/interface.js";
 import type {
   AgentArtifact,
   AgentDelegation,
@@ -15,6 +15,9 @@ import type {
   RunAttempt,
 } from "./types.js";
 import { AgentRuntimeKernel, type DesktopAwarenessSnapshot, type ExecuteAgentRunInput } from "./kernel.js";
+import { withoutAgentFallbackMetadata } from "./agent-fallback.js";
+import { agentSubstitutionNotice, sessionAgentExclusionNotice } from "./agent-routing.js";
+import { negatedAgentsFrom } from "./agent-mention.js";
 import { serializeArtifact } from "./artifact-serialization.js";
 import { defaultArtifactRoot, maybePruneExpiredToolOutputs, TOOL_OUTPUT_DIRECTORY_NAME } from "./artifact-storage.js";
 import { assertToolResultEnvelope, makeToolResultEnvelope, type ToolResultEnvelope } from "./tool-result-envelope.js";
@@ -38,6 +41,7 @@ import type {
 } from "./workstream-continuity.js";
 
 import {
+  credentialScopeForBoundary,
   executionRoleAllowsTool,
   LEAF_AGENT_CONTROL_TOOLS,
   providerBoundaryForAdapter,
@@ -1095,7 +1099,35 @@ export async function handleAgentControlToolCall(
         const parsed = agentControlToolSchemas.send_agent_message.parse(input);
         const ownerId = effectiveControlToolOwnerId(context, parsed.ownerId);
         const targetPolicy = context.kernel.executionPolicyForOwnedSession(parsed.sessionId, ownerId);
+        // A follow-up that names an agent this runtime doesn't have should say
+        // how to install it — otherwise "now try it with codex" continues
+        // silently on the session's agent and the user never learns why nothing
+        // changed. Unlike a spawn, it is a notice beside the normal result, not
+        // a refusal: the follow-up still runs on the session's agent, because a
+        // passing mention ("like codex would") must not stop the task, and on
+        // macOS, where the app cannot connect Codex, a refusal would block every
+        // follow-up that mentions it.
+        //
+        // This reports only; it never reroutes. A session's adapter is fixed for
+        // its lifetime (assertAdapterAllowedForDirectSessionContinuation resolves
+        // every continuation within the session's own provider boundary), so
+        // switching agents mid-session is a new spawn, not a message.
+        const namedRoute = parsed.adapterId
+          ? null
+          : context.kernel.resolveAgentRoute(parsed.prompt, { needsTools: true });
+        const agentUnavailable = namedRoute?.kind === "install_required"
+          ? {
+              adapterId: namedRoute.adapterId,
+              message: namedRoute.guidance.message,
+              commands: namedRoute.guidance.commands,
+              docsUrl: namedRoute.guidance.docsUrl,
+            }
+          : undefined;
         const adapterId = parsed.adapterId ?? targetPolicy.defaultAdapterId;
+        const agentSubstituted = namedRoute ? agentSubstitutionNotice(namedRoute, adapterId) : undefined;
+        const sessionAgentExcluded = parsed.adapterId
+          ? undefined
+          : sessionAgentExclusionNotice(parsed.prompt, adapterId);
         assertAdapterAllowedForDirectSessionContinuation(context, adapterId, targetPolicy);
         rejectSynchronousNestedRun(context, adapterId, parsed.sessionId);
         const requestId = parsed.requestId ?? `send-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -1134,6 +1166,9 @@ export async function handleAgentControlToolCall(
         ));
         const result = routed.result;
         return stringifyToolResult({
+          ...(agentUnavailable ? { agentUnavailable } : {}),
+          ...(agentSubstituted ? { agentSubstituted } : {}),
+          ...(sessionAgentExcluded ? { sessionAgentExcluded } : {}),
           routeDecision: routed.decision,
           session: serializeSession(result.session),
           run: serializeRun(result.run),
@@ -1150,7 +1185,90 @@ export async function handleAgentControlToolCall(
         const ownerId = effectiveControlToolOwnerId(context, parsed.ownerId);
         const requestId = parsed.requestId ?? `background-${Date.now()}-${Math.random().toString(16).slice(2)}`;
         const spawnProfile = controlSpawnProfile(context, ownerId);
-        const adapterId = parsed.adapterId ?? parsed.defaultAdapterId ?? spawnProfile.adapterId;
+        // When the caller names no adapter, a spoken agent name gets a say;
+        // otherwise "use codex to fix this" silently ran on whatever the
+        // profile pointed at. Without a name, the caller's own default runs it.
+        // Routing only ever considers agents this caller may start: the same
+        // authority check the spawn applies below, and, for a caller inside a
+        // session, that session's agent alone, because spawnBackgroundAgent
+        // pins a child to its owning session's adapter (INV-AGENT-*).
+        const namedAdapterId = parsed.adapterId ?? parsed.defaultAdapterId;
+        const callerMayStart = (candidate: string): boolean => {
+          if (context.callerSessionId && candidate !== spawnProfile.adapterId) return false;
+          try {
+            assertAdapterAllowedForTopLevelLocalProviderSpawn(context, candidate);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const utteranceRoute = namedAdapterId
+          ? null
+          : context.kernel.resolveAgentRoute(parsed.prompt, { needsTools: true }, {
+              defaultAdapterId: spawnProfile.adapterId,
+              isAllowed: callerMayStart,
+            });
+        if (utteranceRoute?.kind === "install_required") {
+          return stringifyToolResult({
+            agentUnavailable: {
+              adapterId: utteranceRoute.adapterId,
+              message: utteranceRoute.guidance.message,
+              commands: utteranceRoute.guidance.commands,
+              docsUrl: utteranceRoute.guidance.docsUrl,
+            },
+          });
+        }
+        if (utteranceRoute?.kind === "not_allowed") {
+          return stringifyToolResult({
+            agentNotAllowed: {
+              adapterId: utteranceRoute.adapterId,
+              message: utteranceRoute.refusal,
+            },
+          });
+        }
+        // The profile default below could be the very agent the user ruled out.
+        if (utteranceRoute?.kind === "no_agent_available" && utteranceRoute.refusal) {
+          return stringifyToolResult({
+            noAgentAvailable: {
+              message: utteranceRoute.refusal,
+              reasons: utteranceRoute.reasons,
+            },
+          });
+        }
+        // The route moves the task off the caller's default only when the user
+        // named an agent, or ruled the default out; otherwise the default runs
+        // it, even one this runtime does not list as a routing candidate.
+        const defaultRuledOut = (negatedAgentsFrom(parsed.prompt) as readonly string[]).includes(
+          spawnProfile.adapterId,
+        );
+        const adapterId =
+          namedAdapterId ??
+          (utteranceRoute?.kind === "route"
+            && (utteranceRoute.explicit || utteranceRoute.requestedButIneligible || defaultRuledOut)
+            ? utteranceRoute.adapterId
+            : spawnProfile.adapterId);
+        // The agents ranked behind this one ride along on the run, as the
+        // kernel-owned `agentFallback` stamp (never caller metadata). A spawn
+        // returns before its adapter executes, so nothing here can see a
+        // failure; the fallback supervisor reads the stamp off the terminal run
+        // event and retries on the next agent. A caller that named an adapter
+        // explicitly gets an empty chain — its choice is not substituted. The
+        // chain never leaves the credential scope of the agent that runs first:
+        // a local agent never falls back to Omi cloud, nor the reverse.
+        const leadScope = credentialScopeForBoundary(providerBoundaryForAdapter(adapterId));
+        const fallbackChain =
+          !namedAdapterId && utteranceRoute?.kind === "route"
+            ? utteranceRoute.chain.filter(
+                (candidate) =>
+                  candidate !== adapterId
+                  && credentialScopeForBoundary(providerBoundaryForAdapter(candidate)) === leadScope,
+              )
+            : [];
+        // This caller's authority, persisted with the chain: the plan checks
+        // every retry against it, so a retry can never start an agent the
+        // caller itself could not have started here.
+        const allowedAdapterIds = PRODUCTION_ADAPTER_IDS.filter(callerMayStart);
+        const agentSubstituted = utteranceRoute ? agentSubstitutionNotice(utteranceRoute, adapterId) : undefined;
         const cwd = parsed.cwd ?? spawnProfile.workingDirectory;
         const model = parsed.model ?? spawnProfile.modelProfile ?? undefined;
         assertAdapterAllowedForTopLevelLocalProviderSpawn(context, adapterId);
@@ -1179,7 +1297,10 @@ export async function handleAgentControlToolCall(
             ownerId,
             requestId,
             surfaceKind: parsed.surfaceKind ?? "floating_bar",
-            metadata: { ...(parsed.metadata ?? {}) },
+            // Fallback keys a caller wrote are dropped here (and again by the
+            // kernel); the chain is always overwritten, empty when there is none.
+            metadata: withoutAgentFallbackMetadata(parsed.metadata),
+            agentFallback: { chain: fallbackChain, allowedAdapterIds },
             authoritySignal: context.executionLease?.signal,
             mcpServers: buildControlRunMcpServers(context, {
               mode: parsed.mode,
@@ -1196,6 +1317,7 @@ export async function handleAgentControlToolCall(
         const result = routed.result;
         context.executionLease?.retainRun?.(result.run.runId);
         return stringifyToolResult({
+          ...(agentSubstituted ? { agentSubstituted } : {}),
           routeDecision: routed.decision,
           session: serializeSession(result.session),
           run: serializeRun(result.run),
@@ -1233,11 +1355,17 @@ export async function handleAgentControlToolCall(
           : spawnProfile.adapterId;
         // Older/retrained coordinator models sometimes emit the provider name
         // (`codex` or `openai-codex`) through the legacy adapterId escape hatch.
-        // Codex is not a desktop runtime adapter: it is a provider target owned
-        // by the managed pi-mono boundary. Normalize that alias only for the
-        // exact kernel-authorized primary-model invocation which inherits an
-        // existing managed pi-mono run. Direct/signed control, unknown aliases,
-        // explicit providers and local boundaries continue to fail closed.
+        // Two different things share that name. `openai-codex` is a provider
+        // target inside the managed pi-mono boundary (Omi cloud running OpenAI's
+        // models). `codex` is also a local adapter (adapters/codex.ts: the
+        // user's own Codex CLI over ACP, local_user credential scope). From a
+        // managed pi-mono parent, either alias can only mean the managed
+        // provider, because a child may not leave its parent's boundary, so it
+        // normalizes to pi-mono for the exact kernel-authorized primary-model
+        // invocation which inherits an existing managed pi-mono run. Everywhere
+        // else `codex` is taken literally as the local adapter, and
+        // `openai-codex` (not an adapter) fails closed, as do direct/signed
+        // control, unknown aliases and explicit providers.
         const isAuthorizedManagedPiAlias = Boolean(
           (parsed.adapterId === "codex" || parsed.adapterId === "openai-codex")
           && !parsed.provider
@@ -1915,7 +2043,7 @@ export async function handleAgentControlToolCall(
   });
 }
 
-function buildControlRunMcpServers(
+export function buildControlRunMcpServers(
   context: AgentControlToolContext,
   input: {
     mode: "ask" | "act";

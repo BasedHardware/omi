@@ -112,6 +112,7 @@ Documented per-invariant in the canonical invariants doc, including:
 - `desktop/macos/agent/tests/run-attempt-lifecycle.test.ts`
 - `desktop/macos/agent/tests/adapter-binding.test.ts`
 - `desktop/macos/agent/tests/control-tools.test.ts`
+- `desktop/macos/agent/tests/agent-fallback.test.ts`
 - `desktop/macos/agent/tests/sqlite-store.test.ts`
 - `desktop/macos/agent/tests/workstream-continuity.test.ts`
 - `desktop/macos/agent/tests/desktop-intent-router.test.ts`
