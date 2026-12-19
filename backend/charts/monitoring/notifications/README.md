@@ -70,20 +70,11 @@ Rule: https://monitor.omi.me/alerting/grafana/test/view
 
 ## Census exporter-loss info
 
-`omi-census-snapshot-blind` uses the dedicated receiver `Omi - Census Snapshot Info (Telegram)`.
-Create it by duplicating the existing Telegram integration through Grafana's protected
-contact-point workflow. Preserve its authorized bot-token reference, chat destination and
-thread settings; apply `telegram-census-info-settings.json` to the clone. That profile sets
-`disable_notification: true`. Do not edit the shared `Omi - Services Alerting (Telegram)`
-receiver, export secure fields, or commit any token or destination value. The census alert
-provisioner fails closed until exactly one Telegram clone is present, has its bot token, and
-reads back `disable_notification: true`.
-
-This separate contact point is not created by the Helm chart or alert-rule export. Release
-must create and verify the clone through the protected Grafana path before the next full
-alert-rules apply or census-scope apply. The provisioner reads the live contact and fails
-closed unless its token reference and silent setting are present; do not bypass that gate.
-The alert rule's evaluation is `for: 0s` at `$A > 900`.
+`omi-census-snapshot-blind` uses the existing `Omi - Services Alerting (Telegram)` receiver
+with the `omi-tier-silent` mute interval. It remains active and evaluates at `for: 0s` with
+`$A > 900`; the mute interval controls notification delivery without pausing evaluation.
+The alert provisioner validates the shared Services receiver and does not require a
+dedicated census contact point.
 
 Pipeline owns the Multica record when this receiver sends a firing. This is an explicit
 owner step, not an automated Grafana-to-Multica bridge. From the repository root in an
@@ -163,11 +154,9 @@ and leave resolved messages enabled. Preview and send synthetic critical, warnin
 multi-instance and resolved tests to an approved test destination first. Do not
 send a synthetic page to the prod room without the operator's approval.
 
-For the census exception, duplicate the existing integration as
-`Omi - Census Snapshot Info (Telegram)` and apply `telegram-census-info-settings.json`
-to the duplicate only. Preserve the existing authorized bot-token reference and destination;
-the shared receiver remains unchanged. Confirm the new contact point reads back its bot token
-as present and `disable_notification: true` before running a census-scope apply.
+Agent-tier census and Goal Pipeline rules use the shared Services receiver with
+`omi-tier-silent`. Leave the shared receiver configuration unchanged; only the alert rules'
+notification settings are updated.
 
 Update **existing live rules only** via provisioning PUT; do not activate the
 committed-but-absent/pending Soniox rules. Compare the fleet export first and

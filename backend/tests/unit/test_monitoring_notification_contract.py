@@ -9,11 +9,10 @@ from pathlib import Path
 import pytest
 
 from scripts.redis_pager_route import (
-    CENSUS_INFO_RECEIVER,
     CENSUS_INFO_UID,
+    GOAL_PIPELINE_WARNING_UIDS,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
-    QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_RECEIVER,
     QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
@@ -67,8 +66,8 @@ def test_severity_timing_and_actionable_annotations():
                 assert labels['tier'] == labels['audience'] == 'agent'
                 assert severity == 'warning'
                 assert labels.get('paging_target') is None
-                assert settings.pop('mute_time_intervals', []) == [], uid
-                receiver = CENSUS_INFO_RECEIVER
+                assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
+                receiver = TELEGRAM_RECEIVER
             elif uid in QUEUE_SILENT_UIDS:
                 assert labels['owner'] == 'goal-pipeline'
                 assert labels['tier'] == labels['audience'] == 'agent'
@@ -77,7 +76,7 @@ def test_severity_timing_and_actionable_annotations():
                 assert rule['annotations']['owner'] == 'Pipeline'
                 assert rule['annotations']['review_by'] == '2026-12-23'
                 assert settings.pop('mute_time_intervals') == ['omi-tier-silent']
-                receiver = QUEUE_OWNER_RECEIVER
+                receiver = TELEGRAM_RECEIVER
             elif uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
                 page = uid in QUEUE_PAGE_INSTANCES
                 assert labels['owner'] == 'goal-pipeline'
@@ -85,8 +84,13 @@ def test_severity_timing_and_actionable_annotations():
                 assert severity == ('critical' if page else 'warning')
                 if page:
                     assert labels.get('paging_target') == QUEUE_TARGET
-                assert settings.pop('mute_time_intervals', []) == []
-                receiver = QUEUE_PAGE_RECEIVER if page else QUEUE_OWNER_RECEIVER
+                if page:
+                    assert settings.pop('mute_time_intervals', []) == []
+                    receiver = QUEUE_PAGE_RECEIVER
+                else:
+                    assert labels.get('audience') == 'agent'
+                    assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
+                    receiver = TELEGRAM_RECEIVER
             elif labels.get('tier') == 'agent':
                 assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
             else:
@@ -113,16 +117,21 @@ def test_severity_timing_and_actionable_annotations():
                 assert annotations['dashboard_url'].removeprefix('https://monitor.omi.me/d/') in dashboards, rule['uid']
 
 
-def test_census_info_telegram_profile_is_silent_without_changing_shared_receiver():
-    census = json.loads((NOTIFICATIONS / 'telegram-census-info-settings.json').read_text())
-    shared = json.loads((NOTIFICATIONS / 'telegram-settings.json').read_text())
-
-    assert census == {
-        'message': '{{ template "omi.telegram.message" . }}',
-        'parse_mode': 'None',
-        'disable_web_page_preview': True,
-        'disable_notification': True,
+def test_three_other_goal_pipeline_rules_use_the_shared_muted_receiver():
+    rules = {}
+    for path in [MONITORING / 'alert-rules.json', *sorted((MONITORING / 'alerts').glob('*.json'))]:
+        rules.update({rule['uid']: rule for rule in json.loads(path.read_text())})
+    assert GOAL_PIPELINE_WARNING_UIDS == {
+        'omi-batch-delivered-share-stale',
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
     }
+    for uid in GOAL_PIPELINE_WARNING_UIDS:
+        rule = rules[uid]
+        assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+        assert rule['notification_settings']['receiver'] == TELEGRAM_RECEIVER
+        assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    shared = json.loads((NOTIFICATIONS / 'telegram-settings.json').read_text())
     assert 'disable_notification' not in shared
 
 

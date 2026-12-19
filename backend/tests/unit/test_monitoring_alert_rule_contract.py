@@ -2328,7 +2328,7 @@ def test_pusher_pcm_refusals_are_sustained_agent_only_pressure():
 
 def test_paid_hold_pages_through_the_queue_publisher():
     from paging.publisher import QUEUE_ROUTES
-    from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_PAGE_INSTANCES, QUEUE_SILENT_UIDS
+    from paging.queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_SILENT_UIDS
 
     uid = 'omi-flow-cap-paid-hold-age'
     for rules in _all_rule_exports().values():
@@ -2339,7 +2339,7 @@ def test_paid_hold_pages_through_the_queue_publisher():
         assert (uid, queue) not in QUEUE_ROUTES
         assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
         assert rule['labels']['severity'] == 'warning'
-        assert rule['notification_settings']['receiver'] == QUEUE_OWNER_RECEIVER
+        assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
         assert rule['annotations']['owner'] == 'Pipeline'
         assert rule['annotations']['review_by'] == '2026-12-23'
