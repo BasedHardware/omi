@@ -92,14 +92,14 @@ service_tiers:
   omi:auto:chat-graph: standard
   omi:auto:chat-responses: standard
   omi:auto:chat-structured: standard
-  omi:auto:conv-action-items: standard
-  omi:auto:conv-app-result: standard
+  omi:auto:conv-action-items: flex_first
+  omi:auto:conv-app-result: flex_first
   omi:auto:conv-app-select: standard
   omi:auto:conv-discard: standard
   omi:auto:conv-folder: standard
   omi:auto:conv-structure: flex_first
   omi:auto:conversation-v3-live-title: standard
-  omi:auto:conversation-v3-outline: flex
+  omi:auto:conversation-v3-outline: flex_first
   omi:auto:conversation-v3-summary: flex
   omi:auto:conversation-v3-summary-open: standard
   omi:auto:daily-summary: flex

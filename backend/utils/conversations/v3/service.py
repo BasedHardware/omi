@@ -101,7 +101,8 @@ logger = logging.getLogger(__name__)
 # loses these races routinely. They answer the task and wake the owner again at the next minute
 # (one coalesced named task per owner-minute) instead of burning Cloud Tasks attempts on a 500.
 OUTLINE_BACKGROUND_BUDGET_SECONDS = 110
-OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
+# Keep 45s for Standard, 12s for Flex and 1s for dispatch overhead.
+OUTLINE_MIN_FLEX_BUDGET_SECONDS = 58
 OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 

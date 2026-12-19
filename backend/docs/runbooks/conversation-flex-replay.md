@@ -14,8 +14,23 @@ useful attempt fits. In scoped mode, only a confirmed receipt-free 429 can use
 the Standard reserve. Any other Flex failure ends scoped dispatch. Standard
 retries and failover share the caller's original deadline. Flex timeouts end
 dispatch in both modes because the provider may bill the timed-out call. The
-exception is the background V3 summary lane, which spends its Standard reserve
-after a Flex timeout so the summary still publishes.
+exceptions include background V3 summaries, action items and app results. They
+spend the Standard reserve on timeout to protect publication. Both calls may bill.
+
+SCA-4247 uses `flex_first` with a required backend budget for outline, app
+results and action items. Removing a lane from `LLM_GATEWAY_FLEX_FIRST_LANES`
+returns it to Standard. Setting `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off`
+disables all three. None uses legacy Flex when scoped retries are disabled.
+Deploy the matching gateway code and list together. Restore the prior list
+before rolling back to a gateway without the background-only guard.
+
+Only bounded background notes leases admit short tasks (27s cap, 14s Standard)
+and app results (57s cap, 40s Standard). Automatic finalization also admits app
+results in the shared derived-effects window. These calls and the new 58–60s
+outline window require healthy fleet admission. At 60s and above the existing
+outline policy applies. Keep the 15s publication reserve. Compare matched 24h
+Standard cost shares by lane and combined after full serving. Stop expansion
+above 5% Flex HTTP 429 or below a 60% relative reduction in Standard share.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
 non-manual outline with headroom before close + 2 hours, or one already past it
@@ -45,7 +60,7 @@ summaries on Standard. The backend still sends the summary budget while
 summary switch spends it on Flex. The paired replay turns both gateway switches on.
 The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
 Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
-counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins `LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1`,
+counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod includes memory-l1 and the three background-only lanes,
 which keeps conv-structure Standard-only (Margin, 2026-12-10). The v3 memory stage opens the
 `memory_l1` budget when its pass can wait the full 57 seconds; a Flex timeout there leaves the
 memory marker owed for the stage's retry. Only eligible

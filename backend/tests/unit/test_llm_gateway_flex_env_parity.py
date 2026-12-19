@@ -34,3 +34,8 @@ def test_conv_structure_is_not_a_prod_flex_first_lane():
     lanes = _chart_env().get('LLM_GATEWAY_FLEX_FIRST_LANES')
     assert lanes is not None
     assert 'omi:auto:conv-structure' not in {lane.strip() for lane in lanes.split(',')}
+
+
+def test_background_first_lanes_are_enabled_in_prod():
+    lanes = set(_chart_env()['LLM_GATEWAY_FLEX_FIRST_LANES'].split(','))
+    assert {'omi:auto:conversation-v3-outline', 'omi:auto:conv-app-result', 'omi:auto:conv-action-items'} <= lanes

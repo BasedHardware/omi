@@ -403,7 +403,7 @@ async def run(lane, destination):
                 executor.OUTLINE_FLEX_SWITCH: 'on',
                 executor.SUMMARY_FLEX_SWITCH: 'on',
                 executor.BACKGROUND_FLEX_SWITCH: 'on',
-                'LLM_GATEWAY_FLEX_FIRST_LANES': 'off',
+                executor.FLEX_FIRST_LANES_ENV_VAR: executor.OUTLINE_LANE,
                 'OMI_SYNTHETIC_REPLAY_KEY': 'synthetic',
             },
         ),

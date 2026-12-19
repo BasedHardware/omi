@@ -180,7 +180,10 @@ async def execute_chat_completion(
         )
     ):
         reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
-        if budget_ms > reserve_ms:
+        # Newly eligible short outline windows share the expansion gate. Preserve the original
+        # >=60s baseline even when the fleet has insufficient samples.
+        short_outline = serving_route.lane_id == OUTLINE_LANE and budget_ms < 60_000
+        if budget_ms > reserve_ms and (not short_outline or flex_admission.gate.allows()):
             flex_deadline = deadline_monotonic - reserve_ms / 1000.0
             # Preserve the pre-expansion summary window and the full Standard deadline.
             if serving_route.lane_id == V3_SUMMARY_LANE and budget_ms > 110_000 and not flex_admission.gate.allows():
@@ -573,6 +576,7 @@ def _flex_first_applies(
         and route.lane_id not in DREAM_LANES
         and lane_service_tier(route.lane_id) != 'flex'
         and route.lane_id not in V3_SUMMARY_LANES
+        and route.lane_id not in BACKGROUND_ONLY_FIRST
         and credential_context.mode != CredentialMode.BYOK
         and max_provider_attempts is None
         and 'service_tier' not in resolved_route.validated_request.forwarded_params
@@ -584,6 +588,10 @@ def _flex_first_applies(
 
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
+# These lanes also serve foreground calls. Never let the legacy path bypass caller intent.
+OUTLINE_LANE = 'omi:auto:conversation-v3-outline'
+CONVERSATION_EFFECT_LANES = frozenset({'omi:auto:conv-app-result', 'omi:auto:conv-action-items'})
+BACKGROUND_ONLY_FIRST = CONVERSATION_EFFECT_LANES | {OUTLINE_LANE}
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
 # Async desktop and daily-recap lanes: Standard p95 was 4-9s (desktop) and 16s (daily-summary)
 # on 2026-12-18 (ro-prod GMP, 24h), and their callers send a 55s budget under a 60s client timeout.
@@ -598,6 +606,8 @@ ASYNC_JOB_FLEX_LANES = frozenset(
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
     'omi:auto:memory-l1': 24_000,
+    'omi:auto:conv-action-items': 14_000,
+    'omi:auto:conv-app-result': 40_000,
     V3_SUMMARY_LANE: 42_000,
     'omi:auto:daily-summary': 30_000,
     'omi:auto:desktop-vertex-flash': 20_000,
@@ -615,7 +625,7 @@ SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
 # background summary is still published. The timed-out Flex call may also bill (at Flex rates); that is
 # cheaper than dropping the summary to a later retry, which pays Standard anyway.
 # The async job lanes answer a waiting caller, so a Flex timeout also falls back to Standard.
-FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | ASYNC_JOB_FLEX_LANES
+FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | ASYNC_JOB_FLEX_LANES | CONVERSATION_EFFECT_LANES
 
 
 def _enabled(name: str) -> bool:
@@ -627,10 +637,9 @@ def _switched_on(name: str) -> bool:
 
 
 def _background_flex_applies(resolved, route, credentials, max_attempts):
-    if route.lane_id == 'omi:auto:conversation-v3-outline':
-        if not _enabled(OUTLINE_FLEX_SWITCH):
-            return False
-    elif route.lane_id == V3_SUMMARY_LANE:
+    if route.lane_id in BACKGROUND_ONLY_FIRST and not _enabled(OUTLINE_FLEX_SWITCH):
+        return False
+    if route.lane_id == V3_SUMMARY_LANE:
         if not _switched_on(SUMMARY_FLEX_SWITCH):
             return False
     elif lane_service_tier(route.lane_id) == 'flex_first' and route.lane_id not in flex_first_lanes():

@@ -689,7 +689,7 @@ async def _finalize_admitted_conversation(
         elif derived_effects:
             with background_flex(
                 conversation.finished_at if background_flex_eligible else None,
-                features=frozenset({'memory_l1'}),
+                features=frozenset({'memory_l1', 'conv_app_result'}),
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])

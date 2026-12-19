@@ -6,7 +6,8 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
-from config.llm_spend import background_flex_retry_enabled
+from config.llm_spend import background_flex_retry_enabled, background_outline_flex_enabled
+from utils.other.request_deadline import request_deadline_absolute
 
 BUDGET_HEADER = 'X-Omi-Background-Flex-Budget-Ms'
 SUMMARY_BUDGET_HEADER = 'X-Omi-Background-Summary-Flex-Budget-Ms'
@@ -90,4 +91,12 @@ def budget_ms(feature: str) -> int:
     scope = _deadline.get()
     if scope is None or feature not in scope[1]:
         return 0
-    return max(0, int((scope[0] - monotonic()) * 1000))
+    remaining = max(0, int((scope[0] - monotonic()) * 1000))
+    if feature in {'conv_action_items', 'conv_app_result'}:
+        if request_deadline_absolute() is not None or not background_outline_flex_enabled():
+            return 0
+        # Leave 3s for transport inside 30s/60s callers. Do not send a short header
+        # that could shrink an ordinary Standard call without room for a Flex try.
+        minimum, cap = (26_000, 27_000) if feature == 'conv_action_items' else (52_000, 57_000)
+        return min(remaining, cap) if remaining > minimum else 0
+    return remaining

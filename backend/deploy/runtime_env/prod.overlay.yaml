@@ -16,9 +16,9 @@ overlay:
       # SCA-6906: background V3 summaries on scoped Flex; a Flex timeout spends the 42s Standard reserve
       # (David 2026-12-16, wave 1b). Keep in sync with the chart. Use 'off' to roll back.
       LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
-      # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); only memory-l1 is a Flex-first lane.
+      # SCA-4247: outline, app results and action items require a background budget even when listed.
       # Rollback: 'off' (no Flex-first lane) here and in the chart.
-      LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
+      LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
