@@ -239,7 +239,7 @@ func (x *exchange) stream(request context.Context, out Output, status int, reaso
 		return
 	}
 	ended := x.classify(ctx, err)
-	x.reason, x.undeclared = ended.reason, ended.undeclared
+	x.reason, x.undeclared, x.late = ended.reason, ended.undeclared, true
 }
 
 type streamWriter struct {

@@ -36,7 +36,8 @@ type Config struct {
 	// LogSalt keys the tenant hash in the request log line. At least 16 bytes.
 	LogSalt []byte
 	// QuietSuccess skips the request log line for a request that ended below 400 with no
-	// panic stack and no undeclared reason. The metrics still observe every request.
+	// panic stack, no undeclared reason and no failure after the status was sent (a body
+	// write or a stream error). The metrics still observe every request.
 	QuietSuccess bool
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.

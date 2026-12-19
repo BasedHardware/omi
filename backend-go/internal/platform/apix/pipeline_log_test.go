@@ -120,6 +120,30 @@ func TestQuietSuccessLogsOnlyFailures(t *testing.T) {
 	}
 }
 
+// A stream that fails after its 200 went out is still a failure: QuietSuccess logs it.
+func TestQuietSuccessLogsAStreamThatFailsAfterItsStatus(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{{"a clean stream", nil, 0}, {"a failed stream", errors.New("upstream reset"), 1}} {
+		b := newBench(t, unitOf(route("GET", "/v1/things/stream", streamPolicy(), streaming(
+			func(_ context.Context, _ apix.Call, w apix.StreamWriter) error {
+				if _, err := w.Write([]byte("data: 1\n\n")); err != nil {
+					return err
+				}
+				return tc.err
+			}))), withConfig(func(c *apix.Config) { c.QuietSuccess = true }))
+		if got := b.do(t, request{method: "GET", path: "/v1/things/stream", uid: testUID}); got.Code != http.StatusOK {
+			t.Fatalf("%s: got %d", tc.name, got.Code)
+		}
+		if lines := b.logs.lines(t); len(lines) != tc.want {
+			t.Errorf("%s: %d request lines, want %d", tc.name, len(lines), tc.want)
+		}
+	}
+}
+
 // D10. Python reads the environment at import and per call (ADMIN_KEY at
 // backend/utils/other/endpoints.py:170, HTTP_*_TIMEOUT at backend/main.py:169-199,
 // RATE_LIMIT_BOOST and RATE_LIMIT_SHADOW_MODE at backend/utils/rate_limit_config.py). The
