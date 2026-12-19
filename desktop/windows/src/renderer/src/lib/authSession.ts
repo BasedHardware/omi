@@ -9,6 +9,8 @@
 import { signOut } from 'firebase/auth'
 import { auth, onAuthStateChanged } from './firebase'
 import { toast } from './toast'
+import { advanceAuthSessionGeneration } from './authSessionScope'
+export { getAuthSessionGeneration } from './authSessionScope'
 
 // Firebase Auth error codes that mean the credential is permanently dead — the
 // JS-SDK equivalents of macOS's INVALID_REFRESH_TOKEN / USER_DISABLED /
@@ -67,18 +69,29 @@ export async function forceReauth(): Promise<void> {
   }
 }
 
+// Firebase's first onAuthStateChanged callback hydrates the initial persisted
+// session on launch; it is not a sign-in change and must not revoke in-flight
+// startup requests that started before it fired.
+let hasObservedInitialAuthState = false
+
 // Re-arm the guard whenever a user signs in, so a session death later in the same
 // app run can prompt again. Wrapped in try/catch: in the node/vitest fallback
 // `auth` (getAuth) this subscription may be a no-op stub.
 try {
   onAuthStateChanged(auth, (u) => {
+    if (hasObservedInitialAuthState) {
+      advanceAuthSessionGeneration()
+    } else {
+      hasObservedInitialAuthState = true
+    }
     if (u) reauthInFlight = false
   })
 } catch {
   /* non-browser env (vitest) — tests reset the guard via __resetReauthGuardForTest */
 }
 
-/** Test hook: reset the concurrent-401 guard (module state persists across tests). */
+/** Test hook: reset the concurrent-401 guard and initial-auth tracking (module state persists across tests). */
 export function __resetReauthGuardForTest(): void {
   reauthInFlight = false
+  hasObservedInitialAuthState = false
 }

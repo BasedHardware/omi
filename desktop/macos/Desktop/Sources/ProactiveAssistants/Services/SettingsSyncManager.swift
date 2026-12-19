@@ -1,5 +1,23 @@
 import Foundation
 
+protocol AssistantSettingsRemote: Sendable {
+  func get(authorization: RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  func update(_ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot) async throws
+    -> AssistantSettingsResponse
+}
+
+struct LiveAssistantSettingsRemote: AssistantSettingsRemote {
+  func get(authorization: RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse {
+    try await APIClient.shared.getAssistantSettings(authorizationSnapshot: authorization)
+  }
+
+  func update(_ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot) async throws
+    -> AssistantSettingsResponse
+  {
+    try await APIClient.shared.updateAssistantSettings(settings, authorizationSnapshot: authorization)
+  }
+}
+
 /// Manages bidirectional sync of assistant settings between local UserDefaults and the backend.
 /// Server values hydrate local settings, except this Mac's explicit screen-capture off.
 @MainActor
@@ -10,18 +28,34 @@ class SettingsSyncManager {
   private let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
   private let writeSettings:
     (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  private let applySettings: ((AssistantSettingsResponse) -> Void)?
+  private let localSettings: (() -> AssistantSettingsResponse)?
   private let refreshVoice: () async -> Void
+  private var localWriteRevision: UInt64 = 0
   private var captureIntentRevision: UInt64 = 0
   private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
-  private var captureWriteTask: Task<Void, Never>?
+  private var writeTail: (authorization: RuntimeOwnerAuthorizationSnapshot, task: Task<Void, Never>)?
 
-  private convenience init() {
-    self.init(
-      captureAuthorization: { RuntimeOwnerIdentity.captureAuthorizationSnapshot() },
-      authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent($0) },
-      readSettings: { try await APIClient.shared.getAssistantSettings(authorizationSnapshot: $0) },
-      writeSettings: { try await APIClient.shared.updateAssistantSettings($0, authorizationSnapshot: $1) },
-      refreshVoice: { await AssistantVoiceStore.shared.refresh() })
+  init(
+    remote: any AssistantSettingsRemote = LiveAssistantSettingsRemote(),
+    captureAuthorization: @escaping () -> RuntimeOwnerAuthorizationSnapshot? = {
+      guard AuthState.shared.isSignedIn else { return nil }
+      return RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    },
+    isCurrent: @escaping @Sendable (RuntimeOwnerAuthorizationSnapshot) -> Bool = {
+      RuntimeOwnerIdentity.isAuthorizationCurrent($0)
+    },
+    applySettings: ((AssistantSettingsResponse) -> Void)? = nil,
+    localSettings: (() -> AssistantSettingsResponse)? = nil,
+    refreshVoice: @escaping () async -> Void = { await AssistantVoiceStore.shared.refresh() }
+  ) {
+    self.captureAuthorization = captureAuthorization
+    self.authorizationIsCurrent = isCurrent
+    self.readSettings = { try await remote.get(authorization: $0) }
+    self.writeSettings = { try await remote.update($0, authorization: $1) }
+    self.applySettings = applySettings
+    self.localSettings = localSettings
+    self.refreshVoice = refreshVoice
   }
 
   init(
@@ -36,23 +70,33 @@ class SettingsSyncManager {
     self.authorizationIsCurrent = authorizationIsCurrent
     self.readSettings = readSettings
     self.writeSettings = writeSettings
+    self.applySettings = nil
+    self.localSettings = nil
     self.refreshVoice = refreshVoice
   }
 
   /// Pull settings from server and apply non-nil values to local singletons.
+  /// Fenced by the active runtime owner so an in-flight pull from Account A
+  /// cannot overwrite Account B's local assistant settings across a reauth switch.
   func syncFromServer() async {
-    guard let authorization = captureAuthorization() else { return }
+    guard let authorization = captureAuthorization(), authorizationIsCurrent(authorization) else { return }
+    let writeRevision = localWriteRevision
     let revision = captureIntentRevision
     let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
       let remote = try await readSettings(authorization)
-      guard authorizationIsCurrent(authorization) else { return }
+      guard authorizationIsCurrent(authorization), writeRevision == localWriteRevision else { return }
       // Activation can begin a read immediately before/after a notification click.
       // Its old account value must not undo a newer local choice or a pending PATCH.
-      applyRemoteSettings(
-        remote,
-        includeScreenAnalysis: revision == captureIntentRevision
-          && !readDuringCaptureWrite && pendingCaptureWrite?.owner != authorization)
+      if let applySettings {
+        applySettings(remote)
+      } else {
+        applyRemoteSettings(
+          remote,
+          includeScreenAnalysis: revision == captureIntentRevision
+            && !readDuringCaptureWrite && pendingCaptureWrite?.owner != authorization)
+      }
+      guard authorizationIsCurrent(authorization) else { return }
       await refreshVoice()
       guard authorizationIsCurrent(authorization) else { return }
       log("SettingsSyncManager: synced from server")
@@ -62,28 +106,39 @@ class SettingsSyncManager {
     }
   }
 
-  /// Push all current local settings to the server.
+  /// Push all current local settings to the server for the active runtime owner.
   func syncToServer() async {
-    await pushPartialUpdate(buildFromLocal())?.value
+    guard let authorization = captureAuthorization(), authorizationIsCurrent(authorization) else { return }
+    let settings = localSettings?() ?? buildFromLocal()
+    guard authorizationIsCurrent(authorization) else { return }
+    await enqueueUpdate(settings, authorization: authorization).value
   }
 
-  /// Fire-and-forget partial update to server.
+  /// Fire-and-forget partial update to server, fenced to the owner active when queued.
   @discardableResult
   func pushPartialUpdate(_ settings: AssistantSettingsResponse) -> Task<Void, Never>? {
-    guard let authorization = captureAuthorization() else { return nil }
+    guard let authorization = captureAuthorization(), authorizationIsCurrent(authorization) else { return nil }
+    return enqueueUpdate(settings, authorization: authorization)
+  }
+
+  private func enqueueUpdate(
+    _ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot
+  ) -> Task<Void, Never> {
+    localWriteRevision &+= 1
     let changesCapture = settings.shared?.screenAnalysisEnabled != nil
     if changesCapture {
       captureIntentRevision &+= 1
       pendingCaptureWrite = (captureIntentRevision, authorization)
     }
     let revision = captureIntentRevision
-    let previousWrite = changesCapture ? captureWriteTask : nil
+    // Preserve user-edit order within one authenticated session. A replacement
+    // session never waits behind an old account's suspended network request.
+    let previous = writeTail?.authorization == authorization ? writeTail?.task : nil
     let task = Task {
-      await previousWrite?.value
+      await previous?.value
       defer {
         if changesCapture, pendingCaptureWrite?.revision == revision {
           pendingCaptureWrite = nil
-          captureWriteTask = nil
           captureIntentRevision &+= 1
         }
       }
@@ -99,7 +154,7 @@ class SettingsSyncManager {
         logError("SettingsSyncManager: failed to push partial update", error: error)
       }
     }
-    if changesCapture { captureWriteTask = task }
+    writeTail = (authorization, task)
     return task
   }
 

@@ -3388,13 +3388,22 @@ final class DesktopAutomationActionRegistry {
       guard let id, !id.isEmpty else {
         return ["error": "missing id or marker match"]
       }
-      try await APIClient.shared.editMemory(id: id, content: content)
+      let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+      let replacement = try await APIClient.shared.editMemory(
+        id: id, content: content, authorizationSnapshot: authorization)
+      if let authorization {
+        try? await MemoryStorage.shared.applyEditedMemory(
+          originalID: id,
+          content: content,
+          replacement: replacement,
+          authorization: LocalMutationAuthorization { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) })
+      }
       if let page = try? await APIClient.shared.getMemoriesPage(limit: 100, offset: 0) {
         _ = try? await MemoryStorage.shared.syncServerMemories(page.memories)
       }
       return [
-        "edited": id,
-        "content": content,
+        "edited": replacement?.id ?? id,
+        "content": replacement?.content ?? content,
       ]
     }
 
