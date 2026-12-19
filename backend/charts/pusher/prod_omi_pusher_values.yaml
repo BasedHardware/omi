@@ -665,9 +665,6 @@ env:
     value: "parakeet,modulate-velma-2"
   - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
-  # SCA-3656 kill: K-043 seam eval failed; send full audio to batch and pre-recorded vendors. Rollback: remove.
-  - name: BATCH_VENDOR_VAD_SLICING_ENABLED
-    value: "0"
   - name: STT_SERVICE_MODELS
     value: "modulate-velma-2,soniox"
   - name: RAPID_API_KEY
