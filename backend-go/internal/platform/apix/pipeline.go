@@ -370,6 +370,9 @@ func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Ti
 	elapsed := s.clock.Now().Sub(start)
 	facts.DurationMillis = elapsed.Milliseconds()
 	s.metrics.observe(facts.Unit, facts.Route, facts.Method, facts.Status, Reason(facts.Reason), elapsed.Seconds())
+	if s.cfg.QuietSuccess && facts.Status < http.StatusBadRequest && facts.Stack == "" && !facts.Undeclared {
+		return
+	}
 	level := slog.LevelInfo
 	if facts.Status >= http.StatusInternalServerError {
 		level = slog.LevelError

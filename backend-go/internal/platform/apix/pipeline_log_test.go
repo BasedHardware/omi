@@ -89,6 +89,37 @@ func TestD6LogLineCarriesNoUID(t *testing.T) {
 	}
 }
 
+// QuietSuccess drops the line for a request that ended below 400. Refusals, faults and
+// panics still log, and the counter still observes the successful request.
+func TestQuietSuccessLogsOnlyFailures(t *testing.T) {
+	t.Parallel()
+	fault := func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
+		return apix.Output{}, errors.New("write failed")
+	}
+	b := newBench(t, unitOf(
+		route("POST", "/v1/things/{id}", userPolicy(), echo),
+		route("PUT", "/v1/things/{id}", userPolicy(), fault),
+		route("DELETE", "/v1/things/{id}", userPolicy(), failing(&apix.Error{Status: 404, Reason: reasonNotFound})),
+		route("PATCH", "/v1/things/{id}", userPolicy(), func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
+			panic("boom")
+		}),
+	), withConfig(func(c *apix.Config) { c.QuietSuccess = true }))
+	for _, method := range []string{"POST", "PUT", "DELETE", "PATCH"} {
+		b.do(t, request{method: method, path: "/v1/things/7", uid: testUID})
+	}
+	var statuses []float64
+	for _, line := range b.logs.lines(t) {
+		status, _ := line["status"].(float64)
+		statuses = append(statuses, status)
+	}
+	if len(statuses) != 3 || statuses[0] != 500 || statuses[1] != 404 || statuses[2] != 500 {
+		t.Fatalf("logged statuses %v, want the fault, the refusal and the panic", statuses)
+	}
+	if n := b.requests(t, "things", "/v1/things/{id}", "POST", "2xx", apix.ReasonAdminImpersonation); n != 1 {
+		t.Fatalf("the quiet success was not counted: %v", n)
+	}
+}
+
 // D10. Python reads the environment at import and per call (ADMIN_KEY at
 // backend/utils/other/endpoints.py:170, HTTP_*_TIMEOUT at backend/main.py:169-199,
 // RATE_LIMIT_BOOST and RATE_LIMIT_SHADOW_MODE at backend/utils/rate_limit_config.py). The
