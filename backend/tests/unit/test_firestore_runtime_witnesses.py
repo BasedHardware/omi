@@ -400,6 +400,28 @@ def test_vector_repair_worker_is_not_wired(discovered_vector_repair_references, 
     assert not _vector_repair_wiring_errors(discovered_vector_repair_references, vector_repair_registrations)
 
 
+def test_discovery_keeps_utf8_callers_and_registrations_on_legacy_locales(tmp_path, monkeypatch):
+    consumer = tmp_path / 'consumer.py'
+    schedule = tmp_path / 'workflow.yml'
+    consumer.write_text(
+        '# repair \u2014 worker\nfrom database.worker import run\ndef tick():\n    run()\n', encoding='utf-8'
+    )
+    schedule.write_text('# repair \u2014 job\nrun: python -m scripts.worker\n', encoding='utf-8')
+    read_text = Path.read_text
+
+    def legacy_read_text(path, encoding=None, **kwargs):
+        if path in (consumer, schedule) and encoding is None:
+            encoding = 'cp936'
+        return read_text(path, encoding=encoding, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', legacy_read_text)
+    targets = frozenset({'database.worker.run'})
+    key = 'consumer.py:tick:database.worker.run'
+    assert key in discover_callers(tmp_path, targets)
+    assert key in discover_target_references(tmp_path, targets)
+    assert discover_textual_registrations([schedule], ['scripts.worker']) == {str(schedule): ['scripts.worker']}
+
+
 def test_vector_repair_sentinel_flags_new_alias_reference(tmp_path):
     (tmp_path / 'consumer.py').write_text(
         'from database.memory_vector_repair_outbox_worker import lease_vector_repair_purge_outbox_records as lease\n'

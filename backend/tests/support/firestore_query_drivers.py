@@ -25,6 +25,7 @@ import socket
 import sys
 import unittest.mock
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -98,8 +99,12 @@ class _BlockedConnectionError(AssertionError):
     pass
 
 
-def _blocked_connect_factory(attempts: list[Any]) -> Callable[..., None]:
-    def _blocked_connect(self: Any, address: Any, *args: Any, **kwargs: Any) -> None:
+def _blocked_connect_factory(
+    attempts: list[Any], original_connect: Callable[..., Any], socketpair_connect: ContextVar[bool]
+) -> Callable[..., Any]:
+    def _blocked_connect(self: Any, address: Any, *args: Any, **kwargs: Any) -> Any:
+        if socketpair_connect.get():
+            return original_connect(self, address, *args, **kwargs)
         attempts.append(address)
         raise _BlockedConnectionError(f'network connection attempt during driver run: {address!r}')
 
@@ -111,18 +116,38 @@ def _block_all_sockets() -> Iterator[list[Any]]:
     """Fail loudly on any connect, including loopback (Redis is not loopback-safe here).
 
     Yields the list of attempted addresses; serving code that swallows the
-    raised error still leaves the attempt recorded.
+    raised error still leaves the attempt recorded. The standard library's
+    Windows ``socketpair`` fallback gets a narrow allowance for its internal
+    loopback connect so asyncio can create its self-pipe.
     """
     attempts: list[Any] = []
+    original_connect = socket.socket.connect
+    original_connect_ex = socket.socket.connect_ex
+    original_socketpair = socket.socketpair
+    socketpair_connect = ContextVar('firestore_driver_socketpair_connect', default=False)
 
     def _blocked_create_connection(*args: Any, **kwargs: Any) -> None:
         attempts.append(args[0] if args else kwargs.get('address'))
         raise _BlockedConnectionError('network connection attempt during driver run')
 
+    def _guarded_socketpair(*args: Any, **kwargs: Any) -> Any:
+        token = socketpair_connect.set(True)
+        try:
+            return original_socketpair(*args, **kwargs)
+        finally:
+            socketpair_connect.reset(token)
+
     with (
-        unittest.mock.patch.object(socket.socket, 'connect', _blocked_connect_factory(attempts)),
-        unittest.mock.patch.object(socket.socket, 'connect_ex', _blocked_connect_factory(attempts)),
+        unittest.mock.patch.object(
+            socket.socket, 'connect', _blocked_connect_factory(attempts, original_connect, socketpair_connect)
+        ),
+        unittest.mock.patch.object(
+            socket.socket,
+            'connect_ex',
+            _blocked_connect_factory(attempts, original_connect_ex, socketpair_connect),
+        ),
         unittest.mock.patch.object(socket, 'create_connection', _blocked_create_connection),
+        unittest.mock.patch.object(socket, 'socketpair', _guarded_socketpair),
     ):
         yield attempts
 
@@ -587,7 +612,7 @@ def discover_query_functions(database_root: str | Path) -> list[dict[str, Any]]:
     root = Path(database_root)
     rows: list[dict[str, Any]] = []
     for path in sorted(root.rglob('*.py')):
-        source = path.read_text()
+        source = path.read_text(encoding='utf-8')
         tree = ast.parse(source)
         functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for class_node in (n for n in tree.body if isinstance(n, ast.ClassDef)):
@@ -622,7 +647,8 @@ def discover_query_functions(database_root: str | Path) -> list[dict[str, Any]]:
             querying |= extra
         for name in sorted(querying):
             node = functions[name]
-            key = str(path.relative_to(root.parent).with_suffix('')).replace('/', '.') + '.' + name
+            module = '.'.join(path.relative_to(root.parent).with_suffix('').parts)
+            key = f'{module}.{name}'
             public = not name.split('.')[-1].startswith('_')
             rows.append(
                 {
@@ -661,7 +687,7 @@ def discover_target_references(
     for path in sorted(paths):
         relative = path.relative_to(root)
         module_dotted = relative.with_suffix('').as_posix().replace('/', '.')
-        source = path.read_text()
+        source = path.read_text(encoding='utf-8')
         if not any(re.search(rf'\b{re.escape(needle)}\b', source) for needle in needles):
             continue
         tree = ast.parse(source)
@@ -730,7 +756,7 @@ def discover_textual_registrations(paths: Iterable[str | Path], needles: Iterabl
         files = [candidate] if candidate.is_file() else sorted(p for p in candidate.rglob('*') if p.is_file())
         for path in files:
             try:
-                text = path.read_text()
+                text = path.read_text(encoding='utf-8')
             except (UnicodeDecodeError, OSError):
                 continue
             hits = [needle for needle in needles if needle in text]
@@ -743,7 +769,7 @@ def discover_textual_registrations(paths: Iterable[str | Path], needles: Iterabl
 def _source_function_nodes(path: str, mtime_ns: int, size: int) -> dict[str, ast.AST]:
     """Parse and index a stable source snapshot once for repeated digest checks."""
     del mtime_ns, size  # Included in the cache key to invalidate edited files.
-    tree = ast.parse(Path(path).read_text())
+    tree = ast.parse(Path(path).read_text(encoding='utf-8'))
     candidates: dict[str, ast.AST] = {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

@@ -10,6 +10,7 @@ or widened argument domains must fail.
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,51 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture(scope='module')
 def discovered_callers():
     return discover_conversation_callers(BACKEND_ROOT)
+
+
+def test_socket_guard_allows_only_socketpair_internal_connect(monkeypatch):
+    internal_address = ('127.0.0.1', 41001)
+    direct_address = ('127.0.0.1', 41002)
+    connected = []
+
+    def record_connect(sock, address):
+        connected.append(address)
+
+    def fallback_socketpair():
+        client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            client.connect(internal_address)
+        finally:
+            client.close()
+        return object(), object()
+
+    monkeypatch.setattr(socket.socket, 'connect', record_connect)
+    monkeypatch.setattr(socket, 'socketpair', fallback_socketpair)
+
+    with _block_all_sockets() as attempts:
+        socket.socketpair()
+        client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            with pytest.raises(AssertionError, match='network connection attempt'):
+                client.connect(direct_address)
+        finally:
+            client.close()
+
+    assert connected == [internal_address]
+    assert attempts == [direct_address]
+
+
+def test_socket_guard_allows_runtime_socketpair():
+    with _block_all_sockets() as attempts:
+        left, right = socket.socketpair()
+        try:
+            left.sendall(b'x')
+            assert right.recv(1) == b'x'
+        finally:
+            left.close()
+            right.close()
+
+    assert not attempts
 
 
 def test_witnesses_cover_the_discovered_call_surface(discovered_callers):
