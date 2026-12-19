@@ -736,12 +736,14 @@ visibility edges but do not renew a lease or opt into detail translation.
 ### Soniox idle transport
 
 Soniox bills a real-time stream for every connected second, keepalive silence
-included, so the idle close is default-on. `SONIOX_IDLE_CLOSE_SECONDS` defaults
-to `45` seconds, the value prod listen ran since 2026-10-06; `0`, a negative
-value, `inf` or `off`/`false` is the kill switch and preserves the
+included, so the idle close is default-on. The code default for
+`SONIOX_IDLE_CLOSE_SECONDS` is `45` seconds, the value prod listen ran since
+2026-10-06; prod listen pins `20` seconds (SCA-3656, 2026-12-18) and dev or
+other hosts keep the code default. Rollback removes the pin or sets `45`. `0`,
+a negative value, `inf` or `off`/`false` is the kill switch and preserves the
 always-connected adapter and keepalive wire behavior. Unset, blank or unreadable
 values keep the default. Positive values below `20` seconds clamp to `20`, with
-one warning per process. No environment overrides it.
+one warning per process.
 
 Two triggers start a planned close:
 

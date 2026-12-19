@@ -10,6 +10,17 @@
     }
   },
   "routePreconditions": {
+    "sync-upload": {
+      "why": "Only established targetless ordinary WALs may enter apid. Match backend-sync's ledger, decode and backfill policy.",
+      "routes": ["POST /v2/sync-local-files"],
+      "backendEnv": {
+        "sameAsApid": ["FAIR_USE_ENABLED", "BATCH_PIPELINE_ENABLED", "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "SYNC_BACKFILL_ENABLED", "SYNC_LEDGER_FENCE_MODE", "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED"],
+        "defaultOn": ["SYNC_DECODE_FAILURE_TERMINAL_REFUSAL"],
+        "unset": ["SYNC_CONTENT_ID_SECRET"],
+        "secretRefs": ["GO_BATCH_SESSION_UID_ALLOWLIST", "ENCRYPTION_SECRET"]
+      },
+      "byHand": ["Verify workerd receipt lookup and backend-sync replay, the direct backend-sync origin, matching protected-owner and encryption secret references, SQL admission grants and staging bucket permissions before loading."]
+    },
     "review-surface": {
       "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
       "routes": ["GET /v1/entities", "GET /v1/review/changes"],
@@ -532,6 +543,76 @@
       "guards": [
         {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "headerMatches": [{"headerName": "X-Omi-Recording-Detail", "exactMatch": "1"}]},
         {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]}
+      ]
+    },
+    {
+      "name": "sync-upload",
+      "incumbentBackendService": "custom-domains-api-omi-me-backend-sync-49a4-be",
+      "dailyRequests": {"count": 3556266, "source": "BigQuery backend-sync POST total, 24 h ending 2026-12-15T03:51:17Z, flip-readiness apid.md. Status mix unavailable. Size the gate at the minimum logged share."},
+      "slo": {"maxPodRestarts": 0, "maxMemoryRatio": 0.8},
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
+        {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"},
+        {"name": "GO_BATCH_SESSION_UID_ALLOWLIST", "secret": "prod-omi-backend-secrets", "key": "GO_BATCH_SESSION_UID_ALLOWLIST"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "REVIEW_SURFACE_MODE", "value": "on"},
+        {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
+        {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
+        {"name": "FIRESTORE_READ_LEVERS", "value": "{\"conversation_list_cursor\":100,\"conversation_list_bookmark\":100,\"deletion_marker_cache\":100}"},
+        {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
+        {"name": "HTTP_GET_TIMEOUT", "value": "30"},
+        {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
+        {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "value": "86400"},
+        {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
+        {"name": "ENRICHMENT_MAX_AGE_HOURS", "value": "72"},
+        {"name": "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "value": "true"},
+        {"name": "CONVERSATIONS_V3", "value": "on"},
+        {"name": "CONVERSATIONS_V3_STAGE", "value": "all"},
+        {"name": "OMI_HOME_VISIBILITY_INDEX_STAGE", "value": "beta"},
+        {"name": "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT", "value": "2026-12-02T05:15:00Z"},
+        {"name": "GO_BATCH_SESSION_BUCKET", "value": "based-hardware-batch-pipeline-staging"},
+        {"name": "GO_BATCH_SESSION_NAMESPACE", "value": "batch_pipeline_prod"},
+        {"name": "FAIR_USE_ENABLED", "value": "true"},
+        {"name": "BATCH_PIPELINE_ENABLED", "value": "true"},
+        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},
+        {"name": "SYNC_BACKFILL_ENABLED", "value": "true"},
+        {"name": "SYNC_LEDGER_FENCE_MODE", "value": "legacy"},
+        {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "true"}
+      ],
+      "iam": ["Requires independently verified SQL admission and GCS staging access. Reader grants alone are insufficient."],
+      "routes": [
+        {"unit": "synchttp-upload", "method": "POST", "pattern": "/v2/sync-local-files"}
+      ],
+      "guards": [
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "conversation_id", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "recording_session_id", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "repair_job_id", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "end_id", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "audio_start_seconds", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "queryParameterMatches": [{"name": "audio_end_seconds", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-BYOK-OpenAI", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-BYOK-Anthropic", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-BYOK-Gemini", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-BYOK-OpenRouter", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-BYOK-Deepgram", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Phone-First", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Capture-Evidence", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Sync-Capture-Manifest", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Wal-Retry", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Wal-Coverage", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Wal-Coverage-Recovery", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Upload-Journal-Recovery", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Upload-Recovered", "presentMatch": true}]},
+        {"method": "POST", "pattern": "/v2/sync-local-files", "headerMatches": [{"headerName": "X-Omi-Shared-Receipt", "presentMatch": true}]}
       ]
     }
   ]
