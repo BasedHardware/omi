@@ -73,6 +73,12 @@ from models.action_item import (
 from utils.task_intelligence import task_links
 from utils.product_telemetry import emit_product_event
 from utils.observability.fallback import record_fallback
+from utils.observability.firestore_request_reads import (
+    ReadComponent,
+    RequestReadTrace,
+    bind_request_read_trace,
+    reset_request_read_trace,
+)
 
 router = APIRouter()
 
@@ -655,17 +661,36 @@ def get_action_items(
     # address an old result with the newer version it just created.
     cache_version = get_action_items_list_version(uid) if lever_enabled('action_items_page', uid) else None
     budget = list_read_budget_for_request(request, route='action-items')
-    action_items = action_items_db.get_action_items(
-        uid=uid,
-        conversation_id=conversation_id,
-        completed=completed,
-        start_date=start_date,
-        end_date=end_date,
-        due_start_date=due_start_date,
-        due_end_date=due_end_date,
-        limit=limit + 1,
-        offset=offset,
-        budget=budget,
+    filtered = any(v is not None for v in (conversation_id, start_date, end_date, due_start_date, due_end_date))
+    probe = completed is None and filtered and lever_enabled('action_items_filtered_legacy_probe', uid)
+    trace = RequestReadTrace()
+    token = bind_request_read_trace(trace)
+    try:
+        action_items = action_items_db.get_action_items(
+            uid=uid,
+            conversation_id=conversation_id,
+            completed=completed,
+            start_date=start_date,
+            end_date=end_date,
+            due_start_date=due_start_date,
+            due_end_date=due_end_date,
+            limit=limit + 1,
+            offset=offset,
+            budget=budget,
+            probe_filtered_legacy=probe,
+        )
+    finally:
+        reset_request_read_trace(token)
+    # Count only this cache miss, excluding auth. Compare count overhead with avoided scans.
+    logger.info(
+        'action_items_list_read filtered=%s probe=%s incomplete=%d completed=%d legacy=%d counts=%d truncated=%s',
+        filtered,
+        probe,
+        trace.components.get(ReadComponent.INCOMPLETE, 0),
+        trace.components.get(ReadComponent.COMPLETED, 0),
+        trace.components.get(ReadComponent.LEGACY, 0),
+        trace.components.get(ReadComponent.COUNT, 0),
+        budget.truncated,
     )
 
     truncated = budget.truncated

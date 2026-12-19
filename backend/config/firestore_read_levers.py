@@ -36,6 +36,7 @@ KNOWN_LEVERS = frozenset(
         'serving_config_cache',
         'candidates_page',
         'action_items_page',
+        'action_items_filtered_legacy_probe',  # app list only, cohort by owner uid
         'conversation_page',
         'backfill_task_reads',
         'historical_scan_memo',
