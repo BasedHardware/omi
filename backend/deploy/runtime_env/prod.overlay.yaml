@@ -2398,6 +2398,9 @@ overlay:
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
+            value: 'off'
+            category: rollout
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience

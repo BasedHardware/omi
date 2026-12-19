@@ -234,3 +234,50 @@ async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
         assert ledger not in store.rows
     assert store.rows['jobs', segment]['state'] == 'record_pending'
     assert not any(table in {'queues', 'intakes'} for table, _ in store.rows)
+
+
+@pytest.mark.parametrize('byok', [False, True])
+async def test_external_native_live_admission_preserves_sync_pin_and_funding(monkeypatch, byok):
+    import hashlib
+
+    uid = 'synthetic'
+    store: Any = MemoryStore()
+    store.namespace = 'batch_pipeline_test_live'
+    owner = ('owners', owner_key(uid))
+    pin = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
+    store.rows[owner] = dict(pin)
+    _, posts, sync_handle = await _sync_upload(monkeypatch, uid, store, owner)
+    content, segment, pending, staged, _ = _reserve_record(monkeypatch, store, uid)
+    store.client.rows['users', uid]['byok'] = {'active': byok}
+    store.rows['users', uid] = store.client.rows['users', uid]
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
+    pcm = bytes(4 * RATE)
+    ref = dict(
+        bucket='fixture',
+        path='fixture',
+        generation=1,
+        frames=2 * RATE,
+        start_frame=0,
+        offset_frame=0,
+        pcm_sha256=hashlib.sha256(pcm).hexdigest(),
+    )
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **kw: (unit for unit in [(100, 2, [ref])]))
+    monkeypatch.setattr(live, 'read_reference', lambda *a, **kw: pcm)
+
+    def workerd(method, path, owner_id, body=None, **kwargs):
+        assert method == 'POST' and path == go_session.ADMISSION_PATH and owner_id == uid
+        wire = json.loads(body)
+        assert wire['kind'] == 'native_record' and wire['lane'] == 'fresh'
+        assert wire['chunks'][0]['meta']['engine_epoch'] == 7
+        handle = 'bp_go_' + wire['chunk_keys'][0]
+        posts.append(handle)
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': handle}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    result = await live.admit_recording(store, pending, now=110)
+    assert result['outcome'] == ('batch' if byok else 'go')
+    assert posts == ([sync_handle] if byok else [sync_handle, result['job_id']])
+    assert bool(staged) == byok
+    assert store.rows['content', f'{uid}/{content}']['job_id'] == result['job_id']
+    assert pin_fields(store.rows[owner]) == pin

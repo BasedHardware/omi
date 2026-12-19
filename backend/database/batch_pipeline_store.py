@@ -181,6 +181,8 @@ class FirestoreTransaction:
         return cls(client, namespace, None)._ref('intakes', key)
 
     def _ref(self, table: str, key: str):
+        if table == 'users':
+            return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
             return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
