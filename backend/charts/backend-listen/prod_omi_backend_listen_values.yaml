@@ -1153,6 +1153,13 @@ affinity:
               operator: In
               values:
                 - high-cpu
+            # SCA-5987: us-central1-f has no pusher, workerd or batch nodes, so every hop
+            # from it crosses zones. Required, unlike the n4 preference below, because the
+            # autoscaler ignores soft affinity. Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f
     # Soft preference only: the required labels above still admit the N2
     # fallback/rescue pools, so peak capacity and availability cannot
     # regress. Without this term the scheduler spreads evenly across every

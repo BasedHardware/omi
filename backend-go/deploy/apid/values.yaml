@@ -66,3 +66,5 @@ canary:
   # secretEnv references an existing Secret key ({name, secret, key}); env is literal ({name, value}).
   secretEnv: []
   env: []
+# Pod affinity, rendered as given (SCA-5987: values-prod.yaml excludes us-central1-f).
+affinity: {}

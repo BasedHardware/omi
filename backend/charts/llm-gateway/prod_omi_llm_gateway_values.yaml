@@ -256,3 +256,9 @@ affinity:
               operator: In
               values:
                 - prod
+            # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch
+            # nodes (every hop crosses zones). Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f

@@ -200,6 +200,7 @@ def test_prod_pool_placement_preserves_current_cpu_pools(chart):
     terms = pod['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms']
     expressions = terms[0]['matchExpressions']
     labels = {e['key']: e['values'] for e in expressions}
+    operators = {e['key']: e['operator'] for e in expressions}
     assert labels['service'] == [chart]
     assert labels['env'] == ['prod']
     assert 'cloud.google.com/gke-nodepool' not in labels
@@ -213,7 +214,12 @@ def test_prod_pool_placement_preserves_current_cpu_pools(chart):
         assert 'topologySpreadConstraints' not in pod
         assert not pod.get('tolerations')
         expected = {'service': [chart], 'env': ['prod']}
-        expected.update({'type': ['high-cpu']} if chart == 'backend-listen' else {'version': ['v3']})
+        if chart == 'backend-listen':
+            # SCA-5987: required, because the autoscaler ignores the soft n4 preference.
+            expected.update({'type': ['high-cpu'], 'topology.kubernetes.io/zone': ['us-central1-f']})
+            assert operators['topology.kubernetes.io/zone'] == 'NotIn'
+        else:
+            expected.update({'version': ['v3']})
         assert labels == expected
 
 
