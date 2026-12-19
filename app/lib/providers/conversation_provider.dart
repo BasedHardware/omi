@@ -289,6 +289,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   @visibleForTesting
   Future<bool> Function(String conversationId)? conversationDeleteFetcherOverride;
 
+  @visibleForTesting
+  Future<MergeAdmission> Function(List<String> conversationIds)? mergeAdmissionOverride;
+
   ConversationProvider({
     ConversationListFetcher? conversationListFetcher,
     ConversationLifecycleFetcher? conversationLifecycleFetcher,
@@ -417,6 +420,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     _mergeWatchers.clear();
     _pendingMerges.clear();
+    // The journal would otherwise restore these watches on the next sign-in to this account.
+    final journalOwner = _mergeJournalOwner ?? SharedPreferencesUtil().uid;
+    if (journalOwner.isNotEmpty) unawaited(ConversationMergeJournal.clear(journalOwner));
     _mergedAwayConversationIds.clear();
     _mergeJournalOwner = null;
     _mergeJournalOrigin = null;
@@ -1802,7 +1808,12 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _updateConversationProjections(conversation);
   }
 
+  /// Returns index -1 (with the row's day) when [conversation] is deleted or pending deletion: a chat
+  /// citation must not put it back on Home or in Siri.
   (int, DateTime) addConversationWithDateGrouped(ServerConversation conversation) {
+    if (_isHiddenByDelete(conversation.id)) {
+      return (-1, conversationLocalDayKey(conversation.startedAt ?? conversation.createdAt));
+    }
     conversation = _retainingHomeStep(conversation);
     conversations.insert(0, conversation);
     SiriIntegration.current.queueUpsertConversations([conversation]);
@@ -2476,7 +2487,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final origin = Env.apiBaseUrl;
     // Call merge API. Its admission may succeed even if the response is lost;
     // an observational watch never resubmits a destructive merge.
-    final response = await mergeConversations(idsToMerge);
+    final (:response, :rejected) = await (mergeAdmissionOverride ?? mergeConversations)(idsToMerge);
     if (generation != _sessionGeneration ||
         !_isSignedIn() ||
         SharedPreferencesUtil().uid != owner ||
@@ -2487,7 +2498,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     if (response == null) {
       PlatformManager.instance.analytics.conversationMergeFailed(idsToMerge);
-      watchMerge(idsToMerge);
+      // A 4xx admitted nothing: watching would show these rows as merging until the watch expires,
+      // and its journal would bring that back on every refresh.
+      if (!rejected) watchMerge(idsToMerge);
       if (conversationIds != null) {
         for (final id in conversationIds) {
           mergingConversationIds.remove(id);
@@ -2568,7 +2581,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _pendingMerges[key] = (ids: List.of(ids), target: targetId);
     mergingConversationIds.addAll(ids);
     unawaited(_persistMergeWatches());
-    _mergeWatchers[key] = ConversationMergeWatch(
+    late final ConversationMergeWatch watch;
+    _mergeWatchers[key] = watch = ConversationMergeWatch(
       sourceIds: List.of(ids),
       targetId: targetId,
       fetch: _mergeConversationFetcher,
@@ -2616,6 +2630,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
             });
           }
         } else {
+          // No target and the sources are still here, not merging: the merge never took. Drop the
+          // journal row so later refreshes do not show these rows as merging again.
+          if (targetId == null && watch.sourcesPresentNotMerging) {
+            await _queueConversationPersistence(() async {
+              if (!current() || _mergeWatchers.containsKey(key)) return;
+              _pendingMerges.remove(key);
+              await _persistMergeWatches();
+            });
+          }
           await _fetchNewConversations(restoreMergeWatches: false);
         }
       },
