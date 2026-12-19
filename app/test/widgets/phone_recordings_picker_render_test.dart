@@ -35,7 +35,8 @@ void main() {
   setUpAll(loadFonts);
 
   testWidgets('a backlog is browsed by day, searched, and picked one recording at a time', (tester) async {
-    final today = DateTime.now();
+    // Search also matches times. Keep the target day (14) distinct from other clips' hours and minutes.
+    final anchor = DateTime(2026, 12, 15);
     var n = 0;
     Wal clip(DateTime start, int seconds, {bool fromOmi = false}) => Wal(
           timerStart: start.millisecondsSinceEpoch ~/ 1000,
@@ -50,7 +51,7 @@ void main() {
           originalStorage: fromOmi ? WalStorage.flashPage : null,
         );
     DateTime at(int daysAgo, int hour, int minute) =>
-        DateTime(today.year, today.month, today.day - daysAgo, hour, minute);
+        DateTime(anchor.year, anchor.month, anchor.day - daysAgo, hour, minute);
     final meeting = clip(at(1, 15, 45), 4 * 60);
     final sync = _Sync([
       clip(at(0, 8, 10), 75),

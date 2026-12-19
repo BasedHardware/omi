@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "SCA-9894 fixes calendar-dependent test data in the phone recordings picker widget test. App behavior is unchanged."
+}
