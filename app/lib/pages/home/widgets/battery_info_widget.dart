@@ -213,7 +213,8 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                           ? PendantAbsence.instance.absenceStartedAt(SharedPreferencesUtil().uid)
                           : null,
                       connecting: isConnecting,
-                      deviceCurrent: saved == null ? null : () => _stillSaved(saved),
+                      deviceCurrent:
+                          saved == null ? null : (id) => (id == null || id == saved.device.id) && _stillSaved(saved),
                       onReconnect: () => context.read<DeviceProvider>().reconnectSavedDeviceFromUser('phone_mic_sheet'),
                       onDeviceSettings: () => routeToPage(context, const ConnectedDevice()),
                       onConnectDevice: () => unawaited(_connectDevice()),

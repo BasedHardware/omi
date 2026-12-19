@@ -583,7 +583,9 @@ void main() {
         await openSheet(tester);
         // A tap that lands before the sheet has redrawn is refused too.
         final stale = tester.widget<OmiButton>(connect).onPressed!;
+        final settings = tester.widget<GestureDetector>(find.byKey(const Key('phone_mic_sheet_settings'))).onTap!;
         await tester.runAsync(lose);
+        settings();
         stale();
         await tester.pump();
         expect(device(tester).userReconnects, 0);
@@ -592,6 +594,89 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       });
     }
+
+    void returnDevice(WidgetTester tester, String id) {
+      device(tester)
+        ..connectedDevice = pendant(id)
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+    }
+
+    for (final (change, id) in [
+      ('a replacement pendant', 'omi-2'),
+      ('an expired session', 'omi-1'),
+      ('another account that also connected it', 'omi-1'),
+      ('a different connection without a pairing change', 'omi-2'),
+    ]) {
+      testWidgets('automatic return after $change cannot restore the old card', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+        await openSheet(tester);
+        expect(title, findsOneWidget);
+        final lose = losses[change];
+        if (lose != null) {
+          await tester.runAsync(lose);
+          await tester.pump();
+          expect(title, findsNothing);
+        }
+        returnDevice(tester, id);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        if (change == 'a replacement pendant') await shoot(tester, 'replacement');
+        expect(title, findsNothing);
+        expect(status, findsNothing);
+        expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
+        expect(connectDevice, findsOneWidget);
+        await tester.pump(PhoneMicSheet.backHold);
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('automatic return of the saved Omi shows its battery and closes the sheet', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      expect(device(tester).userReconnects, 0);
+      await tester.pump(const Duration(milliseconds: 300));
+      await shoot(tester, 'matching');
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a direct switch between connected devices cancels the saved card dismissal', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      returnDevice(tester, 'omi-2');
+      await tester.pump();
+      expect(title, findsNothing);
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(connectDevice, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('owner loss during the automatic return cancels the pending dismissal', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      await tester.runAsync(losses['an expired session']!);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(connectDevice, findsOneWidget);
+      expect(title, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
 
     testWidgets('a pairing lost while Connect runs drops the device, and Try Again never shows', (tester) async {
       await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
