@@ -7,6 +7,7 @@ verify held grants without importing the recovery provider/projection stack.
 from typing import Any
 
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from utils.sync.capture import chunk_identity
 
@@ -35,7 +36,9 @@ class RecoveryFence:
                 binding.owner_id, binding.source, binding.client_device_id, binding.is_locked, job['capture_at']
             )
         )
-        ids.update(value for value in (job.get('conversation_id'), binding.target_conversation_id) if value)
+        ids.update(job_privacy_conversation_ids(job))
+        if binding.target_conversation_id:
+            ids.add(binding.target_conversation_id)
         tx.check_privacy(binding.owner_id, ids, binding.privacy_generation)
         ledger = tx.get('content', f'{binding.owner_id}/{binding.content_id}')
         if (

@@ -982,7 +982,7 @@ def test_session_422_detail_keeps_retry_response(monkeypatch, caplog, tag, detai
     if detail:
         headers['X-Omi-Session-Rejection-Detail'] = detail
     respond = MagicMock(side_effect=lambda request: httpx.Response(422, headers=headers, content=b'private-body'))
-    counter = batch_rollout.INTAKE.labels('go', 'error', expected, batch_rollout._REVISION)
+    counter = batch_rollout.INTAKE.labels('go', 'error', expected, batch_rollout._REVISION, '')
     before = counter._value.get()
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr(go_session.httpx, 'stream', client.stream)

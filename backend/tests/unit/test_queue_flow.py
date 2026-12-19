@@ -167,3 +167,20 @@ def test_log_buckets_match_the_scraped_histogram_without_per_row_logging(monkeyp
     assert [(float(r['upper']), r['rows']) for r in rows] == [
         (bound, sum(age <= bound for age in (1, 600, 90 * 86400 + 1))) for bound in bounds
     ]
+
+
+def test_log_export_flushes_every_five_minutes_unless_overridden(monkeypatch):
+    from unittest.mock import Mock
+
+    for value, expected in ((None, 300.0), ('60', 60.0)):
+        timer = Mock()
+        monkeypatch.setattr(flow, 'Timer', timer)
+        monkeypatch.setattr(flow, '_timer', None)
+        monkeypatch.setattr(flow, '_pending', flow.Counts())
+        monkeypatch.setenv('K_SERVICE', 'backend')
+        if value is None:
+            monkeypatch.delenv('QUEUE_FLOW_FLUSH_SECONDS', raising=False)
+        else:
+            monkeypatch.setenv('QUEUE_FLOW_FLUSH_SECONDS', value)
+        flow.record_queue_rows('memory_outbox', 'in', 1)
+        assert timer.call_args.args[0] == expected
