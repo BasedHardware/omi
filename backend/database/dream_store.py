@@ -482,6 +482,7 @@ def finish(
     count_failure=False,
     reviewed=(),
     seeded=(),
+    reuse_snapshot=None,
     cleanup_cursor=None,
     now=None,
     firestore_client=None,
@@ -620,7 +621,8 @@ def finish(
                 if remaining_times:
                     frontier = min(frontier, min(remaining_times) - timedelta(microseconds=1))
             watermark = max(watermark, frontier)
-        encoded = _review_store().encode_doc(uid, {'source': settled})
+        source = {**settled, 'reuse_v1': reuse_snapshot} if success and reuse_snapshot else settled
+        encoded = _review_store().encode_doc(uid, {'source': source})
         stage_queue_rows(
             tx, 'dream_dirty', 'noop', len(waiting) - sum(s.reference.path in acknowledged_paths for s in waiting)
         )

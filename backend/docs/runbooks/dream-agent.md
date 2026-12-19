@@ -452,3 +452,42 @@ it to `false` to restore TTL handling and archive routing for new Review outcome
 expired active Short-term reads remain visible pending TTL adjudication.
 See [memory decision recovery](memory-decision-recovery.md) for incident evidence,
 backfill bounds and post-deployment verification.
+
+## Evidence reuse shadow (SCA-3654)
+
+Release can set `DREAM_EVIDENCE_REUSE_MODE=shadow` with
+`DREAM_EVIDENCE_REUSE_OWNER_SHA256S` containing approved comma-separated SHA256
+UID digests. Empty selects nobody. Roll back with `off`. Unset, invalid and
+`serve` all disable comparison. Only scheduled live passes participate. Review
+by 2027-01-02. The registry stops sampling on 2027-01-09.
+
+The next pass reads the previous unexpired successful run alongside previous
+notes. The lease transaction stores up to 25 proposal digests with both ordered
+votes and input fingerprints in the existing encrypted source (30-day expiry,
+owner deletion). No extra query, prompt injection or effect path. Searches
+and reads always run fresh. Both verifiers always use live responses.
+
+Group increases in `omi_dream_reuse_shadow_total` by result. Compare
+`omi_dream_reuse_shadow_items_total` within each group. A proposal with at
+least one supporting vote counts once. Divide live-only proposals (`missed`)
+by `live`, and prior-only proposals (`stale`) by `candidate`. Publish both
+fractions with counts. A zero denominator means insufficient evidence.
+These are disagreement signals. Review semantic equivalence and actual
+staleness before judging quality. Changed wording can change a fingerprint.
+
+Only `exact` has unchanged model history and window. The rolling day can make
+that group empty. `window_shift` and `history_changed` are diagnostic pairs
+with matching observed evidence and tool trace. Exclude them from reuse.
+An incomplete pass or changed search result cannot qualify. Verifier cost
+also requires matching role requests, batches and proposal fences.
+Divide exact by all observed priced microdollars in
+`omi_dream_reuse_shadow_micro_usd_total` per lane. This measures potential
+replacement value on successful calls. Reconcile failed and unknown attempts
+with gateway accounting. Measure local work with
+`omi_dream_reuse_shadow_seconds` and include storage overhead separately.
+
+Before serving, require Release approval and a separate serving change.
+Match 24 hours against the Nov 23 baseline ($121.19/day), aligning minute
+demand and measuring fallback and p95 by caller. Replay 4 vs 5 GSU with PAYG
+overflow using the minute trace. Keep 5 GSU and book $0 cash until settlement
+shows displaced paid traffic or a cheaper renewal.

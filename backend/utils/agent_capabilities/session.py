@@ -101,6 +101,7 @@ class Session:
     defect_sink: Any = None
     # Dream-only: async callable after each tool batch; True ends the loop like finish.
     after_execute: Any = None
+    observe_evidence: Any = None
 
     def __post_init__(self):
         if self.authority not in {'user', 'dream'}:
@@ -346,6 +347,8 @@ class Session:
                     pending_finish = parsed
                     finish_response_index = len(responses)
                     result = {'status': 'finish_pending'}
+                if self.observe_evidence is not None and isinstance(parsed, (Search, Read)):
+                    self.observe_evidence(parsed, result)
                 if result.get('errors') or result.get('complete') is False:
                     unresolved_rejections.add(identity)
                 else:
