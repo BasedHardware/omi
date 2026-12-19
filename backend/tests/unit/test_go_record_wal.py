@@ -335,12 +335,21 @@ def test_group_cannot_claim_after_pin(enabled):
     assert ('content', 'owner/one') not in store.rows
 
 
-def test_pin_cannot_strand_held_group(monkeypatch, enabled):
+@pytest.mark.parametrize('cause', ['coalescing_receipt', 'prior_custody', 'pin_state'])
+def test_handoff_refusal_preserves_custody_and_labels_the_gate(monkeypatch, enabled, cause):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
-    client = StrictFirestore({('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}})
-    with pytest.raises(pins.GoCohortRefused, match='coalescing'):
+    rows: dict[tuple[str, ...], dict] = {
+        ('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}
+    }
+    if cause == 'prior_custody':
+        rows['users', UID, 'sync_content_ledger_dev', 'wal'] = {'status': 'processing'}
+    if cause == 'pin_state':
+        rows['batch_pipeline_dev_owners', privacy_owner_key(UID)] = dict(OWNER, batch_engine='to_python')
+    client = StrictFirestore(rows)
+    with pytest.raises(pins.GoCohortRefused) as error:
         pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID, content_id='wal')
+    assert error.value.cause.value == cause
     assert not client.transactions[0].has_written
 
 

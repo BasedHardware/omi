@@ -105,8 +105,10 @@ class _Client:
 class _Blob:
     """GCS object metadata with PATCH semantics: changed fields only, a ``None`` metadata value deletes the key."""
 
-    def __init__(self, storage, name, *, temporary_hold=False, metadata=None, size=10):
+    def __init__(self, storage, name, *, temporary_hold=False, metadata=None, size=10, custom_time=None, bucket=None):
         self.storage, self.name, self.size = storage, name, size
+        self.bucket_name = bucket or holds.DEFAULT_STAGING_BUCKET
+        self.custom_time = custom_time
         self._stored = {"temporary_hold": temporary_hold, "metadata": dict(metadata or {})}
         self.metageneration = 1
         self.temporary_hold = temporary_hold
@@ -128,30 +130,56 @@ class _Blob:
         self.storage.patches.append(self.name)
 
 
+class _PagedBlobs:
+    """Mimic google.cloud.storage HTTPIterator with ``.pages``."""
+
+    def __init__(self, rows, page_size):
+        self._rows = rows
+        self._page_size = page_size or max(len(rows), 1)
+
+    @property
+    def pages(self):
+        for i in range(0, len(self._rows), self._page_size):
+            yield self._rows[i : i + self._page_size]
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
 class _Storage:
     def __init__(self):
-        self.blobs: dict[str, _Blob] = {}
+        self.blobs: dict[tuple[str, str], _Blob] = {}
         self.patches: list[str] = []
         self.fail_patch: set[str] = set()
         self.listed: list[tuple[str, str, int | None]] = []
 
-    def add(self, name, **kwargs):
-        self.blobs[name] = _Blob(self, name, **kwargs)
-        return self.blobs[name]
+    def add(self, name, *, bucket=None, **kwargs):
+        bucket_name = bucket or holds.DEFAULT_STAGING_BUCKET
+        blob = _Blob(self, name, bucket=bucket_name, **kwargs)
+        self.blobs[(bucket_name, name)] = blob
+        return blob
 
-    def list_blobs(self, bucket, prefix, max_results=None):
-        self.listed.append((bucket, prefix, max_results))
-        rows = [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix)]
+    def list_blobs(self, bucket, prefix, max_results=None, page_size=None):
+        self.listed.append((bucket, prefix, page_size if page_size is not None else max_results))
+        rows = [
+            blob for (b_name, name), blob in sorted(self.blobs.items()) if b_name == bucket and name.startswith(prefix)
+        ]
         for blob in rows:  # a fresh listing reflects what is stored, not unsaved local edits
             blob.temporary_hold = blob._stored["temporary_hold"]
             blob.metadata = dict(blob._stored["metadata"]) or None
-        return iter(rows[:max_results] if max_results is not None else rows)
+        if max_results is not None:
+            rows = rows[:max_results]
+        return _PagedBlobs(rows, page_size)
 
 
 OWNER_KEY = hashlib.sha256(UID.encode()).hexdigest()
 STAGED = f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-1/audio.enc"
 SESSION = f"batch-pipeline/batch_pipeline_prod/session-staging/owners/{OWNER_KEY}/seg-2/part.bin"
 OTHER = f"batch-pipeline/batch_pipeline_prod/owners/{hashlib.sha256(b'someone-else').hexdigest()}/seg/audio.enc"
+SYNC_REGULAR = f"syncing/{UID}/audio_fs320_1000.wav"
+SYNC_EXPIRING = f"syncing/{UID}/audio_fs320_2000.wav"
+SYNC_INCIDENT = f"_incident-hold-1022/syncing/{UID}/audio_fs320_3000.wav"
+SYNC_OTHER = "syncing/someone-else/audio_fs320_9999.wav"
 
 
 @pytest.fixture
@@ -160,6 +188,7 @@ def client(monkeypatch):
     fake.storage = _Storage()
     monkeypatch.setattr(holds, "_storage_client", lambda: fake.storage)
     monkeypatch.delenv(holds.STAGING_BUCKET_ENV, raising=False)
+    monkeypatch.delenv(holds.SYNCING_LOCAL_BUCKET_ENV, raising=False)
     monkeypatch.setattr(holds, "_firestore_client", lambda: fake)
     monkeypatch.setattr(account, "_firestore_client", lambda: fake)
     monkeypatch.setattr(holds, "_now", lambda: NOW)
@@ -199,6 +228,10 @@ def test_place_dry_run_writes_only_the_audit_record(client):
         "staging_objects": 0,
         "staging_already_held": 0,
         "staging_capped": False,
+        "syncing_local_objects": 0,
+        "syncing_local_already_held": 0,
+        "syncing_local_custom_time": 0,
+        "syncing_local_capped": False,
     }
 
 
@@ -459,13 +492,21 @@ def test_place_dry_run_counts_staging_objects_and_writes_nothing(client):
     client.storage.add(STAGED, size=100)
     client.storage.add(SESSION, size=50)
     client.storage.add(OTHER)
+    client.storage.add(SYNC_EXPIRING, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, size=40, custom_time=NOW)
+    client.storage.add(SYNC_OTHER, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, size=99)
     result, record = _run(holds.place, _ctx(), review_by=None)
     staging = result["staging"]
+    syncing = result["syncing_local"]
     assert staging["bucket"] == holds.DEFAULT_STAGING_BUCKET
     assert staging["objects"] == 2 and staging["bytes"] == 150 and staging["would_hold"] == 2
+    assert syncing["bucket"] == holds.DEFAULT_SYNCING_LOCAL_BUCKET
+    assert syncing["objects"] == 1 and syncing["bytes"] == 40 and syncing["custom_time_objects"] == 1
+    assert syncing["would_hold"] == 1
     assert client.storage.patches == []
-    assert {prefix for _, prefix, _ in client.storage.listed} == set(holds._staging_prefixes(UID))
-    assert all(limit == holds.STAGING_SCAN_LIMIT + 1 for _, _, limit in client.storage.listed[:1])
+    staging_prefixes = [prefix for bucket, prefix, _ in client.storage.listed if bucket == holds.DEFAULT_STAGING_BUCKET]
+    assert staging_prefixes == list(holds._staging_prefixes(UID))
+    assert staging_prefixes[0].startswith("batch-pipeline/batch_pipeline_prod/session-staging/")
+    assert all(page_size == holds.STAGING_PAGE_SIZE for _, _, page_size in client.storage.listed)
 
 
 def test_place_apply_sets_temporary_hold_and_legal_markers(client):
@@ -574,5 +615,220 @@ def test_status_reports_staging_hold_coverage(client):
 
 def test_staging_bucket_follows_the_runtime_binding(client, monkeypatch):
     monkeypatch.setenv(holds.STAGING_BUCKET_ENV, "based-hardware-dev-batch-pipeline-staging")
+    monkeypatch.setenv(holds.SYNCING_LOCAL_BUCKET_ENV, "syncing-local-development")
     _run(holds.status, _ctx())
-    assert {bucket for bucket, _, _ in client.storage.listed} == {"based-hardware-dev-batch-pipeline-staging"}
+    assert {bucket for bucket, _, _ in client.storage.listed} == {
+        "based-hardware-dev-batch-pipeline-staging",
+        "syncing-local-development",
+    }
+
+
+def test_paginated_staging_scan_place_and_release_exceeds_single_page(client, monkeypatch):
+    # Default STAGING_SCAN_LIMIT is None (unlimited pagination across multiple pages).
+    assert holds.STAGING_SCAN_LIMIT is None
+    monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 2)
+    monkeypatch.setattr(holds, "STAGING_PATCH_WORKERS", 4)
+    blobs = [
+        client.storage.add(f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-{i:02d}/audio.enc", size=10)
+        for i in range(7)
+    ]
+    result, record = _run(holds.place, _ctx(apply=True, ticket="ic-page"), review_by=None)
+    assert result["staging"]["objects"] == 7
+    assert result["staging"]["held"] == 7
+    assert result["staging"]["capped"] is False
+    assert all(b._stored["temporary_hold"] is True for b in blobs)
+    assert support_actions._content_free_summary(record.summary) == record.summary
+
+    status, _ = _run(holds.status, _ctx())
+    assert status["staging"]["objects"] == 7 and status["staging"]["legal_held"] == 7
+    assert status["staging"]["capped"] is False
+
+    released, rel_record = _run(holds.release, _ctx(apply=True, ticket="ic-page-rel"))
+    assert released["staging"]["released"] == 7 and released["staging"]["capped"] is False
+    assert all(b._stored == {"temporary_hold": False, "metadata": {}} for b in blobs)
+    assert support_actions._content_free_summary(rel_record.summary) == rel_record.summary
+
+
+def test_syncing_local_prioritizes_custom_time_and_preserves_operational_holds(client, monkeypatch):
+    monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 1)
+    monkeypatch.setattr(holds, "STAGING_PATCH_WORKERS", 1)
+    # SYNC_REGULAR sorts alphabetically BEFORE SYNC_EXPIRING, across separate pages.
+    regular = client.storage.add(SYNC_REGULAR, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, size=20)
+    expiring = client.storage.add(SYNC_EXPIRING, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, size=30, custom_time=NOW)
+    incident = client.storage.add(
+        SYNC_INCIDENT,
+        bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET,
+        size=40,
+        temporary_hold=True,
+        metadata={"operational": "incident_1022"},
+    )
+    other = client.storage.add(SYNC_OTHER, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, size=50)
+    staged = client.storage.add(STAGED, size=60)
+
+    result, record = _run(holds.place, _ctx(apply=True, ticket="ic-sync"), review_by=None)
+    assert result["syncing_local"]["objects"] == 3
+    assert result["syncing_local"]["held"] == 3
+    assert result["syncing_local"]["custom_time_objects"] == 1
+    assert result["staging"]["held"] == 1
+    # Expiring custom_time object must be patched BEFORE non-custom_time regular syncing-local and staging objects.
+    assert client.storage.patches.index(SYNC_EXPIRING) < client.storage.patches.index(SYNC_REGULAR)
+    assert client.storage.patches.index(SYNC_EXPIRING) < client.storage.patches.index(STAGED)
+    assert expiring._stored["temporary_hold"] is True
+    assert regular._stored["temporary_hold"] is True
+    assert incident._stored["metadata"]["legal_hold_prior_temporary_hold"] == "True"
+    assert incident._stored["metadata"]["operational"] == "incident_1022"
+    assert other._stored == {"temporary_hold": False, "metadata": {}}
+    assert support_actions._content_free_summary(record.summary) == record.summary
+
+    # Release restores operational hold on incident object and clears our holds everywhere.
+    rel, _ = _run(holds.release, _ctx(apply=True, ticket="ic-sync-rel"))
+    assert rel["syncing_local"]["released"] == 3
+    assert rel["staging"]["released"] == 1
+    assert regular._stored == {"temporary_hold": False, "metadata": {}}
+    assert expiring._stored == {"temporary_hold": False, "metadata": {}}
+    assert incident._stored == {"temporary_hold": True, "metadata": {"operational": "incident_1022"}}
+    assert staged._stored == {"temporary_hold": False, "metadata": {}}
+
+
+def test_release_can_finish_syncing_local_cleanup_after_hold_is_released(client):
+    sync_blob = client.storage.add(SYNC_EXPIRING, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, custom_time=NOW)
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    client.storage.fail_patch.add(SYNC_EXPIRING)
+    with pytest.raises(holds.HoldCommandError, match="rerun hold release"):
+        _run(holds.release, _ctx(apply=True))
+    assert client.docs[f"legal_holds/{UID}"]["active"] is False
+    assert sync_blob._stored["temporary_hold"] is True
+
+    client.storage.fail_patch.clear()
+    res, rec = _run(holds.release, _ctx(apply=True))
+    assert rec.summary["was_active"] is False and rec.summary["syncing_local_released"] == 1
+    assert sync_blob._stored == {"temporary_hold": False, "metadata": {}}
+    with pytest.raises(holds.HoldCommandError, match="no active legal hold"):
+        _run(holds.release, _ctx(apply=True))
+
+
+def test_staging_prefixes_put_all_session_staging_before_owners():
+    prefixes = holds._staging_prefixes(UID)
+    assert prefixes[0].startswith("batch-pipeline/batch_pipeline_prod/session-staging/")
+    assert prefixes[1].startswith("batch-pipeline/batch_pipeline_dev/session-staging/")
+    assert prefixes[2].startswith("batch-pipeline/batch_pipeline_prod/owners/")
+    assert prefixes[3].startswith("batch-pipeline/batch_pipeline_dev/owners/")
+
+
+def test_place_urgency_order_and_tmp_prefix_owner_boundary(client, monkeypatch):
+    monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 1)
+    monkeypatch.setattr(holds, "STAGING_PATCH_WORKERS", 1)
+    regular = client.storage.add(SYNC_REGULAR, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET)
+    expiring = client.storage.add(SYNC_EXPIRING, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, custom_time=NOW)
+    tmp_mine = client.storage.add(
+        f"/tmp/{UID}_11111111-2222-3333-4444-555555555555.wav",
+        bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET,
+        custom_time=NOW,
+    )
+    # Must NOT match: another UID sharing our UID as an underscore prefix.
+    tmp_other = client.storage.add(
+        f"/tmp/{UID}_other_11111111-2222-3333-4444-555555555555.wav",
+        bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET,
+        custom_time=NOW,
+    )
+    session = client.storage.add(SESSION)
+    owners = client.storage.add(STAGED)
+
+    result, _ = _run(holds.place, _ctx(apply=True, ticket="ic-order"), review_by=None)
+    assert result["syncing_local"]["held"] == 3
+    assert tmp_mine._stored["temporary_hold"] is True
+    assert tmp_other._stored["temporary_hold"] is False
+    # Exact urgency order: custom_time syncing-local -> session-staging -> regular syncing-local -> owners.
+    patches = client.storage.patches
+    assert patches.index(SYNC_EXPIRING) < patches.index(SESSION)
+    assert patches.index(tmp_mine.name) < patches.index(SESSION)
+    assert patches.index(SESSION) < patches.index(SYNC_REGULAR)
+    assert patches.index(SYNC_REGULAR) < patches.index(STAGED)
+    assert regular._stored["temporary_hold"] is True
+    assert expiring._stored["temporary_hold"] is True
+    assert session._stored["temporary_hold"] is True
+    assert owners._stored["temporary_hold"] is True
+
+
+def test_pass1_urgent_patch_failure_is_not_retried_or_double_counted_in_pass2(client, monkeypatch):
+    monkeypatch.setattr(holds, "STAGING_PATCH_WORKERS", 1)
+    client.storage.add(SYNC_REGULAR, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET)
+    client.storage.add(SYNC_EXPIRING, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET, custom_time=NOW)
+    client.storage.fail_patch.add(SYNC_EXPIRING)
+    with pytest.raises(holds.HoldCommandError, match="rerun hold place"):
+        _run(holds.place, _ctx(apply=True, ticket="ic-p1fail"), review_by=None)
+    (audit,) = _actions(client).values()
+    assert audit["summary"]["syncing_local_objects"] == 2
+    assert audit["summary"]["syncing_local_held"] == 1
+    assert audit["summary"]["syncing_local_failed"] == 1
+    assert client.storage.patches == [SYNC_REGULAR]
+
+
+def test_bucket_exception_preserves_committed_audit_counts_and_protects_other_bucket(client, monkeypatch):
+    staged = client.storage.add(STAGED)
+    session = client.storage.add(SESSION)
+    orig_list = client.storage.list_blobs
+
+    def flaky_list(bucket, prefix, **kwargs):
+        if bucket == holds.DEFAULT_SYNCING_LOCAL_BUCKET:
+            raise PermissionError("403 syncing-local")
+        return orig_list(bucket, prefix, **kwargs)
+
+    monkeypatch.setattr(client.storage, "list_blobs", flaky_list)
+    with pytest.raises(holds.HoldCommandError, match="syncing-local"):
+        _run(holds.place, _ctx(apply=True, ticket="ic-err"), review_by=None)
+    assert staged._stored["temporary_hold"] is True
+    assert session._stored["temporary_hold"] is True
+    (audit,) = _actions(client).values()
+    assert audit["outcome"] == "failed"
+    assert audit["summary"]["hold_written"] is True
+    assert audit["summary"]["staging_held"] == 2
+    assert audit["summary"]["syncing_local_error"] == "PermissionError"
+
+
+def test_capped_release_cleanup_retry_does_not_claim_no_active_hold(client, monkeypatch):
+    b1 = client.storage.add(f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-1/audio.enc")
+    b2 = client.storage.add(f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-2/audio.enc")
+    _run(holds.place, _ctx(apply=True, ticket="ic-cap"), review_by=None)
+    assert b1._stored["temporary_hold"] is True and b2._stored["temporary_hold"] is True
+
+    monkeypatch.setattr(holds, "STAGING_SCAN_LIMIT", 1)
+    with pytest.raises(holds.HoldCommandError, match="cap"):
+        _run(holds.release, _ctx(apply=True, ticket="ic-cap-r1"))
+    # Hold is now inactive, b1 is released, b2 is still held beyond STAGING_SCAN_LIMIT=1.
+    assert client.docs[f"legal_holds/{UID}"]["active"] is False
+    assert b1._stored["temporary_hold"] is False and b2._stored["temporary_hold"] is True
+
+    # A capped retry (with 0 marked inside the cap) must report the cap, NOT "no active legal hold".
+    with pytest.raises(holds.HoldCommandError, match="cap"):
+        _run(holds.release, _ctx(apply=True, ticket="ic-cap-r2"))
+    # Dry-run on capped inactive hold also reports capped rather than "no active legal hold".
+    dry, _ = _run(holds.release, _ctx(apply=False, ticket="ic-cap-dry"))
+    assert dry["staging"]["capped"] is True
+
+
+def test_iter_blob_pages_fallback_for_plain_iterators_and_pass2_concurrent_arrival(client, monkeypatch):
+    monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 2)
+    monkeypatch.setattr(holds, "STAGING_PATCH_WORKERS", 1)
+    items = [SimpleNamespace(name=f"obj-{i}") for i in range(5)]
+    plain_client = SimpleNamespace(list_blobs=lambda bucket, prefix, page_size=None: iter(items))
+    pages = list(holds._iter_blob_pages(plain_client, "b", "p/", page_size=2))
+    assert [len(p) for p in pages] == [2, 2, 1]
+
+    # Brand-new blob arriving between Pass 1 and Pass 2 stays coherent (held <= objects).
+    client.storage.add(SYNC_REGULAR, bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET)
+    orig_list = client.storage.list_blobs
+    sync_calls = {"n": 0}
+
+    def arriving_list(bucket, prefix, **kwargs):
+        if bucket == holds.DEFAULT_SYNCING_LOCAL_BUCKET and prefix == f"syncing/{UID}/":
+            sync_calls["n"] += 1
+            if sync_calls["n"] == 2:
+                client.storage.add(f"syncing/{UID}/audio_arrived.wav", bucket=holds.DEFAULT_SYNCING_LOCAL_BUCKET)
+        return orig_list(bucket, prefix, **kwargs)
+
+    monkeypatch.setattr(client.storage, "list_blobs", arriving_list)
+    res, rec = _run(holds.place, _ctx(apply=True, ticket="ic-arrive"), review_by=None)
+    assert res["syncing_local"]["held"] == 2
+    assert res["syncing_local"]["objects"] >= res["syncing_local"]["held"]
+    assert support_actions._content_free_summary(rec.summary) == rec.summary

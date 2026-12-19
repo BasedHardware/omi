@@ -115,6 +115,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 // mount registers every route that takes the session owner proof.
 func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
+	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
