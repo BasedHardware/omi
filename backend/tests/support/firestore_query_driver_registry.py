@@ -1916,6 +1916,12 @@ _add(
     )
 )
 _add(DriverEntry('database.daily_summaries.get_daily_summary_by_date', base={'uid': UID, 'date': '2026-01-01'}))
+_add(
+    DriverEntry(
+        'database.daily_summaries._count_quarantined_day_recordings',
+        base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
+    )
+)
 _add(DriverEntry('database.daily_summaries.get_day_recording_count', base={'uid': UID, 'start': T0, 'end': T1}))
 _add(
     DriverEntry(
