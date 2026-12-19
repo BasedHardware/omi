@@ -164,10 +164,5 @@ def record_wal_route_enabled() -> bool:
 
 
 def declared_server_batch_native_record_enabled() -> bool:
-    """Default on ops_kill (David approved 2026-12-19): route declared server_batch_only Record to Go workerd."""
-    return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true').strip().lower() not in {
-        'false',
-        '0',
-        'off',
-        'no',
-    }
+    """Opt in to new declared Record claims. Existing claims settle independently."""
+    return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'

@@ -1591,6 +1591,7 @@ def test_record_custody_marker_merges_without_replacing_revocation_state():
 
 
 def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_record, monkeypatch, caplog):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     go_native_record.reset_serving_effect()
     store = external_record
     store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
@@ -1613,6 +1614,7 @@ def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_reco
     )
     assert result and result['outcome'] == 'go'
     assert len(posts) == 1 and store.rows[FENCE]['server_batch_only'] is True
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
 
     before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed')._value.get()
     with caplog.at_level('INFO'):
@@ -1626,6 +1628,18 @@ def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_reco
         'event=go_native_record_completion mode=server_batch_declared outcome=completed speech_seconds=42.500' in m
         for m in caplog.messages
     )
+
+
+@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo'])
+def test_declared_record_requires_exact_opt_in(monkeypatch, raw):
+    key = 'GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'
+    if raw is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, raw)
+    assert not go_batch.declared_server_batch_native_record_enabled()
+    pending = pending_row(record_snapshot={'language': 'en', 'server_batch_only': True})
+    assert go_native_record.ineligible(pending, conversation(), units()) == 'server_batch_only_declared'
 
 
 def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, monkeypatch):
@@ -1654,6 +1668,7 @@ def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, 
 
 
 def test_declared_server_batch_holds_if_speech_seconds_missing(external_record, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     store = external_record
     store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
     store.rows[TARGET]['server_batch_only'] = True
@@ -1803,7 +1818,8 @@ def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firesto
     assert fair_use_calls[-1] == ('record_batch', [0.0, 37.5, 50.2])
 
 
-def test_claim_preserves_prior_committed_usage_across_reseal(external_record):
+def test_claim_preserves_prior_committed_usage_across_reseal(external_record, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     store = external_record
     store.rows[JOB]['record_snapshot'] = {'server_batch_only': True, 'language': 'en'}
     store.rows[TARGET]['server_batch_only'] = True
@@ -1932,6 +1948,7 @@ def test_partial_failure_settles_declared_capture_and_is_terminal(external_recor
 
 
 def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     store, _ = go_owned_store()
     store.rows[FENCE]['server_batch_only'] = True
     store.rows[TARGET]['record_upload_revision'] = 4
