@@ -207,3 +207,21 @@ func (t TenantReadTx) BatchAdmissionJobs(stage string, ids []string, limit int) 
 	}
 	return rows, nil
 }
+
+// RecentPendingAudio projects one page of the fenced owner's pending queue. The
+// owner_key is scheduler.owner_key, derived here rather than supplied by the caller.
+func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int) ([]map[string]any, error) {
+	if (stage != "dev" && stage != "prod") || limit < 1 || limit > 160 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_key", "==", digest(t.tx.owner)).Where("merge_pending", "==", true).
+		Where("capture_at", ">=", since).OrderBy("capture_at", firestore.Asc).OrderBy("segment_id", firestore.Asc).
+		Select("capture_at", "duration_seconds", "enqueued_at", "state", "compute_decision", "recovery_state").Limit(limit)
+	var rows []map[string]any
+	err := t.tx.each(q, func(r ScanRow) (bool, error) {
+		rows = append(rows, r.Fields)
+		return false, nil
+	})
+	return rows, err
+}

@@ -337,6 +337,7 @@ spec:
             {{- end }}
             - {name: BATCH_PIPELINE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_PERCENT, value: "0"}
+            - {name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED, value: {{ .Values.worker.liveAdmissionEnabled | quote }}}
             {{- if not (has "BATCH_PIPELINE_SHADOW_PERCENT" $preserveLiveEnv) }}
             - {name: BATCH_PIPELINE_SHADOW_PERCENT, value: {{ .Values.worker.shadowPercent | quote }}}
             {{- end }}
