@@ -115,9 +115,31 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility must declare the automatic push trigger and workflow_dispatch",
+            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch",
             CHECKER.validate(root),
         )
+
+    def test_missing_merge_group_is_rejected(self) -> None:
+        root = self.fixture_root()
+        workflow = root / ".github/workflows/release-eligibility.yml"
+        workflow.write_text(
+            workflow.read_text(encoding="utf-8").replace("  merge_group:\n    types: [checks_requested]\n", "", 1),
+            encoding="utf-8",
+        )
+        errors = CHECKER.validate(root)
+        self.assertIn(
+            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch", errors
+        )
+        self.assertIn("release eligibility must run on every merge group checks_requested event", errors)
+
+    def test_merge_group_range_must_use_group_shas(self) -> None:
+        root = self.fixture_root()
+        workflow = root / ".github/workflows/release-eligibility.yml"
+        workflow.write_text(
+            workflow.read_text(encoding="utf-8").replace("merge_group.base_sha", "before", 1),
+            encoding="utf-8",
+        )
+        self.assertIn("release eligibility must resolve the merge group base SHA", CHECKER.validate(root))
 
     def test_quoted_extra_trigger_is_rejected(self) -> None:
         root = self.fixture_root()
@@ -127,7 +149,7 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "release eligibility must declare the automatic push trigger and workflow_dispatch",
+            "release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch",
             CHECKER.validate(root),
         )
 

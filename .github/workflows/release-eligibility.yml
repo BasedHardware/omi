@@ -3,6 +3,11 @@ name: Release Eligibility
 on:
   push:
     branches: [main]
+  # Merge groups run the same verdict on the exact group commit, so a group
+  # that would turn main red is ejected before it lands (David 2026-12-19,
+  # ANX event:ev-c939df02e00757f5d8bd). Admission still reads only push runs.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +38,11 @@ jobs:
           if [[ "${{ github.event_name }}" == "push" ]]; then
             echo "before=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
             echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            echo "before=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"
+            echo "after=${{ github.event.merge_group.head_sha }}" >> "$GITHUB_OUTPUT"
+            # The queue ref is not main; use the SHA-bound evidence mode.
+            proof_ref="refs/heads/ci-evidence/${{ github.event.merge_group.head_sha }}"
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/release/?* ]]; then
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             head="$(git rev-parse --verify HEAD)"

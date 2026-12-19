@@ -108,8 +108,13 @@ def validate_workflow(text: str) -> list[str]:
             for match in re.finditer(r"(?m)^  (?P<key>[\"']?[A-Za-z_]+[\"']?):", on_block)
         ]
     )
-    if trigger_keys != ["push", "workflow_dispatch"]:
-        errors.append("release eligibility must declare the automatic push trigger and workflow_dispatch")
+    if trigger_keys != ["push", "merge_group", "workflow_dispatch"]:
+        errors.append("release eligibility must declare the automatic push and merge_group triggers and workflow_dispatch")
+    merge_group = re.search(r"(?m)^  merge_group:\n(?P<body>(?:    .*\n?)*)", text)
+    if merge_group is None or [line.strip() for line in merge_group.group("body").splitlines() if line.strip()] != [
+        "types: [checks_requested]"
+    ]:
+        errors.append("release eligibility must run on every merge group checks_requested event")
     require_fragment(
         errors, text, "name: Release Eligibility", "release eligibility workflow is missing its unique check name"
     )
@@ -148,6 +153,21 @@ def validate_workflow(text: str) -> list[str]:
         'echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"',
         "release eligibility must resolve the push event after SHA on automatic runs",
     )
+    for fragment, message in (
+        (
+            'echo "before=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"',
+            "release eligibility must resolve the merge group base SHA",
+        ),
+        (
+            'echo "after=${{ github.event.merge_group.head_sha }}" >> "$GITHUB_OUTPUT"',
+            "release eligibility must resolve the merge group head SHA",
+        ),
+        (
+            'proof_ref="refs/heads/ci-evidence/${{ github.event.merge_group.head_sha }}"',
+            "release eligibility must bind the merge group proof to its head SHA",
+        ),
+    ):
+        require_fragment(errors, text, fragment, message)
     require_fragment(
         errors,
         text,
