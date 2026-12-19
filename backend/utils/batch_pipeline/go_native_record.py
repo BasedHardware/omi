@@ -76,7 +76,7 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_drain import record_intake_priority
 from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
 from database.batch_go_privacy import GO_BATCH_CUSTODY
-from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
@@ -450,6 +450,65 @@ def _admission_time(fence, revision, now):
     return now
 
 
+def wants_lookup(job):
+    # Resolve the cohort outside the retried lease transaction.
+    return (
+        (job.get('record_snapshot') or {}).get('server_batch_only') is True
+        and not job.get('partial_coordinator')
+        and declared_server_batch_native_record_enabled()
+        and native_record_cohort_contains(job['owner_id'])
+    )
+
+
+def prepare_drain_marker(tx, job, lookup):
+    """Use the existing drain lease to index first submissions, even across rollback.
+
+    A lookup marker confers no authority. Materialize the full marker from the
+    durable ledger on the next lease before settlement, including after a crash.
+    """
+    marker = job.get(MARKER)
+    if marker == {'lookup': True}:
+        fence = tx.get('content', _fence_key(job['owner_id'], job['record_content_id']))
+        if go_owned(fence):
+            job[MARKER] = {
+                'handle': fence['job_id'],
+                **{
+                    k: fence[k]
+                    for k in (
+                        'claim_token',
+                        'engine_epoch',
+                        'upload_revision',
+                        'routed_at',
+                        'server_batch_only',
+                        'byok',
+                    )
+                    if k in fence
+                },
+            }
+            return
+        job.pop(MARKER)
+    if lookup and MARKER not in job:
+        job[MARKER] = {'lookup': True}
+
+
+def _claim_authority(tx, uid, cid, generation):
+    # With no job rewrite, explicitly run the same privacy authority inside
+    # the claim transaction. Reuse only snapshots exported by that live walk.
+    snapshots = {}
+    if hasattr(tx, 'transaction'):
+        assert_batch_write_allowed(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=generation,
+            snapshots=snapshots,
+        )
+    else:
+        tx.check_privacy(uid, (cid,), generation)
+    return snapshots
+
+
 def _claim(
     store,
     uid,
@@ -465,7 +524,7 @@ def _claim(
     enroll=False,
     declared_server_batch=False,
 ):
-    """Write the Go fence and marker before workerd sees audio.
+    """Write the Go fence with a durable job marker before workerd sees audio.
 
     ``lease_until`` is stored as ``submit_lease_until``; the caller derives its
     send cutoff from this same value.
@@ -516,7 +575,17 @@ def _claim(
             or record_identity(uid, cid) != (content, segment)
         ):
             return 'stale'
-        row = tx.get('conversations', f'{uid}/{cid}')
+        lookup = (
+            declared_server_batch
+            and not fence
+            and latest.get(MARKER) == {'lookup': True}
+            and not latest.get('capture_source_conversation_id')
+            and latest.get('journal_generation') is None
+        )
+        snapshots = _claim_authority(tx, uid, cid, latest['privacy_generation']) if lookup else {}
+        row = snapshots.get('conversations', {}).get(cid)
+        if row is None:
+            row = tx.get('conversations', f'{uid}/{cid}')
         barrier = require_record_audio_barrier(row)
         if (
             barrier['record_upload_revision'] != marker['upload_revision']
@@ -532,7 +601,7 @@ def _claim(
             if not external or external_evidence is None or (not enroll and owner[EXTERNAL_PIN] is not True):
                 return 'stale'
             # Account funding can change while the worker prepares the WAV.
-            account = tx.get('users', uid)
+            account = snapshots['user'] if 'user' in snapshots else tx.get('users', uid)
             generation, language, byok = external_evidence
             if (latest.get('record_validated_byok') is True) != byok or not _external_account_allowed(account, byok):
                 return 'stale'
@@ -606,9 +675,10 @@ def _claim(
                 'routed_at': admission_time,
             },
         )
-        latest[MARKER] = marker
-        latest['available_at'] = now + POLL_SECONDS
-        tx.put('jobs', segment, latest)
+        if not lookup:
+            latest[MARKER] = marker
+            latest['available_at'] = now + POLL_SECONDS
+            tx.put('jobs', segment, latest)
         return 'claimed'
 
     return store.run(body)
@@ -671,7 +741,11 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
             tx.put('jobs', segment, latest)
             return 'retained'
         tx.put('content', _fence_key(uid, content), {})
-        if MARKER in latest:
+        if latest.get(MARKER) == {'lookup': True}:
+            # The hint can remain until the reservation is consumed. A refusal
+            # must still clear the ledger immediately, before Python staging.
+            tx.check_privacy(uid, (latest['conversation_id'],), latest['privacy_generation'])
+        elif MARKER in latest:
             latest.pop(MARKER)
             tx.put('jobs', segment, latest)
         return 'handed_back'
@@ -835,7 +909,7 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
     return store.run(body)
 
 
-async def _settle(store, uid, content, segment, fence, now, *, prior_status=None):
+async def _settle(store, uid, content, segment, fence, now, *, prior_status=None, atomic_handback=False):
     """Poll one Go-owned session. None hands the recording back to Python in this pass."""
     handle, token = fence.get('job_id'), fence.get('claim_token')
     state, status = (prior_status['status'], prior_status) if prior_status is not None else await _status(uid, handle)
@@ -854,6 +928,10 @@ async def _settle(store, uid, content, segment, fence, now, *, prior_status=None
             await run_blocking(db_executor, _hold, store, segment, handle, now)
             _observe('held_in_flight', content, 'absent' if state is None else 'failed')
             return {'outcome': 'go_held'}
+        if atomic_handback and absence_terminal(fence) and fence.get('usage_committed_at') is None:
+            # Keep the accepted receipt until Python commits. If staging fails or the
+            # drain dies, the next drain can still re-poll this exact submission.
+            return {'outcome': 'go_handback', 'fence': fence, 'observed': state}
         result = await run_blocking(
             db_executor, _handback, store, uid, content, segment, handle, token, now, observed=state
         )
@@ -925,9 +1003,10 @@ async def _terminal(uid, fence, now):
     return state in ('completed', 'partial_failure', 'failed') or (state is None and absence_terminal(fence)), status
 
 
-async def resume(store, pending, current, *, now=None):
+async def resume(store, pending, current, *, now=None, python_admission=False):
     """Settle a recording the Go lane already owns, before any Python listing or download.
 
+    A go_handback result authorizes an exact-receipt comparison at Python admission.
     Returns None when Python should continue with no Go fence proven terminal;
     ``{'outcome': 'go_reroute', ...}`` when Python should continue and route()
     may replace exactly the named terminal fence; otherwise the Go outcome.
@@ -963,7 +1042,14 @@ async def resume(store, pending, current, *, now=None):
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
         _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
-    return await _settle(store, uid, content, segment, fence, now)
+    atomic_handback = (
+        python_admission
+        and fence.get('server_batch_only') is True
+        and not declared_server_batch_native_record_enabled()
+        and not current.get('record_audio_partial')
+        and not pending.get('partial_coordinator')
+    )
+    return await _settle(store, uid, content, segment, fence, now, atomic_handback=atomic_handback)
 
 
 async def route(

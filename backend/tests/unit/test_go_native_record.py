@@ -2142,3 +2142,96 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     assert store.rows[FENCE] == original
     assert store.rows[JOB]['state'] == 'record_pending'
     assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
+
+
+def test_lookup_lease_recovers_accepted_receipt_with_flags_off(declared_drains, monkeypatch):
+    run = declared_drains
+    job = run.store.rows[JOB]
+    fence = run.store.rows[FENCE]
+    assert job[go_native_record.MARKER] == {'lookup': True}
+    assert fence['submit_state'] == 'submitted'
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    run.drain()
+    closed = run.store.rows[JOB]
+    assert closed['state'] == 'committed'
+    assert closed[go_native_record.MARKER]['claim_token'] == fence['claim_token']
+    assert closed[go_native_record.MARKER]['handle'] == fence['job_id']
+    assert len(run.hourly) == len(run.posts) == 1
+
+
+@pytest.mark.parametrize('state', ['submitting', 'ambiguous'])
+def test_lookup_absence_cannot_release_unconfirmed_submission(declared_drains, monkeypatch, state):
+    run = declared_drains
+    run.store.rows[FENCE]['submit_state'] = state
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    run.drain('absent')
+    assert run.store.rows[JOB]['state'] == 'record_pending'
+    assert run.store.rows[FENCE]['submit_state'] == state
+    assert len(run.posts) == 1
+    assert not run.hourly
+
+
+def test_lookup_refusal_preserves_privacy_and_releases_before_staging(external_record, monkeypatch):
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB][go_native_record.MARKER] = {'lookup': True}
+    checks = []
+
+    def check(tx, uid, ids, generation):
+        checks.append((uid, ids, generation))
+        return generation
+
+    def call(method, path, uid, body=None, **kwargs):
+        if method == 'GET':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        assert store.rows[FENCE]['submit_state'] == 'submitting'
+        raise GoAdmissionRefused('403')
+
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', check)
+    monkeypatch.setattr(go_session, '_call', call)
+    assert (
+        asyncio.run(
+            go_native_record.route(
+                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+            )
+        )
+        is None
+    )
+    assert checks == [(OWNER, (CID,), 4)] * 2
+    assert not store.rows[FENCE]
+    job = store.rows[JOB].copy()
+    store.run(lambda tx: go_native_record.prepare_drain_marker(tx, job, False))
+    assert go_native_record.MARKER not in job
+
+
+def test_lookup_claim_privacy_revoked_before_send(external_record, monkeypatch):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB][go_native_record.MARKER] = {'lookup': True}
+
+    def denied(*args):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    def call(method, path, uid, **kwargs):
+        assert method == 'GET'
+        return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', denied)
+    monkeypatch.setattr(go_session, '_call', call)
+    with pytest.raises(BatchPrivacyBlocked):
+        asyncio.run(
+            go_native_record.route(
+                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+            )
+        )
+    assert FENCE not in store.rows

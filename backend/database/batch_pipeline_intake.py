@@ -76,6 +76,7 @@ def admit(
     silent_results: dict[str, WorkResult] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
+    record_handback: dict | None = None,
     coalescing_group: dict | None = None,
     source_aliases: dict | None = None,
     packing_observations: dict | None = None,
@@ -180,6 +181,22 @@ def admit(
             held = tx.get('intakes', binding.job_id)
             if held.get('coalesce_group') == coalescing_group['id'] and not held.get('coalesce_target'):
                 existing = {}  # Fenced conversion of this exact original receipt.
+        if record_handback is not None:
+            # A rollback drain observed failure or confirmed absence. Transfer
+            # custody only from that exact accepted, unbilled receipt. Never
+            # overwrite a concurrent reseal, usage debit or replacement.
+            if (
+                not binding.native_record
+                or binding.partial_record
+                or existing != record_handback
+                or existing.get('engine') != 'go'
+                or existing.get('kind') != 'native_record'
+                or existing.get('server_batch_only') is not True
+                or existing.get('submit_state') != 'submitted'
+                or existing.get('usage_committed_at') is not None
+            ):
+                return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+            existing = {}
         if existing.get('dispatch_protocol') == PROTOCOL:
             return {'outcome': 'batch', 'job_id': existing['job_id']}
         if existing.get('status') == 'completed' and is_valid_completed_sync_content_result(existing.get('result')):
@@ -264,6 +281,17 @@ def admit(
                 and pending.get('privacy_generation') == binding.privacy_generation
                 and all(item.conversation_id == binding.target_conversation_id for item in items)
             )
+        if record_handback is not None:
+            marker = pending.get('go_native_record') or {}
+            if (
+                not native_reservation
+                or not marker.get('handle')
+                or not marker.get('claim_token')
+                or marker['claim_token'] != record_handback.get('claim_token')
+                or marker.get('handle') != record_handback.get('job_id')
+                or record_handback.get('upload_revision') != row.get('record_upload_revision')
+            ):
+                return {'outcome': 'busy', 'job_id': record_handback.get('job_id')}
         if native_reservation and partial_parent:
             # A page has its own content ID. Its parent may have been claimed
             # by Go since the drain checked the coordinator.

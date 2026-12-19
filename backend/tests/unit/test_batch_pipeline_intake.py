@@ -1268,3 +1268,63 @@ async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake
     assert response is not None and response.status_code == 202
     refusal.assert_called_once()
     assert counter._value.get() == before + 1
+
+
+@pytest.mark.parametrize('race', ['none', 'charge', 'token', 'marker', 'revision', 'missing', 'ambiguous'])
+def test_native_rollback_adopts_only_exact_unbilled_submission(cohort, monkeypatch, race):
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    store = MemoryStore()
+    uid, cid = 'synthetic-owner', 'capture'
+    content, segment = record_identity(uid, cid)
+    works, binding = proposal(segment=segment)
+    works = [replace(works[0], conversation_id=cid)]
+    binding = replace(
+        binding,
+        content_id=content,
+        record_origin=True,
+        native_record=True,
+        target_conversation_id=cid,
+        privacy_generation=0,
+    )
+    store.rows['conversations', f'{uid}/{cid}'] = {
+        'status': 'completed',
+        'record_lane_owner': 'batch_live_v1',
+        'record_audio_closed': True,
+        'record_upload_revision': 2 if race == 'revision' else 1,
+    }
+    receipt = {
+        'engine': 'go',
+        'kind': 'native_record',
+        'claim_token': 'a',
+        'job_id': 'handle',
+        'submit_state': 'ambiguous' if race == 'ambiguous' else 'submitted',
+        'upload_revision': 1,
+        'server_batch_only': True,
+    }
+    key = ('content', f'{uid}/{content}')
+    store.rows[key] = dict(receipt)
+    if race == 'charge':
+        store.rows[key]['usage_committed_at'] = 100
+    if race == 'token':
+        store.rows[key]['claim_token'] = 'b'
+    if race == 'missing':
+        del store.rows[key]
+    store.rows['jobs', segment] = {
+        'state': 'record_pending',
+        'owner_id': uid,
+        'conversation_id': cid,
+        'record_content_id': content,
+        'privacy_generation': 0,
+        'owner_key': owner_key(uid),
+        'go_native_record': {'claim_token': 'b' if race == 'marker' else 'a', 'handle': 'handle'},
+    }
+    before = store.rows.get(key, {}).copy()
+    outcome = admit(store, works, binding, 100, namespace=NAMESPACE, record_handback=receipt)
+    if race == 'none':
+        assert outcome['outcome'] == 'batch'
+        assert store.rows[key]['job_id'] == binding.job_id
+        assert 'go_native_record' not in store.rows['jobs', segment]
+    else:
+        assert outcome['outcome'] == 'busy'
+        assert store.rows.get(key, {}) == before
+        assert store.rows['jobs', segment]['state'] == 'record_pending'
