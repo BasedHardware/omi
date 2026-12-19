@@ -21,6 +21,9 @@ spec:
       labels:
         {{- include "pushd.labels" . | nindent 8 }}
         service_name: pushd
+        {{- if eq .Values.mode "mirror" }}
+        pushd-mirror: "true"
+        {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false

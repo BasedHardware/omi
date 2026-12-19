@@ -173,7 +173,7 @@ grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --
   --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 
 fails "live settings need redisSecret" --set enabled=true --set-string "image.digest=$digest" --set settings=live
-fails "mode must be shadow or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
+fails "mode must be shadow, mirror or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
 fails "appIntegrations.mode must be off or live" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=on
 fails "live app integrations need URL and OIDC audience" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=live
 fails "live app integrations need authorization approval" --set enabled=true --set-string "image.digest=$digest" \
@@ -218,4 +218,17 @@ for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEB
 done
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
+proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
+rendered="$(render "${proof[@]}")"
+test "$(grep -c 'pushd-mirror: "true"' <<<"$rendered")" = 2
+grep -qF '{name: PUSHD_MODE, value: "mirror"}' <<<"$rendered"
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$rendered"
+grep -qF '{name: PUSHD_MAX_SESSIONS, value: "13"}' <<<"$rendered"
+if grep -Eq 'ENCRYPTION_SECRET|BUCKET_PRIVATE|PUSHD_FCM|PUSHD_DEV_WEBHOOKS|PUSHD_SPEAKER_LEARNING|kind: (Ingress|HorizontalPodAutoscaler)' <<<"$rendered"; then exit 1; fi
+for override in sharedSecretName= settings=fixed service.enabled=false; do
+  fails "mirror requires authenticated" "${proof[@]}" --set "$override"
+done
+fails "mirror requires one" "${proof[@]}" --set maxSessions=14
+fails "mirror forbids" "${proof[@]}" --set custody=live
+fails "mirror forbids" "${proof[@]}" --set appIntegrations.mode=live
 echo "pushd chart render checks passed"

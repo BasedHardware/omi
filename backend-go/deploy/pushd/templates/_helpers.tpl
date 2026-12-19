@@ -33,8 +33,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (hasKey $service "enabled") (not (kindIs "bool" $service.enabled)) -}}
 {{- fail "service.enabled: expected a boolean" -}}
 {{- end -}}
-{{- if not (has .Values.mode (list "shadow" "serve")) -}}
-{{- fail "mode must be shadow or serve" -}}
+{{- if not (has .Values.mode (list "shadow" "mirror" "serve")) -}}
+{{- fail "mode must be shadow, mirror or serve" -}}
+{{- end -}}
+{{- if eq .Values.mode "mirror" -}}
+{{- if or (not $service.enabled) (ne .Values.sharedSecretName "prod-omi-backend-secrets") (ne .Values.settings "live") (ne .Values.environment "prod") (ne .Values.firestoreDatabaseId "omi-uc1") -}}
+{{- fail "mirror requires authenticated prod Service and live settings" -}}
+{{- end -}}
+{{- if or (ne .Values.custody "off") (ne .Values.appIntegrations.mode "off") -}}
+{{- fail "mirror forbids live effects" -}}
+{{- end -}}
+{{- if or (include "pushd.autoscaling" .) (ne (toString .Values.replicas) "1") (ne (toString .Values.maxSessions) "13") (ne .Values.resources.limits.memory "512Mi") -}}
+{{- fail "mirror requires one 512Mi replica with 13 sessions" -}}
+{{- end -}}
 {{- end -}}
 {{- if not (has .Values.settings (list "fixed" "live")) -}}
 {{- fail "settings must be fixed or live" -}}
