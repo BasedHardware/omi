@@ -66,6 +66,42 @@ def test_job_deletion(root):
     assert 'MAIL_KILL_SWITCH removed from email' in next(deletions(before, before.replace('jobs:', 'services:')))
 
 
+def test_retired_job_deleted_from_base_is_exempt():
+    base_before = """environment_shared:
+  cloud_run:
+    jobs:
+      retired-job:
+        env:
+          JOB_KILL_SWITCH: {value: 'true'}
+      live-job:
+        env:
+          LIVE_KILL_SWITCH: {value: 'true'}
+"""
+    base_after = """environment_shared:
+  cloud_run:
+    jobs:
+      live-job:
+        env:
+          LIVE_KILL_SWITCH: {value: 'true'}
+"""
+    overlay_before = """overlay:
+  cloud_run:
+    jobs:
+      retired-job:
+        env:
+          JOB_ENABLED: {value: 'true'}
+"""
+    overlay_after = """overlay:
+  cloud_run:
+    jobs: {}
+"""
+    configs = [
+        ('backend/deploy/runtime_env/_base.yaml', base_before, base_after),
+        ('backend/deploy/runtime_env/prod.overlay.yaml', overlay_before, overlay_after),
+    ]
+    assert list(errors(configs, [])) == []
+
+
 @pytest.mark.parametrize('replacement', ['', "assert cfg['maxReplicas'] == default", "assert cfg['maxReplicas'] == 6"])
 def test_removed_limit_and_pin(replacement):
     configs = [('values', 'autoscaling: {maxReplicas: 12}', 'autoscaling: {}')]

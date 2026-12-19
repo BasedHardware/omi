@@ -22,9 +22,11 @@ def environments(text):
     }
 
 
-def deletions(before, after):
+def deletions(before, after, retired=()):
     current = environments(after)
     for (kind, service), env in environments(before).items():
+        if (kind, service) in retired:
+            continue
         for key in env.keys() - current.get((kind, service), {}).keys():
             value = env[key]
             if (
@@ -81,9 +83,16 @@ def rewritten(before, after, field, old):
 
 
 def errors(configs, witnesses):
+    configs = list(configs)
+    retired = {
+        target
+        for path, before, after in configs
+        if path == 'backend/deploy/runtime_env/_base.yaml'
+        for target in environments(before).keys() - environments(after).keys()
+    }
     for path, before, after in configs:
         if path in RUNTIME:
-            yield from deletions(before, after)
+            yield from deletions(before, after, retired=retired)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
         for keys in left:
