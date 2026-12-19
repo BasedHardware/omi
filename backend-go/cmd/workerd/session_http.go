@@ -163,26 +163,6 @@ func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, se
 	}
 }
 
-func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int, string) {
-	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
-		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
-		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
-	if !details.ValidManifest() {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_evidence"
-	}
-	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_content"
-	}
-	for _, key := range wire.Keys {
-		if !sessionstore.ValidKey(key) {
-			return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_key"
-		}
-	}
-	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
-	details.Kind = kind
-	return details, refusal, detail
-}
-
 func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var wire sessionAdmissionWire
@@ -226,14 +206,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
-	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
-		switch {
-		case errors.Is(err, sessionstore.ErrEpochSealed):
-			s.observeCustody("epoch_sealed")
-		case errors.Is(err, sessionstore.ErrReceiptConflict):
-			s.observeCustody("receipt_conflict")
-		}
-	}
+	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
 		status, reason := admissionFailure(err)
@@ -280,6 +253,18 @@ func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, boo
 	}
 	remaining := proof.expires.Sub(s.clock.Now())
 	return min(limit, remaining), remaining > 0
+}
+
+func (s sessionHTTP) recordCustody(kind session.Kind, err error) {
+	if s.observeCustody == nil || kind != session.ExternalUpload {
+		return
+	}
+	switch {
+	case errors.Is(err, sessionstore.ErrEpochSealed):
+		s.observeCustody("epoch_sealed")
+	case errors.Is(err, sessionstore.ErrReceiptConflict):
+		s.observeCustody("receipt_conflict")
+	}
 }
 
 func (s sessionHTTP) recordIntake(err error) {
