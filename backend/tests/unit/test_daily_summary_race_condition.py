@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
 
 
@@ -131,13 +132,14 @@ pytz_stub.utc = _UTC_TZ
 pytz_stub.all_timezones = list(_PYTZ_ZONES)
 pytz_stub.timezone = lambda name: _PYTZ_ZONES.get(name, _UTC_TZ)
 
-# Set up mock redis and real lock function
 mock_r = MagicMock()
+try_acquire_daily_summary_lock = redis_db.try_acquire_daily_summary_lock
 
 
-def try_acquire_daily_summary_lock(uid: str, date: str, ttl: int = 60 * 60 * 2) -> bool:
-    result = mock_r.set(f'users:{uid}:daily_summary_lock:{date}', '1', ex=ttl, nx=True)
-    return result is not None
+@pytest.fixture(autouse=True)
+def _mock_lock_redis(monkeypatch):
+    mock_r.reset_mock(return_value=True, side_effect=True)
+    monkeypatch.setattr(redis_db, 'r', mock_r)
 
 
 @pytest.fixture
