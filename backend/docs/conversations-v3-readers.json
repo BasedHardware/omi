@@ -619,6 +619,10 @@
     "policy": "operator",
     "reason": "Explicit offline repair/operator tool; no product read surface."
   },
+  "backend/scripts/retain_closed_captures.py:collection_group": {
+    "policy": "operator",
+    "reason": "SCA-9909 one-time retention migration. Only projected lifecycle metadata and aggregate counts, with a revision fence on marker-only writes."
+  },
   "backend/scripts/scan_wake_word_variants.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."

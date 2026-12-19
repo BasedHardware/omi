@@ -412,8 +412,7 @@ CLOSED_BATCH_EMPTY = 'closed_batch_empty'
 
 
 def closed_batch_recovery(row: Mapping[str, Any]) -> bool:
-    # The native archive seal is durable even when the listen process died
-    # before publishing its separate close marker.
+    # The native seal survives a listen crash before the separate close marker.
     return (
         RETAINED_AT not in row
         and server_batch.owned(row)
@@ -440,16 +439,10 @@ def recovery_admission_refusal(
     conversation: Mapping[str, Any],
     recovery_cutoff: datetime | None,
 ) -> str | None:
-    """Bounded refusal reason for one SERVER_RECOVERY admission, or ``None``.
+    """Return the bounded SERVER_RECOVERY refusal for sweep logs and the authoritative outbox transaction.
 
-    Checked against the outbox transaction's authoritative snapshot before writes,
-    and by the sweep for bounded, content-free action logs.
-
-    The one-attempt policy is structural: a row carrying any
-    ``finalization_job_id`` (including a dead-lettered one) is refused rather
-    than minting a second finalization revision, because the deterministic
-    ``(uid, conversation_id, revision)`` identity cannot safely re-admit a
-    terminal generation. Those rows page for manual review instead.
+    Any finalization_job_id, even dead-lettered, requires manual review. A deterministic
+    (uid, conversation_id, revision) cannot safely re-admit a terminal generation.
     """
     if not python_owns_finalization(conversation):
         return FINALIZATION_OWNER_REFUSAL
