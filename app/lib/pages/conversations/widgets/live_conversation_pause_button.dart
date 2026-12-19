@@ -72,7 +72,12 @@ class LiveConversationPauseButton extends StatelessWidget {
       if (paused && capture.verifiedLiveServerRecordingId == null) {
         final previous = capture.pausedServerRecordingId;
         final sources = conversation.v3?.recordingIds;
-        if (previous != null && sources != null && sources.isNotEmpty) return sources.contains(previous);
+        if (previous != null && sources != null && sources.isNotEmpty) {
+          // File uploads identify this phone by device. A stale segment alone cannot override a source mismatch.
+          return LiveConversationEndButton.fedByThisDevice(conversation,
+                  currentLiveId: liveId, liveCaptureDeviceId: device) ||
+              sources.contains(previous);
+        }
       }
       return LiveConversationEndButton.phoneCaptures(conversation, capture,
           currentLiveId: liveId, liveCaptureDeviceId: device);
