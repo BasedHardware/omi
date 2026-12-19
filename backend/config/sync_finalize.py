@@ -19,7 +19,10 @@ CUSTODY_KEEPS_SOURCE_OWNERS_ENV = 'SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS'
 def _in_percent_cohort(digest: str, entry: str) -> bool:
     """``pct:<N>`` admits owners whose hash bucket is below N (0-100); anything else admits no one."""
     raw = entry[len('pct:') :].strip()
-    if not raw.isascii() or not raw.isdigit() or len(raw) > 3 or int(raw) > 100:
+    if not raw.isascii() or not raw.isdigit():
+        return False
+    raw = raw.lstrip('0') or '0'
+    if len(raw) > 3 or int(raw) > 100:
         return False
     return int(digest[:8], 16) % 100 < int(raw)
 

@@ -800,7 +800,16 @@ def test_owner_u_bucket_is_pinned():
 
 @pytest.mark.parametrize(
     'value',
-    ['pct:47', 'pct:100', ' PCT:47 ', 'pct: 47', 'other,pct:47', f"pct:1,{hashlib.sha256(b'u').hexdigest()[:12]}"],
+    [
+        'pct:47',
+        'pct:0047',
+        'pct:' + '0' * 5000 + '47',
+        'pct:100',
+        ' PCT:47 ',
+        'pct: 47',
+        'other,pct:47',
+        f"pct:1,{hashlib.sha256(b'u').hexdigest()[:12]}",
+    ],
 )
 def test_a_percent_cohort_owner_keeps_the_source(monkeypatch, pending, value):
     _admit(monkeypatch, value)
@@ -824,7 +833,6 @@ def test_a_percent_cohort_owner_keeps_the_source(monkeypatch, pending, value):
         'pct:abc',
         'pct:٤٧',  # non-ASCII digits
         'pct:' + '9' * 5000,  # beyond int()'s digit limit: still fails closed
-        'pct:0047',
         '47',
         'percent:47',
     ],
