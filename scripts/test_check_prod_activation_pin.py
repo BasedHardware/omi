@@ -84,3 +84,52 @@ def test_historical_cloud_run_deletion():
         result.returncode == 1
         and 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED removed from backend-integration.' in result.stdout
     ), (result.stdout + result.stderr)
+
+
+def test_deletion_allowed_when_listed_in_forbidden_env():
+    base_before = """environment_shared:
+  cloud_run:
+    services:
+      backend:
+        env:
+          POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
+"""
+    base_after = """environment_shared:
+  cloud_run:
+    services:
+      backend:
+        env: {}
+"""
+    overlay_before = """overlay:
+  cloud_run:
+    services:
+      backend:
+        forbidden_env: []
+"""
+    overlay_after = """overlay:
+  cloud_run:
+    services:
+      backend:
+        forbidden_env:
+          - POLLING_CACHE_ENABLED
+"""
+    assert not list(
+        errors(
+            [
+                ('backend/deploy/runtime_env/_base.yaml', base_before, base_after),
+                ('backend/deploy/runtime_env/prod.overlay.yaml', overlay_before, overlay_after),
+            ],
+            [],
+        )
+    )
+    # Without forbidden_env on that service, deleting from _base.yaml still fails.
+    failures = list(
+        errors(
+            [
+                ('backend/deploy/runtime_env/_base.yaml', base_before, base_after),
+                ('backend/deploy/runtime_env/prod.overlay.yaml', overlay_before, overlay_before),
+            ],
+            [],
+        )
+    )
+    assert len(failures) == 1 and 'POLLING_CACHE_ENABLED removed from backend.' in failures[0]

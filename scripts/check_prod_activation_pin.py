@@ -7,7 +7,7 @@ import sys
 
 import yaml
 
-from prod_guard_diff import CHARTS, RUNTIME, changes, revisions
+from prod_guard_diff import CHARTS, RUNTIME, changes, git, revisions
 
 WITNESSES = (':(glob)**/test_*hpa*replay*.py', ':(glob)**/test_*chart*.py')
 
@@ -22,10 +22,23 @@ def environments(text):
     }
 
 
-def deletions(before, after):
+def forbidden_envs(text):
+    doc = yaml.safe_load(text) or {}
+    cloud = doc.get('overlay', doc.get('environment_shared', {})).get('cloud_run', {})
+    return {
+        (kind, name): set((config or {}).get('forbidden_env') or ())
+        for kind in ('services', 'jobs')
+        for name, config in (cloud.get(kind) or {}).items()
+    }
+
+
+def deletions(before, after, forbidden=None):
     current = environments(after)
+    removed = forbidden if forbidden is not None else forbidden_envs(after)
     for (kind, service), env in environments(before).items():
         for key in env.keys() - current.get((kind, service), {}).keys():
+            if key in removed.get((kind, service), ()):
+                continue
             value = env[key]
             if (
                 key.endswith(('_ENABLED', '_KILL_SWITCH'))
@@ -80,10 +93,15 @@ def rewritten(before, after, field, old):
     return not (new_checks - old_checks) and (name, old) in left - right
 
 
-def errors(configs, witnesses):
+def errors(configs, witnesses, prod_forbidden=None):
+    overlay_forbidden = dict(prod_forbidden or {})
+    for path, _, after in configs:
+        if path == RUNTIME[0]:
+            overlay_forbidden = forbidden_envs(after)
     for path, before, after in configs:
         if path in RUNTIME:
-            yield from deletions(before, after)
+            forbidden = overlay_forbidden if path == RUNTIME[1] else forbidden_envs(after)
+            yield from deletions(before, after, forbidden)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
         for keys in left:
@@ -98,7 +116,13 @@ def errors(configs, witnesses):
 
 if __name__ == '__main__':
     refs = revisions()
-    failures = list(errors(changes(*refs, *RUNTIME, CHARTS), list(changes(*refs, *WITNESSES))))
+    runtime_configs = list(changes(*refs, *RUNTIME, CHARTS))
+    prod_forbidden = None
+    if any(path == RUNTIME[1] for path, _, _ in runtime_configs) and not any(
+        path == RUNTIME[0] for path, _, _ in runtime_configs
+    ):
+        prod_forbidden = forbidden_envs(git('show', f'{refs[1]}:{RUNTIME[0]}'))
+    failures = list(errors(runtime_configs, list(changes(*refs, *WITNESSES)), prod_forbidden=prod_forbidden))
     for failure in failures:
         print(failure)
     sys.exit(bool(failures))
