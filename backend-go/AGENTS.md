@@ -35,8 +35,6 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
   `docstore.Fenced`**, so a write for an account being deleted is refused by the store itself.
 - **A job row holds references and receipts, never payload.** Logs and metrics hold closed
   causes and durations, never ids of users or conversations, keys, or remote text.
-- **No hidden inputs.** No `time.Now`, `os.Getenv`, globals, `init`, or `context.Background`
-  outside `cmd/`. Take a `clock.Clock`, a typed config value, and the caller's context.
 - **Closed sets are types** with exhaustive switches. Steps and causes are declared in the
   kind's `Declaration`; an undeclared one is refused or recorded as `unknown`.
 - **Plain SQL, typed rows.** No ORM. A schema change is a new numbered file in `migrations/`.

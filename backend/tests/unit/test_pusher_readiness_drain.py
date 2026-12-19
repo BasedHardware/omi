@@ -9,9 +9,6 @@ exercises the real loopback/JSON/gauge logic in microseconds.
 A structural test additionally verifies the real app wires the routes (paths +
 HTTP methods) and that ``shutdown_event`` calls ``begin_drain``.
 
-If ``pusher.main`` cannot be imported (heavy deps absent), a minimal handler set
-mirroring the same contract is used so the gate behavior is still validated.
-
 Covers: serving probes, loopback-triggered drain closing readiness + flipping the
 gauges, idempotent drain (stable drain start/age), non-loopback POST -> 403
 leaving state unchanged, and reset_for_test. Isolation: ``ReadinessGate`` is a
@@ -30,8 +27,6 @@ import pytest
 
 from utils.readiness import ReadinessGate
 from utils.ws_drain import PUSHER_DRAIN
-
-_LOOPBACK = frozenset({'127.0.0.1', '::1'})
 
 
 class _FakeClient:
@@ -92,37 +87,9 @@ class _RealHandlers:
         return 'ReadinessGate.begin_drain()' in inspect.getsource(self._pm.shutdown_event)
 
 
-class _MinimalHandlers:
-    """Fallback contract mirror used only if pusher.main cannot be imported."""
-
-    async def health(self):
-        return 200, {"status": "healthy"}
-
-    async def ready(self):
-        if ReadinessGate.is_serving():
-            return 200, {"status": "ready"}
-        return 503, {"status": "draining"}
-
-    async def drain(self, host: str | None):
-        if host not in _LOOPBACK:
-            return 403, None
-        ReadinessGate.begin_drain()
-        PUSHER_DRAIN.begin()
-        return 200, {"status": "draining"}
-
-    def route_table(self):
-        return [('/health', {'GET'}), ('/ready', {'GET'}), ('/__internal/drain', {'POST'})]
-
-    def shutdown_calls_begin_drain(self) -> bool:
-        return True
-
-
 @pytest.fixture(scope="module")
 def handlers():
-    try:
-        return _RealHandlers()
-    except Exception:
-        return _MinimalHandlers()
+    return _RealHandlers()
 
 
 @pytest.fixture(autouse=True)
@@ -218,11 +185,6 @@ async def test_reset_for_test_restores_serving(handlers):
 
 
 def test_real_app_registers_readiness_routes_and_shutdown_drain(handlers):
-    # Structural guard on the REAL pusher app: the readiness routes must be wired
-    # (correct paths + HTTP methods) and shutdown must close readiness. Skipped
-    # for the minimal fallback, which only mirrors the contract.
-    if not isinstance(handlers, _RealHandlers):
-        pytest.skip("real pusher.main unavailable — minimal fallback contract")
     table = {path: methods for path, methods in handlers.route_table() if path}
     assert table['/health'] == {'GET'}
     assert table['/ready'] == {'GET'}

@@ -2224,6 +2224,8 @@ environment_shared:
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             category: rollout
+          # SCA-7495: keep artifact cleanup and the Go-only Record drain when serving is off; ops_kill, false = nothing starts.
+          BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill

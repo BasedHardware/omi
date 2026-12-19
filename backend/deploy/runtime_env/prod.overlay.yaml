@@ -63,6 +63,8 @@ overlay:
       env:
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+        # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
+        GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
@@ -359,6 +361,8 @@ overlay:
       env:
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+        # CR-2 (SCA-9678): register_recording() runs here, so it stamps BYOK proof on the native Record route. Rollback: 'off'.
+        GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
         # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
         # (run 47001650092); compression stays off until requalified
         # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
@@ -618,6 +622,9 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
+      # set 'on' to resume desktop extraction/maintenance on Flex.
+      OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -766,8 +773,10 @@ overlay:
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
           # four services; never delete the line (Cloud Run keeps omitted env entries).
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           # SCA-4373: BYOK sync uploads enter Go only inside this percent; 0 keeps them on Python.
-          GO_BATCH_BYOK_SYNC_PERCENT: &go_batch_byok_sync_percent {value: '0', category: rollout}
+          GO_BATCH_BYOK_SYNC_PERCENT: &go_batch_byok_sync_percent {value: '100', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
@@ -789,6 +798,7 @@ overlay:
           # Rollback: delete these two lines.
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -1332,6 +1342,8 @@ overlay:
             version: latest
         env:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -1349,6 +1361,7 @@ overlay:
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -1406,8 +1419,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           # SCA-4019: the quiet-check reconciler and finalization jobs read the same reconnect
@@ -1902,6 +1915,8 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -1923,6 +1938,7 @@ overlay:
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -2398,6 +2414,11 @@ overlay:
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
+            value: 'on'
+            category: rollout
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -2470,6 +2491,9 @@ overlay:
           # floor (completions 34k/h -> 20k/h) and was rolled back; the pump is dark again. Explicit 'true'
           # because Cloud Run merges env (deleting the key would leave 'off'). Only the literal 'off' disables it.
           BATCH_PIPELINE_SERVING_PROJECTION_SWEEP: {value: 'true', category: ops_kill}
+          # SCA-7495 (2026-12-18): the projection sweep runs on the serving_sweep lease holder only, not on every
+          # instance (code default on; explicit because Cloud Run merges env). Kill switch: 'false'. Lease errors fail open.
+          BATCH_PIPELINE_SWEEP_LEADER_ONLY: {value: 'true', category: ops_kill}
           # BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST (#25673 canary) is a private uid binding:
           # it is omitted here and carried by name (backend/deploy/ops/live_only.yaml), so omi-deployer
           # copies the serving value. Change it through the fold-back path in runtime_env/README.md.
@@ -2489,8 +2513,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
@@ -2846,6 +2870,8 @@ overlay:
         env:
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-4247 2026-12-18: cron daily recap off Flex with the desktop lanes (#29092 falsifier). Rollback: 'on'.
+          OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}

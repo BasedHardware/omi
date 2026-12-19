@@ -134,6 +134,9 @@ env:
     value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
+  # CR-2 (SCA-9678): register_recording() runs here; mirrors runtime_env prod.overlay.yaml. Rollback: "off".
+  - name: GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE
+    value: "on"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
     value: "100"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
@@ -1152,7 +1155,7 @@ affinity:
     # backend/docs/runbooks/audio-fleet.md it must NOT be rolled onto active
     # sessions — only a verified traffic-free window or a qualified
     # admission drain (audio-fleet.md "Retire one node/pool" steps) makes
-    # the reschedule safe; a plain off-peak window is not sufficient.
+    # the reschedule safe.
     preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100
         preference:

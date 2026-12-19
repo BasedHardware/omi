@@ -1488,3 +1488,13 @@ This costs one masked read per distinct source in that group per attempted route
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
 group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### One-shot phone WAL sample
+
+`BATCH_WAL_PAIR_SAMPLE_ENABLED` is a live policy switch, off by default. Only literal `true` permits
+[one sample](changes/2026-12-18-wal-pair-sample.md) on one Python production owner drain and database.
+The drain checks it at each step and before comparison, including for previously admitted jobs. Creating
+`batch_pipeline_prod_maintenance/wal_pairs_sca9818` permanently spends the activation. Never delete or reset it.
+To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document.
+A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`.
+Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
