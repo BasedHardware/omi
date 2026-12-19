@@ -713,11 +713,6 @@
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
     },
-    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
-      "owner": "Goal: Margin",
-      "review_by": "2027-01-14",
-      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
-    },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",
       "review_by": "2026-12-13"
