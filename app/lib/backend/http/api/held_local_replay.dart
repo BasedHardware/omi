@@ -161,7 +161,7 @@ class HeldLocalReplayApi {
     );
   }
 
-  Future<ApiResult<HeldLocalCommitResult>> commitHeldTranscript({
+  static String encodeCommit({
     required List<String> segmentIds,
     required List<TranscriptSegment> segments,
     required String clientSessionId,
@@ -193,12 +193,16 @@ class HeldLocalReplayApi {
       if (startedAt != null) 'started_at': startedAt.toUtc().toIso8601String(),
       if (finishedAt != null) 'finished_at': finishedAt.toUtc().toIso8601String(),
     };
+    return jsonEncode(payload);
+  }
+
+  Future<ApiResult<HeldLocalCommitResult>> commitHeldTranscript(String frozenBody) {
     return executeApi<HeldLocalCommitResult>(
       request: ApiRequest(
         url: '${baseUrl}v2/sync-local-files/held-audio/commit',
         method: 'POST',
         headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
+        body: frozenBody,
       ),
       decode: HeldLocalCommitResult.decode,
       send: send,

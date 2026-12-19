@@ -326,7 +326,9 @@ def default_persist_create(
     """Create or idempotently reuse a conversation keyed deterministically by ``client_session_id``."""
     cid = deterministic_conversation_id(uid, client_session_id)
     existing = conversations_db.get_conversation(uid, cid, firestore_client=firestore_client)
-    if existing and not existing.get('deleted', False):
+    if existing and existing.get('deleted', False):
+        raise HeldUnitNotFound('target_conversation_not_found')
+    if existing:
         return default_persist_rejoin(
             uid,
             cid,
@@ -462,7 +464,7 @@ def commit_held_local_transcript(
                 'already_processed_on_server',
                 conversation_id=job.get('conversation_id'),
             )
-        if state != ALLOWANCE_HELD and job.get('local_replay_session_id') != client_session_id:
+        if state != ALLOWANCE_HELD or job.get('local_replay_conversation_id'):
             raise HeldUnitConflict('unit_not_held')
 
     # Resolve live-lane target conversation (59->17 case) and forbid mixing multiple targets.
@@ -524,7 +526,9 @@ def commit_held_local_transcript(
 
     # Step 3: Atomically supersede the committed allowance_held units so server cannot double-process them.
     def _supersede(tx: Any) -> int:
-        released = 0
+        # Conversation persistence is outside this transaction. A competing
+        # settlement must never turn a partial fence into a full acknowledgement.
+        pending = []
         key = owner_key_for(uid)
         for seg_id in unique_ids:
             current = tx.get('jobs', seg_id)
@@ -532,8 +536,13 @@ def commit_held_local_transcript(
                 raise HeldUnitNotFound('held_unit_not_found')
             if current.get('local_replay_conversation_id') == conversation_id:
                 continue
-            if current.get('state') != ALLOWANCE_HELD:
-                continue
+            if current.get('local_replay_conversation_id') or current.get('state') != ALLOWANCE_HELD:
+                raise HeldUnitConflict('unit_not_held', conversation_id=current.get('conversation_id'))
+            pending.append((seg_id, current))
+
+        released = len(pending)
+        hold = tx.get(ALLOWANCE_OWNERS, key) if pending else None
+        for seg_id, current in pending:
             updated = {
                 **current,
                 'state': FENCED_STATE,
@@ -550,13 +559,10 @@ def commit_held_local_transcript(
                 'local_replay_session_id': client_session_id,
             }
             tx.put('jobs', seg_id, updated)
-            released += 1
-        if released > 0:
-            hold = tx.get(ALLOWANCE_OWNERS, key)
-            if hold:
-                hold['held_count'] = max(0, int(hold.get('held_count') or 0) - released)
-                hold['active'] = hold['held_count'] > 0
-                tx.put(ALLOWANCE_OWNERS, key, hold)
+        if hold:
+            hold['held_count'] = max(0, int(hold.get('held_count') or 0) - released)
+            hold['active'] = hold['held_count'] > 0
+            tx.put(ALLOWANCE_OWNERS, key, hold)
         return released
 
     store.run(_supersede)

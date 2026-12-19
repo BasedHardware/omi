@@ -79,3 +79,26 @@ while the phone reports serious thermal pressure, charger or not (see
 `.github/agent-docs/on-device-speech.md`, Heat); how often that happens in the
 field is also unmeasured. Mac benchmark numbers
 are disagreement with cloud, not truth-labelled accuracy.
+
+## Server-held replay
+
+The server keeps audio while the phone attempts transcription. A separate
+per-owner SQLite queue in backup-excluded storage keeps hashed job references,
+timing and retry state. Its per-owner key in secure storage seals prepared
+transcripts and exact commit bodies. No WAV is added to the queue. Sign-out
+fences work by session. Accepted account deletion erases the owner's queue
+and key, including on interrupted deletion recovery.
+
+A claim precedes each GET. A failed or interrupted attempt permits one retry
+after an hour plus up to five minutes of jitter. Longer server delays survive
+restart. Empty, invalid and oversized output leaves the recording held.
+After exhaustion, the local receipt can authorize a single explicit retry.
+Receipts are local and must never go to the server's notes retry endpoints.
+Only a full acknowledgement releases the frozen request. After a lost response
+the same authenticated owner can repeat the exact request once, even when the
+job disappeared from the manifest. A conflict or missing entry cannot confirm
+settlement. A digest retained for one hour suppresses stale concurrent reads.
+
+The scheduling rollback flag is `mobile-held-replay-backoff-disabled`.
+It restores GET cadence without discarding claims, receipts or pending commits.
+The Activity receipt UI is a pre-merge gate for SCA-9994.
