@@ -1,9 +1,12 @@
 """Shaped app/channel execution with bounded, cacheable context assembly."""
 
+import asyncio
 import json
 import logging
 from dataclasses import replace
 from typing import Any, Optional
+
+from prometheus_client import Counter
 
 from utils.messaging.projection import surface_runtime
 from utils.llm.shaped_agent import Turn
@@ -13,6 +16,20 @@ from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.transcript_recall import UNVERIFIED_TRANSCRIPT_ANSWER, transcript_recall_unverified
 
 logger = logging.getLogger(__name__)
+
+TURN_BUDGET_SYNTHESIS_TIMEOUT_SECONDS = 25.0
+BUDGET_SYNTHESIS_MAX_COMPLETION_TOKENS = 2048
+BUDGET_SYNTHESIS_INSTRUCTION = (
+    'You have reached the tool and turn limit for this reply. Do not call any more tools. '
+    'Synthesize a helpful, accurate, concise final answer for the user using only the evidence '
+    'and tool results already gathered above. If some requested information could not be fetched '
+    'within the limit, state that clearly without guessing.'
+)
+SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL = Counter(
+    'omi_chat_budget_synthesis_total',
+    'Bounded final-response synthesis attempts after shaped chat agent budget exhaustion',
+    ['reason', 'outcome'],
+)
 
 
 class _ShapedToolsStopped(Exception):
@@ -40,8 +57,8 @@ async def run_shaped_chat_stream(
     runtime = surface_runtime.get()
     if runtime is not None:
         mount = replace(mount, skills=(*mount.skills, runtime.skill))
-    model = a.get_llm('chat_agent', streaming=True)
-    cache_enabled = a.gpt56_explicit_cache_enabled() and model_supports_explicit_cache(model)
+    base_model = a.get_llm('chat_agent', streaming=True)
+    cache_enabled = a.gpt56_explicit_cache_enabled() and model_supports_explicit_cache(base_model)
     options = chat_cache_options() if cache_enabled else None
     cache_enabled = cache_enabled and options is not None
     context = {'summary': '', 'digest': ''}
@@ -81,9 +98,12 @@ async def run_shaped_chat_stream(
         params: dict[str, Any] = {'tools': list(mount.tools), 'tool_choice': 'auto', 'max_completion_tokens': 8192}
         if cache_enabled:
             params['extra_body'] = {'prompt_cache_options': options}
-        model = model.bind(**params)
+        model = base_model.bind(**params)
+        last_history: list[Any] = []
 
         async def model_turn(shape, history):
+            nonlocal last_history
+            last_history = list(history)
             chunks, text_parts = [], []
             hold_unverified_recall = transcript_recall_unverified(configurable)
             async for chunk in model.astream(history):
@@ -144,7 +164,68 @@ async def run_shaped_chat_stream(
                 raise _ShapedToolsStopped
             return results
 
+        async def synthesize_bounded_final_answer(reason: str, turns: int, tool_calls: int, remaining: float) -> bool:
+            timeout = min(remaining, TURN_BUDGET_SYNTHESIS_TIMEOUT_SECONDS)
+            if timeout < 1.0 or not last_history:
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='deadline').inc()
+                return False
+            synth_params: dict[str, Any] = {'max_completion_tokens': BUDGET_SYNTHESIS_MAX_COMPLETION_TOKENS}
+            if mount.tools:
+                synth_params['tools'] = list(mount.tools)
+                synth_params['tool_choice'] = 'none'
+            if cache_enabled:
+                synth_params['extra_body'] = {'prompt_cache_options': options}
+            synth_model = base_model.bind(**synth_params)
+            synthesis_history = [*last_history, {'role': 'system', 'content': BUDGET_SYNTHESIS_INSTRUCTION}]
+            hold_unverified_recall = transcript_recall_unverified(configurable)
+            synth_parts: list[str] = []
+            try:
+                async with asyncio.timeout(timeout):
+                    async for chunk in synth_model.astream(synthesis_history):
+                        text = a.openai_content_text(getattr(chunk, 'content', ''))
+                        if text:
+                            if hold_unverified_recall:
+                                synth_parts.append(text)
+                                continue
+                            if not synth_parts and full_response:
+                                await a.put_answer_text(callback, full_response, '\n\n')
+                            synth_parts.append(text)
+                            await a.put_answer_text(callback, full_response, text)
+            except TimeoutError:
+                logger.warning('Chat agent budget synthesis timed out reason=%s turns=%d', reason, turns)
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='timeout').inc()
+                return False
+            except Exception as synth_error:
+                logger.warning(
+                    'Chat agent budget synthesis failed reason=%s error_type=%s',
+                    reason,
+                    type(synth_error).__name__,
+                )
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='error').inc()
+                return False
+            if hold_unverified_recall and ''.join(synth_parts).strip():
+                prefix = '\n\n' if full_response else ''
+                await a.put_answer_text(callback, full_response, prefix + UNVERIFIED_TRANSCRIPT_ANSWER)
+            if not ''.join(synth_parts).strip():
+                SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='empty').inc()
+                return False
+            SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='synthesized').inc()
+            logger.warning(
+                'Chat agent reached %s; synthesized bounded final answer turns=%d tool_calls=%d',
+                reason,
+                turns,
+                tool_calls,
+            )
+            return True
+
+        loop_started_at = asyncio.get_running_loop().time()
         result = await a.run_loop(mount, evidence, model_turn, execute_tools, explicit_cache=cache_enabled)
+        if result.reason in ('turn_budget', 'tool_budget') and not shadow:
+            remaining = max(
+                0.0, a.AGENT_STREAM_MAX_DURATION_SECONDS - (asyncio.get_running_loop().time() - loop_started_at)
+            )
+            if await synthesize_bounded_final_answer(result.reason, result.turns, result.tool_calls, remaining):
+                return await a.end_with_answer_guarantee(callback, full_response, 'shaped')
         if result.reason != 'stopped':
             await a.end_with_answer_guarantee(callback, full_response, 'shaped')
             return result.reason
