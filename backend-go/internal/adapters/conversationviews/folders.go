@@ -280,6 +280,11 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 		if err = applyVisibility(&row, opts.now, opts.archive); err != nil {
 			return Detail{}, err
 		}
+		if row.Protection == "enhanced" {
+			if err = s.hydrateDetailMultipart(tx, owner, id, &row, opts.archive); err != nil {
+				return Detail{}, err
+			}
+		}
 		return s.decodeFolderRow(owner, row, opts.archive)
 	}
 	if candidate.UpdateTime.IsZero() {
@@ -295,7 +300,8 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 			return Detail{}, err
 		}
 	}
-	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked, row.Compressed, row.Locked
+	_, opened := row.Transcript.(openedEnhancedParts)
+	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked && !opened, row.Compressed, row.Locked
 	if enhanced {
 		row.Transcript, row.Compressed, row.Protection = s.openEnhanced(owner, row), false, ""
 	}
@@ -357,7 +363,7 @@ func (s *Store) openEnhanced(owner string, row storedDetail) any {
 }
 
 func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {
-	if row.Compressed && !row.Locked {
+	if _, opened := row.Transcript.(openedEnhancedParts); row.Compressed && !row.Locked && !opened {
 		return Detail{}, crypt.ErrUnreadable
 	}
 	userTitle, wait := row.UserTitle, row.wait
