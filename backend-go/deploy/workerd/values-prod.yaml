@@ -12,3 +12,7 @@ resources:
   limits: {memory: 2Gi}
 podMonitoring:
   enabled: true
+# SCA-9678: workerd admits native Record before the Python route (#29079/#29087) sends any; rollback "off".
+intake:
+  nativeRecord: "on"
+  routeMetrics: "true"

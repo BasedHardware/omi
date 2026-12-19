@@ -122,7 +122,8 @@ hold is passive: its expiry only re-admits the owner for the next ordinary
 request (the sweep) and never wakes it, so retries are never more frequent than
 the sweep (an active wake doubled owner-chain conflicts on 2026-11-09). The hold is
 passive only while this process runs a recurring sweep (the serving loop with
-`BATCH_PIPELINE_SERVING_PROJECTION_SWEEP` on, or the projection pump), signalled by
+`BATCH_PIPELINE_SERVING_PROJECTION_SWEEP` on and, under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`,
+its last periodic pass holding the `serving_sweep` lease; or the projection pump), signalled by
 the runtime itself; otherwise (serving off, sweep off, one-off reconcile requests)
 it keeps its expiry and overflow wake, so no owner is stranded. Known pre-existing edge (lead2 8567be): with no serving runtime, a `defer()` overflow past `MAX_DELAYED_OWNERS` only queues `request_drain`, which nothing consumes until the next reconcile; it needs serving off plus a manual reconcile burst over 1,024 owners. Counted by
 `omi_batch_projection_live_target_backoffs_total`; progress or any other stop
@@ -538,8 +539,11 @@ message is defined once in `config/record_audio.py`; bool, nonfinite or missing
 Not-ready and deterministic refusals (2026-12-03, SCA-6215; exact `ValueError`
 texts in `config/record_drain.py:FAILURE_BACKOFF_REASONS`, such as a tail or finish
 not durable yet, or a budget/size/checksum refusal) back off by the same age:
-60 s under 10 min, 300 s to 1 h, then at most 900 s, because each attempt re-lists
-the conversation and re-downloads every pack manifest. Transient store, staging,
+60 s under 10 min, 300 s to 1 h, then 900 s. RECORD_READ_CUT_ENABLED
+(default on) leaves this schedule unchanged. For fixed raw slices the maximum
+listed end plus rounding slack may prove a short tail before download. It
+never proves admission. Set the switch off to restore the full walk and
+empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
 seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
 `RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;

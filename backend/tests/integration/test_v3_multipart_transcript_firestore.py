@@ -1,5 +1,6 @@
 """Exercise transcript part publication against a loopback Firestore emulator."""
 
+import asyncio
 import os
 import random
 from datetime import datetime, timedelta, timezone
@@ -1473,7 +1474,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         def unavailable_rest_detail():
             transcript_pointer.clear_memo()
             with pytest.raises(HTTPException, match=unavailable) as error:
-                rest.get_conversation_by_id(card.id, uid=uid)
+                asyncio.run(rest.get_conversation_by_id(card.id, uid=uid))
             assert error.value.status_code == 503
             assert 'Retry-After' in (error.value.headers or {})
             return Operations(2, 0)

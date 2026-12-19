@@ -509,6 +509,24 @@ def held_reader(monkeypatch, read):
     return submitted
 
 
+def test_idle_scrape_reports_last_go_control_without_extending_admission(monkeypatch, clock):
+    submitted = held_reader(monkeypatch, lambda: store.normalize_ramp_document(ramp_doc(percents={GO: 1.0})))
+    monkeypatch.setenv('K_REVISION', 'idle-scrape')
+    rp._cache.start_refresh()
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
+
+    clock[0] += 60
+    samples = [sample for metric in rp.RuntimePercentCollector().collect() for sample in metric.samples]
+    assert [s.value for s in samples if s.labels.get('name') == GO and s.labels['revision_name'] == 'idle-scrape'] == [
+        1.0
+    ]
+    assert len(submitted) == 1
+    assert rp.runtime_percent(GO, env_default=0) == 0
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
+
+
 def test_a_positive_read_held_across_the_zero_write_never_outlives_its_start(monkeypatch, clock):
     """SCA-9064 F1: the read saw 100 before the zero write, then stalled past its 30 s life."""
     go_batch = bind_go_batch(monkeypatch)

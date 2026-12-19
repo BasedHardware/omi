@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:version/version.dart';
 
@@ -234,11 +235,21 @@ class OmiGlassConnection extends DeviceConnection {
   // ==========================================================================
 
   /// Check if device supports OTA updates
-  Future<bool> isOtaSupported() async {
+  Future<bool> isOtaSupported() => _otaControlAvailable();
+
+  /// Whether the OTA control characteristic exists on this link. The native
+  /// transport answers a missing characteristic with an empty read and skips
+  /// the write silently, so neither a read nor a write proves OTA support.
+  Future<bool> _otaControlAvailable() async {
+    final t = transport;
+    if (t is NativeBleTransport) {
+      final available = t.hasCharacteristic(omiGlassOtaServiceUuid, omiGlassOtaControlCharacteristicUuid);
+      if (!available) Logger.debug('OmiGlassConnection: OTA control characteristic not available');
+      return available;
+    }
     try {
-      // Try to read from OTA control characteristic
-      await transport.readCharacteristic(omiGlassOtaServiceUuid, omiGlassOtaControlCharacteristicUuid);
-      return true;
+      final data = await transport.readCharacteristic(omiGlassOtaServiceUuid, omiGlassOtaControlCharacteristicUuid);
+      return data.isNotEmpty;
     } catch (e) {
       Logger.debug('OmiGlassConnection: OTA not supported - $e');
       return false;
@@ -256,6 +267,8 @@ class OmiGlassConnection extends DeviceConnection {
         Logger.debug('OmiGlassConnection: Invalid password length: ${password.length}');
         return false;
       }
+
+      if (!await _otaControlAvailable()) return false;
 
       final List<int> command = [];
       command.add(otaCmdSetWifi);
@@ -288,6 +301,8 @@ class OmiGlassConnection extends DeviceConnection {
         return false;
       }
 
+      if (!await _otaControlAvailable()) return false;
+
       final List<int> command = [];
       command.add(otaCmdSetUrl);
 
@@ -310,6 +325,8 @@ class OmiGlassConnection extends DeviceConnection {
   /// Start OTA update process
   Future<bool> startOtaUpdate() async {
     try {
+      if (!await _otaControlAvailable()) return false;
+
       await transport.writeCharacteristic(omiGlassOtaServiceUuid, omiGlassOtaControlCharacteristicUuid, [
         otaCmdStartOta,
       ]);
