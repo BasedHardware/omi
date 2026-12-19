@@ -23,6 +23,7 @@ import time
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
@@ -358,6 +359,7 @@ def register_recording(
                 'enqueued_at': now,
                 'record_content_id': content,
                 'record_snapshot': snapshot,
+                **({custody.EXPOSED: True} if custody.exposed(conversation) else {}),
                 **({'record_validated_byok': True} if validated_byok else {}),
                 'policy': policy.to_dict(),
                 'policy_source': 'admission',

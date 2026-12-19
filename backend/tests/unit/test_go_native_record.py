@@ -342,8 +342,12 @@ def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkey
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: pytest.fail('no poll')))
     store = store_with()
+    from database import record_pause_custody as custody
+
+    store.rows[TARGET][custody.EXPOSED] = True
     before = routed('fallback_refused')
     outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert store.rows[JOB][custody.EXPOSED] and custody.OUTCOME not in store.rows[JOB]
     assert outcome is None
     assert store.rows[FENCE] == {}
     assert go_native_record.MARKER not in store.rows[JOB]
@@ -1588,3 +1592,30 @@ def test_record_custody_marker_merges_without_replacing_revocation_state():
     view.put('go_custody', PIN[1], {'go_batch_custody': True})
     view.flush()
     assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}
+
+
+@pytest.mark.parametrize('source', ['claim', 'conversation', 'off', 'broken_metric'])
+def test_paused_resume_commits_once_after_ambiguous_submit(monkeypatch, source):
+    from database import record_pause_custody as custody
+
+    store, marker = go_owned_store(state='ambiguous')
+    current = conversation(record_audio_closed=True)
+    if source == 'claim':
+        store.rows[JOB][custody.EXPOSED] = True
+    else:
+        current[custody.EXPOSED] = True
+    if source == 'off':
+        monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', 'off')
+    counter = custody.FINALIZED.labels(outcome='go_claimed')
+    before = counter._value.get()
+    if source == 'broken_metric':
+        monkeypatch.setattr(counter, 'inc', lambda: 1 / 0)
+    status = {'job_id': marker['handle'], 'status': 'completed', 'failed_segments': 0}
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: status))
+    pending = dict(store.rows[JOB])
+    for _ in range(2):
+        result = asyncio.run(go_native_record.resume(store, pending, current, now=NOW + 700))
+        assert result['outcome'] == 'go_completed'
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[JOB].get(custody.OUTCOME) == (None if source == 'off' else 'go_claimed')
+    assert counter._value.get() == before + int(source in ('claim', 'conversation'))
