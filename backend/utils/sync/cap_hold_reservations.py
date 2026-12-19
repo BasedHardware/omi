@@ -287,7 +287,7 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
     client = get_firestore_client()
     ref = _ref(uid, client)
     owner = client.collection('users').document(uid)
-    seconds = int(receipt['seconds'])
+    seconds = 0 if receipt.get('failed') is True else int(receipt['seconds'])
     plan = resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
     now = datetime.now(timezone.utc)
 
@@ -309,7 +309,7 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
         del entries[snapshot.id]
         tx.set(ref, {'entries': entries})
         update: dict[str, Any] = {'go_usage_job': handle}
-        if receipt.get('projected') is False:
+        if receipt.get('failed') is True or receipt.get('projected') is False:
             update.update(state='retained', next_attempt_at=RETAINED_NEXT_ATTEMPT_AT)
         tx.update(snapshot.reference, update)
         return True

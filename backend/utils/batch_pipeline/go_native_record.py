@@ -694,17 +694,22 @@ def _valid_declared_speech_seconds(status) -> float | None:
 
 def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, now):
     """Commit paid-once usage for a declared server_batch_only Go native Record completion."""
-    client = getattr(store, 'client', None)
-    ref_fn = getattr(store, 'ref', None)
-    if client is not None and callable(ref_fn) and hasattr(client, 'transaction'):
+    client = getattr(store, 'client', None) or getattr(getattr(store, 'store', None), 'client', None)
+    if client is not None and hasattr(client, 'transaction'):
         from database.batch_pipeline_backfill_usage import publish, usage_updates
         from database.batch_pipeline_projection_usage import charge_chain, commit_usage
         from database.llm_usage import resolve_usage_plan_id
         from database.monthly_usage_totals import queue_increment
+        from database.sync_content_documents import collection_name
         from utils.batch_pipeline.contracts import ProjectionBinding
         from utils.batch_pipeline.projection import record_speech_steps
 
-        ledger_ref = ref_fn('content', _fence_key(uid, content))
+        ledger_ref = (
+            client.collection('users')
+            .document(uid)
+            .collection(collection_name('sync_content_ledger'))
+            .document(content)
+        )
         binding = ProjectionBinding(uid, handle, content, (content,), record_origin=True, native_record=True)
         stamp = datetime.fromtimestamp(now, timezone.utc)
         plan = resolve_usage_plan_id(uid, firestore_client=client) if int(speech_seconds) else None

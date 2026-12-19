@@ -560,16 +560,53 @@ async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_aft
 
 
 @pytest.mark.asyncio
-async def test_go_all_failed_releases_capacity_but_keeps_original(held, monkeypatch):
+async def test_go_all_failed_releases_capacity_and_marks_hold_retained(held, monkeypatch):
     from utils.batch_pipeline import go_session
 
     handle = 'bp_go_' + 'd' * 64
     content = adapter.held_content_id(UID, held.snapshot.id)
     row = {'state': 'batch_admitted', 'batch_job_id': handle}
     receipt = dict(content_id=content, job_id=handle, found=True, projected=False, failed=True, seconds=0)
-    released = []
+    settled = []
     monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
-    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_failed', lambda *args: released.append(args))
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: settled.append(args) or True
+    )
     monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('erased failed hold'))
     assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
-    assert released == [(UID, held.snapshot.id, handle)]
+    assert settled == [(UID, held.snapshot, handle, receipt)]
+
+
+def test_settle_go_failed_receipt_marks_hold_retained_without_charging(monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    import database.batch_pipeline_backfill_usage as backfill_usage
+    from utils.sync import cap_hold_reservations
+
+    handle = 'bp_go_' + 'f' * 64
+    hold_id = 'hold-failed-1'
+    hold_key = ('users', UID, 'sync_cap_holds', hold_id)
+    res_key = ('users', UID, 'sync_cap_hold_reservations', 'active')
+    client = StrictFirestore(
+        {
+            hold_key: {'state': 'batch_admitted', 'batch_job_id': handle},
+            res_key: {'entries': {hold_id: {'batch_job_id': handle, 'period': '2026-12', 'seconds': 120}}},
+        }
+    )
+    monkeypatch.setattr(cap_hold_reservations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(
+        cap_hold_reservations,
+        '_ref',
+        lambda uid, c: c.collection('users').document(uid).collection('sync_cap_hold_reservations').document('active'),
+    )
+    monkeypatch.setattr(backfill_usage, 'publish', lambda c, u, write: write(c.transaction()))
+
+    snap = SimpleNamespace(
+        id=hold_id, reference=client.collection('users').document(UID).collection('sync_cap_holds').document(hold_id)
+    )
+    receipt = {'job_id': handle, 'projected': False, 'failed': True, 'seconds': 0}
+    assert cap_hold_reservations.settle_go(UID, snap, handle, receipt) is True
+    assert client.rows[res_key] == {'entries': {}}
+    assert client.rows[hold_key]['state'] == 'retained'
+    assert client.rows[hold_key]['next_attempt_at'] == cap_hold_reservations.RETAINED_NEXT_ATTEMPT_AT
+    assert client.rows[hold_key]['go_usage_job'] == handle
+    assert not any(k[2] == 'hourly_usage' for k in client.rows if len(k) > 2)

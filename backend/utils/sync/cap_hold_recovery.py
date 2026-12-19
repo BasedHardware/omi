@@ -538,12 +538,9 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             receipt = await run_blocking(storage_executor, terminal_hold, uid, content, job_id)
             if not receipt:
                 return False
-            if receipt.get('failed') is True:
-                await run_blocking(db_executor, cap_hold_reservations.release_failed, uid, snapshot.id, job_id)
-                return False
             if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
                 return False
-            if receipt['projected'] is False:
+            if receipt.get('failed') is True or receipt['projected'] is False:
                 return False  # Terminal retained audio, reservation already released.
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):

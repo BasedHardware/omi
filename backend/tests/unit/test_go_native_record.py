@@ -1690,3 +1690,79 @@ def test_zero_completions_watchdog_emits_alarm_after_30m(caplog):
         assert go_native_record.observe_serving_effect(4000.0) is False
     assert go_native_record.ZERO_COMPLETION_ALARMS._value.get() == before + 1
     assert any('event=go_native_record_zero_completions_alarm' in m for m in caplog.messages)
+
+
+def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firestore_store(monkeypatch):
+    from database.batch_pipeline_store import FirestoreStore
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    import database.batch_pipeline_backfill_usage as backfill_usage
+    import database.llm_usage as llm_usage
+    import database.monthly_usage_totals as monthly_usage
+    import utils.batch_pipeline.projection as projection_mod
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    handle = 'bp_go_' + 'e' * 64
+    token = 'tok-declared-1'
+    ledger_key = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    client = StrictFirestore(
+        {
+            ('users', OWNER): {'uid': OWNER},
+            ledger_key: {
+                'engine': 'go',
+                'kind': go_native_record.KIND,
+                'job_id': handle,
+                'claim_token': token,
+                'server_batch_only': True,
+            },
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev')
+    store._client = client
+    assert not hasattr(store, 'ref')
+
+    monthly_calls = []
+    fair_use_calls = []
+    hourly_writes = []
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda uid, firestore_client=None: 'pro')
+    orig_tx = client.transaction
+
+    def run_tx(c, u, write):
+        tx = orig_tx()
+        orig_set = tx.set
+
+        def set_with_hourly(ref, data, merge=False):
+            if merge and len(ref.path) == 4 and ref.path[2] == 'hourly_usage':
+                hourly_writes.append((ref.path, data))
+                c.rows[ref.path] = dict(data)
+                return
+            return orig_set(ref, data, merge=merge)
+
+        tx.set = set_with_hourly
+        return write(tx)
+
+    monkeypatch.setattr(backfill_usage, 'publish', run_tx)
+    monkeypatch.setattr(
+        monthly_usage, 'queue_increment', lambda tx, owner, hour, updates: monthly_calls.append((hour, updates))
+    )
+    monkeypatch.setattr(
+        projection_mod,
+        'record_speech_steps',
+        lambda binding, source, steps, times, now: fair_use_calls.append((source, steps)),
+    )
+
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
+    # Hourly usage, monthly increment, ledger usage_committed_at, and fair-use all committed.
+    stamp = datetime.fromtimestamp(NOW, timezone.utc)
+    hour_key = ('users', OWNER, 'hourly_usage', stamp.strftime('%Y-%m-%d-%H'))
+    assert hour_key in client.rows and len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+    assert client.rows[ledger_key]['usage_committed_seconds'] == 37.5
+    assert client.rows[ledger_key]['usage_committed_at'] is not None
+    assert fair_use_calls == [('record_batch', [0.0, 37.5])]
+
+    # Replay is idempotent: zero second hourly/monthly debit, replays existing charge chain only.
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
+    assert len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+    assert len(fair_use_calls) == 2
