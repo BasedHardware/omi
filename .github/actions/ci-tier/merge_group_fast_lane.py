@@ -19,8 +19,13 @@ import sys
 # A shell edit can change how the suite runs (backend/test.sh,
 # scripts/run-unit-ci.sh): run everything. Python edits go to the selector.
 SHELL_SUFFIXES = (".sh",)
-# CI and test-runner machinery: an edit here can change what "selected" means.
-FULL_PREFIXES = (".github/", "scripts/")
+# Test-selection machinery: an edit here can change what "selected" means.
+# Other CI files (.github/checks-manifest.yaml, ci-budget.yaml, deploy
+# workflows) go to the selector like any PR edit: workflow contracts
+# (backend/testing/workflow_contracts.json) select the unit tests that read
+# them. A blanket ".github/" sent 49 of 103 merge groups to the full 8-shard
+# suite on 2026-12-18, 63% of merge-group unit runner minutes (SCA-9202).
+FULL_PREFIXES = (".github/actions/ci-tier/", ".github/workflows/backend-unit-tests.yml", "scripts/")
 # Dependency inputs: never select around a lock or interpreter change.
 FULL_NAMES = ("pylock", "pyproject.toml", "requirements", ".python-version", "setup.cfg", "package.json", "package-lock.json")
 
@@ -33,10 +38,10 @@ def decide(paths):
         if path.endswith(SHELL_SUFFIXES):
             return False, f"{path} is a shell script"
         if path.startswith(FULL_PREFIXES):
-            return False, f"{path} is CI configuration"
+            return False, f"{path} is test-selection machinery"
         if name.startswith(FULL_NAMES):
             return False, f"{path} is a dependency input"
-    return True, f"none of {len(paths)} changed paths is shell, a dependency input or CI configuration; selecting from the group diff"
+    return True, f"none of {len(paths)} changed paths is shell, a dependency input or test-selection machinery; selecting from the group diff"
 
 
 def main(argv):

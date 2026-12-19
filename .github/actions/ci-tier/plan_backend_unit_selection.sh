@@ -143,6 +143,11 @@ print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
       emit all "" "" "merge-group PR identity could not be resolved; running full suite" "$base" true
     fi
     IFS=$'\t' read -r group_ci_full group_full_ci pr_number <<< "$decision"
+    # Guardrails run on every merge group. PR CI runs them only for internal
+    # PRs, so a fork-only group used to merge without them: fork #28091 broke
+    # test_real_clock_budget_ratchet on main and 16 merge groups failed on it
+    # before #29087 repaired main (2026-12-19, SCA-9202).
+    group_full_ci=true
     if [ "$group_ci_full" = true ]; then
       emit all "" "" "ci:full label in queued PR group #$pr_number" "$base" true
     fi

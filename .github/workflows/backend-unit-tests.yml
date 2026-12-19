@@ -358,6 +358,39 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
     steps:
+      # A merge group the queue already dropped (an earlier entry failed, or
+      # the queue rebuilt the group) can never merge, yet its shards still
+      # waited for a runner and ran their whole selection: 1,982 runner-min on
+      # evicted heads in ten hours of 2026-12-18 (SCA-9202), while live groups
+      # queued behind them for runners. Check before any setup and fail fast;
+      # fail-fast then cancels the sibling shards. Only two complete reads,
+      # 15s apart, that both miss the head count as evicted; any read failure
+      # or truncated page runs the shard as before.
+      - name: Stop if the merge group left the queue
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          QUEUE_QUERY: 'query($owner:String!, $name:String!, $branch:String!) { repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { entries(first:100) { nodes { headCommit { oid } } pageInfo { hasNextPage } } } } }'
+          QUEUE_STATE: '.data.repository.mergeQueue.entries as $e | if ($e == null) or $e.pageInfo.hasNextPage then "unknown" elif any($e.nodes[]; .headCommit.oid == $head) then "queued" else "gone" end'
+        run: |
+          branch="${GROUP_BASE_REF#refs/heads/}"
+          for attempt in 1 2; do
+            if ! payload="$(gh api graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F branch="$branch" -f query="$QUEUE_QUERY")"; then
+              echo "Merge queue read failed; running the shard."
+              exit 0
+            fi
+            state="$(jq -r --arg head "$GROUP_HEAD" "$QUEUE_STATE" <<<"$payload")" || state=unknown
+            if [ "$state" != gone ]; then
+              echo "Merge group $GROUP_HEAD is $state; running the shard."
+              exit 0
+            fi
+            if [ "$attempt" = 1 ]; then sleep 15; fi
+          done
+          echo "::error::Merge group $GROUP_HEAD is no longer in the merge queue (evicted or rebuilt); stopping instead of testing a commit that cannot merge."
+          exit 1
+
       - name: Checkout code with history for backend unit test baselines
         if: needs.ci-tier.outputs.unit_history_required == 'true'
         uses: actions/checkout@v7

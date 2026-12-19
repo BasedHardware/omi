@@ -557,7 +557,7 @@
         "no_large_tuple_results"
       ],
       "invariants": [
-        "capture\u2192consolidate\u2192promote\u2192read with archive excluded from default reads",
+        "capture→consolidate→promote→read with archive excluded from default reads",
         "canonical fail-closed without legacy bleed"
       ]
     },
@@ -1325,6 +1325,23 @@
       "checks": [],
       "invariants": [
         "a Windows desktop REST call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
+    },
+    {
+      "id": "ci_checks_manifest_readers",
+      "risk": "high",
+      "sources": [
+        ".github/checks-manifest.yaml"
+      ],
+      "tests": [
+        "tests/unit/test_firestore_cost_budget_alerts.py",
+        "tests/unit/test_go_runtime_contract.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a checks-manifest edit selects every backend unit test that reads the manifest, in PR and merge-group selection alike"
       ]
     }
   ]
