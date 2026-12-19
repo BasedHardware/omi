@@ -1,7 +1,8 @@
 part of 'local_wal_sync.dart';
 
 /// Custody of drained pendant audio, decided once at persist time (a mode switch never rewrites
-/// it). Chunks are phone-only under on-device STT, except during the short window after the user
+/// it). Chunks are phone-only under on-device STT, or under Custom Live with saved recordings going
+/// to the user's own STT server (`customSttBacklogActive`), except during the short window after the user
 /// confirms a manual cloud Sync, so audio that Sync drains also goes to the cloud. In memory only:
 /// after a restart the window is closed, which keeps audio on the phone (the safe side).
 abstract final class DrainedAudioCustody {

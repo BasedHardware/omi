@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_protocol.dart';
 import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_runner.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
@@ -309,6 +310,49 @@ void main() {
     expect(wal.onDeviceConversation, isNull);
     expect(wal.processing, WalProcessing.phoneDrain);
     expect(runner.lastError, 'StateError');
+  });
+
+  test('after a restart a fresh runner lists confirmed recordings again, without streaming', () async {
+    await selectOwnServer();
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    final servers = <FakeServer>[];
+    await runnerFor(sync, servers).run();
+    final id = wal.onDeviceConversation!['id'];
+    expect(wal.onDeviceConversation!.containsKey('on_device_provenance'), isFalse,
+        reason: 'made on the user\'s server, not on the phone');
+    // A new process: a new runner, route switched off meanwhile.
+    SharedPreferencesUtil().savedRecordingsToCustomStt = false;
+    final published = <ServerConversation>[];
+    final fresh = runnerFor(sync, servers, published: published);
+    await fresh.run();
+    await fresh.run();
+    expect(published.map((r) => r.id), [id], reason: 'once per session');
+    expect(servers, hasLength(1), reason: 'no new socket');
+  });
+
+  test('a 429 from Omi pauses the whole run for its Retry-After and keeps the audio', () async {
+    await selectOwnServer();
+    SharedPreferencesUtil().savedRecordingsTranscriptsToOmi = true;
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    final servers = <FakeServer>[];
+    final runner =
+        runnerFor(sync, servers, send: (_) async => http.Response('{}', 429, headers: {'retry-after': '600'}));
+    final start = DateTime.utc(2026, 1, 1);
+    runner.now = () => start;
+    await runner.run();
+    expect(runner.lastError, 'rate_limited');
+    expect(wal.onDeviceConversation, isNull);
+    expect(wal.processing, WalProcessing.phoneDrain);
+    runner.now = () => start.add(const Duration(minutes: 9));
+    await runner.run();
+    expect(servers, hasLength(1), reason: 'still inside Retry-After');
+    runner.now = () => start.add(const Duration(minutes: 11));
+    await runner.run();
+    expect(servers, hasLength(2));
   });
 
   test('contiguous chunks are one stream, with the gap between them kept as silence', () async {

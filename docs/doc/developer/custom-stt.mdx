@@ -50,7 +50,7 @@ A JSON object with a `segments` array:
 
 A pendant keeps recording while it is away from the phone. With a Custom Live provider and **Send saved recordings to my STT server** turned on in the device settings, the app sends those recordings to your service too, instead of Omi. Your service only needs this if you want that setting to work; live transcription is unchanged.
 
-Each saved recording arrives on its own connection, as fast as your service reads it, with three extra query parameters:
+Each saved recording arrives on its own connection, sent at about 8 times real time (roughly 7.5 minutes of streaming per hour of audio), with three extra query parameters:
 
 | Parameter | Meaning |
 |-----------|---------|
@@ -60,7 +60,7 @@ Each saved recording arrives on its own connection, as fast as your service read
 
 Audio frames and `{"type": "CloseStream"}` work as above. Gaps between the device's chunks are sent as silence, so segment times line up with `recorded_at`.
 
-When the recording is safely stored on your side, send one more message and then close the connection:
+When the recording is safely stored on your side, send one more message and then close the connection. The app waits up to 10 minutes after the last frame for it (plus the recording's own length), so keep the connection open that long:
 
 ```json
 { "type": "Done", "recording_id": "omi-...", "segments": 12, "audio_seconds": 840.0, "duplicate": false }

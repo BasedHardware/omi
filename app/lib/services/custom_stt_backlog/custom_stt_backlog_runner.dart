@@ -7,7 +7,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/http/api_result.dart';
@@ -17,7 +16,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/custom_stt_config.dart';
-import 'package:omi/services/on_device/on_device_provenance.dart';
+import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_protocol.dart';
 import 'package:omi/services/on_device/on_device_runner.dart'
     show deletePhoneOnlyConversation, groupOnDeviceWork, maxGapSeconds, readOnDeviceChunks;
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
@@ -26,85 +25,6 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:omi/utils/logger.dart';
-
-/// One WebSocket to the user's STT server. A seam so tests need no network.
-abstract class BacklogSocket {
-  /// Text frames from the server, in order. Ends when the socket closes.
-  Stream<String> get messages;
-  void addBytes(Uint8List data);
-  void addText(String text);
-  Future<void> close();
-}
-
-typedef BacklogSocketConnect = Future<BacklogSocket> Function(Uri url, Map<String, String> headers);
-
-Future<BacklogSocket> connectIoBacklogSocket(Uri url, Map<String, String> headers) async {
-  final ws = await WebSocket.connect(url.toString(), headers: headers).timeout(const Duration(seconds: 20));
-  return _IoBacklogSocket(ws);
-}
-
-class _IoBacklogSocket implements BacklogSocket {
-  _IoBacklogSocket(this._ws);
-  final WebSocket _ws;
-  @override
-  Stream<String> get messages => _ws.where((m) => m is String).cast<String>();
-  @override
-  void addBytes(Uint8List data) => _ws.add(data);
-  @override
-  void addText(String text) => _ws.add(text);
-  @override
-  Future<void> close() => _ws.close();
-}
-
-/// The server answered with an error or closed before confirming the recording.
-class BacklogNotConfirmed implements Exception {
-  const BacklogNotConfirmed(this.reason);
-  final String reason;
-  @override
-  String toString() => 'BacklogNotConfirmed($reason)';
-}
-
-/// The stream URL for one saved recording: the live provider's URL and params plus the
-/// offline-recording parameters (see services/wals/CUSTODY.md).
-Uri backlogStreamUrl(CustomSttConfig config, {required String recordingId, required int timerStart}) {
-  final request = config.requestConfig;
-  final base = Uri.parse((request['url'] as String?) ?? config.effectiveUrl);
-  final params = request['params'] != null ? Map<String, String>.from(request['params'] as Map) : (config.params ?? {});
-  return base.replace(queryParameters: {
-    ...base.queryParameters,
-    ...params,
-    'source': 'offline',
-    'recording_id': recordingId,
-    if (timerStart > 0)
-      'recorded_at': DateTime.fromMillisecondsSinceEpoch(timerStart * 1000, isUtc: true).toIso8601String(),
-  });
-}
-
-Map<String, String> backlogHeaders(CustomSttConfig config) {
-  final request = config.requestConfig;
-  return request['headers'] != null ? Map<String, String>.from(request['headers'] as Map) : (config.headers ?? {});
-}
-
-/// Stable per group across retries and restarts: the group only ever holds pending WALs, and a
-/// group that grows while it waits gets a new id (its earlier attempt was never confirmed). The
-/// device and start time keep it readable; a hash of the members' WAL file names, unique on the
-/// phone even when the device clock was unknown (timerStart 0), keeps distinct recordings apart so
-/// the server's dedupe never drops one.
-String backlogRecordingId(List<Wal> group) {
-  final prefix = 'omi-${group.first.id}'.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-  final digest = sha256.convert(utf8.encode(group.map((w) => w.fileBasename).join('\n'))).toString().substring(0, 16);
-  final head = prefix.length > 100 ? prefix.substring(0, 100) : prefix;
-  return '$head-$digest';
-}
-
-/// The local conversation id for a confirmed recording. The `ondevice-` prefix is what the app
-/// treats as phone-only everywhere (kept across server refreshes, deleted with its WAL bytes).
-String backlogConversationId(List<Wal> group) => 'ondevice-custom-${backlogRecordingId(group)}';
-
-/// The most segments `from-segments` accepts in one conversation.
-const maxUploadSegments = 500;
-
-double _seconds(Object? value) => value is num && value.isFinite ? value.toDouble() : 0;
 
 /// Streams drained pendant audio (custody lane [WalProcessing.phoneDrain]) to the user's own live
 /// STT server, one WebSocket per recording, and commits the result through the WAL ledger
@@ -211,13 +131,27 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
 
   Future<void> run() async {
     final prefs = SharedPreferencesUtil();
-    if (_cancelled) return;
+    if (_cancelled || _busy) return;
     _registerDelete();
-    if (!prefs.customSttBacklogActive || _busy) return;
+    final generation = sync.sessionGeneration;
+    // After a restart the conversation list only knows phone-only rows someone publishes again. The
+    // on-device runner does that only while on-device STT is on, so this route publishes its own
+    // (and the on-device ones; the list's upsert is idempotent), once per session, even with the
+    // route switched off since.
+    if (_publishedGeneration != generation) {
+      _busy = true;
+      try {
+        await _republish(generation);
+      } catch (error) {
+        Logger.debug('[CustomSttBacklog] republish failed (${error.runtimeType})');
+      } finally {
+        _busy = false;
+      }
+    }
+    if (!prefs.customSttBacklogActive || _cancelled) return;
     final backoff = _backoffUntil;
     if (backoff != null && now().isBefore(backoff)) return;
     _busy = true;
-    final generation = sync.sessionGeneration;
     try {
       final all = await sync.getAllWals();
       final work = <Wal>[];
@@ -249,6 +183,17 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
         } on WebSocketException catch (error) {
           _backOffRun(error);
           return;
+        } on OnDeviceUploadRateLimited catch (error) {
+          // Omi's from-segments said 429: the whole run waits for its Retry-After (1 min to 1 h),
+          // like the on-device runner. The audio stays pending.
+          final wait = error.retryAfter ?? const Duration(minutes: 5);
+          _backoffUntil = now().add(wait < const Duration(minutes: 1)
+              ? const Duration(minutes: 1)
+              : wait > const Duration(hours: 1)
+                  ? const Duration(hours: 1)
+                  : wait);
+          lastError = 'rate_limited';
+          return;
         } catch (error) {
           // This recording failed on its own (unreadable file, server refused it, too long to post to
           // Omi): it waits, doubling from 2 min to 2 h, audio untouched. The rest of the queue carries on.
@@ -267,6 +212,22 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
     } finally {
       _busy = false;
     }
+  }
+
+  int? _publishedGeneration;
+  final _published = <String>{};
+
+  Future<void> _republish(int generation) async {
+    final all = await sync.getAllWals();
+    if (generation != sync.sessionGeneration || _cancelled) return;
+    if (_publishedGeneration != null) _published.clear();
+    for (final wal in all) {
+      final stored = wal.onDeviceConversation;
+      if (stored == null) continue;
+      final row = ServerConversation.fromJson(stored);
+      if (_published.add(row.id)) publish(row);
+    }
+    _publishedGeneration = generation;
   }
 
   /// The server is unreachable: the whole run waits, doubling from 1 min to 15 min.
@@ -314,8 +275,8 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
               speaker: 'SPEAKER_00',
               isUser: false,
               personId: null,
-              start: _seconds(raw['start']),
-              end: _seconds(raw['end']),
+              start: backlogSeconds(raw['start']),
+              end: backlogSeconds(raw['end']),
               translations: const [],
               sttProvider: 'custom:${config.provider.name}',
             ));
@@ -447,16 +408,15 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
       transcriptSegments: segments,
       source: source,
     );
+    // No on_device_provenance: the transcript was made on the user's server, not the phone, and the
+    // detail page's on-device copy would say otherwise.
     final json = row.toJson();
-    json['on_device_provenance'] = {
-      'engine': 'custom_stt',
-      'summary': OnDeviceSummaryOrigin.none.name,
-      'reason': OnDeviceReason.savingLiveHours.name,
-    };
     if (!await sync.persistOnDeviceConversation(first, json, generation,
         serverConfirmed: serverConfirmed, alsoFor: group.sublist(1))) {
       return;
     }
-    publish(ServerConversation.fromJson(json));
+    final committed = ServerConversation.fromJson(json);
+    _published.add(committed.id);
+    publish(committed);
   }
 }

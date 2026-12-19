@@ -237,7 +237,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
         if (generation != sync.sessionGeneration || _cancelled) return;
         if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
         final row = ServerConversation.fromJson(wal.onDeviceConversation!);
-        controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
+        // Rows from the own-STT-server route carry no on-device provenance.
+        final provenance = OnDeviceProvenance.fromConversation(row);
+        if (provenance != null) controller.recordProvenance(row.id, provenance);
         if (_published.add(row.id)) publish(row);
       }
       // Count only work this runner may actually take. Offline Sync reports
