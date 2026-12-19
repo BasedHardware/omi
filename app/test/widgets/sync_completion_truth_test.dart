@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart' show groupRecordingBlocksCallsForTesting;
 import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
@@ -435,6 +437,220 @@ void main() {
           serverHeld: held,
         );
 
+    // Held for the monthly allowance with no saved date, read one minute into a new month. The
+    // page has no clock seam (freshness reads DateTime.now), so the held label must not depend on it.
+    for (final fresh in [true, false]) {
+      testWidgets('an allowance-held upload reads Waiting to process (legacy=$legacy, fresh=$fresh)', (tester) async {
+        await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+          await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+              recordings: [upload(0, fresh: fresh)..allowanceHeld = true]);
+        });
+        final l = AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+        expect(find.text(l.heldAudioWaitingStatus), findsOneWidget);
+        expect(find.text(l.syncDetailsTranscribing), findsNothing);
+        expect(find.text(l.processing), findsNothing);
+      });
+    }
+
+    testWidgets('an upload the server no longer holds reads Transcribing (legacy=$legacy)', (tester) async {
+      await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+        await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+            recordings: [upload(0, fresh: true)]);
+      });
+      final l = AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+      expect(find.text(l.syncDetailsTranscribing), findsOneWidget);
+      expect(find.text(l.heldAudioWaitingStatus), findsNothing);
+    });
+
+    // The card and the classic heading agree with their rows: audio held for the allowance waits and
+    // never counts as transcribing. Read one minute into a new month, with no saved date.
+    group('totals with allowance-held uploads (legacy=$legacy)', () {
+      final boundary = DateTime.utc(2027, 1, 1, 0, 1);
+      // Fresh against the fixed clock and the wall clock alike.
+      final uploadedAt = DateTime.utc(2027, 1, 1).millisecondsSinceEpoch ~/ 1000;
+      Wal heldUpload({int offset = 0, int seconds = 60, bool held = true}) => Wal(
+            timerStart: 1790730000 + offset,
+            codec: BleAudioCodec.opus,
+            seconds: seconds,
+            status: WalStatus.uploaded,
+            storage: WalStorage.disk,
+            device: 'phone',
+            uploadedAt: uploadedAt,
+          )..allowanceHeld = held;
+
+      late _Sync pumped;
+      Future<AppLocalizations> pumpHeld(WidgetTester tester, List<Wal> recordings) async {
+        await withClock(Clock.fixed(boundary), () async {
+          pumped = await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+              recordings: recordings);
+        });
+        return AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+      }
+
+      testWidgets('all held: the card waits with the held notice, no transcribing or progress', (tester) async {
+        final l = await pumpHeld(tester, [heldUpload()]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsOneWidget);
+        expect(find.text(l.heldAudioKeptNotice), findsOneWidget);
+        expect(find.textContaining(l.syncDetailsTranscribing), findsNothing);
+        expect(find.text(l.syncProcessingBackgroundHint), findsNothing);
+        expect(find.byType(OmiSpinner), findsNothing);
+        if (legacy) expect(find.text('${l.heldAudioWaitingStatus} · 1'), findsOneWidget);
+      });
+
+      testWidgets('mixed: the card counts only the audio that is transcribing', (tester) async {
+        final l = await pumpHeld(tester, [heldUpload(offset: 7200, seconds: 120, held: false), heldUpload()]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text('${l.syncDetailsTranscribing} · ${dur(120)}'), findsOneWidget);
+        expect(find.text('${l.syncDetailsTranscribing} · ${dur(180)}'), findsNothing);
+        expect(find.text(l.heldAudioWaitingStatus), findsOneWidget);
+        expect(find.text(l.syncProcessingBackgroundHint), findsOneWidget);
+        if (legacy) {
+          expect(find.text('${l.syncSectionUploaded} · 2'), findsOneWidget);
+          expect(find.text('${l.syncDetailsTranscribing} · 2'), findsNothing);
+        }
+      });
+
+      testWidgets('cleared: the card and heading read Transcribing again', (tester) async {
+        final l = await pumpHeld(tester, [heldUpload(held: false)]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text('${l.syncDetailsTranscribing} · ${dur(60)}'), findsOneWidget);
+        expect(find.textContaining(l.heldAudioWaitingStatus), findsNothing);
+        expect(find.text(l.heldAudioKeptNotice), findsNothing);
+        if (legacy) expect(find.text('${l.syncDetailsTranscribing} · 1'), findsOneWidget);
+      });
+
+      testWidgets('a hold set and then cleared while the page is open updates the card and heading', (tester) async {
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final wal = heldUpload(held: false)
+          ..uploadedAt = now - 60
+          ..jobPendingConfirmedAt = now - 30;
+        final l = await pumpHeld(tester, [wal]);
+        final sync = pumped;
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text('${l.syncDetailsTranscribing} · ${dur(60)}'), findsOneWidget);
+        // What the reconciler does on an allowance_held reply without retry_after.
+        wal
+          ..allowanceHeld = true
+          ..jobPendingConfirmedAt = now;
+        sync.notifyListeners();
+        await tester.pump();
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsOneWidget);
+        expect(find.textContaining(l.syncDetailsTranscribing), findsNothing);
+        if (legacy) expect(find.text('${l.heldAudioWaitingStatus} · 1'), findsOneWidget);
+        // A later poll no longer reports the hold.
+        wal.allowanceHeld = false;
+        sync.notifyListeners();
+        await tester.pump();
+        expect(find.text('${l.syncDetailsTranscribing} · ${dur(60)}'), findsOneWidget);
+        expect(find.textContaining(l.heldAudioWaitingStatus), findsNothing);
+        if (legacy) expect(find.text('${l.syncDetailsTranscribing} · 1'), findsOneWidget);
+      });
+
+      // The server re-asks about a held job every 5 minutes; reconcile passes land 20-120 s apart.
+      Wal oldHeld(int confirmedAgo) {
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        return heldUpload()
+          ..uploadedAt = now - 2 * 86400
+          ..jobPendingConfirmedAt = now - confirmedAgo;
+      }
+
+      testWidgets('a held upload older than a day, confirmed 400 s ago, still waits', (tester) async {
+        final l = await pumpHeld(tester, [oldHeld(400)]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsOneWidget);
+        expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
+        if (legacy) expect(find.text('${l.heldAudioWaitingStatus} · 1'), findsOneWidget);
+      });
+
+      testWidgets('a held upload confirmed 902 s ago counts as waiting on the server', (tester) async {
+        final l = await pumpHeld(tester, [oldHeld(902)]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text(l.deviceUploadsWaitingOnServer), findsOneWidget);
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsNothing);
+      });
+
+      testWidgets('held audio next to a recording ready to sync keeps the Sync button', (tester) async {
+        final ready = Wal(
+            timerStart: 1790740000,
+            codec: BleAudioCodec.opus,
+            seconds: 600,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone');
+        final l = await pumpHeld(tester, [heldUpload(), ready]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.text(l.syncCardReadyAmount(dur(600))), findsOneWidget);
+        expect(find.text(l.sync), findsOneWidget);
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsNothing);
+      });
+
+      testWidgets('held audio next to a recording that needs attention keeps the attention card', (tester) async {
+        // The classic card counts corrupted files; the multi-file card offers Retry for a spent retry budget.
+        final attention = Wal(
+            timerStart: 1790750000,
+            codec: BleAudioCodec.opus,
+            seconds: 30,
+            status: legacy ? WalStatus.corrupted : WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone',
+            retryCount: legacy ? 0 : walMaxAutoRetries);
+        final l = await pumpHeld(tester, [heldUpload(), attention]);
+        String dur(int s) => OmiDuration.compact(s, l);
+        expect(find.textContaining('${l.activityNeedsAttention} · '), findsOneWidget);
+        if (!legacy) expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsOneWidget);
+        expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsNothing);
+      });
+
+      if (!legacy) {
+        Future<Finder> openSheet(WidgetTester tester, AppLocalizations l) async {
+          await tester.tap(find.text(l.syncDetailsTitle));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          return find.byType(SyncDetailsSheet);
+        }
+
+        Finder rowValue(Finder sheet, String label, String value) => find.descendant(
+            of: sheet,
+            matching: find.byWidgetPredicate((w) => w is OmiSettingsRow && w.title == label && w.value == value));
+
+        testWidgets('Sync details sheet: held audio waits apart from transcribing', (tester) async {
+          final l = await pumpHeld(tester, [heldUpload(offset: 7200, seconds: 120, held: false), heldUpload()]);
+          String dur(int s) => OmiDuration.compact(s, l);
+          final sheet = await openSheet(tester, l);
+          expect(find.descendant(of: sheet, matching: find.text(l.heldAudioWaitingStatus)), findsOneWidget);
+          expect(rowValue(sheet, l.syncDetailsTranscribing, dur(120)), findsWidgets);
+          expect(rowValue(sheet, l.heldAudioWaitingStatus, dur(60)), findsWidgets);
+          expect(find.descendant(of: sheet, matching: find.text(dur(180))), findsNothing);
+        });
+
+        testWidgets('Sync details sheet: all held reads nothing transcribing', (tester) async {
+          final l = await pumpHeld(tester, [heldUpload()]);
+          String dur(int s) => OmiDuration.compact(s, l);
+          final sheet = await openSheet(tester, l);
+          expect(rowValue(sheet, l.syncDetailsTranscribing, dur(0)), findsWidgets);
+          expect(rowValue(sheet, l.heldAudioWaitingStatus, dur(60)), findsWidgets);
+        });
+
+        testWidgets('Sync details sheet: a held upload older than a day, confirmed 400 s ago, still waits',
+            (tester) async {
+          final l = await pumpHeld(tester, [oldHeld(400)]);
+          String dur(int s) => OmiDuration.compact(s, l);
+          final sheet = await openSheet(tester, l);
+          expect(rowValue(sheet, l.heldAudioWaitingStatus, dur(60)), findsWidgets);
+          expect(find.descendant(of: sheet, matching: find.text(l.deviceUploadsWaitingOnServer)), findsNothing);
+        });
+
+        testWidgets('Sync details sheet: a cleared hold has no waiting line', (tester) async {
+          final l = await pumpHeld(tester, [heldUpload(held: false)]);
+          String dur(int s) => OmiDuration.compact(s, l);
+          final sheet = await openSheet(tester, l);
+          expect(find.descendant(of: sheet, matching: find.text(l.heldAudioWaitingStatus)), findsNothing);
+          expect(rowValue(sheet, l.syncDetailsTranscribing, dur(60)), findsWidgets);
+        });
+      }
+    });
+
     testWidgets('a fresh upload in the same recording keeps Transcribing (legacy=$legacy)', (tester) async {
       await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(60, fresh: true), upload(0)]);
@@ -600,6 +816,204 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       return copyDetails(tester, l);
     }
+
+    Wal failed(int offset) => Wal(
+          timerStart: 1790730000 + offset,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'phone',
+          retryCount: walMaxAutoRetries,
+          ownerUid: 'owner-a',
+        );
+
+    testWidgets('Sync details excludes terminal failures that have no Try Again', (tester) async {
+      final files = [
+        failed(1800)..markCorrupted(),
+        failed(1200)..markOutsideRecoveryWindow(),
+        failed(600)..markUnsupportedAudio(),
+        failed(0)..status = WalStatus.uploadRejected,
+      ];
+      await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsNothing);
+      expect(find.text(l.tryAgain), findsNothing);
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pumpAndSettle();
+      final lines = await copyDetails(tester, l);
+      expect(lines.where((line) => line.startsWith(l.activityNeedsAttention)), isEmpty);
+      expect(find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(l.activityNeedsAttention)),
+          findsNothing);
+      expect(lines, contains('${l.syncDetailsAudioFiles}: 4'));
+    });
+
+    testWidgets('the status card counts corrupt files separately across a waiting bridge', (tester) async {
+      final files = [failed(240)..markCorrupted(), failed(120)..retryCount = 0, failed(0)..markCorrupted()];
+      await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}'), findsOneWidget);
+      expect(find.textContaining('· 3m'), findsOneWidget);
+      expect(find.text(l.tryAgain), findsNothing);
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pumpAndSettle();
+      final lines = await copyDetails(tester, l);
+      expect(lines.where((line) => line.startsWith(l.activityNeedsAttention)), isEmpty);
+      expect(find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(l.activityNeedsAttention)),
+          findsNothing);
+    });
+
+    testWidgets('Sync details groups a waiting bridge before counting retryable failures', (tester) async {
+      final bridge = failed(120)..retryCount = 0;
+      final files = [failed(240), bridge, failed(0)];
+      final sync = await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}'), findsOneWidget);
+      expect(find.textContaining('· 3m'), findsOneWidget);
+      expect(find.text(l.syncStatusFailed), findsOneWidget);
+      final groupings = groupRecordingBlocksCallsForTesting;
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pumpAndSettle();
+      Future<void> checkCount(int count) async {
+        final text = l.captureRecordingsCount(count);
+        final lines = await copyDetails(tester, l);
+        expect(
+            lines.where((line) => line.startsWith(l.activityNeedsAttention)), ['${l.activityNeedsAttention}: $text']);
+        expect(find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(text)), findsOneWidget);
+      }
+
+      await checkCount(1);
+      expect(groupRecordingBlocksCallsForTesting, groupings, reason: 'opening the sheet reuses the list');
+      bridge.syncEtaSeconds = 5;
+      sync.notifyListeners();
+      await tester.pump(const Duration(seconds: 15));
+      await checkCount(1);
+      expect(groupRecordingBlocksCallsForTesting, groupings);
+      bridge.conversationId = 'linked';
+      sync.notifyListeners();
+      await tester.pump();
+      await checkCount(2);
+      bridge.conversationId = null;
+      sync.notifyListeners();
+      await tester.pump();
+      await checkCount(1);
+      bridge.status = WalStatus.synced;
+      sync.notifyListeners();
+      await tester.pump();
+      await checkCount(2);
+    });
+
+    testWidgets('classic Failed keeps nearby recordings with distinct sessions separate', (tester) async {
+      final files = [failed(120)..recordingSessionId = 'second', failed(0)..recordingSessionId = 'first'];
+      await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+      expect(find.text(l.syncDetailsTitle), findsNothing);
+      await tester.tap(find.text('${l.failedStatus}  2'));
+      await tester.pumpAndSettle();
+      expect(find.text(l.tryAgain), findsNWidgets(2));
+    });
+
+    testWidgets('Needs attention groups exhausted files once in the sheet and support copy, then clears on retry',
+        (tester) async {
+      final files = [failed(120), failed(0)];
+      final sync = await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      final title = l.activityNeedsAttention;
+      final one = l.captureRecordingsCount(1);
+      expect(find.text('$title · $one'), findsOneWidget);
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(SyncDetailsSheet);
+      final label = find.descendant(of: sheet, matching: find.text(title));
+      final count = find.descendant(of: sheet, matching: find.text(one));
+      expect(label, findsOneWidget);
+      expect(count, findsOneWidget);
+      final lines = await copyDetails(tester, l);
+      expect(lines.where((line) => line.startsWith(title)), ['$title: $one']);
+      expect(lines, contains('${l.syncDetailsWaitingToUpload}: 0s'));
+      expect(lines, contains('${l.syncDetailsAudioFiles}: 2'));
+
+      for (final file in files) {
+        file.holdForUser = true;
+      }
+      sync.notifyListeners();
+      await tester.pump();
+      expect(label, findsNothing);
+      for (final file in files) {
+        file.holdForUser = false;
+      }
+      files.first.retryCount = 1;
+      sync.notifyListeners();
+      await tester.pump();
+      expect(count, findsOneWidget);
+      files.last.retryCount = 0;
+      sync.notifyListeners();
+      await tester.pump();
+      expect(label, findsNothing);
+      final recovered = await copyDetails(tester, l);
+      expect(recovered.where((line) => line.startsWith(title)), isEmpty);
+      expect(recovered, contains('${l.syncDetailsWaitingToUpload}: 2m'));
+    });
+
+    testWidgets('Needs attention label and count fit at the largest text size', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pump(tester, Builder(builder: (context) {
+        return Scaffold(
+          body: SyncDetailsSheet(
+            sync: context.read<SyncProvider>(),
+            device: context.read<DeviceProvider>(),
+            onHowSyncingWorks: () {},
+          ),
+        );
+      }), WalStatus.miss, recordings: [failed(0)], uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(SyncDetailsSheet)));
+      for (final text in [l.activityNeedsAttention, l.captureRecordingsCount(1)]) {
+        final finder = find.text(text);
+        await tester.ensureVisible(finder);
+        await tester.pump();
+        expect(tester.renderObject<RenderParagraph>(finder).didExceedMaxLines, isFalse);
+      }
+    });
+
+    testWidgets('Needs attention keeps other states, copies, holds and another owner out of the count', (tester) async {
+      final files = [
+        failed(8400)..uploadRejectionReason = WalUploadRejection.tooLarge,
+        failed(7800)..allowanceHeld = true,
+        failed(7200)..holdForUser = true,
+        failed(6600)..onDeviceOnly = true,
+        failed(6000)..conversationId = 'linked',
+        failed(5400)..noteRecordWait(nowSeconds: fresh, longestServerHint: false),
+        failed(4800)..status = WalStatus.uploadRejected,
+        failed(4200)..retryCount = 1,
+        upload(3600)..serverHeld = true,
+        upload(3000, isFresh: true)..allowanceHeld = true,
+        upload(2400, isFresh: true),
+        upload(1800),
+        failed(1200)..ownerUid = 'owner-b',
+        failed(600),
+        failed(0),
+      ];
+      final sync = await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: files, uid: 'owner-a');
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final lines = await copyDetails(tester, l);
+      expect(lines, contains('${l.activityNeedsAttention}: ${l.captureRecordingsCount(2)}'));
+      expect(lines, contains('${l.deviceUploadsWaitingOnServer}: ${l.captureRecordingsCount(1)}'));
+      expect(lines, contains('${l.syncDetailsTranscribing}: 1m'));
+      expect(lines, contains('${l.heldAudioWaitingStatus}: 1m'));
+      expect(lines, contains('${l.syncDetailsWaitingToUpload}: 1m'));
+      SharedPreferencesUtil().uid = 'owner-b';
+      sync.notifyListeners();
+      await tester.pump();
+      expect(await copyDetails(tester, l), contains('${l.activityNeedsAttention}: ${l.captureRecordingsCount(1)}'));
+      SharedPreferencesUtil().uid = '';
+      sync.notifyListeners();
+      await tester.pump();
+      expect((await copyDetails(tester, l)).where((line) => line.startsWith(l.activityNeedsAttention)), isEmpty);
+    });
 
     for (final heldNewest in [true, false]) {
       testWidgets('manual hold beside a stalled upload follows the server (heldNewest=$heldNewest)', (tester) async {

@@ -143,6 +143,13 @@ def stored(paths: Sequence[str], archives: Sequence[str]) -> None:
         state['durable'] = True
 
 
+def receipt_replayed() -> None:
+    """The original request owns the receipt. Do not manufacture an append on retry."""
+    state = _upload.get()
+    if state is not None and not state.get('durable'):
+        state['no_append'] = True
+
+
 def handoff_committed() -> None:
     """A separate all-file protocol owns this 202, its revision and pending work.
 

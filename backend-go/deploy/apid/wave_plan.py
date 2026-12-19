@@ -326,7 +326,7 @@ def backend_env_names(w: dict) -> list[str]:
     names = set()
     for _, pre in route_preconditions(w):
         rules = pre['backendEnv']
-        for kind in ('unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+        for kind in ('holdAtZeroIfSet', 'unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
             names.update(rules.get(kind, []))
         if 'levers' in rules:
             names.add(rules['levers']['name'])
@@ -374,6 +374,8 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
         notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
         for pname, pre in pres:
             rules, at = pre['backendEnv'], f'{revision} ({pname})'
+            problems += [f'{at}: {n} is set; hold {w["name"]} at 0%. {reason}'
+                         for n, reason in rules.get('holdAtZeroIfSet', {}).items() if n in env]
             problems += [f'{at}: {n} is set; Go assumes it unset' for n in rules.get('unset', []) if n in env]
             problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])

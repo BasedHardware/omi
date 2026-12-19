@@ -21,6 +21,20 @@
 {{- if and (ge $processes 3) (not (regexMatch "^[1-9][0-9]{0,4}[MG]$" (upper (toString (.Values.worker.mpsClientMemoryLimit | default ""))))) }}
 {{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit like 7G (digits then M or G; the worker refuses to start without it)" }}
 {{- end }}
+{{- /* SCA-5987: the primary and its CPU canary (the same pod, fewer cores) serve live embedding
+     as one more MPS client; the T4 fallback and borrowers never do. */}}
+{{- $liveEmbedding := and (.Values.liveEmbedding | default dict).enabled (or (eq .instance.name .Release.Name) (hasKey .instance "cpu")) }}
+{{- if $liveEmbedding }}
+{{- if lt $processes 2 }}
+{{- fail "liveEmbedding needs worker.processes >= 2: the supervisor and its MPS daemon run the embedding client" }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]{0,4}[MG]$" (upper (toString (.Values.liveEmbedding.mpsMemoryLimit | default "")))) }}
+{{- fail "liveEmbedding.mpsMemoryLimit must cap the embedding client, like 2560M" }}
+{{- end }}
+{{- if or (lt (int .Values.liveEmbedding.port) 8084) (gt (int .Values.liveEmbedding.port) 65535) }}
+{{- fail "liveEmbedding.port must be in [8084, 65535]: 8080 is the pod port and 8081-8083 the pump children" }}
+{{- end }}
+{{- end }}
 {{- $resources := .Values.resources }}
 {{- if gt $processes 1 }}
 {{- $resources = required (printf "processResources.%d must size the pod for %d worker processes" $processes $processes) (index (.Values.processResources | default dict) (toString $processes)) }}
@@ -165,6 +179,9 @@ spec:
         {{- with .instance.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $liveEmbedding }}
+        omi.ai/live-embedding: {{ .Release.Name | quote }}
+        {{- end }}
         omi_image_revision: {{ $imageDigest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ required "dedicated Workload Identity serviceAccountName required" .Values.serviceAccountName }}
@@ -200,6 +217,9 @@ spec:
           command: [python, -m, diarizer.batch_pipeline_runtime]
           ports:
             - {name: http, containerPort: 8080}
+            {{- if $liveEmbedding }}
+            - {name: embedding, containerPort: {{ int .Values.liveEmbedding.port }}}
+            {{- end }}
           env:
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}
@@ -304,6 +324,11 @@ spec:
             {{- with .Values.worker.mpsClientMemoryLimit }}
             - {name: BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT, value: {{ . | quote }}}
             {{- end }}
+            {{- if $liveEmbedding }}
+            # SCA-5987: the supervisor runs the live /v2/embedding server as one more MPS client.
+            - {name: BATCH_PIPELINE_LIVE_EMBEDDING_PORT, value: {{ int .Values.liveEmbedding.port | quote }}}
+            - {name: BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT, value: {{ upper (toString .Values.liveEmbedding.mpsMemoryLimit) | quote }}}
+            {{- end }}
             # Prepare the budgeted flight prefix before the GPU lock; "false" is the kill switch.
             - {name: BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED, value: {{ .Values.worker.prepareFlightEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "true"}
@@ -371,6 +396,8 @@ spec:
             - {name: BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED, value: {{ .Values.worker.vadSegmentationReuseEnabled | quote }}}
             # CUDA-graph TDT decoding, asserted per call; "false" is the kill switch (asserted eager).
             - {name: BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED, value: {{ .Values.worker.asrCudaGraphsEnabled | quote }}}
+            # TDT graph reservation, WeSpeaker-only TF32, two-anchor bypass; "false" is the kill switch.
+            - {name: BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED, value: {{ .Values.worker.kernelFastpathEnabled | quote }}}
             - name: ENCRYPTION_SECRET
               valueFrom:
                 secretKeyRef:

@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
+from itertools import islice
 import logging
 import random
 import re
@@ -693,30 +694,40 @@ def delete_collection_recursive(collection_ref: Any, *, client: Any, batch_size:
     """Delete every document under a collection, descending into nested subcollections first.
 
     Firestore does not cascade: deleting a document leaves its subcollections in
-    place as data no query can reach (the parent no longer exists, so it is not
-    returned by a collection query either). Any caller that deletes a parent
-    document must purge its children through this helper.
+    place under a missing parent reference that ``.stream()`` queries silently
+    skip. Enumerating with ``list_documents(page_size=batch_size)`` (``showMissing=True``)
+    surfaces both existing documents and missing/phantom parent references that
+    still carry nested subcollections, so every descendant is purged.
+
+    Each batch issues a fresh ``list_documents(page_size=batch_size)`` call instead
+    of holding a single pager across mutations, so ``rpc_deadline`` is enforced
+    before every batch and no ``page_token`` is held across deep subcollection
+    walks. Callers erasing top-level ``users/{uid}`` subcollections are expected
+    to run inside account-erasure suppression (``user_data_deletion.purge_user_subtree``).
     """
+    if batch_size <= 0:
+        raise ValueError('batch_size must be positive')
+
     while True:
-        docs = list(collection_ref.limit(batch_size).stream())
-        if not docs:
+        doc_refs = list(islice(collection_ref.list_documents(page_size=batch_size), batch_size))
+        if not doc_refs:
             return
 
-        for doc in docs:
-            for sub in doc.reference.collections():
+        for doc_ref in doc_refs:
+            for sub in doc_ref.collections():
                 delete_collection_recursive(sub, client=client, batch_size=batch_size)
 
         batch = client.batch()
-        for doc in docs:
-            batch.delete(doc.reference)
+        for doc_ref in doc_refs:
+            batch.delete(doc_ref)
         if (
             getattr(collection_ref, 'id', None) == 'people'
             and getattr(getattr(getattr(collection_ref, 'parent', None), 'parent', None), 'id', None) == 'users'
         ):
-            bump_people_generation(batch, docs[0].reference)
+            bump_people_generation(batch, doc_refs[0])
         batch.commit()
 
-        if len(docs) < batch_size:
+        if len(doc_refs) < batch_size:
             return
 
 

@@ -881,7 +881,7 @@ BUILD_ONLY_OTHER_MODES = {
                         "apid-install", "apid-rollback",
                         "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
-                        "enable-pipeline-ledger-ttl"),
+                        "enable-pipeline-ledger-ttl", "db-resize"),
 }
 
 

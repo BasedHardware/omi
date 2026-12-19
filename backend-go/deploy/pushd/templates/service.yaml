@@ -5,6 +5,9 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   type: ClusterIP
+  {{- with .Values.service.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   selector:
     {{- include "pushd.labels" . | nindent 4 }}
   ports:

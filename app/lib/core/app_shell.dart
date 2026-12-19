@@ -65,14 +65,17 @@ class _AppShellState extends State<AppShell> {
 
     // Handle initial link (cold start — app launched by deep link)
     final initialUri = await _appLinks.getInitialLink();
-    if (initialUri != null) {
-      Logger.debug('onInitialAppLink: $initialUri');
+    // Android and iOS also emit the initial link on the stream. Submit a claim only there.
+    if (initialUri != null && initialUri.path != '/claim-pro') {
+      Logger.debug('onInitialAppLink');
       openAppLink(initialUri);
     }
 
     // Handle subsequent links (warm start — app already running)
-    _linkSubscription = _appLinks.uriLinkStream.distinct(isRepeatedAppLink).listen((uri) {
-      Logger.debug('onAppLink: $uri');
+    _linkSubscription = _appLinks.uriLinkStream
+        .distinct((previous, next) => next.path != '/claim-pro' && isRepeatedAppLink(previous, next))
+        .listen((uri) {
+      Logger.debug('onAppLink');
       openAppLink(uri);
     });
   }
@@ -82,10 +85,10 @@ class _AppShellState extends State<AppShell> {
 
   void openAppLink(Uri uri) async {
     final auth = context.read<AuthenticationProvider>();
-    if (auth.isSignedIn()) {
-      final owner = SharedPreferencesUtil().uid;
+    final signedInOwner = auth.isSignedIn() ? SharedPreferencesUtil().uid : null;
+    if (signedInOwner != null) {
       final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return;
+      if (!mounted || SharedPreferencesUtil().uid != signedInOwner) return;
       if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
     }
     final externalHapticResult = await runExternalHapticTrigger(
@@ -126,11 +129,17 @@ class _AppShellState extends State<AppShell> {
     // h.omi.me item links (chat edit receipts, messaging channels) open the item in Home.
     final itemRoute = HomeDeepLink.itemRouteFromAppLink(uri);
     if (itemRoute != null) {
+      if (uri.path == '/claim-pro') {
+        await HomeNavigation.openClaim(itemRoute,
+            canOpen: () =>
+                auth.isSignedIn() && (signedInOwner == null || SharedPreferencesUtil().uid == signedInOwner));
+        return;
+      }
       await HomeNavigation.openRoute(itemRoute);
       return;
     }
     if (uri.pathSegments.isEmpty) {
-      Logger.debug('No path segments in URI: $uri');
+      Logger.debug('No path segments in URI');
       return;
     }
 
@@ -240,7 +249,7 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.host == 'google_calendar' && uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'callback') {
       await _handleOAuthCallback(uri, 'Google', 'Google Calendar', _handleGoogleCalendarCallback);
     } else {
-      Logger.debug('Unknown link: $uri');
+      Logger.debug('Unknown link');
     }
   }
 
