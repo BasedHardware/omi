@@ -836,10 +836,6 @@ async def _outlines_by_lines(
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
-        if not on_open and (stored_outline := unopened.stored_outline(group, ownership)):
-            outlines.append([stored_outline])
-            evidence.visited(False)
-            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         preceding = (
@@ -1006,10 +1002,6 @@ async def _reconcile_outlines(
             group, recordings, quarantine_anchor
         ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
-            evidence.visited(False)
-            continue
-        if not on_open and (stored_outline := unopened.stored_outline(group, ownership)):
-            outlines.append([stored_outline])
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
@@ -1624,15 +1616,10 @@ async def _plan_projection(
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
-                # Admission can be rolled back while late speech is still arriving. A rebuild owes the
-                # latest transcript, but only promote() or a manual Finish can release its first notes.
-                if row.get('v3_unopened') and not row.get('manual_end'):
-                    unopened.defer(row)
-                else:
-                    row['v3_process_pending'] = True
-                    if row.get('v3_unopened'):
-                        row['v3_unopened'] = False
-                if tail_rewrite and row['v3_process_pending']:
+                row['v3_process_pending'] = True
+                if row.get('v3_unopened'):
+                    row['v3_unopened'] = False
+                if tail_rewrite:
                     row['end_tail_rewrite'] = True
                     row['v3_process_retry_after'] = now + timedelta(seconds=10)
                     if not derive:

@@ -664,6 +664,14 @@ final class APIClientRoutingTests: XCTestCase {
 
   // -- Conversations (GET, DELETE → Python) --
 
+  func testMemoryHubSourceClickMarksDetail() async {
+    let client = await makeTestClient()
+    _ = try? await MemoryHubPage.loadSourceConversation("test-123", client: client)
+    let request = URLCapture.capturedRequests.last
+    let mark = request?.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+    XCTAssertEqual(mark, "1")
+  }
+
   func testOnlyExplicitConversationOpenMarksDetail() async {
     let client = await makeTestClient()
     for (poll, userOpen) in [(false, false), (false, true), (true, true)] {
