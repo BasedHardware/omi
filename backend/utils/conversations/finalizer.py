@@ -14,6 +14,7 @@ from enum import Enum
 
 from fastapi import HTTPException
 from config import historical_tier
+from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import background_flex
@@ -206,6 +207,7 @@ async def finalize_persisted_conversation(
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     final_attempt: bool = False,
     background_flex_eligible: bool = False,
+    background_structure: bool = False,
 ) -> ConversationFinalizationDisposition:
     """Finalize persisted data once the caller has acquired the job lease.
 
@@ -239,6 +241,7 @@ async def finalize_persisted_conversation(
             trigger,
             final_attempt,
             background_flex_eligible,
+            background_structure,
             conversation_data,
             conversation,
         )
@@ -254,6 +257,7 @@ async def _finalize_admitted_conversation(
     trigger,
     final_attempt,
     background_flex_eligible,
+    background_structure,
     conversation_data,
     conversation,
 ) -> ConversationFinalizationDisposition:
@@ -465,9 +469,10 @@ async def _finalize_admitted_conversation(
         if conversation.status != ConversationStatus.completed or finalization_pending(
             conversation_data, uid, finalization_job_id
         ):
-            with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'conv_structure'})
-            ), speaker_budget.path('end' if trigger is ProcessingTrigger.CLIENT_FINALIZE else 'finalization'):
+            with (
+                structure_flex.background_close(background_flex_eligible or background_structure),
+                speaker_budget.path('end' if trigger is ProcessingTrigger.CLIENT_FINALIZE else 'finalization'),
+            ):
                 conversation = await run_blocking(
                     lifecycle_executor(uid),
                     process_conversation,

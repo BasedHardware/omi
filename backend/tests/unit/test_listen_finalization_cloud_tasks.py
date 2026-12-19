@@ -1569,7 +1569,8 @@ async def test_pusher_dead_peer_timeout_terminalizes_as_failure(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
+@pytest.mark.parametrize('rollover', [False, True])
+async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch, rollover):
     websocket = _PusherWebSocket()
     claim = MagicMock(return_value={'status': 'claimed', 'lease_epoch': 7, 'attempt_count': 1})
     completed = MagicMock(return_value=True)
@@ -1580,7 +1581,13 @@ async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
     monkeypatch.setattr(pusher_finalization, 'finalize_persisted_conversation', finalizer)
 
     await pusher_finalization.process_conversation_task(
-        'uid-1', 'conversation-1', 'en', websocket, finalization_job_id='job-1', dispatch_generation=3
+        'uid-1',
+        'conversation-1',
+        'en',
+        websocket,
+        finalization_job_id='job-1',
+        dispatch_generation=3,
+        background_rollover=rollover,
     )
 
     claim.assert_called_once_with(
@@ -1597,6 +1604,7 @@ async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
         finalization_job_id='job-1',
         dispatch_generation=3,
         lease_epoch=7,
+        background_structure=rollover,
         final_attempt=False,
     )
     completed.assert_called_once_with('job-1', 3, 7)

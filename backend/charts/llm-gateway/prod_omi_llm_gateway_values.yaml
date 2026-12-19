@@ -78,9 +78,9 @@ env:
     value: "on"
   - name: LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX
     value: "on"
-  # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); memory-l1 is the only Flex-first lane.
+  # SCA-9633: structure requires a background budget. Remove it here and in the prod overlay to roll back.
   - name: LLM_GATEWAY_FLEX_FIRST_LANES
-    value: "omi:auto:memory-l1"
+    value: "omi:auto:memory-l1,omi:auto:conv-structure"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort
