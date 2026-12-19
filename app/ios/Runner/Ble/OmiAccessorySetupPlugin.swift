@@ -254,6 +254,18 @@ enum OmiAccessoryMigrationStore {
         persistClassifications(.dictionary(map.mapValues { .string($0) }), in: defaults)
     }
 
+    static func retainClassifications(in ids: Set<String>, defaults: UserDefaults = .standard) {
+        let normalized = Set(ids.map { $0.uppercased() })
+        let current = classifications(defaults: defaults)
+        let retained = current.filter { normalized.contains($0.key) }
+        guard retained.count != current.count else { return }
+        if retained.isEmpty {
+            persistClassifications(nil, in: defaults)
+        } else {
+            persistClassifications(.dictionary(retained.mapValues { .string($0) }), in: defaults)
+        }
+    }
+
     static func clearClassifications(defaults: UserDefaults = .standard) {
         persistClassifications(nil, in: defaults)
     }
@@ -267,7 +279,12 @@ enum OmiAccessoryMigrationStore {
     }
 
     /// Saved BLE devices with a catalog descriptor, deduplicated by identifier.
-    static func savedPeripherals(defaults: UserDefaults = .standard) -> [OmiSavedPeripheral] {
+    /// Pass `includeNativeReconnectFallback: false` when backfilling accessory classifications so a
+    /// native-only reconnect id (which has no stored device type) is never assumed to be an Omi.
+    static func savedPeripherals(
+        defaults: UserDefaults = .standard,
+        includeNativeReconnectFallback: Bool = true
+    ) -> [OmiSavedPeripheral] {
         var encoded: [String] = []
         if let current = defaults.string(forKey: "flutter.btDevice") { encoded.append(current) }
         encoded.append(contentsOf: defaults.stringArray(forKey: "flutter.btDevices") ?? [])
@@ -278,14 +295,16 @@ enum OmiAccessoryMigrationStore {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rawId = object["id"] as? String, UUID(uuidString: rawId) != nil
             else { continue }
-            let type = (object["type"] as? String) ?? "omi"
-            guard OmiAccessoryCatalog.entry(forDeviceType: type) != nil else { continue }
+            guard let type = (object["type"] as? String) ?? (includeNativeReconnectFallback ? "omi" : nil),
+                  OmiAccessoryCatalog.entry(forDeviceType: type) != nil
+            else { continue }
             if let locator = object["locator"] as? [String: Any], let kind = locator["kind"] as? String,
                kind != "bluetooth" { continue }
             let id = rawId.uppercased()
             guard seen.insert(id).inserted else { continue }
             result.append(OmiSavedPeripheral(id: id, deviceType: type, name: (object["name"] as? String) ?? ""))
         }
+        guard includeNativeReconnectFallback else { return result }
         // A native saved-reconnect target Dart has not re-saved yet is an Omi-family pendant at worst;
         // migration only needs a descriptor the picker can show.
         for rawId in OmiSavedReconnectIntent().saved {
@@ -599,6 +618,7 @@ private final class OmiAccessorySessionCore {
             active = true
             activationTimeout?.cancel()
             rememberKnown()
+            reconcileClassifications()
             startMigrationIfNeeded()
         case .invalidated:
             OmiAccessorySession.trace("session_invalidated")
@@ -690,6 +710,28 @@ private final class OmiAccessorySessionCore {
             if let id = accessory.bluetoothIdentifier?.uuidString.uppercased() { known.insert(id) }
         }
         OmiAccessoryMigrationStore.setKnown(known)
+    }
+
+    /// Reconciles persisted accessory classifications against `session.accessories` on activation:
+    /// prunes entries removed outside the app while it was not running, and backfills already-paired
+    /// iOS 26.3 accessories upgraded from before classification persistence existed.
+    private func reconcileClassifications() {
+        let sessionIds = Set(session.accessories.compactMap { $0.bluetoothIdentifier?.uuidString.uppercased() })
+        OmiAccessoryMigrationStore.retainClassifications(in: sessionIds)
+        let savedById = Dictionary(
+            uniqueKeysWithValues: OmiAccessoryMigrationStore.savedPeripherals(includeNativeReconnectFallback: false)
+                .map { ($0.id, $0.deviceType) }
+        )
+        for accessory in session.accessories {
+            guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased() else { continue }
+            if let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor) {
+                OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+            } else if OmiAccessoryMigrationStore.classification(for: id) == nil,
+                      let deviceType = savedById[id],
+                      let entry = OmiAccessoryCatalog.entry(forDeviceType: deviceType) {
+                OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+            }
+        }
     }
 
     private var authorizedIds: Set<String> {
@@ -1106,6 +1148,7 @@ private final class OmiAccessorySessionCore {
         guard let accessory = session.accessories.first(where: {
             $0.bluetoothIdentifier?.uuidString.uppercased() == wanted
         }) else {
+            OmiAccessoryMigrationStore.removeClassification(for: wanted)
             completion(["removed": false, "found": false])
             return
         }

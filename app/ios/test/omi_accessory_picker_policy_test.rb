@@ -279,9 +279,11 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     catalog = plugin[catalog_start...(plugin.index("\n}\n", catalog_start) + 3)]
       .sub(/^    #if canImport\(AccessorySetupKit\)\n.*?^    #endif\n/m, '')
       .sub(/^    static func productImage\(.*?\n    }\n/m, '')
+    saved_start = plugin.index('struct OmiSavedPeripheral: Equatable {') or raise 'missing OmiSavedPeripheral'
+    saved_type = plugin[saved_start...(plugin.index("\n}\n", saved_start) + 3)]
     store_start = plugin.index('enum OmiAccessoryMigrationStore {') or raise 'missing OmiAccessoryMigrationStore'
     store = plugin[store_start...(plugin.index("\n}\n", store_start) + 3)]
-      .sub(/^    \/\/\/ Saved BLE devices with a catalog descriptor.*?\n    \}\n/m, '')
+      .gsub('UserDefaults = .standard', 'UserDefaults = TestDefaults.suite')
       .gsub('UserDefaults.standard', 'TestDefaults.suite')
     core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
     extract = lambda do |source, signatures|
@@ -292,13 +294,15 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
       end.join("\n")
     end
     methods = extract.call(core, [
+      'private func reconcileClassifications()',
       'func status() -> [String: Any]',
       'private func describePick(_ picked: ASAccessory, among finds: [PickFind]) -> [String: Any]',
       'static func describe(_ accessory: ASAccessory) -> [String: Any]',
       'private static func rawDescription(_ accessory: ASAccessory) -> [String: Any]',
     ]).gsub('private ', '')
     assert_includes core, 'OmiAccessoryMigrationStore.removeClassification(for: id)'
-    assert_includes core, 'OmiAccessoryMigrationStore.removeClassification(for: wanted)'
+    assert_equal 2, core.scan('OmiAccessoryMigrationStore.removeClassification(for: wanted)').length,
+                 'remove() must prune stored classification both when found and when already removed outside the app'
 
     Dir.mktmpdir('omi-empty-descriptor-status') do |directory|
       source = File.join(directory, 'main.swift')
@@ -313,6 +317,10 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
             static let suite = UserDefaults(suiteName: name)!
         }
 
+        struct OmiSavedReconnectIntent {
+            var saved: [String] = []
+        }
+
         #{catalog}
 
         extension OmiAccessoryCatalog {
@@ -322,6 +330,8 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                       name: descriptor.bluetoothNameSubstring)
             }
         }
+
+        #{saved_type}
 
         #{store}
 
@@ -378,6 +388,8 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                 defer { TestDefaults.suite.removePersistentDomain(forName: TestDefaults.name) }
                 let core = CoreHarness()
                 let limitlessId = UUID()
+                let upgradedId = UUID()
+                let staleId = UUID()
                 let omiId = UUID()
                 let pendantByName = OmiAccessoryCatalog.entry(forKey: "limitless_name")!
                 let omiService = OmiAccessoryCatalog.entry(forKey: "omi_service")!
@@ -389,6 +401,8 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                 precondition(picked["companyId"] as? Int == 0xFFFF)
                 precondition(picked["bluetoothName"] as? String == "Pendant")
                 precondition(OmiAccessoryMigrationStore.classification(for: limitlessId.uuidString)?.key == "limitless_name")
+                // Verify all writes hit TestDefaults.suite, not host UserDefaults.standard.
+                precondition(TestDefaults.suite.dictionary(forKey: "omi_ask_accessory_classifications") != nil)
 
                 // Later status() and known-accessory hand-back (`Self.describe`) recover the persisted filters.
                 core.session.accessories = [emptyLimitless]
@@ -398,6 +412,19 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                 precondition(accessories[0]["bluetoothId"] as? String == limitlessId.uuidString.uppercased())
                 precondition(accessories[0]["companyId"] as? Int == 0xFFFF)
                 precondition(accessories[0]["bluetoothName"] as? String == "Pendant")
+
+                // Upgrade backfill + stale pruning on activation: an already-paired iOS 26.3 accessory
+                // saved in Flutter prefs gets backfilled, and an accessory removed outside the app is pruned.
+                let upgradedLimitless = ASAccessory(id: upgradedId, displayName: "Limitless Pendant")
+                let savedJson = "{\\"id\\":\\"" + upgradedId.uuidString + "\\",\\"type\\":\\"limitless\\",\\"name\\":\\"Limitless Pendant\\"}"
+                TestDefaults.suite.set(savedJson, forKey: "flutter.btDevice")
+                OmiAccessoryMigrationStore.setClassification("omi_service", for: staleId.uuidString)
+                core.session.accessories = [emptyLimitless, upgradedLimitless]
+                core.reconcileClassifications()
+                precondition(OmiAccessoryMigrationStore.classification(for: staleId.uuidString) == nil, "stale entry not pruned")
+                precondition(OmiAccessoryMigrationStore.classification(for: upgradedId.uuidString)?.key == "limitless_service", "upgraded accessory not backfilled")
+                let upgradedDesc = CoreHarness.describe(upgradedLimitless)
+                precondition(upgradedDesc["serviceUuid"] as? String == "632DE001-604C-446B-A80F-7963E950F3FB")
 
                 // A populated descriptor is never overridden even if a different classification was stored.
                 OmiAccessoryMigrationStore.setClassification("limitless_service", for: omiId.uuidString)
