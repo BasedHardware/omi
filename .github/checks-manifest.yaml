@@ -804,12 +804,12 @@ checks:
     command: ["python3", ".github/scripts/check_pr_head_repo.py"]
     triggers: ["all"]
     lanes: ["local", "ci"]
-    requires_pr_body: true
     reason: "SCA-9202: #28091-#28104 were opened from the personal fork Git-on-my-level/omi, skipped internal CI, and #28091 broke main until #29087; product PRs must head in BasedHardware/omi"
   - id: pr-head-repo-tests
     command: ["python3", ".github/scripts/test_check_pr_head_repo.py"]
     triggers: [".github/scripts/check_pr_head_repo.py", ".github/scripts/test_check_pr_head_repo.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
     reason: "the personal-fork guard must block only that fork and fail open when the head repository is unknown"
   - id: failure-class-cli-tests
     command: ["python3", "scripts/test_failure_class.py"]
