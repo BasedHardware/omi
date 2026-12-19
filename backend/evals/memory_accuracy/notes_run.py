@@ -84,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         budget = gateway.budget_from_args(args, [args.model])
+        if args.judge == 'live' and args.judge_model != args.model and gateway.card_rates(args.judge_model) is None:
+            raise gateway.ClientConfigError(
+                f'no rate card for judge model {args.judge_model!r}: use a rate-carded --judge-model'
+            )
         endpoint = gateway.resolve_endpoint(
             args.provider, args.model, base_url=args.base_url, token_file=args.token_file
         )
@@ -154,10 +158,11 @@ def main(argv: list[str] | None = None) -> int:
             replay_argv += ['--base-url', args.base_url]
         if args.token_file:
             replay_argv += ['--token-file', str(args.token_file)]
-        if args.price_in is not None:
-            replay_argv += ['--price-in', str(args.price_in)]
-        if args.price_out is not None:
-            replay_argv += ['--price-out', str(args.price_out)]
+        if args.judge_model == args.model:
+            if args.price_in is not None:
+                replay_argv += ['--price-in', str(args.price_in)]
+            if args.price_out is not None:
+                replay_argv += ['--price-out', str(args.price_out)]
     code = run.main(replay_argv)
     if code != 0:
         return code

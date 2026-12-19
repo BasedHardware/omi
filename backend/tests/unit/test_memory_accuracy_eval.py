@@ -503,6 +503,10 @@ def test_notes_run_preserves_budget_and_forwards_live_judge(tmp_path: Path, monk
             'vertex',
             '--model',
             'gemini-3.8-flash',
+            '--price-in',
+            '0.01',
+            '--price-out',
+            '0.02',
             '--judge',
             'live',
             '--judge-model',
@@ -521,7 +525,41 @@ def test_notes_run_preserves_budget_and_forwards_live_judge(tmp_path: Path, monk
     assert seen_replay[seen_replay.index('--provider') + 1] == 'gateway'
     assert seen_replay[seen_replay.index('--model') + 1] == 'gpt-6-luna'
     assert seen_replay[seen_replay.index('--days') + 1] == 'day_01'
+    # Custom prices for a different notes model must never override the judge model's rate card (panel F1).
+    assert '--price-in' not in seen_replay and '--price-out' not in seen_replay
     report = json.loads(out.read_text(encoding='utf-8'))
     assert report['meta']['notes_budget']['calls'] == 1
     assert report['meta']['budget']['calls'] == 41
     assert report['meta']['budget']['spent_usd'] >= 0.03
+    # An uncarded judge model distinct from the notes model fails closed before sending any calls.
+    assert (
+        notes_run.main(
+            [
+                '--memories',
+                str(mem_path),
+                '--days',
+                'day_01',
+                '--condition',
+                'pipeline',
+                '--provider',
+                'gateway',
+                '--model',
+                'custom-notes-model',
+                '--price-in',
+                '0.01',
+                '--price-out',
+                '0.02',
+                '--judge',
+                'live',
+                '--judge-model',
+                'uncarded-judge',
+                '--budget-usd',
+                '1.0',
+                '--save-predictions',
+                str(saved),
+                '--out',
+                str(out),
+            ]
+        )
+        == 2
+    )
