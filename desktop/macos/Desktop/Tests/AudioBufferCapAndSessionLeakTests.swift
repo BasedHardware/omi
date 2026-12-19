@@ -15,7 +15,6 @@ import XCTest
   final class OmniPreconnectBufferCapTests: XCTestCase {
     override func tearDown() async throws {
       PushToTalkManager.shared.testingClearOmniPreconnectBuffer()
-      try await super.tearDown()
     }
 
     func testPreconnectBufferDropsOldestPastCap() throws {
