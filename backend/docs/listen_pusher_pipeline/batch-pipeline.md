@@ -1054,15 +1054,6 @@ stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
 
-### Batch vendor VAD slicing
-
-`BATCH_VENDOR_VAD_SLICING_ENABLED` defaults on. Set it to `0` to send full PCM on new attempts.
-Only ordinary `unsupported_language` Soniox and Modulate units longer than five seconds use
-the union of strict speech spans padded by 4,000 samples per side at 16 kHz. The existing
-speech floor still runs first. The encrypted result keeps original clocks and acoustic evidence.
-`provider_intent.attempt_vad.sent` records sliced seconds for settlement, including redelivery.
-An absent field means the original duration for a vendor call. Local skips remain unbilled.
-
 ### Batch vendor overflow priorities
 
 Since 2026-11-30 (SCA-5986) overflow follows one rule for every stamped recording: inside the
