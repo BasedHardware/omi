@@ -8,6 +8,12 @@ With an empty ledger, wait a full rolling day after the last unmetered send.
 Use persistent non-evicting Redis. A lost ledger requires closing admission
 and repeating the bootstrap. Never rotate or flush the ledger on rollout.
 
+Before activation, disable both paid Modulate and Soniox session routes on Go
+workerd and drain existing session sends. Verify no paid route can be admitted
+through workerd, including older revisions, and keep them disabled for the
+epoch. The tick requires workerd_paid_routes_disabled set to true in every
+snapshot. If that evidence lapses, keep Go routes closed and stop publication.
+
 For a coordinated epoch, run `python -m scripts.vendor_admission_tick`
 from backend each minute with a JSON snapshot on stdin. The Release job must
 attest the same verified_sender_epoch as every sender. Supply sampled_at in

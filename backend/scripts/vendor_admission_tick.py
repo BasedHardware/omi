@@ -13,6 +13,8 @@ from utils.batch_pipeline import vendor_admission as admission
 def tick(client, snapshot):
     if not admission.epoch() or snapshot['verified_sender_epoch'] != admission.epoch():
         raise ValueError('unverified sender epoch')
+    if snapshot.get('workerd_paid_routes_disabled') is not True:
+        raise ValueError('workerd paid routes must be disabled')
     providers = snapshot['providers']
     if set(providers) != set(admission.MAXIMUM):
         raise ValueError('incomplete provider snapshot')

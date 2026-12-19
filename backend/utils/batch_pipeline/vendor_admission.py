@@ -69,8 +69,8 @@ if redis.call('HGET', policy, 'epoch') ~= ARGV[9]
 local cap = math.min(tonumber(ARGV[3]), tonumber(redis.call('HGET', policy, 'slots')), tonumber(ARGV[11]))
 local rank = tonumber(ARGV[10])
 local reserved = tonumber(redis.call('HGET', policy, 'finish'))
-if rank > 0 and cap > 1 then cap = cap - reserved end
-if rank == 2 and cap > 1 then cap = cap - 1 end
+if rank > 0 then cap = math.max(0, cap - reserved) end
+if rank == 2 then cap = math.max(0, cap - 1) end
 if ARGV[8] == '1' then cap = math.min(cap, 1) end
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
 local held = redis.call('ZSCORE', KEYS[1], ARGV[4])
@@ -153,38 +153,49 @@ def attempt(token):
         _attempt.reset(reset)
 
 
-def before_post(service, seconds):
+class AdmissionRefused(RuntimeError):
+    """No HTTP submission was made."""
+
+
+def before_post(service, seconds, post_number=1):
     """All clients call this inside their retry loop, immediately before a billable POST."""
     if not epoch():
         return
+    try:
+        _consume(service, seconds, post_number)
+    except Exception as error:
+        raise AdmissionRefused('vendor admission unavailable') from error
+
+
+def _consume(service, seconds, post_number):
     from utils.batch_pipeline.route_selection import serving_health
 
     health = serving_health()
     if not math.isfinite(seconds) or seconds <= 0 or not health.enabled():
         raise RuntimeError('missing vendor admission evidence')
     token = _attempt.get()
-    if token is None:
-        # Direct clients have no provider intent. Every physical retry needs its own charge.
-        token = uuid4().hex
+    if token is None or post_number > 1:
+        # Only an explicit unbilled refusal can reach a later create attempt.
+        token = uuid4().hex if token is None else f'{token}:{post_number}'
         if not health.allows(service)[0] or not health.reserve(service, seconds, token=token)[0]:
             raise RuntimeError('vendor admission refused')
     if not health.shared.client.eval(_CONSUME, 2, policy_key(service), ticket_key(service, token), epoch(), seconds):
         raise RuntimeError('vendor ticket unavailable')
 
 
-async def before_post_async(service, seconds):
+async def before_post_async(service, seconds, post_number=1):
     if epoch():
         from utils.executors import db_executor, run_blocking
 
-        await run_blocking(db_executor, before_post, service, seconds)
+        await run_blocking(db_executor, before_post, service, seconds, post_number)
 
 
-def feedback(client, service, fields):
+def feedback(client, service, *, funds=False, pushback=False):
     """Latch credit refusal until explicit funds verification. Halve once per minute."""
     key = policy_key(service)
-    if fields.get('funds'):
+    if funds:
         client.set(key + ':funds', 1)
-    elif any(fields.get(name) for name in ('err', 'rate', 'slow_open')):
+    elif pushback:
         client.eval(
             """
             local minute = math.floor(redis.call('TIME')[1]/60)

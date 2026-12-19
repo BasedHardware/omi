@@ -834,11 +834,16 @@ class VendorHealthService:
             if store is None:
                 continue
             try:
-                if admission.epoch() and isinstance(store, RedisStore):
-                    admission.feedback(store.client, service, fields)
                 store.record(service, fields, now)
                 buckets = store.buckets(service, now, t.max_window_s())
                 store.update_breaker(service, lambda record: advance(record, buckets, now, t, event))
+                if admission.epoch() and isinstance(store, RedisStore):
+                    admission.feedback(
+                        store.client,
+                        service,
+                        funds=event == 'funds',
+                        pushback=assess(buckets, now, t)[0] != CLOSED,
+                    )
             except Exception as error:
                 logger.warning('event=batch_vendor_record outcome=store_failed exception_type=%s', type(error).__name__)
         if self.shared is not None:
@@ -878,7 +883,7 @@ class VendorHealthService:
                 return None if admission.epoch() else NO_LEASE
             # An old unit may start only in an empty fleet slot set. Use
             # the same atomic check-and-reserve, including on failover.
-            if idle_only:
+            if idle_only and not admission.epoch():
                 limit = 1
             if self.shared is None and self.fleet_slots:
                 return None

@@ -85,11 +85,11 @@ def test_priority_renewal_and_funds(fleet):
     assert lease and fleet.acquire_slot('soniox', 'fresh', rank=1, expected_lease=lease)
     assert fleet.acquire_slot('soniox', 'another', rank=1) is None
     assert fleet.acquire_slot('soniox', 'finish', rank=0)
-    gate.feedback(store.client, 'soniox', {'rate': 1})
-    gate.feedback(store.client, 'soniox', {'err': 1})
+    gate.feedback(store.client, 'soniox', pushback=True)
+    gate.feedback(store.client, 'soniox', pushback=True)
     assert int(store.client.hget(key, 'slots')) == 2
     assert fleet.acquire_slot('soniox', 'finish', rank=0, adopt=True) is None
-    gate.feedback(store.client, 'soniox', {'funds': 1})
+    gate.feedback(store.client, 'soniox', funds=True)
     assert store.reserve('soniox', 1, 0, None, None, token='funds') == vh.DAY_CAP
 
 
@@ -137,4 +137,68 @@ def test_mixed_sender_manifest_cannot_publish(fleet):
     with pytest.raises(ValueError, match='epoch'):
         tick(client, {'verified_sender_epoch': 'old'})
     with pytest.raises(ValueError, match='incomplete'):
-        tick(client, {'verified_sender_epoch': 'v1', 'providers': {}})
+        tick(client, {'verified_sender_epoch': 'v1', 'providers': {}, 'workerd_paid_routes_disabled': True})
+
+
+def test_two_slots_protect_finish_and_fresh(fleet):
+    fleet.shared.client.hset(gate.policy_key('soniox'), 'slots', 2)
+    assert fleet.acquire_slot('soniox', 'ordinary', rank=2) is None
+    assert fleet.acquire_slot('soniox', 'fresh', rank=1)
+    assert fleet.acquire_slot('soniox', 'finish', rank=0)
+
+
+def test_ordinary_error_does_not_cut_slots(fleet):
+    from utils.observability.reasons import VendorAttemptOutcome
+
+    fleet.record_attempt('soniox', VendorAttemptOutcome.ERROR_5XX)
+    assert int(fleet.shared.client.hget(gate.policy_key('soniox'), 'slots')) == 20
+
+
+def test_go_sender_must_be_excluded(fleet):
+    from scripts.vendor_admission_tick import tick
+
+    with pytest.raises(ValueError, match='workerd'):
+        tick(fleet.shared.client, {'verified_sender_epoch': 'v1'})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('refused', [False, True])
+async def test_soniox_create_retry_and_local_refusal(fleet, monkeypatch, refused):
+    from unittest.mock import AsyncMock
+    import httpx
+    from tests.unit.test_soniox_batch import FILE, TRANSCRIPTION, TRANSCRIPT
+    from utils.stt import soniox_batch
+
+    monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-only-key')
+    monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true')
+    monkeypatch.setattr(fleet, 'allows', lambda service: (True, None))
+    monkeypatch.setattr(vh, '_admitted', lambda service: True)
+    assert fleet.shared.reserve('soniox', 5, 0, None, None, token='unit') == vh.RESERVED
+    if refused:
+        gate.feedback(fleet.shared.client, 'soniox', funds=True)
+    creates = []
+
+    async def handler(request):
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if request.url.path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        if request.url.path.endswith('/transcript'):
+            return httpx.Response(200, json=TRANSCRIPT)
+        creates.append(request.method)
+        if len(creates) == 1:
+            return httpx.Response(429)
+        return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'completed'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with gate.attempt('unit'):
+            call = soniox_batch.transcribe_async(b'synthetic', 5, client=client, sleep=AsyncMock())
+            if refused:
+                with pytest.raises(soniox_batch.SonioxBatchError) as caught:
+                    await call
+                assert not caught.value.submitted and caught.value.kind == 'rate_limited'
+                assert not creates
+            else:
+                await call
+                assert creates == ['POST', 'POST']
+                assert int(fleet.shared.client.hget(gate.PREFIX + 'ledger', 'daily')) == 10000

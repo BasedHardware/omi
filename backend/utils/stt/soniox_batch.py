@@ -14,6 +14,8 @@ from collections import deque
 from uuid import UUID
 
 import httpx
+
+from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post, before_post_async
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
@@ -287,11 +289,11 @@ def transcribe(
                     raise SonioxBatchError('timeout')
                 try:
                     try:
-                        from utils.batch_pipeline.vendor_admission import before_post
-
                         if (method, path) == ('POST', '/transcriptions'):
-                            before_post('soniox', duration)
+                            before_post('soniox', duration, attempt)
                         response = client.request(method, BASE_URL + path, timeout=min(20, remaining), **kwargs)
+                    except AdmissionRefused:
+                        raise
                     except Exception:
                         if (method, path) == ('POST', '/transcriptions'):
                             submitted = True
@@ -303,6 +305,8 @@ def transcribe(
                     if (method, path) == ('POST', '/transcriptions'):
                         submitted = True
                     return response.json()
+                except AdmissionRefused:
+                    raise SonioxBatchError('rate_limited', submitted=False) from None
                 except Exception as error:
                     if not retry_rate_limits and isinstance(error, SonioxBatchError) and error.kind == 'rate_limited':
                         raise
@@ -395,10 +399,8 @@ async def transcribe_async(
                             remaining = deadline - clock()
                             if remaining <= 0:
                                 raise SonioxBatchError('timeout')
-                            from utils.batch_pipeline.vendor_admission import before_post_async
-
                             if (method, path) == ('POST', '/transcriptions'):
-                                await before_post_async('soniox', duration)
+                                await before_post_async('soniox', duration, attempt)
                             response = await client.request(
                                 method,
                                 BASE_URL + path,
@@ -407,6 +409,8 @@ async def transcribe_async(
                                 follow_redirects=False,
                                 **kwargs,
                             )
+                except AdmissionRefused:
+                    raise
                 except Exception:
                     if (method, path) == ('POST', '/transcriptions'):
                         submitted = True
@@ -418,6 +422,8 @@ async def transcribe_async(
                 if (method, path) == ('POST', '/transcriptions'):
                     submitted = True
                 return response.json()
+            except AdmissionRefused:
+                raise SonioxBatchError('rate_limited', submitted=False) from None
             except Exception as error:
                 delay = request_retry_delay(error, method, path, attempt, deadline - clock())
                 if delay is None:
