@@ -101,6 +101,52 @@ void main() {
     expect(source, isNot(contains('forgetDevice')));
   });
 
+  group('accountBtDevice', () {
+    Future<SharedPreferencesUtil> stored(Map<String, Object> values) async {
+      SharedPreferences.setMockInitialValues(
+          {'btDevice': '{"id":"aa:bb","name":"Omi","type":0}', 'btDevices': <String>[], ...values});
+      await SharedPreferencesUtil.init();
+      return SharedPreferencesUtil();
+    }
+
+    test('is the saved device only for the account that connected it', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      expect(prefs.accountBtDevice?.id, 'aa:bb');
+      prefs.uid = 'user-456';
+      expect(prefs.accountBtDevice, isNull);
+      prefs.uid = '';
+      expect(prefs.accountBtDevice, isNull);
+    });
+
+    test('is null after Sign Out, for the next account and the same one, though the pairing stays', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      await clearPreferencesForSignOut();
+      for (final uid in ['user-456', 'user-123']) {
+        prefs.uid = uid;
+        expect(prefs.btDevice.id, 'aa:bb');
+        expect(prefs.accountBtDevice, isNull);
+      }
+    });
+
+    test('is null once forgotten, when nothing was saved, and for a different saved device', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      };
+      final prefs = await stored(owned);
+      await prefs.btDeviceForget('AA:BB');
+      expect(prefs.accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': ''})).accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': '{"id":"CC:DD","name":"Omi","type":0}'})).accountBtDevice, isNull);
+    });
+  });
+
   test('the keep-list holds no credentials', () {
     for (final key in kPreferencesKeptOnSignOut) {
       expect(key.toLowerCase(), isNot(contains('token')));

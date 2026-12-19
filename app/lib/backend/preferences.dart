@@ -616,6 +616,17 @@ class SharedPreferencesUtil {
     return BtDevice(id: '', name: '', type: DeviceType.omi, rssi: 0);
   }
 
+  /// The saved device when the signed-in account has connected it on this phone, else null. [btDevice]
+  /// is the phone's and outlives Sign Out, so on its own it may be another account's.
+  BtDevice? get accountBtDevice {
+    final account = uid;
+    if (account.isEmpty) return null;
+    final device = btDevice;
+    if (device.id.isEmpty) return null;
+    final id = device.id.toUpperCase();
+    return getStringList('pairedDeviceIds:$account').any((paired) => paired.toUpperCase() == id) ? device : null;
+  }
+
   List<BtDevice> get btDevices {
     final devices = <BtDevice>[];
     var invalid = false;

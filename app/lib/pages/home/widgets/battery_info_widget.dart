@@ -75,7 +75,12 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
             provider.isCharging,
           ),
           builder: (context, data, child) {
-            final (batteryLevel, connectedDevice, pairedDevice, isConnecting, isCharging) = data;
+            final (batteryLevel, connectedDevice, hydratedDevice, isConnecting, isCharging) = data;
+            // After a cold start nothing has hydrated the provider until Device Settings opens or the
+            // pendant connects, so read this account's saved pairing.
+            final pairedDevice = connectedDevice == null && (hydratedDevice?.id.isEmpty ?? true)
+                ? SharedPreferencesUtil().accountBtDevice
+                : hydratedDevice;
             final l10n = context.l10n;
             if (connectedDevice != null) {
               final hasBattery = batteryLevel > 0;
@@ -154,7 +159,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                   ),
                 ],
               );
-            } else if (pairedDevice != null && pairedDevice.id.isNotEmpty) {
+            } else if (pairedDevice != null) {
               // Paired but not connected: the greyed product image and "Connecting…" or "Not connected",
               // muted. No red slash and no ring: the image itself says the device is away.
               final status = isConnecting ? l10n.deviceConnecting : l10n.deviceLinkNotConnected;

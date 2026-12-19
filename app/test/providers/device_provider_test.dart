@@ -138,6 +138,31 @@ void main() {
     });
   }
 
+  test('a connected pendant is this account\'s saved one on the next launch, as Device Settings reads it', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'cold-user'});
+    await SharedPreferencesUtil.init();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+    final session = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+    addTearDown(session.dispose);
+    await session.setConnectedDevice(BtDevice(id: 'cold-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40));
+
+    final relaunched = DeviceProvider();
+    addTearDown(relaunched.dispose);
+    expect(relaunched.pairedDevice, isNull);
+    final saved = SharedPreferencesUtil().accountBtDevice;
+    expect(saved?.id, 'cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.toJson(), saved?.toJson());
+
+    await SharedPreferencesUtil().btDeviceForget('cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.id, isEmpty);
+    expect(SharedPreferencesUtil().accountBtDevice, isNull);
+  });
+
   test('missing transport cannot publish persisted metadata as a fresh DIS observation', () async {
     final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
     addTearDown(provider.dispose);
