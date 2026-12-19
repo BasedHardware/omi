@@ -171,7 +171,10 @@ the destination configured.
 The privacy sweep checks both destinations for live, noncurrent, and
 unreceipted copies of the media and manifest. Exercise mixed history, a
 manifest failure across rollback, and conversation and account deletion under
-a held and later released canary before ramping.
+a held and later released canary before ramping. Release runs that check with
+`ERASE_DRILL_APPROVED=1 python backend/scripts/regional_erase_drill.py run
+--tenant erase-drill-<id> --control erase-drill-<id>-ctl` (`preflight` first);
+it writes synthetic owners through the serving writers and posts a JSON receipt.
 
 Compare native GCS requests (WriteObject, ReadObject and ListObjects), bytes
 and replication spend per committed audio hour. Include the Firestore route
