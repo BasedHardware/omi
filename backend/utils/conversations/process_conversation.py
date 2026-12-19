@@ -11,7 +11,8 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import PROCESS_CONTEXT
+from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT
+from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
 import time
@@ -96,7 +97,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
-from utils.llm.finalization_notes_operation import notes_input_revision
+from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
@@ -813,7 +814,17 @@ def _get_structured_steps(
                 **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
-            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
+            with (
+                notes_input_revision(getattr(main_conv, 'sync_content_revision', None)),
+                structure_flex.notes_scope(
+                    uid,
+                    getattr(main_conv, 'finished_at', None),
+                    trigger,
+                    outbox=ACCEPT_CONTEXT.get() is not None,
+                    waited=live_recap or user_kept or full_v3_notes,
+                    single_dispatch=notes_operation_active(),
+                ),
+            ):
                 if async_notes:
                     structured = yield from llm_input_dedupe.notes_steps(
                         uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
