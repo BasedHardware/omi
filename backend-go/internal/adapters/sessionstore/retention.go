@@ -72,7 +72,10 @@ func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key sess
 	if err != nil {
 		return false, err
 	}
-	const grant = authorizeSQL + ` AND s.kind='native_record' AND s.target_conversation_id=$4`
+	const grant = `UPDATE session_chunks c SET authorized_at=statement_timestamp(),
+        gpu_first_check_token=CASE WHEN c.route='gpu' THEN c.reservation END
+        FROM sessions s WHERE c.authorized_at IS NULL AND c.gpu_first_check_token IS DISTINCT FROM c.reservation
+        AND ` + activeComputeReservation + ` AND s.kind='native_record' AND s.target_conversation_id=$4`
 	tag, err := tx.Exec(ctx, grant, a.Tenant(), key, token, target)
 	if err != nil || tag.RowsAffected() != 1 {
 		return false, err
@@ -81,24 +84,26 @@ func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key sess
 	return err == nil, err
 }
 
-func (s *Store) computeAllowed(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
-	if s.NativeDocs == nil {
-		return true, nil
-	}
-	var id string
-	err := s.pool.QueryRow(ctx, `SELECT s.target_conversation_id FROM session_chunks c, sessions s
- WHERE s.kind='native_record' AND `+activeComputeReservation, a.Tenant(), key, token).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
+func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token, id string, first bool) (bool, error) {
+	err := s.checkTargets(ctx, a, []string{id})
+	if err != nil && !errors.Is(err, session.ErrRetained) {
 		return false, err
 	}
-	err = s.checkTargets(ctx, a, []string{id})
-	if errors.Is(err, session.ErrRetained) {
-		return false, nil
+	if !first {
+		return err == nil, nil
 	}
-	return err == nil, err
+	// Serialize the first decision with expiry, settlement and concurrent
+	// rechecks. Consume proof before returning permission, even if the
+	// caller loses our reply. A later refusal cannot undo possible dispatch.
+	const decide = `UPDATE session_chunks c SET
+        authorized_at=CASE WHEN $5 THEN c.authorized_at END,
+        gpu_first_check_token=CASE WHEN NOT $5 THEN c.reservation END
+        FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL
+        AND c.result IS NULL AND NOT c.paid AND s.kind='native_record' AND s.target_conversation_id=$4
+        AND c.gpu_first_check_token=c.reservation AND ` + activeComputeReservation
+	allowed := err == nil
+	tag, err := s.pool.Exec(ctx, decide, a.Tenant(), key, token, id, allowed)
+	return allowed && tag.RowsAffected() == 1, err
 }
 
 // The SQL update still compares the same Finish and eligibility after the read.

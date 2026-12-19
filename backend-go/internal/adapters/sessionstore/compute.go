@@ -218,7 +218,7 @@ const activeComputeReservation = liveComputeReservation + `
           AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+		FROM sessions s WHERE c.authorized_at IS NULL AND c.gpu_first_check_token IS DISTINCT FROM c.reservation AND ` + activeComputeReservation
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -237,22 +237,27 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	return s.authorizeNative(ctx, a, key, token)
 }
 
-const recheckGPUSQL = `SELECT EXISTS (
-        SELECT FROM session_chunks c, sessions s
-        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation + `)`
+const recheckGPUSQL = `SELECT s.kind,COALESCE(s.target_conversation_id,''),
+        c.gpu_first_check_token IS NOT DISTINCT FROM c.reservation
+        FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
 // RecheckGPU validates a previously granted reservation without granting,
-// renewing or settling it. Unpaid reservations cannot dispatch.
+// renewing or settling it. A proven first native refusal revokes the grant.
 func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	var valid bool
-	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&valid)
-	if err == nil && valid {
-		return s.computeAllowed(ctx, a, key, token)
+	var kind, target string
+	var first bool
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&kind, &target, &first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	return valid, err
+	if err != nil || kind != "native_record" || s.NativeDocs == nil {
+		return err == nil && !first, err
+	}
+	return s.recheckNative(ctx, a, key, token, target, first)
 }
 
 const expireAuthorizedSQL = `WITH expired AS (
