@@ -21,6 +21,30 @@ from utils import x_connector
 @pytest.mark.parametrize(
     'url',
     [
+        'omi-foo://x/callback',
+        'omi-omi-://x/callback',
+        'omi-omi--test://x/callback',
+        'omi-omi-test-://x/callback',
+        'omi-omi-test--one://x/callback',
+        'omi-omi-Test://x/callback',
+        'omi-omi_test://x/callback',
+        'omi-omi-test.1://x/callback',
+        'omi-omi-test+one://x/callback',
+        'omi-omi-test://other/callback',
+        'omi-omi-test://x/other',
+        'omi-omi-test://x/callback/',
+        'omi-omi-test://x/callback?',
+        'omi-omi-test://x/callback?next=https://evil.example',
+        'omi-omi-test://x/callback#',
+        'omi-omi-test://x/callback#fragment',
+        'omi-omi-test://user@x/callback',
+        'omi-omi-test://x:80/callback',
+        'omi-omi-test://X/callback',
+        'omi-omi-test://x/%63allback',
+        'omi-omi-test://x/call\nback',
+        'https://x/callback',
+        'http://localhost/x/callback',
+        'omi-omi-' + 'a' * 2048 + '://x/callback',
         'javascript:alert(1)',
         'javascript://x%0aalert(1)',
         'data:text/html,<script>alert(1)</script>',
@@ -62,6 +86,9 @@ def test_unsafe_redirect_urls_rejected(url):
 @pytest.mark.parametrize(
     'url',
     [
+        'omi-omi-subagent-test://x/callback',
+        'omi-omi-e2e-1://x/callback',
+        'omi-omi-9://x/callback',
         'omi://x/callback',
         # signed/production macOS build registers this scheme — dropping it
         # breaks X connect on release builds (dev builds use -dev).

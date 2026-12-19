@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,12 +18,11 @@ import (
 
 const stateKey = "x_oauth_state:"
 
+// app-config.sh generates omi-omi-<slug> for named macOS bundles.
+var redirectTarget = regexp.MustCompile(`^(omi|omi-computer|omi-computer-dev|omi-omi-[a-z0-9]+(-[a-z0-9]+)*)://x/callback$`)
+
 func validDest(s string) bool {
-	switch s {
-	case "omi://x/callback", "omi-computer://x/callback", "omi-computer-dev://x/callback":
-		return true
-	}
-	return false
+	return len(s) <= 2048 && redirectTarget.MatchString(s)
 }
 
 func random(n int) string {
