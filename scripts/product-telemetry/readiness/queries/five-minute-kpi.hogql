@@ -1,0 +1,4 @@
+SELECT round(multiIf({variables.conversation_readiness} IN ('Record created', 'Record created (legacy)'), legacy_pct, {variables.conversation_readiness} = 'Transcript ready', 100.0 * transcript_count / nullIf(eligible, 0), 100.0 * combined_count / nullIf(eligible, 0)), 1) AS ready_pct
+FROM conversation_readiness_periods
+WHERE period_kind = '@@window@@' AND cohort_name = 'all' AND audio_kind = 'all'
+LIMIT 1

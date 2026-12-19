@@ -291,22 +291,33 @@ void main() {
       expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('auto', true));
     });
 
-    testWidgets("a full voice bar waits for the server's words before Continue or moving on", (tester) async {
-      // #26852 review F1: the bar alone finished with no server words, so the sample was dropped.
+    testWidgets('a full voice bar finishes even when the server sends no words', (tester) async {
+      // #27519: the bar fills from the Omi's own audio; when no live words come back, a reader who
+      // talked must still be able to finish, and the sample is kept from the audio.
       final capture = _Capture()..server = ValueNotifier('');
       await _open(tester, capture);
       capture.live.value = _fifteenWords; // The phone's own words: display only.
       capture.voice.value = 1;
       await tester.pump();
-      await tester.tap(find.byKey(const Key('first_memory_continue')));
-      await tester.pump(TeachVoiceView.autoAdvanceDelay * 2);
-      expect(capture.finished, 0, reason: 'no server words: neither Continue nor the auto-advance');
-
-      capture.server!.value = _fifteenWords;
-      await tester.pump();
+      expect(find.text('Got your voice'), findsOneWidget);
+      final continueButton = tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue')));
+      expect(continueButton.onPressed, isNotNull, reason: 'a full bar turns Continue on');
       await tester.pump(TeachVoiceView.autoAdvanceDelay);
       await tester.pumpAndSettle();
-      expect(capture.finished, 1, reason: "the server's words arm the auto-advance");
+      expect(capture.finished, 1, reason: 'a full bar moves on by itself');
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('words', 0));
+    });
+
+    testWidgets('a voice bar that is not full still needs Continue to wait', (tester) async {
+      final capture = _Capture()..server = ValueNotifier('');
+      await _open(tester, capture);
+      capture.live.value = _fifteenWords;
+      capture.voice.value = 0.9;
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump(TeachVoiceView.autoAdvanceDelay * 2);
+      expect(capture.finished, 0);
     });
 
     testWidgets('a quiet speaker whose bar lags can still continue after plenty of words', (tester) async {
@@ -333,6 +344,19 @@ void main() {
       await tester.tap(find.byKey(const Key('first_memory_continue')));
       await tester.pumpAndSettle();
       expect(capture.finished, 1);
+    });
+  });
+
+  group('voice sample', () {
+    // #27519: the bar is filled by the reader's own loud speech, so a full bar keeps the sample
+    // even when no live words came back (the server checks the audio for speech itself).
+    test('a full voice bar is kept with no server words; a short or quiet one needs words', () {
+      const second = 16000 * 2;
+      final full = PipelineActivationCapture.voiceTargetSeconds.toDouble();
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: full, words: 0), isTrue);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 0), isFalse);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 10), isTrue);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 3 * second, voicedSeconds: full, words: 40), isFalse);
     });
   });
 

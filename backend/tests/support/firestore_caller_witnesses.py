@@ -34,6 +34,7 @@ import routers.google_calendar as google_calendar_router
 import routers.integration as integration_router
 import routers.search as search_router
 import routers.support as support_router
+import routers.support_ops as support_ops_router
 import routers.users as users_router
 import utils.ai_profile_refresh as ai_profile_refresh
 import utils.apps as apps_utils
@@ -278,7 +279,11 @@ def _run_main_count(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> 
 
 
 def _run_speaker_browse(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, users_db, 'get_person', lambda uid, person_id: {'id': person_id, 'name': 'Speaker'})
+    def get_person(_uid: str, person_id: str, *, budget: Any = None) -> dict[str, str]:
+        assert budget is not None
+        return {'id': person_id, 'name': 'Speaker'}
+
+    _stub(monkeypatch, users_db, 'get_person', get_person)
     _stub(monkeypatch, conversations_router, 'run_blocking', _inline_run_blocking)
     for discarded in _DISCARDED:
         for start, end in _DATE_PAIRS:
@@ -474,6 +479,12 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
     )
 
 
+def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    from utils.other import recap_window
+
+    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
+
+
 def _run_completed_day_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     from utils.other import daily_recap
 
@@ -592,6 +603,28 @@ def _run_support_trace(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) 
     assert capture.calls[-1]['limit'] == 51 and capture.calls[-1]['metadata_only'] is True
 
 
+def _run_support_ops_metadata_rows(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    # The one helper behind the support API trace and its account-dossier health scan.
+    trial(
+        capture,
+        support_ops_router.metadata_rows,
+        'u1',
+        FROZEN_NOW,
+        FROZEN_LATER,
+        support_ops_router.TRACE_ROW_LIMIT + 1,
+    )
+    assert capture.calls[-1]['limit'] == 51 and capture.calls[-1]['metadata_only'] is True
+    trial(
+        capture,
+        support_ops_router.metadata_rows,
+        'u1',
+        FROZEN_NOW,
+        FROZEN_LATER,
+        support_ops_router.HEALTH_SCAN_LIMIT + 1,
+    )
+    assert capture.calls[-1]['limit'] == 201
+
+
 def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, wrapped_2025, '_update_progress', lambda *a, **k: None)
     trial(capture, wrapped_2025.generate_wrapped_2025, 'u1')
@@ -600,6 +633,14 @@ def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> Non
 WITNESSES: dict[str, CallerWitness] = {
     witness.key: witness
     for witness in (
+        CallerWitness(
+            'routers/support_ops.py:metadata_rows:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('support-trace',),
+            1,
+            _run_support_ops_metadata_rows,
+        ),
         CallerWitness(
             'routers/support.py:trace_support_recordings:database.conversations.get_conversations',
             'database.conversations.get_conversations',
@@ -785,6 +826,14 @@ WITNESSES: dict[str, CallerWitness] = {
             ('daily-summary-generation',),
             1,
             _run_daily_summary_generation,
+        ),
+        CallerWitness(
+            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('daily-summary-generation',),
+            1,
+            _run_recap_window_read,
         ),
         CallerWitness(
             'utils/open_loops/daily.py:run_daily_pass:database.conversations.get_conversations',

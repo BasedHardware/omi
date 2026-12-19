@@ -67,6 +67,7 @@ class SlackErrorHandlingTests(unittest.TestCase):
         framework.Request = object
         framework.HTTPException = HTTPException
         framework.Query = lambda *a, **k: None
+        framework.Depends = lambda *a, **k: None
 
         responses = types.ModuleType("fastapi.responses")
         responses.HTMLResponse = HTMLResponse
@@ -129,6 +130,8 @@ class SlackErrorHandlingTests(unittest.TestCase):
         self.patcher_auth.start()
         self.addCleanup(self.patcher_auth.stop)
         self.main_mod = load_module("slack_handler", "main.py")
+        self.main_mod.page_account = lambda request, uid, omi_token=None: uid
+        self.main_mod.start_session = lambda response, uid: response
 
     def _authed_request(self, uid="test-uid"):
         return types.SimpleNamespace(cookies={self.auth_mod.COOKIE_NAME: self.auth_mod.session_value(uid)})
@@ -136,7 +139,7 @@ class SlackErrorHandlingTests(unittest.TestCase):
     def test_auth_start_hides_raw_exception(self):
         with patch.object(self.main_mod.slack_client, "get_authorization_url", side_effect=RuntimeError("internal /private/key.pem leak")):
             with self.assertRaises(HTTPException) as ctx:
-                asyncio.run(self.main_mod.auth_start(uid="test-uid"))
+                asyncio.run(self.main_mod.auth_start(None, uid="test-uid"))
             self.assertEqual(ctx.exception.status_code, 500)
             self.assertEqual(ctx.exception.detail, "OAuth initialization failed")
             self.assertNotIn("key.pem", ctx.exception.detail)

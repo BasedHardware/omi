@@ -69,7 +69,6 @@ def test_only_admitted_identity_migrates_in_shadow():
 
 
 DEFAULT_ON_READERS = [
-    ('action_item_identity', 'action_item_identity_preserve_enabled', 'ACTION_ITEM_IDENTITY_PRESERVE_ENABLED'),
     ('action_item_identity', 'action_item_refresh_preserve_enabled', 'ACTION_ITEM_REFRESH_PRESERVE_ENABLED'),
     ('audio_timeline', 'live_speaker_capture_clock_enabled', 'LIVE_SPEAKER_CAPTURE_CLOCK'),
     ('batch_pipeline', 'fresh_gpu_priority_enabled', 'BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED'),
@@ -95,35 +94,6 @@ def test_default_on_call_sites_use_central_parser(monkeypatch, module, function,
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
     monkeypatch.setenv(key, raw)
     assert getattr(importlib.import_module('config.' + module), function)() is expected
-
-
-@pytest.mark.parametrize('token', ['on', 'true', 'TRUE', '1', 'yes'])
-def test_owner_concurrency_accepts_on_tokens_only_after_migration(monkeypatch, token):
-    from config.sync_owner_concurrency import preparation_width
-
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED', token)
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY', '3')
-    assert preparation_width() == (3 if token == 'on' else 1)
-    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
-    assert preparation_width() == 3
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED', 'no')
-    assert preparation_width() == 1
-
-
-def test_backfill_default_zero_is_gated_and_allowlist_still_wins(monkeypatch):
-    from utils.sync.backfill_order import newest_first
-
-    identity = 'synthetic-' + str(7)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER', 'newest')
-    monkeypatch.delenv('SYNC_BACKFILL_ORDER_PERCENT', raising=False)
-    monkeypatch.delenv('SYNC_BACKFILL_ORDER_UID_ALLOWLIST', raising=False)
-    assert newest_first(identity)
-    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
-    assert not newest_first(identity)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER_UID_ALLOWLIST', identity)
-    assert newest_first(identity)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER_PERCENT', '100')
-    assert newest_first('synthetic-' + str(8))
 
 
 RECIPES = [
@@ -198,7 +168,6 @@ def test_registry_fail_fields_follow_shared_boolean_defaults():
     ]
     by_key = {row['key']: row for row in rows}
     assert by_key['BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED']['fail'] == 'open'
-    assert by_key['SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED']['fail'] == 'open'
 
 
 def test_jev_empty_salt_retains_the_legacy_nul_prefix():

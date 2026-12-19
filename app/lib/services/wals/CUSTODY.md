@@ -6,7 +6,8 @@ Status: contract for the unified-custody change (David, 2026-10-22). It supersed
 ## The rule
 
 Every byte of captured audio that the server has not confirmed lives in exactly one place: the WAL
-ledger owned by `LocalWalSyncImpl` (`wals.json` + the `.bin` files beside it). Every upload goes
+ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
+`wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
 through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
 audio, polls sync jobs, or decides when audio may be deleted.
 
@@ -28,6 +29,14 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Live safety copy | frames from the capture session | auto | `recordingSessionId` stamped at creation |
 | Pendant ring / multi-file / SD / flash drains | chunks written by `persistDeviceChunk` | auto | server binds by time and device |
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
+
+LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
+reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
+BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
+startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
+permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
+before index registration. After a restart, the cursor can advance only when the durable index
+and the matching file digest prove the chunk was registered.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
@@ -56,7 +65,8 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    fails if any other file under `lib/` does. It also forbids direct `uploadLocalFilesV2`,
    `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
-   when the live transcript covers it (`confirmSessionTranscription`), when the user deletes it,
+   when the live transcript covers it (`confirmSessionTranscription`; kept longer and deleted last,
+   see [transcript-only releases](#transcript-only-releases)), when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
    [stranded-orphan exception](#stranded-orphan-reclaim) to INV-CAP-1. Undo on Home's recording bar is a user
@@ -95,18 +105,20 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   A copy is deleted only with ≥ 95% server-reachable coverage: durable live WALs stamped with a
-   `conversationId`, confirmed with `syncedAt > 0`, or `miss` WALs queued for the drain. Transport-only
-   `synced` WALs (`syncedAt == 0`, no conversation) prove only local durability. If combined durable
-   coverage reaches 95% but server-reachable coverage does not, keep the copy without uploading or
+   A copy is deleted only with ≥ 95% confirmed server coverage (`serverAudio`, a legacy uploaded
+   copy with `uploadedAt > 0 && syncedAt > 0`, or a durable live copy past the 60-day
+   `serverSyncLookbackSeconds` cutoff). Pending `miss`, in-flight `uploaded`, refused
+   (`uploadRejected`, `corrupted`, `unsupportedAudio`, `outsideRecoveryWindow` <60d),
+   transport-only `syncedAt == 0`, and `transcript_only` (<60d) WALs prove at most local
+   durability and never delete a Watch recovery copy. If combined durable
+   coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
    deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
-   the iPhone receipt mtime), admit it for automatic upload if still unbound. Uncovered copies upload
+   the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
    automatically with no session binding. The iPhone receipt stays after deletion so retransmission
    remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v2 tracks durable and
-   server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old unclassified
-   journals provide no deletion proof. Ranges are written only after audio and index are durable;
-   conversation stamping promotes durable Watch ranges before transcript cleanup can remove them.
+   keep and upload. Only an explicitly resolved false enables dedupe. Journal v3 tracks durable and
+   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old v1/v2
+   journals provide no deletion proof. Ranges are written only after audio and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.
@@ -127,7 +139,119 @@ snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disab
 dropped, the audio file stays, and no speech model or upload runs. Guard:
 `unit/on_device_runner_test.dart` prepared-snapshot test.
 
-## Synced retention policy (new installs)
+## Durable index store (SCA-6336)
+
+`wal_index.sqlite` in Documents is the durable WAL index and holds the pendant ring custody
+checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup.json`,
+`wals.journal` and `pendant_ring_custody/custody_*.json` are the rollback copies.
+
+- **Commit = durable.** Every ledger delta is one `BEGIN IMMEDIATE` transaction with
+  `synchronous=FULL` (WAL mode), on a short-lived connection in a background isolate. An index
+  commit licenses pendant ring ADVANCE and receipt retirement, so it must survive power loss, not
+  only an app crash. No `WalIndexWorker` runs and `wals.json` is never rewritten while the store is
+  authoritative.
+- **Identity.** Rows are keyed by `(owner_uid, file_path)`, or the device-storage coordinates for
+  rows without a file, as `WalIndexRebaser` keys them. `Wal.id` collides and is never a key.
+- **Two writers.** The foreground engine and the headless on-device engine share the store.
+  Each commit carries the generation its ledger last saw. If no other engine committed since, the delta is
+  written as is. Otherwise it is rebased field by field, with exactly `WalIndexRebaser`'s rules: a removal
+  needs the stored row to equal its original, and a field both engines changed fails the whole
+  delta (`WalSqliteConflict`), which stays pending.
+- **Import.** The first foreground launch with the store on imports the JSON index once, through
+  the normal JSON reader (journal replay, backup fallback, quarantine), inside one transaction
+  whose row count is verified before the authority marker commits. The JSON files are left as
+  they were. A pendant checkpoint is imported from its JSON file on its first read; a stored
+  row always wins over the file.
+- **Readers.** Every reader that grants authority uses the store alone: ledger load and
+  persistence, receipt retirement (one FULL-sync store stands for both JSON generations), and the
+  custody index for pendant and legacy ring proofs (a projection mirror advanced by each commit,
+  rows in their JSON insertion order). Readers that only withhold deletion read the store and
+  every JSON file: the purge snapshot, the batch-journal purge and the orphan census (store rows
+  and checkpoints). A name only a stale JSON copy holds can keep a file, never release one.
+- **Duplicates.** Rows that share an identity collapse to one stored row (import keeps the
+  last). A custody proof whose file had duplicate rows can therefore fail where the JSON index
+  passed it; failing keeps the pendant's audio.
+- **Kill switch `wal_sqlite_store_off`.** Read once per foreground launch; false, absent or
+  unreadable keeps the store. The headless engine never reads it: it uses the store exactly
+  when the on-disk authority marker says so. True on the next foreground launch writes every row
+  to `wals.json` and `wals_backup.json`, removes the stale journal and writes every checkpoint
+  back to `pendant_ring_custody/`, all inside one store transaction that then clears the marker.
+  **Runbook:** flip the flag true, let affected phones launch once, then roll code back. A code
+  rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
+  flag back off imports the JSON index again in full.
+
+Coverage retry timing lives in `Documents/wal_coverage_waits/` as a per-owner
+`walCoverageWaitsV1.<ownerHash>.json` snapshot and a matching `.jsonl` delta log.
+These files carry no authority to delete audio. Sign-out and account reset clear
+the entire directory. Account deletion clears only that owner's files and legacy
+preference, and startup repeats that cleanup for every tombstoned owner in case
+deletion was interrupted. Purge failures emit `wal_coverage_purge_failed`.
+
+### Working set (SCA-6336 PR 2)
+
+While the store is the index, the phone ledger holds only its working set in RAM: every
+resident row (`WalSqliteStore.residentRow`: anything not terminal, held for the user, on-device,
+a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
+(`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
+The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
+always loads every row. `wal_working_set.dart` owns it.
+
+- **Nothing is lost by not loading.** Deltas only write rows the ledger changed or removed, so a
+  cold row is never rewritten or deleted by a save. A full-snapshot writer replaces only the
+  working set (`replaceWarm`).
+- **Writers of history read it in first** (`_hydrateCold`), so their existing rules run unchanged:
+  retention (every confirmed phone copy the sweep could delete), Manage Storage "Free up space" and
+  "Delete everything" (`prepareStorageClear` and the delete-all paths), account purge and the
+  deleted-account purge at load (by `owner_uid`), a duplicate intake (`addExternalWal`, by
+  `wal_id`) and a user delete of a history row. Rows read in and kept are evicted again
+  (`_evictCold`) only when clean: no pending change, not uploading, leased, claimed or resident.
+- **File references count cold rows.** A file another row names is never deleted: the deletion
+  paths also count cold rows naming the file (`coldFileReferences`). A reference is a row's
+  `file_path` basename, case-folded; a reclaimed row (`file_path=null`) names nothing, as in
+  existing-install retention. A count the cold set changed under is read again; a count still
+  unknown is never zero: the delete keeps the file and the row, and retention defers its pass.
+  The orphan census, receipt purges and batch-journal recovery already read every SQLite row,
+  every owner.
+- **Census touch hold.** `captureRecordingCensus` starts only after 10 s without a screen touch
+  and pauses while the user touched within 2 s; it delays the scan, never changes what custody keeps.
+- **Confirmed-copy reclaim.** Existing-install retention reclaims cold rows straight in SQLite
+  (`file_path=null`, `audio_reclaimed=true`) after their unlink. A hydrate waits out a running pass
+  and reads again if one ran meanwhile, so the ledger never adopts, or writes back, a path already
+  unlinked.
+- **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
+  ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
+  when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
+  every cold read wait for that write, so the next account never lists them. A row whose stamped
+  identity is taken is a twin of that account's row (same file or device slot): the twin's row is
+  dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
+  another account. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
+  earlier stamp is pending. Settings sign-out and onboarding's "Use a Different Account" both
+  leave that key on disk throughout the reset. Only a committed stamp clears it.
+  While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
+  no ownerless row to anyone, as after a failed write in the same process (native batch receipts
+  excepted: never admitted without an owner, intake resolves theirs).
+- **Native intake.** Before resolving any owner, intake reads every cold row naming a listed
+  `audio_omibatch` file, any owner, into the ledger (`readNativeFilesFromHistory`), so a file
+  another account holds in history keeps that row's ownership and a same-owner re-intake is a
+  duplicate, never new audio. A duplicate gives back the storage it reserved.
+- **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
+  launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
+  an ordinal in-process.
+- **Background.** Nothing scans cold history while the app is in the background: retention
+  sweeps (one ends every upload pass) keep to the working set, and a file whose cold references
+  are then unknown is kept; cold copies are reclaimed by the next foreground sweep, as
+  existing-install retention does. Low-disk relief still reads. The Offline Sync summary is read
+  lazily, when a screen shows totals. A new recording (started at or after the boundary) never
+  needs a cold lookup; native intake still reads cold rows for files the ledger does not hold.
+- **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
+  working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
+  only when a row joins, leaves or changes.
+- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
+  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
+  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
+  off the UI isolate (`SyncedHistoryPager`).
+
+## Synced retention policy
 
 Confirmed audio stays on the phone after release so recent conversations play locally. Which
 retention applies (ruling David 2026-11-29):
@@ -139,8 +263,18 @@ retention applies (ruling David 2026-11-29):
   recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
   go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
-- **Upgraded installs** keep the legacy Auto-Remove sweep (`autoRemoveSyncedCopiesDays` after
-  `syncedAt`), unchanged except below.
+- **Upgraded installs** keep the legacy Auto-Remove preference and window unless
+  `synced_audio_retention_existing_off` resolves explicitly false (SCA-6336, David Zhang,
+  2026-12-16, comment `01a27caa-e962-7bfd-83f7-d0d54d787c44`). Only confirmed disk
+  `.bin` copies at least seven days past confirmation qualify. The 2 GB target and low disk
+  never override that floor or the 60-day speech and transcript protections. Transcript-only
+  copies also stay through the server recovery window. Playback leases, exports, live receipts,
+  user holds, local results and shared basenames block removal. True, absent or unreadable
+  restores legacy behavior. Neither switch restores bytes already deleted.
+  The SQLite sweep uses the confirmation index and checks the generation under the ledger
+  writer lock. It needs no directory walk. After unlink the row keeps its metadata with
+  `file_path=null` and `audio_reclaimed=true`. On interruption a later eligible sweep can
+  finish a missing file. An unexplained missing path still blocks the orphan census.
 - **Kill switch** `local_audio_retention_v2_off` (only `true`) puts new installs back on the 30-day
   sweep after confirmation. The payload's `low_disk: false` turns off low-disk eviction. Values are
   clamped, and anything malformed keeps the defaults.
@@ -149,6 +283,10 @@ retention applies (ruling David 2026-11-29):
   play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
   concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
   take a few seconds of file I/O (`local_audio_retention_test`).
+- **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
+  server confirmation under either age policy. A positive job verdict protects all member WALs.
+  Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
+- **Transcript-only releases** do not expire at the normal age under either policy; see below.
 - **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
   included. A copy whose file is missing is dropped at the next sweep.
 
@@ -160,7 +298,38 @@ Under every policy, retention never deletes:
 - the audio of an on-device result (`onDeviceConversation`). Its only copy is on the phone,
   because from-segments uploads text only.
 
-Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+Guard: `test/unit/local_audio_retention_test.dart`.
+
+### Transcript-only releases
+
+Coverage by the saved transcript tolerates 30 s without text at each edge and in every gap
+(`walTranscriptPauseToleranceSeconds`), so it can hide words the server never received. It still
+suppresses the repair upload, but it is no proof that the server holds the sound.
+`Wal.audioEvidence` (index key `audio_evidence`) records what is known:
+
+- `transcript_only`: released by coverage alone.
+- `server_audio`: exact receipts audited against the local frames, or a completed upload or upload job.
+  The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
+  seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
+  releases or uploads anything by itself.
+- Absent: nothing has judged the row, or an app version without the field wrote it. A released row of
+  a conversation with no accepted upload (`uploaded_at == 0`) then counts as transcript-only. It stays
+  `synced`, so it is never uploaded again.
+
+Retention treats a transcript-only file differently in three ways:
+
+- It expires 60 days after the recording ended (`serverSyncLookbackSeconds`). Past that the server
+  refuses the audio, so the file can no longer repair a conversation.
+- The size cap and low disk take it last: playback copies, proven files, uploads with speech and no
+  text, then these, oldest first.
+- The legacy sweep has no cap of its own, so the files it keeps past its age must fit the same 2 GB and
+  low-disk limits. Low disk while recording frees them at once under either policy.
+
+`WAL Speech Retention Observed` counts those removed before 60 days (`transcript_only_early_removals`).
+User deletes and "Always" are unchanged; "Free up space" removes only confirmed audio, playback
+copies, and transcript-only copies past 60 days ("Delete everything" removes all stored
+recordings). On-device recordings (`onDeviceOnly`) keep their own rules. Guard:
+`test/unit/wal_transcript_only_release_test.dart`.
 
 ## Pendant playback copies
 
@@ -237,12 +406,29 @@ against the local length-prefixed frames before applying synced retention. S1 so
 WALs omit claims rather than deriving them from wall clock. Batch must apply L1 coverage before
 the legacy coverage trim is deleted (plan C, C11).
 
+## Owner delete of an uploaded recording
+
+When the owner deletes an `uploaded` row that has a job handle, the phone also cancels the server job
+(`DELETE /v2/sync-local-files/{job_id}`, `wal_server_cancel.dart`). Batch (`bp_`) and legacy handles
+both go there; the server erases a legacy upload's cap holds.
+
+- **Order.** The job id is written to a durable tombstone before the local file goes. If the
+  tombstone cannot be saved, the recording is kept.
+- **Retries.** A 409 (the job is being processed), an offline phone or a server error keeps the
+  tombstone. Later reconcile passes retry it, backing off from 5 min to 6 h, until the server settles the request.
+- **Siblings.** While a cancel is unanswered, the job is not polled. Rows that shared the upload
+  but were not deleted keep waiting. Once the server confirms the fence, they return to `miss`
+  and re-upload on their own.
+- **Already processed.** That answer clears the tombstone, and the normal poll acknowledges the
+  siblings.
+- **No re-upload.** A cancelled recording has no file or row left, so it is never re-uploaded.
+
 ## Guards
 
 | Invariant | Behavioral guard under `app/test/` |
 |---|---|
 | 1 | `unit/local_recordings_auto_upload_test.dart` (lib source scan) |
-| 2 | `unit/l5_capture_committed_test.dart`, `unit/local_wal_sync_test.dart` (discardRecording), `unit/wal_upload_resilience_test.dart`, WAL reconcile/retention tests, `unit/watch_custody_dedupe_test.dart`, `unit/native_completion_surface_test.dart` |
+| 2 | `unit/l5_capture_committed_test.dart`, `unit/wal_transcript_only_release_test.dart`, `unit/local_wal_sync_test.dart` (discardRecording), `unit/wal_upload_resilience_test.dart`, WAL reconcile/retention tests, `unit/watch_custody_dedupe_test.dart`, `unit/native_completion_surface_test.dart` |
 | 3 | `unit/local_recordings_owner_test.dart` |
 | 4 | `unit/local_recordings_auto_upload_test.dart`, `unit/sync_poll_storm_test.dart` |
 | 5 | `unit/watch_custody_dedupe_test.dart` |
@@ -274,6 +460,21 @@ current custody admission. A merged donor may explicitly retain the file
 locally. A storage integrity refusal keeps the file eligible for daily retry. A queued receipt still leaves the local copy in place while the
 job is processing. Unresolved coverage waits stay out of both individual
 and bulk lookback retirement, including when Release disables new grants.
+The coverage waits live in `WalCoverageFileStore`: a JSON base plus an append-only NDJSON delta log,
+replayed and compacted on load and after 256 appended lines; it changes storage, never a wait's rules.
+
+Each recording remembers that the server's last answer was the record wait
+(`Wal.recordWaitCopy`, saved as `record_wait_copy`) and counts the answers in a
+row that carried the server's longest hint (`Wal.recordWaitLongAnswers`, saved
+as `record_wait_long_answers`). The server asks for its longest wait, 30
+minutes, only for bytes it has already compared. From the fourth answer in a
+row that carries that hint, the automatic drain leaves the recording out for
+six hours (`record_wait_until`) instead of posting the same file again every
+half hour. A shorter hint ends the hold and starts the count again; any other
+server answer, an acceptance or a status change clears all three. A deliberate
+single-recording upload and the daily recovery attempt are not held. The file, its row and its retention are untouched: this state
+only paces re-posts and tells display that the recording is a backup copy
+being checked (`walIsConversationCopy`), not audio waiting its turn.
 
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last
@@ -325,6 +526,18 @@ any 401/403), "Not uploading · safe on this phone" and "Uploads aren't going th
 server processing, confirmed/retained audio, on-device and Transcribe Later queues never enter
 these figures. `UploadHealth` is display only: it never changes retries, custody or deletion.
 Guard: `test/unit/audio_pipeline_status_test.dart`, `test/unit/upload_health_test.dart`.
+
+Backup copies are internal custody, never user work (ruling David 2026-12-14, superseding the
+2026-11-29 clause that kept "All recordings synced" back while backup copies remained). A backup
+copy is a cloud copy being checked (`walIsConversationCopy`: linked to a saved conversation or held
+by `record_capture_pending`) or a phone-only copy linked to one (`WalProcessing.phoneBackup`). When
+on the pendant, waiting to upload, transcribing and untranscribed phone-only audio are all zero,
+Offline Sync and On the Way show the synced state even with backup copies on disk; neither lists
+them as pending. Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
+when untranscribed phone-only audio exists, On-device only (never `phoneBackup`); backup-copy
+duration goes only into "Copy details for support". Display only: disk custody, retention,
+deletion, `WalProcessing`, upload eligibility and the record-wait pacing above are unchanged, and
+backup copies still upload. Guard: `test/widgets/sync_display_truth_render_test.dart`.
 
 ## Offline Sync cleanup acceptance (#24783)
 
@@ -430,10 +643,47 @@ startup admission finishes; headless workers skip it. While live audio is arrivi
 its census visits every Documents file (`orphanRecoveryDue`); it
 still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
-foreign, main, backup, temporary and quarantined rows, batch journals, native
-owner receipts, legacy jobs/preferences, ring checkpoint/download refs and
-capture-committed journals (including temporary files). Unreadable, invalid,
-changed or unresolved census sources prevent adoption. Wrong-typed or quarantined
+foreign, `wal_index.sqlite` rows and checkpoints, main, backup, temporary and quarantined rows, batch journals, native
+owner receipts, `.wal-live-receipts` sidecars, legacy jobs/preferences, ring
+checkpoint/download refs and capture-committed journals (including temporary
+files). A sidecar reserves only its managed basename; missing or unreadable
+sidecars leave that audio visible as receiptless, never eligible for adoption
+or reclaim. Receiptless live writes, including ownerless capture and the
+receipt-issuance kill switch, also use managed basenames. If index publication
+is interrupted, a later account therefore cannot adopt those bytes through
+legacy filename heuristics; the census retains them as aggregate-only managed
+audio. The directory scan examines at most 128 ordinary entries, skips
+`staging` and `retired` before the budget, and reports truncation separately.
+Unscanned managed names remain receiptless. Unexpected or invalid sidecar
+entries are diagnostic and do not invalidate unrelated census results; a sidecar
+reserves its basename only after validation and an unchanged-file check.
+Receipt publication syncs its containing directories before audio bytes are
+written; every audio file is flushed before index admission, and receiptless
+audio also syncs the documents directory. A failed barrier leaves that WAL in
+memory and emits `WAL Write Receipt` with `directory_sync_failed`. If a
+receiptless audio write completed but its directory barrier failed, the file is
+removed and the WAL remains unindexed: without a durable owner-bound receipt,
+that file cannot be safely retained or admitted. Storage-blocked pendant intake
+is bounded at 2,000 buffered frames and reports subsequent drops. After three
+consecutive native directory-sync failures, the process opens a fail-fast
+circuit. Later custody writes stay in memory while native barrier probes retry
+with exponential backoff from 30 seconds up to 30 minutes; disk admission
+resumes only after a probe succeeds. Native directory sync runs off the UI
+thread. Receiptless retries probe the open directory circuit before creating
+audio, keeping the WAL in memory if that probe fails. A receipt remains until
+both restart-index files have been flushed and
+their shared Documents directory has crossed the native durability barrier;
+failure retains replay proof for the next startup and emits the generation-
+fenced `directory_sync_failed` receipt event. When pending receipts
+exist, deleted-account cleanup captures persisted main, backup, temporary and
+quarantine index references before account-purge index rewrites, then reuses
+that snapshot after WAL readiness. It reads at most 128 receipt entries per
+batch and releases the index-writer lock between batches. Pages refresh the
+snapshot under the lock only after an index revision change, retaining earlier
+references across refreshes; incomplete reference checks retain the audio and
+are reported. Empty receipt directories do not trigger an index-reference scan.
+Unreadable, invalid, changed or unresolved index, journal, preference or consent
+sources prevent adoption. Wrong-typed or quarantined
 legacy preference inputs also make the census incomplete; recovery and support
 export share one raw, read-only preference snapshot. That snapshot is compared
 again at admission. Consent reads never repair unknown types to cloud defaults:
@@ -445,7 +695,9 @@ local files; capture receipts are read for owner history, never inferred as a
 file-bound server receipt for a rowless orphan.
 
 The local-only classifier assigns working (`.part`, `.torn`, `omibatch*`,
-`omimobilebatch*`), unparseable, owner_unknown, expired or recoverable. A complete
+`omimobilebatch*`), receiptless_managed, unparseable, owner_unknown, expired or
+recoverable. Receiptless managed audio is retained and excluded from recovery
+and reclaim. A complete
 mono filename and strict complete length-prefixed frames establish capture time
 and duration. Automatic recovery requires a plausible capture time within 58
 days (`orphanRecoveryWindowSeconds`), leaving two days inside the server's 60-day
@@ -454,9 +706,13 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
 a refused request. Older audio
-stays on disk. Unknown, missing or foreign owners in any custody source, including legacy
-pending-file/job preferences, prevent
+stays on disk. A different account's owner in any custody source prevents
 single-owner proof; at least one index/memory row must prove the current owner.
+Rows with no recorded account (unstamped or the anonymous `legacy` marker,
+including legacy pending-file/job preferences and ownerless ring refs) are no
+evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
+A phone whose earlier account left only ownerless traces therefore adopts that
+audio into the signed-in account; this risk is accepted.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 
@@ -492,7 +748,13 @@ if the server rejects a later attempt past its lookback, the existing
 failed, and every audio byte remains retained until explicit user deletion.
 
 At most 200 oldest eligible files enter `miss` custody per pass, at most 400 per
-rolling 24 hours, and pending rows across all buckets never rise above 720.
+rolling 24 hours, and rows this phone may still upload (`inProgress`, `miss`,
+`uploadRejected`) across all buckets never rise above 720. `uploaded` rows do not
+count: the server already holds their bytes and owes only a verdict, and a server
+processing backlog must not stop adoption while orphans age out. Terminal rows
+(`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
+do not count either, nor do `onDeviceOnly` or `holdForUser` rows: they move only
+on an explicit user action, and thousands of phone backups starved adoption.
 Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
 without adoption, conservatively delaying the next pass. A torn budget blocks
 adoption; logout cannot clear this budget with account preferences. Each nonempty pass
@@ -524,14 +786,15 @@ Support exports reuse the opaque ledger framing snapshot when available, while
 still refreshing reference, owner, stat and age evidence. Only aggregate results
 are serialized; the cache never enters diagnostics or telemetry.
 Cold scans after a restart still read the corpus; no device-scale timing or memory claim is made. Commit metadata
-checks are bounded to 512 sources and four directories; larger source sets
-retain everything for a later supported pass. The automatic drain excludes
+checks are bounded to 512 other sources plus the 128-entry receipt budget (640
+total) and five directories; larger source sets retain everything for a later
+supported pass. The automatic drain excludes
 held pending rows; a clean-phone plain `miss` follows the existing automatic
 drain. Normal server confirmation and retention govern uploaded copies.
 
 PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
 unknown/false keeps it on. This is safe to default on because adoption preserves
-all bytes, owner uncertainty retains, local-only history/choices preserve a
+all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage
 reclamation or duplicate-processing outcome claim. `Orphan Audio Recovery` is
@@ -539,6 +802,11 @@ one typed aggregate event per pass: class/age counts and bytes, adopted count,
 cap/change/reference, commit-time expiry and outside-Documents skips, and a bounded fence result. The diagnostics export's
 `local_recording_inventory.orphan_classification` uses the same summary and
 never exports paths, basenames, account IDs or per-file entries.
+`Orphan Audio Receiptless Custody` separately aggregates receiptless managed
+count/bytes, managed-receipt-missing skips, phase, scan truncation and census
+completeness for recovery and reclaim; receiptless files count as managed-receipt
+skips in both phases and are excluded from age buckets because their capture
+metadata is not trusted. It exports no paths, basenames or owners.
 
 Guard: `test/unit/wal_orphan_recovery_test.dart`; startup admission's existing
 no-orphan-discovery contract remains separately guarded by
@@ -553,9 +821,18 @@ or held rows still preserve phone-wide history regardless of preference pruning.
 
 Unreadable index quarantine is custody evidence, not disposable diagnostics.
 It intentionally prevents adoption until repaired; do not prune it merely to
-make a census complete. More than 512 sources also defers the bounded commit.
-Unknown-owner files are retained, not assigned to the current account or
+make a census complete. More than 640 sources or five directories defers the
+bounded commit.
+Files classified `owner_unknown` are retained, not assigned to the current account or
 surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
+Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
+decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
+it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
+frame cache, and the files stay where they are with their custody unchanged. Audio only a
+quarantined index lists is exported unless that index names another account for it. Only a
+quarantined row naming the signed-in account proves a file is theirs; every other exported
+file (`owner_unknown`, unadopted batch, unowned quarantined row) may be another account's, so
+Save All asks once, with their count, before building any WAV, and Cancel saves nothing.
 
 ## Stranded orphan reclaim
 
@@ -567,9 +844,12 @@ after admission. Existing paced recovery wakes invoke reclaim after recovery set
 there is no startup census, separate timer, uploader or UI.
 
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
-index generation, live/retired/foreign/held memory row, ring checkpoint/download receipt,
-batch journal, native owner receipt and legacy file/job preference. Working `.part`,
-`.torn`, `omibatch` and `omimobilebatch` files stay intact. The filename capture time
+index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
+checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+`omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
+Neither database nor its companion files can be candidates. Working `.part`,
+`.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time
 and mtime must both be strictly older than 67 days: the 60-day server lookback plus the
 7-day `margin_days` of `backend/deploy/storage-lifecycle/retention_contract.json`, so reclaim
 never deletes audio the server would still admit or recovery could still adopt. All three
@@ -581,13 +861,16 @@ Ambiguous clocks and files outside
 Documents stay intact. The deletion predicate is independent of single-owner adoption
 proof: multiple accounts do not prohibit reclaim, but any account's reference does.
 
-The census runs off the capture queue. A pass considers at most 200 candidates, in
-five-file buffer-queue turns with a yield between turns. Each turn checks session
+The census waits for a directory stamp older than a coarse clock tick before listing it.
+A changing directory defers the pass. The scan runs off the capture queue. A pass considers
+at most 2,000 candidates in 25-file turns with a 16 ms yield off the queue. After a capped
+pass the existing foreground wake can start a fresh census after a minute of idle time.
+A source change aborts the rest of the pass. Each turn checks session
 UID/generation, admission, headless/foreground state, raw legacy preferences, every
 source/directory stamp, fresh memory references and file type/size/mtime/ctime.
 Legacy pending-file basenames remain reserved across directory/container aliases,
 so path-string differences cannot grant deletion. More
-than 512 sources/four directories defers. Sources remain immutable; only the Documents
+than 640 sources/five directories defers. Sources remain immutable; only the Documents
 directory stamp is advanced synchronously after our own unlinks. One batch intent is flushed asynchronously before entering the capture queue;
 a fresh final revalidation has no await through unlink. Completion
 is flushed asynchronously after leaving the queue.
@@ -614,10 +897,54 @@ the deleted count and missing-recording reports do not rise. Setting true stops 
 reclaim; deleted bytes cannot be restored. This PR does not create or enable the flag.
 
 `Orphan Audio Reclaim` emits aggregate files/bytes deleted, bounded skip reasons and
-pass result; no filenames, paths, owners or tombstones. Missing events are unknown,
+pass result; no filenames, paths, owners or tombstones. The account-deletion
+`wal_orphan_purge` event sets `reference_scan_incomplete` when a bounded index scan
+or purge-snapshot refresh cannot establish complete references, while retaining
+uncertain audio. Missing events are unknown,
 not zero deletions. Device timing, actual reclaimed space and ramp outcomes require
 physical-device acceptance. Guard: `test/unit/wal_orphan_reclaim_test.dart`.
 
+
+## Changing transcription modes
+
+The preference chooses a provider for future frames. The allowance describes
+what the account can use. Neither changes the custody of existing audio.
+`wal_processing.dart` derives each row's next step from its existing ledger
+fields. Upload, local processing and manual review take separate decisions.
+The derived state never grants retention or deletion authority.
+
+| Original audio | Automatic work | Cloud handoff |
+| --- | --- | --- |
+| Phone capture without a result | Local runner with overflow enabled | Pick recordings in On-device recordings, then confirm the selected duration |
+| Live copy linked to a conversation | Wait for exact transcript coverage | Excluded from review and repeat recognition |
+| Drained device audio | Local runner with drain-time consent | Confirmed pendant Sync, or picked like phone capture |
+| Kept for allowance | Local runner | Use This Month's Minutes |
+| User hold, prepared transcript, local result, server receipt | Existing hold, recovery or receipt owner | Excluded from review |
+
+At a local/cloud preference boundary, capture seals the current cut and waits
+for its bytes and index before saving the choice. On failure the old choice
+remains. Frames admitted during the write retain the previous route. The first
+frame with a different route splits that tail synchronously. The usual crash
+window for frames still in memory remains. An old socket cannot take new-route
+frames even if the settings notification runs late.
+
+Nothing is preselected and nothing moves on a mode switch. The user picks
+recordings one by one; a sibling in the same recording session with transcription
+evidence excludes only recordings whose own time overlaps it (unknown time fails
+closed), since a job covers only the time it recorded.
+Review takes a single-use snapshot of exactly the picked rows, bound to the ledger, account, generation,
+route revision and recording identities. New arrivals are excluded. Confirmation
+rechecks the files, claims, consent and evidence before modifying any row. The
+existing index stores the authorized change to `onDeviceOnly`, preserving
+`capturedOnDeviceOnly`. The automatic uploader and runner cannot claim a row
+during that save. A failed write restores phone-only custody. A durable success
+uses the existing coordinator and upload identity, including after restart.
+Aggregate diagnostics distinguish phone work from an empty upload queue.
+
+Run `flutter test test/unit/wal_processing_test.dart test/unit/phone_recording_review_test.dart
+test/unit/local_wal_durability_seam_test.dart test/providers/sync_provider_needs_attention_retry_test.dart`
+from the app directory for the state matrix, review races, disk cuts and a
+real provider-to-ledger upload with synthetic transport.
 
 ## Drained pendant audio under on-device transcription (SCA-5264)
 
@@ -642,7 +969,7 @@ later mode switch never rewrites custody.
   `SyncProvider.syncWalsAfterConfirmation`. Whatever mode is selected now, it returns drained device
   audio that is still waiting (no on-device conversation, no prepared upload, not claimed by the
   runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
-  uploadable. A cancelled warning releases nothing. Phone-captured on-device audio is never
+  uploadable for the same account and provider revision. A cancelled warning releases nothing. Phone-captured on-device audio is never
   released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.

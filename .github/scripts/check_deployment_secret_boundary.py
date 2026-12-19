@@ -218,7 +218,7 @@ def _policy_kinds(policy: dict[str, object]) -> dict[str, set[str]]:
     return kinds
 
 
-def validate_policy(policy: dict[str, object]) -> list[str]:
+def validate_policy(policy: dict[str, object], *, today: dt.date | None = None) -> list[str]:
     errors: list[str] = []
     try:
         kinds = _policy_kinds(policy)
@@ -236,7 +236,7 @@ def validate_policy(policy: dict[str, object]) -> list[str]:
     exceptions = policy.get("exceptions", {})
     if not isinstance(exceptions, dict):
         return errors + ["policy.exceptions must be an object"]
-    today = dt.date.today()
+    today = today or dt.date.today()
     for name, raw_metadata in sorted(exceptions.items()):
         if name not in seen:
             errors.append(f"exception {name} must also be classified")
@@ -321,13 +321,14 @@ def main() -> int:
     parser.add_argument("--base", required=True, help="Git ref used as the legacy binding baseline.")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--policy", type=Path)
+    parser.add_argument("--today", type=dt.date.fromisoformat, help="Date for exception expiry checks; defaults to today.")
     args = parser.parse_args()
 
     root = args.root.resolve()
     policy_path = (args.policy or root / DEFAULT_POLICY.relative_to(ROOT)).resolve()
     try:
         policy = load_policy(policy_path)
-        errors = validate_policy(policy)
+        errors = validate_policy(policy, today=args.today)
         errors.extend(validate_bindings(policy, extract_current_bindings(root), extract_base_bindings(root, args.base)))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"deployment secret-boundary check failed: {exc}", file=sys.stderr)

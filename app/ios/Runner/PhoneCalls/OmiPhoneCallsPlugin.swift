@@ -25,7 +25,17 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
     private var audioEventCoalescer: OmiAudioEventCoalescer!
     // Call coordinator (manages CallKit or direct audio, swappable via protocol)
     fileprivate let callCoordinator: OmiCallCoordinatorProtocol
-    fileprivate var callUUID: UUID?
+    fileprivate var callUUID: UUID? {
+        didSet {
+            // Voice-note cleanup must not deactivate the session while a call holds it.
+            let active = callUUID != nil
+            if Thread.isMainThread {
+                OmiCallAudioOwnership.isCallActive = active
+            } else {
+                DispatchQueue.main.async { OmiCallAudioOwnership.isCallActive = active }
+            }
+        }
+    }
 
     // Proximity sensor — screen off when phone held to ear
     fileprivate let proximitySensor = OmiProximitySensor()
@@ -72,8 +82,9 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
             print("OmiPhoneCallsPlugin: audio session activated, starting audio device")
             _ = self?.audioDevice.start()
         }
-        callCoordinator.onAudioSessionDeactivated = {
-            print("OmiPhoneCallsPlugin: audio session deactivated")
+        callCoordinator.onAudioSessionDeactivated = { [weak self] in
+            print("OmiPhoneCallsPlugin: audio session deactivated, stopping audio device")
+            _ = self?.audioDevice.stop()
         }
         callCoordinator.onSystemEndCall = { [weak self] in
             guard let self = self, self.activeCall != nil else { return }
@@ -380,6 +391,8 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
         callUUID = nil
         currentCallId = nil
         proximitySensor.disable()
+        // Release the VoiceProcessingIO unit so mic I/O never outlives the call.
+        audioDevice.teardown()
     }
 
     // MARK: - Event Sending

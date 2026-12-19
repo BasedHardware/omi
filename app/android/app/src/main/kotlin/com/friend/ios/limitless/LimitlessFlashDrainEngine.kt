@@ -4,9 +4,8 @@ import com.friend.ios.ble.OmiBleManager
 import com.friend.ios.batch.LimitlessBatchAudioWriter
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
-import org.json.JSONObject
-import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -43,8 +42,6 @@ class LimitlessFlashDrainEngine(
     }
 
     private enum class Phase { IDLE, AWAITING_STATUS, DRAINING }
-
-    private data class Config(val deviceId: String, val serviceUuid: String, val characteristicUuid: String)
 
     private val executor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "limitless-drain").apply { isDaemon = true }
@@ -307,24 +304,27 @@ class LimitlessFlashDrainEngine(
 
     // ── Config ──
 
-    private fun loadConfig(): Config? {
-        if (prefValue("batchModeEnabled") != true) return null
-        val raw = prefValue("nativeBleStreamConfig") as? String ?: return null
-        if (raw.isEmpty()) return null
-        return try {
-            val json = JSONObject(raw)
-            if (json.optString("deviceType") != "limitless") return null
-            val deviceId = json.optString("deviceId")
-            val serviceUuid = json.optString("serviceUuid").lowercase(Locale.US)
-            val characteristicUuid = json.optString("characteristicUuid").lowercase(Locale.US)
-            if (deviceId.isEmpty() || serviceUuid.isEmpty() || characteristicUuid.isEmpty()) return null
-            Config(deviceId, serviceUuid, characteristicUuid)
-        } catch (_: Exception) {
-            null
-        }
+    private val drainConfig = LimitlessDrainConfigCache()
+
+    private fun loadConfig(): LimitlessDrainConfig? {
+        val prefs = prefs()
+        // Typed reads. SharedPreferences.getAll() copies the whole Flutter map
+        // and this runs on every BLE notification, including live audio.
+        if (!flutterBoolean(prefs, "flutter.batchModeEnabled")) return null
+        return drainConfig.load(true, flutterString(prefs, "flutter.nativeBleStreamConfig"))
     }
 
     private fun prefs() = context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
 
-    private fun prefValue(key: String): Any? = prefs().all["flutter.$key"]
+    private fun flutterBoolean(prefs: SharedPreferences, key: String): Boolean = try {
+        prefs.getBoolean(key, false)
+    } catch (_: ClassCastException) {
+        false
+    }
+
+    private fun flutterString(prefs: SharedPreferences, key: String): String? = try {
+        prefs.getString(key, null)
+    } catch (_: ClassCastException) {
+        null
+    }
 }

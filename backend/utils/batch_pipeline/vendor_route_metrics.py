@@ -12,6 +12,13 @@ from typing import Any
 from prometheus_client import Counter, Gauge
 
 from config.batch_pipeline import Priority
+from config.batch_pipeline_vendor_overflow import VENDOR_PRIORITIES
+from config.stt_provider_policy import (
+    MODULATE_SUPPORTED_LANGUAGES,
+    STTServingSurface,
+    normalized_stt_language,
+    parakeet_supports_language,
+)
 
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.observability.reasons import (
@@ -43,6 +50,22 @@ ATTEMPT_AUDIO = Counter(
     'omi_batch_pipeline_vendor_attempt_audio_seconds_total',
     'Audio seconds sent to a vendor, by settled outcome',
     ['provider', 'outcome'],
+)
+ATTEMPT_AUDIO_BY_BUCKET = Counter(
+    contracts.METRIC_ATTEMPT_AUDIO_BY_BUCKET,
+    'Audio seconds sent to a vendor, by language bucket and admission provider reason',
+    ['provider', 'language_bucket', 'provider_reason'],
+)
+VAD_AUDIO = Counter(
+    contracts.METRIC_VAD_AUDIO, 'Paid attempt audio with paired VAD measurements', ['provider', 'language_bucket']
+)
+VAD_SPEECH = Counter(
+    contracts.METRIC_VAD_SPEECH, 'Unpadded strict VAD speech in measured paid attempts', ['provider', 'language_bucket']
+)
+VAD_RETAINED = Counter(
+    contracts.METRIC_VAD_RETAINED,
+    'Candidate audio after union of speech spans padded by 250 ms on each side, without changing dispatch',
+    ['provider', 'language_bucket'],
 )
 FAILOVERS = Counter(contracts.METRIC_FAILOVERS, 'Batch units moved to another route', ['from_route', 'to_route'])
 LATE_RESULTS = Counter(
@@ -76,7 +99,7 @@ SHORT_SPEECH_SKIPPED_AUDIO = Counter(
     ['provider'],
 )
 OVERFLOW_DIVERTED = Counter(
-    contracts.METRIC_OVERFLOW_DIVERTED,
+    'omi_batch_pipeline_vendor_overflow_diverted_total',
     'GPU-ring units moved to a vendor slot after waiting past the overflow threshold',
     ['provider', 'priority'],
 )
@@ -90,6 +113,10 @@ COLLECTORS = (
     GPU_BACKLOG_AGE,
     ATTEMPTS,
     ATTEMPT_AUDIO,
+    ATTEMPT_AUDIO_BY_BUCKET,
+    VAD_AUDIO,
+    VAD_SPEECH,
+    VAD_RETAINED,
     FAILOVERS,
     LATE_RESULTS,
     PAID_INTENT_VIOLATIONS,
@@ -107,6 +134,24 @@ COLLECTORS = (
     SLOT_WAITS,
 )
 
+_EVAL_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'hi', 'ar', 'he'})
+_PROVIDER_REASONS = frozenset({'none', 'byok', 'unsupported_language'})
+
+
+def _language_bucket(language: object) -> str:
+    code = normalized_stt_language(language.strip()) if isinstance(language, str) else ''
+    if not code or code == 'multi':
+        return 'other'
+    if code == 'en':
+        return 'en'
+    if code in _EVAL_LANGUAGES:
+        return code
+    if parakeet_supports_language(STTServingSurface.PRERECORDED, code):
+        return 'gpu_supported'
+    if code in MODULATE_SUPPORTED_LANGUAGES:
+        return 'modulate_tail'
+    return 'other'
+
 
 def _route(value: object) -> str:
     return value if isinstance(value, str) and value in contracts.ROUTES else 'unknown'
@@ -114,6 +159,13 @@ def _route(value: object) -> str:
 
 def _vendor(value: object) -> str:
     return value if isinstance(value, str) and value in contracts.VENDOR_SERVICES else 'unknown'
+
+
+# Zero children from import, so increase() sees a new instance's first move: the overflow-pump stall
+# alarm (omi-batch-overflow-pump-stalled, SCA-7910) reads "no move in 5 minutes" from this counter.
+for _service in sorted(contracts.VENDOR_SERVICES):
+    for _priority in VENDOR_PRIORITIES:
+        OVERFLOW_DIVERTED.labels(provider=_vendor(_service), priority=Priority(_priority).name.lower())
 
 
 def _late_outcome(value: object) -> str:
@@ -153,7 +205,9 @@ def table_load(outcome: VendorRouteTableOutcome | str) -> None:
 
 def gpu_overflow(active: bool, backlog_age_seconds: float, priority: int = Priority.FRESH) -> None:
     try:
-        label = Priority(priority).name.lower()  # exactly fresh, recent, deep; reject unknown priorities
+        if priority not in VENDOR_PRIORITIES:
+            return
+        label = Priority(priority).name.lower()
         GPU_OVERFLOW_ACTIVE.labels(priority=label).set(1 if active else 0)
         GPU_BACKLOG_AGE.labels(priority=label).set(max(0.0, backlog_age_seconds))
     except Exception:
@@ -162,6 +216,8 @@ def gpu_overflow(active: bool, backlog_age_seconds: float, priority: int = Prior
 
 def overflow_diverted(provider: str, priority: int) -> None:
     try:
+        if priority not in VENDOR_PRIORITIES:
+            return
         OVERFLOW_DIVERTED.labels(provider=_vendor(provider), priority=Priority(priority).name.lower()).inc()
     except Exception:
         pass
@@ -174,8 +230,44 @@ def slot_wait(provider: str) -> None:
         pass
 
 
-def attempt(provider: str, outcome: VendorAttemptOutcome | str, audio_seconds: float) -> None:
+def paid_vad(provider: str, intent: dict, language: object) -> None:
+    """Count the same measured population in all three series, including after a restart.
+
+    A legacy or malformed intent contributes to none of them. The caller owns the
+    winning settlement and excludes local silence and unbilled refusals.
+    """
     try:
+        measurement = intent.get('attempt_vad')
+        if not measurement or intent.get('vendor_skipped'):
+            return
+        audio, speech, retained = (measurement[k] for k in ('audio', 'speech', 'retained'))
+        if any(type(value) not in (int, float) for value in (audio, speech, retained)):
+            return
+        if not 0 < speech <= retained <= audio <= 7200:
+            return
+        labels = (_vendor(provider), _language_bucket(language))
+        VAD_AUDIO.labels(*labels).inc(audio)
+        VAD_SPEECH.labels(*labels).inc(speech)
+        VAD_RETAINED.labels(*labels).inc(retained)
+    except Exception:
+        pass
+
+
+def attempt(
+    provider: str,
+    outcome: VendorAttemptOutcome | str,
+    audio_seconds: float,
+    *,
+    language: object = '',
+    provider_reason: object = 'none',
+    route: object | None = None,
+) -> None:
+    try:
+        if route is not None:
+            if not language:
+                language = getattr(route, 'language', '') or ''
+            if provider_reason == 'none':
+                provider_reason = getattr(route, 'provider_reason', 'none') or 'none'
         ATTEMPTS.labels(
             provider=_vendor(provider), outcome=reason_label(ReasonFamily.VENDOR_ROUTE, outcome, VendorAttemptOutcome)
         ).inc()
@@ -183,6 +275,15 @@ def attempt(provider: str, outcome: VendorAttemptOutcome | str, audio_seconds: f
             ATTEMPT_AUDIO.labels(
                 provider=_vendor(provider),
                 outcome=reason_label(ReasonFamily.VENDOR_ROUTE, outcome, VendorAttemptOutcome),
+            ).inc(audio_seconds)
+            ATTEMPT_AUDIO_BY_BUCKET.labels(
+                provider=_vendor(provider),
+                language_bucket=_language_bucket(language),
+                provider_reason=(
+                    provider_reason
+                    if isinstance(provider_reason, str) and provider_reason in _PROVIDER_REASONS
+                    else 'other'
+                ),
             ).inc(audio_seconds)
     except Exception:
         pass

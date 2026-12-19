@@ -5,6 +5,7 @@ Discovery scans at most 128 batch-live rows per page, including refused rows.
 """
 
 from collections import Counter
+from utils.observability.queue_flow import record_queue_rows
 from config.record_seal_rules import overlap_trim_enabled
 from utils.batch_pipeline.record_seal_reasons import proof_diagnostics
 import math
@@ -16,6 +17,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
+from database.record_producer_marker import pushd_marker_patch
 from utils.batch_pipeline.live import record_identity, register_recording
 from utils.batch_pipeline.record_seal_repair import (
     plan_digest,
@@ -267,6 +269,7 @@ def apply_backfill(store, plan, approved_digest):
                 row_ref,
                 {
                     'record_upload_sessions': {},
+                    **pushd_marker_patch(row, {}),
                     'record_audio_closed': True,
                     **({'record_sealed_at': time.time()} if not row.get('record_audio_closed') else {}),
                     **({'record_admitted_at': now} if row.get('record_admitted_at') is None else {}),
@@ -278,6 +281,8 @@ def apply_backfill(store, plan, approved_digest):
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if result in {'sealed_registered', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
+                record_queue_rows('record_seal', 'done')
             if (
                 result in {'sealed_registered', 'upload_failed_cleared'}
                 and lease.token_lease_serving(uid)

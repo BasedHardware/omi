@@ -11,9 +11,13 @@ abstract final class DeviceDropoffSignals {
   static const gapMs = 30 * 60 * 1000;
   static const noAudioSessionMinMs = 60 * 1000;
 
-  /// Firmware powers off near empty without terminating the link, so the
-  /// phone sees a supervision timeout. A low, recent, uncharged level is the
-  /// only app-side evidence of a flat battery.
+  /// A pendant that shuts itself down (button, app power-off, low-battery
+  /// guard) terminates the link first: `turnoff_all()` ends in
+  /// `transport_off()`, and the phone logs [pendantTerminatedReason]. A cell
+  /// that browns out, a reset or a crash cuts power with no terminate, so the
+  /// phone sees a supervision timeout. Either way a low, recent, uncharged
+  /// level is the app-side evidence of a flat battery.
+  static const pendantTerminatedReason = 'remote_device_terminated';
   static const flatBatteryLevel = 5;
   static const flatBatteryMaxAgeMs = 60 * 60 * 1000;
 
@@ -162,6 +166,7 @@ abstract final class DeviceDropoffSignals {
       'long_gaps': longGapsByCause.values.fold<int>(0, (sum, count) => sum + count),
       'long_gaps_by_cause': longGapsByCause,
       ..._audio(diagnostics, sessions, start, exposureEnd),
+      ..._mute(diagnostics, sessions, start, exposureEnd),
       ..._battery(battery, start, end),
     };
 
@@ -200,9 +205,10 @@ abstract final class DeviceDropoffSignals {
     return result;
   }
 
-  /// First match wins. `connection_timeout` alone cannot separate causes:
-  /// firmware power-off and battery-critical shutdown drop the link without a
-  /// terminate, exactly like walking out of range.
+  /// First match wins. `connection_timeout` alone cannot separate causes: a
+  /// brownout, reset or crash drops the link exactly like walking out of
+  /// range. A link the pendant terminated is its own cause, ahead of the RSSI
+  /// guesses: the phone heard the terminate, so the pendant was in range.
   /// [prior] is the sample before [battery]. Most firmware reports no
   /// charging bit, so an unknown bit counts as not charging unless the level
   /// was rising into the loss.
@@ -222,6 +228,7 @@ abstract final class DeviceDropoffSignals {
         !(prior?['level'] is num && (prior!['level'] as num) < level)) {
       return 'battery_flat';
     }
+    if (reason == pendantTerminatedReason) return 'pendant_shutdown';
     if (row['rssiTrend'] == 'fading') return 'out_of_range';
     final rssi = row['lastRssi'];
     final age = row['lastRssiAgeMs'];
@@ -263,6 +270,56 @@ abstract final class DeviceDropoffSignals {
       silentSessions++;
     }
     return {'connected_no_audio_seconds': silentMs ~/ 1000, 'connected_no_audio_sessions': silentSessions};
+  }
+
+  /// Connected time with capture muted, and whether the day ended muted. The
+  /// windows are the mute spans the phone already keeps for every mute and
+  /// unmute, whichever path asked (`capture_mute_windows`, epoch millis, an
+  /// open span has no `end`). Absent when the spans were not supplied or no
+  /// longer reach back to the day's start: unknown, not zero.
+  static Map<String, dynamic> _mute(
+    Map<String, dynamic> diagnostics,
+    List<({int start, int end, int? packets})> sessions,
+    int start,
+    int end,
+  ) {
+    final raw = diagnostics['capture_mute_windows'];
+    if (raw is! List) return const {};
+    final coveredFrom = diagnostics['capture_mute_windows_from'];
+    if (coveredFrom is int && coveredFrom > start) return const {};
+    final windows = [
+      for (final window in raw.whereType<Map>())
+        if (window['start'] is int)
+          (start: window['start'] as int, end: window['end'] is int ? window['end'] as int : end)
+    ];
+    // A backward clock step between an unmute and the next mute leaves two
+    // spans that overlap. Merge them so no moment is counted twice.
+    final clipped = [
+      for (final window in windows)
+        if (window.start < end && window.end > start)
+          (start: window.start.clamp(start, end), end: window.end.clamp(start, end))
+    ]..sort((a, b) => a.start.compareTo(b.start));
+    final merged = <({int start, int end})>[];
+    for (final window in clipped) {
+      if (merged.isEmpty || window.start > merged.last.end) {
+        merged.add(window);
+      } else if (window.end > merged.last.end) {
+        merged[merged.length - 1] = (start: merged.last.start, end: window.end);
+      }
+    }
+    var mutedMs = 0;
+    for (final session in sessions) {
+      final from = session.start.clamp(start, end);
+      final to = session.end.clamp(start, end);
+      for (final window in merged) {
+        final overlap = window.end.clamp(from, to) - window.start.clamp(from, to);
+        if (overlap > 0) mutedMs += overlap;
+      }
+    }
+    return {
+      'connected_muted_seconds': mutedMs.clamp(0, end - start) ~/ 1000,
+      'muted_at_day_end': windows.any((window) => window.start < end && window.end >= end),
+    };
   }
 
   /// Charging inferred from the level itself, for firmware that does not

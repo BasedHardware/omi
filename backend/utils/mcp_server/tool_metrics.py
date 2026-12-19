@@ -35,6 +35,26 @@ def _registered(name: str, kind: type, labels: list, factory):
     return existing
 
 
+MCP_REQUEST_DURATION_SECONDS: Histogram = _registered(
+    'omi_mcp_request_duration_seconds',
+    Histogram,
+    ['method'],
+    lambda: Histogram(
+        'omi_mcp_request_duration_seconds',
+        'Hosted MCP POST wall time, by JSON-RPC method or batch',
+        ['method'],
+        buckets=DURATION_BUCKETS,
+    ),
+)
+
+
+def record_request_duration(method: str, duration_ms: float) -> None:
+    try:
+        MCP_REQUEST_DURATION_SECONDS.labels(method).observe(duration_ms / 1_000)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never fail a request
+        logger.warning('mcp request metric failed error=%s', type(exc).__name__)
+
+
 MCP_TOOL_CALLS_TOTAL: Counter = _registered(
     'omi_mcp_tool_calls_total',
     Counter,

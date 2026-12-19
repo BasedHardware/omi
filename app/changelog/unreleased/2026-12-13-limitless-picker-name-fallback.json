@@ -1,0 +1,4 @@
+{
+  "change": "The accessory picker also finds a Limitless Pendant by its name, for pendants it showed no row for before.",
+  "platforms": ["ios"]
+}

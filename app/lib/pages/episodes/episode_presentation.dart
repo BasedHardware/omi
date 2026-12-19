@@ -87,7 +87,10 @@ abstract final class EpisodePresentation {
     // link that owes audio is either failing (recovery exhausted) or still being
     // verified, and neither may claim Listening. A confirmed-subscription quiet
     // verifies (CaptureIngressHealth), so silence between words stays Listening.
-    final pendantLive = provider.liveCaptureSource != null;
+    // The phone mic has no pendant link to verify or lose: its state is the transcription's alone.
+    final source = provider.liveCaptureSource;
+    final bufferingFor = provider.customSttBufferingDuration;
+    final pendantLive = source != null && source != 'phone';
     final pendantPaused = provider.isPaused || provider.isCallActive;
     return liveCaptureDisplayState(
       audioInterrupted: interruption == CaptureInterruption.micTaken,
@@ -96,7 +99,8 @@ abstract final class EpisodePresentation {
       pendantNoAudio: pendantLive && !pendantPaused && provider.pendantCaptureActionRequired,
       pendantUnverified: pendantLive && !pendantPaused && !provider.pendantCaptureVerified,
       transcriptionUnavailable: provider.terminalTranscriptionFailure != null || provider.localSttFailure != null,
-      bufferingFor: provider.customSttBufferingDuration,
+      bufferingFor: bufferingFor,
+      bufferingReason: bufferingFor == null ? null : provider.customSttBufferingReason,
       capturingPhotos: provider.photos.isNotEmpty,
     );
   }

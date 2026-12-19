@@ -46,11 +46,7 @@ leave the original live result/exception intact.
 Batch memo entries belong to one sync/pump attempt, including inline sync, and
 close on every exit. The pull worker opens its attempt before its first await,
 including preflight/convergence/cleanup; the shared coordinator opens a nested
-attempt for both Cloud Tasks and pull execution. The worker supervisor exposes
-the privacy counter families in [`COUNTERS`](../../utils/sync/worker_privacy_metrics.py)
-at `/metrics`, preserving child counters
-across exit/SIGKILL via Prometheus mmap files and removing each child's files
-only after the process group is reaped. The worker chart enables PodMonitoring
+attempt for both Cloud Tasks and pull execution. The worker supervisor previously exposed privacy counter families (retired in Plan C C11 along with the legacy sync worker) at `/metrics` via Prometheus mmap files. The worker chart enables PodMonitoring
 by default. Include that installed worker target in all-plane coverage before
 satisfying the [evidence gate](#deploy-and-ramp); no 14-day window applies.
 A missing scrape or denominator blocks qualification.
@@ -104,8 +100,10 @@ retired key, including the worker's former 100% value.
 This is independent of `privacy_ttl60` and its Firestore kill document; it never
 touches Redis or seeds an older deletion-marker cache.
 
-Only real NOT_FOUND reads of `account_deletions/{uid}`, per-ID conversation
-tombstones and conversations can seed the process-local 50,000-entry LRU.
+Only real NOT_FOUND reads of per-ID conversation tombstones and conversations
+can seed the process-local 50,000-entry LRU. The live batch privacy walk and
+every authorizing memo check read `account_deletions/{uid}` in their own
+transaction because a legacy marker writer can commit without rotating the token.
 Entries expire at 60 seconds, measured before the authoritative read, and
 carry the client's plane, owner, exact document path and token/server revision.
 Every reuse requires an uncached token read in the same authorizing transaction.
@@ -126,19 +124,54 @@ without a name keep-list. The GPU worker registers the counter on its private
 metrics registry, and its pod parent merges each child's series with a
 `worker_process` label. Isolated sync workers fold the counter across exits.
 
-Proposed ramp after the lead verifies writer-fence coverage on every plane:
-hour 0–2 set `privacy_negative_lookup_cache:100` and `privacy_checks_shadow:100`
-(shadow only, no enforcement); require zero mismatches on at least
-10,000 shadow hits with every serving plane represented and no scrape gaps.
-Hours 2–4 enforce 10%, hours 4–6 enforce 50%, hour 6 onward enforce 100%,
-only after the preceding two-hour window stays clean. Set existing `privacy_checks_shadow:10` during enforcement
-(shadow wins overlapping cohorts; its samples do not enforce). Lead2 owns each advancement;
-insufficient samples extend the window rather than advancing by the clock.
-Any mismatch stops the ramp: set enforcement to 0 (and existing `privacy_checks_shadow` to 0 for an exact
-original read path), investigate the writer bypass, and requalify from shadow.
-Compare absolute caller reads and cache hits against each plane's own baseline.
-This schedule covers token-fenced lookup hints; the decision-cache family's
-qualification window below remains separate.
+### Automatic negative-lookup stop (SCA-3508)
+
+A shadow hit that finds a document, or any decision disagreement (including
+`stale_block`) on a role running the negative lever, latches local reuse off
+before telemetry. A separate bounded write sets
+`ops_kill_switches/privacy_negative_lookup_cache.disabled=true` on the same
+Firestore plane. It survives rollback of a refused transaction. A lost
+acknowledgement permits one idempotent retry. A failed publication stops the
+detecting process only. Treat that as an emergency rollback, never as fleet
+confirmation. A process fault also forces live reads.
+
+Only explicit boolean `disabled=false` permits enforcement. The first would-be
+hit in a walk reads this document in the authorizing transaction. A missing,
+malformed or unreadable switch falls back to live reads. Further hits in that
+walk share the read. A hint predating the switch revision cannot be used.
+Off, shadow and cold walks pay no switch reads. Shadow always reads live.
+Count the switch when measuring net savings. A walk skipping a single document
+breaks even on reads. Hints cannot populate an owner or generation memo.
+
+Both mismatch counters expose initial zeroes. Require real completed shadow
+hits and complete scrape coverage separately. Stop on the first nonzero sample
+or increment of `privacy_decision_mismatch_total` or
+`privacy_negative_lookup_total{result="mismatch"}`. The latter counter also
+exports `guard_trip` (published), `guard_unconfirmed` (publication failed),
+`guard_fault` (local failure) and `guard_disabled` (permission absent or off).
+The log includes the cause and rollback pair, never document identifiers.
+
+Keep the Go account deletion adapter dark until admitted separately. Its
+marker, gate and erasure-page transactions rotate the owner token and notify
+the configured post-commit observer. Only completed wipes create one
+`batch_privacy_late_sweeps` account intent in the marker commit. The existing
+Python reconciler verifies the completed marker and absent user before erasure.
+
+Release owns activation and recovery. Keep both levers at 0 and certificates
+off until installed writers, sweep coverage, telemetry and automatic restoration
+of a pinned ready 0/0 revision and durable config are verified. Start with
+100/100 shadow (negative/checks) and require at least 10,000 compared hits,
+all eligible collections covered, no gaps, errors or mismatches. Rehearse the
+switch on the target plane before admitting enforcement. For the approved
+10/10 then 100/10 stages, retain the sampled shadow and compare total billed
+reads per completion, health and sweep outcomes with the cert-off baseline.
+Use evidence gates under ruling R-20261215-01. This change enables no cohort.
+
+On any trip or loss of telemetry restore both levers to 0/0, verify actual
+traffic and rendered config and investigate the writer before requalification.
+Never assume the previous revision is 0/0. After repair, replace processes to
+clear local latches and explicitly re-arm the switch under Release control.
+No automatic reset occurs.
 
 All labels are closed enums with no owner, conversation, job or session IDs.
 Point reads retain their historical SDK caller labels through a closed privacy
@@ -262,7 +295,7 @@ Shadow window to run before any owner-memo enforcement admission:
   cache is still on or the window is not set.
 - Read cost: the window saves nothing. Sampled uids roughly double their reads
   — a cold owner pays the live walk plus the candidate walk, a warm owner pays
-  the live walk plus one candidate token read, and every sampled check adds
+  the live walk plus the candidate's token and deletion-marker reads, and every sampled check adds
   one observation token read. Snapshot callers add per-new-id reads on
   candidate misses. The unsampled cohort returns to baseline live reads. At
   10% sampling that is about +0.5 read per check across the fleet, plus the

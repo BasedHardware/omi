@@ -217,12 +217,17 @@ void main() {
   /// Runs one recovery pass and asserts exactly [expected]'s files were uploaded once each, that the
   /// uploads cleared their markers in the durable index, that a second pass finds nothing, and that
   /// every file present before the pass — covered or repaired — is still on disk.
+  String withoutManagedWriterSuffix(String name) => name.replaceFirst(
+        RegExp(r'_wr[a-f0-9]{32}(?:_clke[0-9a-z]{1,32})?_[^_]+(?=\.bin$)', caseSensitive: false),
+        '',
+      );
+
   Future<void> expectRecoveryUploads(String convId, Iterable<Wal> expected) async {
     final expectedNames = expected.map((wal) => wal.getFileName()).toList();
     final filesBefore = audioFilesOnDisk();
     await recoveryPass();
     expect(
-      world.uploads.attempts.expand((attempt) => attempt.fileNames),
+      world.uploads.attempts.expand((attempt) => attempt.fileNames).map(withoutManagedWriterSuffix),
       unorderedEquals(expectedNames),
       reason: 'recovery uploads exactly the uncovered copies, once each',
     );
@@ -459,7 +464,7 @@ void main() {
     expect(
       retainedNames,
       unorderedEquals([
-        for (final wal in [...covered, ...hole]) wal.getFileName(),
+        for (final wal in [...covered, ...hole]) wal.filePath!,
       ]),
       reason: 'every covered copy is retained in synced retention under its own name, not deleted',
     );
@@ -764,15 +769,18 @@ void main() {
     expect(world.coverageEvents.any((event) => event['phase'] == 'confirmation' && event['kept_count'] != 0), isFalse);
   });
 
-  test('pendant: retained-covered copies age out under auto-remove', () async {
+  test('pendant: covered copies without server proof outlive auto-remove and age out after 60 days', () async {
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final (_, covered, hole) = await fullyCoveredReplay();
     expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
 
     // Nothing is old yet, then jump straight past the 30-day retention window — no timers needed.
+    // Only the transcript released these copies, so they stay until the server would refuse them.
+    expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
+    world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
     expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
     expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
-    world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
+    world.clock.advanceTo(world.clock.now().add(const Duration(days: 30)));
     final removed = await world.wal.syncs.phone.applySyncedCopyRetention();
     await settleFiles();
 

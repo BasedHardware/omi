@@ -1,4 +1,5 @@
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// What the audio pipeline is doing, in the words a user is shown. One derivation that the device
@@ -15,6 +16,9 @@ enum AudioPipelineState {
 
   /// Uploads keep failing (server or account error); the audio is safe on the phone.
   notUploading,
+
+  /// Automatic upload is off and phone audio waits for the user's Sync; nothing uploads by itself.
+  autoUploadOff,
 
   /// Phone audio waits for a connection.
   waitingForInternet,
@@ -60,19 +64,29 @@ class AudioPipelineStatus {
 
   /// [rows] are the collapsed pending-work rows (`derivedWals.pendingWork`). [transferActive] is
   /// true only while a pendant download (ring, SD card, flash pages) is running; [ringSeconds] is
-  /// ring audio announced by the pendant and not yet indexed as rows.
+  /// ring audio announced by the pendant and not yet indexed as rows. [manualSyncOnly] is
+  /// `autoUploadOffShown() != null`: phone audio then waits for the user's Sync.
   static AudioPipelineStatus of(
     Iterable<Wal> rows, {
     required bool transferActive,
     required bool uploadsFailing,
     required bool online,
+    bool manualSyncOnly = false,
     int ringSeconds = 0,
     int? nowSeconds,
   }) {
     final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     // Sync progress notifies with the same row list; a per-minute memo on its identity and length
     // keeps a progress tick from rescanning recording history on the UI isolate.
-    final key = (rows is List<Wal> ? rows.length : -1, now ~/ 60, transferActive, uploadsFailing, online, ringSeconds);
+    final key = (
+      rows is List<Wal> ? rows.length : -1,
+      now ~/ 60,
+      transferActive,
+      uploadsFailing,
+      online,
+      manualSyncOnly,
+      ringSeconds
+    );
     if (rows is List<Wal>) {
       final memo = _memo[rows];
       if (memo != null && memo.$1 == key) return memo.$2;
@@ -81,6 +95,7 @@ class AudioPipelineStatus {
         transferActive: transferActive,
         uploadsFailing: uploadsFailing,
         online: online,
+        manualSyncOnly: manualSyncOnly,
         ringSeconds: ringSeconds,
         now: now);
     if (rows is List<Wal>) _memo[rows] = (key, result);
@@ -94,10 +109,11 @@ class AudioPipelineStatus {
     required bool transferActive,
     required bool uploadsFailing,
     required bool online,
+    required bool manualSyncOnly,
     required int ringSeconds,
     required int now,
   }) {
-    var device = 0, phone = 0, recordings = 0;
+    var device = 0, phone = 0, recordings = 0, waitsForSync = false;
     for (final wal in rows) {
       if (!walCountsTowardPipeline(wal, nowSeconds: now)) continue;
       final seconds = wal.seconds > 0 ? wal.seconds : 0;
@@ -106,6 +122,7 @@ class AudioPipelineStatus {
       } else {
         phone += seconds;
         recordings++;
+        waitsForSync = waitsForSync || (manualSyncOnly && walWaitsForManualSync(wal));
       }
     }
     if (ringSeconds > 0) device += ringSeconds;
@@ -115,6 +132,9 @@ class AudioPipelineStatus {
       state = AudioPipelineState.notUploading;
     } else if (transferActive) {
       state = AudioPipelineState.catchingUp;
+    } else if (waitsForSync) {
+      // Before "Waiting for internet": a connection would not start these uploads either.
+      state = AudioPipelineState.autoUploadOff;
     } else if (phone > 0 && !online) {
       state = AudioPipelineState.waitingForInternet;
     } else if (phone > 0) {

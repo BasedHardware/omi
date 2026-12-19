@@ -36,7 +36,7 @@ final class LimitlessFlashDrainEngine {
         let characteristicUuid: String
     }
 
-    private let queue = DispatchQueue(label: "com.omi.limitlessDrain")
+    private let queue = DispatchQueue(label: "com.omi.limitlessDrain", qos: .utility)
     private let writer = LimitlessBatchAudioWriter()
 
     // All fields below are queue-confined.
@@ -44,7 +44,7 @@ final class LimitlessFlashDrainEngine {
     private var deviceUuid: String?
     private var messageIndex = 0
     private var requestId: Int64 = 0
-    private var fragmentBuffer: [Int: [Int: Data]] = [:]
+    private var fragments = LimitlessFragmentAssembler()
     private var endPage = 0
     private var maxSeenPageIndex = -1
     private var lastAppendedPageIndex = -1
@@ -90,7 +90,8 @@ final class LimitlessFlashDrainEngine {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(
                 deadline: .now() + .milliseconds(self.firstCycleDelayMs),
-                repeating: .milliseconds(self.cycleMs)
+                repeating: .milliseconds(self.cycleMs),
+                leeway: .seconds(15)
             )
             timer.setEventHandler { [weak self] in self?.runCycle() }
             timer.resume()
@@ -167,16 +168,10 @@ final class LimitlessFlashDrainEngine {
             onStorageState(state)
         }
 
-        guard let packet = LimitlessProtocol.parseBlePacket(data) else { return }
-        fragmentBuffer[packet.index, default: [:]][packet.seq] = packet.payload
-        guard let fragments = fragmentBuffer[packet.index], fragments.count == packet.numFrags else { return }
-
-        var complete = Data(capacity: fragments.values.reduce(0) { $0 + $1.count })
-        for i in 0 ..< packet.numFrags {
-            guard let fragment = fragments[i] else { continue }
-            complete.append(fragment)
-        }
-        fragmentBuffer.removeValue(forKey: packet.index)
+        guard let packet = LimitlessProtocol.parseBlePacket(data),
+              let complete = fragments.add(
+                index: packet.index, seq: packet.seq, numFrags: packet.numFrags, payload: packet.payload)
+        else { return }
 
         if phase == .draining {
             for page in LimitlessProtocol.parsePendantMessage(complete) {
@@ -201,7 +196,7 @@ final class LimitlessFlashDrainEngine {
             phase = .idle
             return
         }
-        fragmentBuffer.removeAll()
+        fragments.reset()
         endPage = state.newestFlashPage
         maxSeenPageIndex = -1
         lastAppendedPageIndex = -1
@@ -218,7 +213,8 @@ final class LimitlessFlashDrainEngine {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(
             deadline: .now() + .milliseconds(stallCheckMs),
-            repeating: .milliseconds(stallCheckMs)
+            repeating: .milliseconds(stallCheckMs),
+            leeway: .seconds(1)
         )
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
@@ -298,7 +294,7 @@ final class LimitlessFlashDrainEngine {
         stallCheckTimer?.cancel()
         statusTimeoutTask = nil
         stallCheckTimer = nil
-        fragmentBuffer.removeAll()
+        fragments.reset()
         if phase == .draining {
             NSLog("[LimitlessDrain] drain aborted (\(reason)): acked<=\(lastAckedPageIndex)")
             setBoolPref("pendantDraining", false)
@@ -369,4 +365,40 @@ final class LimitlessFlashDrainEngine {
             characteristicUuid: charUuid.lowercased()
         )
     }
+}
+
+/// Reassembles a Limitless BLE message from its fragments (Dart: `LimitlessFragmentAssembler` in
+/// `limitless_fragment_assembler.dart`). A message is emitted only when every fragment `0 ..< numFrags` is
+/// present, so a lost fragment never splices a hole into a flash page. A fragment outside its message
+/// is dropped, and messages more than `window` indices from the newest packet are evicted, so packets
+/// lost for the rest of a connection never grow the buffer.
+struct LimitlessFragmentAssembler {
+    static let window = 64
+
+    private var buffer: [Int: [Int: Data]] = [:]
+
+    /// Messages waiting for a fragment.
+    var pending: Int { buffer.count }
+
+    /// The complete message once [payload] was its last missing fragment, else nil.
+    mutating func add(index: Int, seq: Int, numFrags: Int, payload: Data) -> Data? {
+        guard numFrags > 0, seq >= 0, seq < numFrags else {
+            NSLog("[LimitlessDrain] dropped fragment outside its message: seq=\(seq) numFrags=\(numFrags)")
+            return nil
+        }
+        if buffer.count > Self.window {
+            buffer = buffer.filter { ($0.key &- index).magnitude <= UInt(Self.window) }
+        }
+        buffer[index, default: [:]][seq] = payload
+        guard let fragments = buffer[index] else { return nil }
+        var message = Data()
+        for seq in 0 ..< numFrags {
+            guard let part = fragments[seq] else { return nil }
+            message.append(part)
+        }
+        buffer.removeValue(forKey: index)
+        return message
+    }
+
+    mutating func reset() { buffer.removeAll() }
 }

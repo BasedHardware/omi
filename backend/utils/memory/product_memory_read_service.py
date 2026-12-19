@@ -5,6 +5,7 @@ Neutral ``product_memory_read_service`` is the source of truth. Legacy ``product
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any, Dict, Iterable, Iterator, List, Optional, cast
 
@@ -20,13 +21,32 @@ from database.firestore_index_registry import (
 from database.memory_collections import MemoryCollections
 from models.product_memory import MemoryAccessPolicy, MemoryItem, MemoryItemStatus
 from utils.memory.memory_read_api import query_archive_product_memory_items
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all, budgeted_document_get
+from utils.other.list_budget import (
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_get_all,
+    budgeted_stream_iter,
+)
 
 DEFAULT_PRODUCT_MEMORY_READ_LIMIT = 100
 MAX_PRODUCT_MEMORY_READ_LIMIT = 500
 SOURCE_REPLACEMENT_QUERY_PAGE_LIMIT = 100
 FIRESTORE_IN_QUERY_MAX_VALUES = 30
 MAX_ORDERED_PRODUCT_MEMORY_SCAN_LIMIT = MAX_PRODUCT_MEMORY_READ_LIMIT + 1
+MEMORY_SEARCH_MAX_SCAN_ROWS_ENV = 'OMI_MEMORY_SEARCH_MAX_SCAN_ROWS'
+
+
+def resolve_memory_search_max_scan_rows() -> Optional[int]:
+    """Return the optional server-side scan ceiling for default product search."""
+    raw = os.environ.get(MEMORY_SEARCH_MAX_SCAN_ROWS_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def fetch_default_product_memory_search(
@@ -40,6 +60,8 @@ def fetch_default_product_memory_search(
     offset: int = 0,
     view: str = 'released',
     as_of: Optional[datetime] = None,
+    budget: Optional[ListReadBudget] = None,
+    max_scan_rows: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Return the universal default-memory product view.
 
@@ -50,6 +72,7 @@ def fetch_default_product_memory_search(
     """
     bounded_limit = _validate_limit(limit)
     bounded_offset = _validate_offset(offset)
+    scan_cap = max_scan_rows if max_scan_rows is not None else resolve_memory_search_max_scan_rows()
     from utils.memory.memory_service import MemoryService
 
     return MemoryService(db_client=db_client).default_product_search(
@@ -61,6 +84,8 @@ def fetch_default_product_memory_search(
         offset=bounded_offset,
         view='released',
         as_of=as_of,
+        budget=budget,
+        max_scan_rows=scan_cap,
     )
 
 
@@ -115,18 +140,7 @@ def iter_authoritative_product_memory_items(
     timeout and each fetched row is charged (#11831).
     """
     collection_path = MemoryCollections(uid=uid).memory_items
-    if budget is None:
-        snapshots: Iterator[Any] = db_client.collection(collection_path).stream()
-    else:
-        timeout = budget.rpc_timeout()
-        try:
-            snapshots = db_client.collection(collection_path).stream(timeout=timeout)
-        except TypeError:
-            # Test fakes predating the budget seam.
-            snapshots = db_client.collection(collection_path).stream()
-    for snapshot in snapshots:
-        if budget is not None:
-            budget.charge(1)
+    for snapshot in budgeted_stream_iter(db_client.collection(collection_path), budget):
         raw_payload: object = snapshot.to_dict()
         payload = cast(Dict[str, Any], raw_payload) if isinstance(raw_payload, dict) else {}
         item = MemoryItem.model_validate(payload)

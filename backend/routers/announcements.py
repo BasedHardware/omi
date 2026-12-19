@@ -1,9 +1,8 @@
-import hmac
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
 from database.announcements import (
@@ -24,6 +23,7 @@ from database.announcements import (
 )
 from models.announcement import Announcement, AnnouncementType, Display, Targeting
 from utils import maintenance_notice
+from utils.admin_key import has_valid_admin_key
 from utils.other import endpoints as auth_endpoints
 
 router = APIRouter()
@@ -212,9 +212,7 @@ def dismiss_announcement_endpoint(
 
 
 def _verify_admin_key(secret_key: str):
-    """Verify the secret key matches the ADMIN_KEY environment variable."""
-    admin_key = os.getenv("ADMIN_KEY")
-    if not admin_key or not hmac.compare_digest(secret_key, admin_key):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail="You are not authorized to perform this action")
 
 
@@ -305,11 +303,6 @@ def create_announcement_endpoint(
     """
     _verify_admin_key(secret_key)
 
-    # Check if announcement with this ID already exists
-    existing = get_announcement_by_id(data.id)
-    if existing:
-        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists")
-
     announcement = Announcement(
         id=data.id,
         type=data.type,
@@ -324,8 +317,10 @@ def create_announcement_endpoint(
         content=data.content,
     )
 
-    created = create_announcement(announcement)
-    return created
+    try:
+        return create_announcement(announcement)
+    except AlreadyExists as error:
+        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists") from error
 
 
 @router.put("/v1/announcements/{announcement_id}", response_model=Announcement, tags=["admin"])

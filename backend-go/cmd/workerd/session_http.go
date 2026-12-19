@@ -1,0 +1,485 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const (
+	sessionAdmissionPath = "/internal/batch/session-admissions"
+	sessionStatusPath    = "/internal/batch/session-status/"
+	sessionPaidRelease   = "/internal/batch/session-paid-release"
+	sessionUploadLimit   = 160 << 20
+)
+
+type sessionHTTP struct {
+	intake         session.Intake
+	store          *sessionstore.Store
+	queue          *queue.Store
+	secret         []byte
+	clock          session.Clock
+	vendor         map[session.Route]sessionVendor
+	observeIntake  func(outcome string)
+	observeCustody func(reason string)
+	// observeRelease counts paid-release calls by the state ReleasePaid returned.
+	observeRelease func(state string)
+	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	// byok admits uploads whose owner proof claims BYOK funding. When false
+	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
+	byok bool
+	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
+	nativeRecord bool
+}
+
+type sessionAudioWire struct {
+	Bytes   []byte           `json:"wav"`
+	Capture float64          `json:"capture_at"`
+	Route   session.Route    `json:"route"`
+	Meta    session.Metadata `json:"meta"`
+}
+
+type sessionAdmissionWire struct {
+	Version   int                      `json:"version"`
+	Files     int                      `json:"total_files"`
+	Lane      string                   `json:"lane"`
+	ContentID string                   `json:"content_id,omitempty"`
+	Keys      []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks    []sessionAudioWire       `json:"chunks"`
+	sessionRecordWire
+}
+
+// sessionOwnerProof is the signed edge claim. Funding is only present on an
+// admission; every other route carries platform funding.
+type sessionOwnerProof struct {
+	uid     string
+	funding session.Funding
+	// expires is the proof's own expiry. An admission must be accepted by then
+	// (SCA-9064): the caller anchors it to its send-time cohort check.
+	expires time.Time
+}
+
+func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
+	token := r.Header.Get("X-Omi-Session-Owner")
+	encoded, signature, ok := strings.Cut(token, ".")
+	if !ok || len(encoded) > 512 {
+		return sessionOwnerProof{}
+	}
+	subject, expiry, ok := strings.Cut(encoded, ":")
+	expiry, funding, hasFunding := strings.Cut(expiry, ":")
+	admission := r.Method == http.MethodPost && r.URL.Path == sessionAdmissionPath
+	if admission != hasFunding || admission && funding != "platform" && funding != "byok" {
+		return sessionOwnerProof{}
+	}
+	expires, err := strconv.ParseInt(expiry, 10, 64)
+	now := s.clock.Now().Unix()
+	if !ok || err != nil || expires < now || expires > now+60 {
+		return sessionOwnerProof{}
+	}
+	proof, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil {
+		return sessionOwnerProof{}
+	}
+	expected := hmac.New(sha256.New, s.secret)
+	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
+	if !hmac.Equal(proof, expected.Sum(nil)) {
+		return sessionOwnerProof{}
+	}
+	uid, err := base64.RawURLEncoding.DecodeString(subject)
+	if err != nil || !batchOpaqueID(string(uid), 128) || string(uid) == "." || string(uid) == ".." {
+		return sessionOwnerProof{}
+	}
+	proved := sessionOwnerProof{uid: string(uid), expires: time.Unix(expires, 0)}
+	if funding == "byok" {
+		proved.funding = session.BYOKFunded
+	}
+	return proved
+}
+
+// mount registers every route that takes the session owner proof.
+func (s sessionHTTP) mount(mux *http.ServeMux) {
+	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
+	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	// An ordinary session-ready response does not prove Record admission is enabled.
+	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord})
+	}))
+	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
+	}))
+}
+
+func (s sessionHTTP) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return s.authFunded(func(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) { next(w, r, proof.uid) })
+}
+
+// Only constant tags cross the edge. Neither the decoder nor storage errors
+// are safe to include in an admission response or log.
+func rejectSession(w http.ResponseWriter, r *http.Request, status int, reason string) {
+	if r.URL.Path == sessionAdmissionPath {
+		slog.WarnContext(r.Context(), "go_session_admission", "status", status, "reason", reason)
+		w.Header().Set("X-Omi-Session-Rejection", reason)
+	}
+	batchComputeError(w, status)
+}
+
+func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, sessionOwnerProof)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		proof := s.owner(r)
+		if proof.uid == "" {
+			rejectSession(w, r, http.StatusUnauthorized, "owner_proof")
+			return
+		}
+		switch proof.funding {
+		case session.PlatformFunded:
+		case session.BYOKFunded:
+			if !s.byok {
+				rejectSession(w, r, http.StatusForbidden, "byok_disabled")
+				return
+			}
+		default:
+			rejectSession(w, r, http.StatusUnauthorized, "owner_proof")
+			return
+		}
+		next(w, r, proof)
+	}
+}
+
+func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int) {
+	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
+		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
+		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
+	if !details.ValidManifest() {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity
+	}
+	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity
+	}
+	for _, key := range wire.Keys {
+		if !sessionstore.ValidKey(key) {
+			return session.UploadDetails{}, http.StatusUnprocessableEntity
+		}
+	}
+	kind, refusal := wire.recordDetails(enabled, wire.Chunks)
+	details.Kind = kind
+	return details, refusal
+}
+
+func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
+	uid := proof.uid
+	var wire sessionAdmissionWire
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, sessionUploadLimit))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		rejectSession(w, r, http.StatusUnprocessableEntity, "wire")
+		return
+	}
+	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") {
+		rejectSession(w, r, http.StatusUnprocessableEntity, "envelope")
+		return
+	}
+	details, refusal := wire.uploadDetails(s.nativeRecord)
+	if refusal != 0 {
+		rejectSession(w, r, refusal, "manifest")
+		return
+	}
+	details.AcceptBy = proof.expires
+	input, spans, reason := s.admissionChunks(wire.Chunks, proof.funding)
+	if reason != "" {
+		rejectSession(w, r, http.StatusUnprocessableEntity, reason)
+		return
+	}
+	limit, open := s.admissionLimit(proof)
+	if !open {
+		s.recordIntake(session.ErrExpired)
+		rejectSession(w, r, http.StatusUnauthorized, "expired")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
+	defer cancel()
+	var receipt session.UploadReceipt
+	upload := func() error {
+		var err error
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
+		return err
+	}
+	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
+		switch {
+		case errors.Is(err, sessionstore.ErrEpochSealed):
+			s.observeCustody("epoch_sealed")
+		case errors.Is(err, sessionstore.ErrReceiptConflict):
+			s.observeCustody("receipt_conflict")
+		}
+	}
+	s.recordIntake(err)
+	if err != nil {
+		status, reason := admissionFailure(err)
+		rejectSession(w, r, status, reason)
+		return
+	}
+	disposition := "cache_hit"
+	if len(receipt.Chunks) == 0 {
+		disposition = "staged"
+	} else if receipt.Inserted {
+		disposition = "accepted"
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+}
+
+func admissionFailure(err error) (int, string) {
+	switch {
+	case errors.Is(err, session.ErrDeleted):
+		return http.StatusGone, "deleted"
+	case errors.Is(err, queue.ErrErased):
+		return http.StatusGone, "privacy"
+	case errors.Is(err, sessionstore.ErrReceiptConflict):
+		return http.StatusUnprocessableEntity, "receipt_conflict"
+	case errors.Is(err, session.ErrInvalid):
+		return http.StatusUnprocessableEntity, "invalid_input"
+	case errors.Is(err, session.ErrExpired):
+		return http.StatusUnauthorized, "expired"
+	case errors.Is(err, sessionstore.ErrEpochSealed):
+		return http.StatusServiceUnavailable, "epoch_sealed"
+	default:
+		return http.StatusServiceUnavailable, "store"
+	}
+}
+
+// admissionLimit bounds acceptance by the proof, not only the request's start:
+// a body that arrives after the proof expires is refused, and admission stops by then.
+func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
+	limit := 25 * time.Second
+	if proof.expires.IsZero() {
+		return limit, true
+	}
+	remaining := proof.expires.Sub(s.clock.Now())
+	return min(limit, remaining), remaining > 0
+}
+
+func (s sessionHTTP) recordIntake(err error) {
+	if s.observeIntake == nil {
+		return
+	}
+	switch {
+	case err == nil:
+		s.observeIntake("ok")
+	case errors.Is(err, session.ErrExpired):
+		s.observeIntake("expired")
+	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
+		// Policy refusals and bad input are neither successful work nor service failures.
+	default:
+		s.observeIntake("error")
+	}
+}
+
+// admissionChunks stamps every chunk with the proof's funding. Funding in the
+// unsigned body is refused, so a caller cannot widen an exemption it was not
+// signed for. A retry of an admitted chunk keeps its first funding decision.
+func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string) {
+	input := make([]session.Audio, len(chunks))
+	spans := make([]sessionprivacy.Capture, len(chunks))
+	for i, c := range chunks {
+		duration, silent, err := inspectSessionWAV(c.Bytes)
+		switch {
+		case err != nil:
+			return nil, nil, "wav"
+		case c.Meta.EngineEpoch <= 0 || c.Meta.EngineEpoch != chunks[0].Meta.EngineEpoch:
+			return nil, nil, "epoch"
+		case c.Meta.PrivacyGeneration < 0:
+			return nil, nil, "generation"
+		case c.Meta.Funding != session.PlatformFunded:
+			return nil, nil, "funding"
+		case c.Route != session.GPU && s.vendor[c.Route] == nil:
+			return nil, nil, "route"
+		case c.Capture <= -1e11 || c.Capture >= 1e11:
+			return nil, nil, "capture"
+		}
+		c.Meta.Funding = funding
+		if c.Route != session.GPU {
+			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
+			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+				return nil, nil, "vendor_spans"
+			}
+			silent = c.Meta.VendorSkip
+		}
+		meta, err := json.Marshal(c.Meta)
+		if err != nil {
+			return nil, nil, "metadata"
+		}
+		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
+			Silent: silent, Route: c.Route, Metadata: meta}
+		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
+		if !c.Meta.UntrustedCapture {
+			spans[i].Target = c.Meta.ConversationID
+		}
+	}
+	return input, spans, ""
+}
+
+// inspectSessionWAV accepts the mono PCM16 format emitted by the sync decoder.
+// For recall, the detector skips only clips with no sample above the noise floor.
+func inspectSessionWAV(raw []byte) (duration float64, silent bool, err error) {
+	if len(raw) < 12 || string(raw[:4]) != "RIFF" || string(raw[8:12]) != "WAVE" ||
+		int(binary.LittleEndian.Uint32(raw[4:8]))+8 != len(raw) {
+		return 0, false, session.ErrInvalid
+	}
+	var format, data []byte
+	for offset := 12; offset+8 <= len(raw); {
+		name := string(raw[offset : offset+4])
+		size := int(binary.LittleEndian.Uint32(raw[offset+4 : offset+8]))
+		start := offset + 8
+		if size > len(raw)-start || size+size%2 > len(raw)-start {
+			return 0, false, session.ErrInvalid
+		}
+		switch name {
+		case "fmt ":
+			if format != nil {
+				return 0, false, session.ErrInvalid
+			}
+			format = raw[start : start+size]
+		case "data":
+			if data != nil {
+				return 0, false, session.ErrInvalid
+			}
+			data = raw[start : start+size]
+		}
+		offset = start + size + size%2
+	}
+	if len(format) < 16 || len(data) == 0 || len(data)%2 != 0 ||
+		binary.LittleEndian.Uint16(format[0:2]) != 1 || binary.LittleEndian.Uint16(format[2:4]) != 1 ||
+		binary.LittleEndian.Uint32(format[4:8]) != 16000 || binary.LittleEndian.Uint16(format[14:16]) != 16 {
+		return 0, false, session.ErrInvalid
+	}
+	duration = float64(len(data)) / 32000
+	for i := 0; i < len(data); i += 2 {
+		// PCM16 stores negative values in two's complement. The unsigned
+		// interval between +32 and -32 contains every sample above the floor.
+		sample := binary.LittleEndian.Uint16(data[i : i+2])
+		if sample > 32 && sample < 1<<16-32 {
+			return duration, false, nil
+		}
+	}
+	return duration, true, nil
+}
+
+func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) {
+	handle := r.PathValue("handle")
+	key, ok := strings.CutPrefix(handle, "bp_go_")
+	if !ok || !sessionstore.ValidKey(session.IdempotencyKey(key)) {
+		batchComputeError(w, http.StatusNotFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var status sessionstore.UploadStatus
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		var err error
+		status, err = s.store.Status(ctx, sc.Admitting(), handle)
+		return err
+	})
+	switch {
+	case errors.Is(err, session.ErrAbsent), errors.Is(err, queue.ErrErased):
+		batchComputeError(w, http.StatusNotFound)
+	case err != nil:
+		batchComputeError(w, http.StatusServiceUnavailable)
+	default:
+		writeBatchCompute(w, http.StatusOK, status)
+	}
+}
+
+func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Epoch int64  `json:"epoch"`
+		After string `json:"after"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) || request.Epoch <= 0 ||
+		(request.After != "" && !sessionstore.ValidKey(session.IdempotencyKey(request.After))) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
+	if err != nil {
+		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
+			s.observeCustody("seal_error")
+		}
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	receipts := []sessionstore.ExternalReceipt{}
+	if drained {
+		page, err := s.store.SealedReceipts(ctx, uid, request.Epoch, request.After)
+		if err != nil {
+			if s.observeCustody != nil {
+				s.observeCustody("sealed_receipts_error")
+			}
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
+		receipts = append(receipts, page...)
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{
+		"version": 1, "epoch": request.Epoch, "drained": drained, "receipts": receipts,
+	})
+}
+
+// paidRelease unparks the proved owner's held chunks once Python has saved a
+// paid plan. workerd reads the plan itself; the key makes a retry return the
+// first call's state without releasing anything again. A dry run answers the
+// same and writes nothing, so an operator can see what a release would do.
+func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Key    string `json:"key"`
+		DryRun bool   `json:"dry_run"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
+		request.Key == "" || len(request.Key) > 256 {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
+	switch {
+	// An owner being deleted never gets a release; a retry would only wait out the park window.
+	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
+		batchComputeError(w, http.StatusGone)
+	case err != nil:
+		slog.WarnContext(ctx, "go_session_paid_release", "uid", uid, "outcome", "error")
+		batchComputeError(w, http.StatusServiceUnavailable)
+	default:
+		if s.observeRelease != nil && !request.DryRun {
+			s.observeRelease(release.State)
+		}
+		slog.InfoContext(ctx, "go_session_paid_release", "uid", uid, "state", release.State,
+			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
+		writeBatchCompute(w, http.StatusOK, map[string]any{
+			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
+		})
+	}
+}

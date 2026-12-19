@@ -13,6 +13,7 @@ from google.api_core.exceptions import Aborted
 
 from utils.conversations.relevance_rules import RULES_VERSION
 from database import conversation_finalization_jobs as jobs
+from database import finalization_queue_age
 from database import conversation_terminal_title as terminal_title
 from database import firestore_transaction_retry
 from models.conversation import Conversation
@@ -977,6 +978,33 @@ def test_fenced_finalization_is_a_terminal_no_fanout_outcome():
     assert update['fanout_status'] == 'fenced'
 
 
+@pytest.mark.parametrize('fanout_status', ['pending', 'leased', 'completed'])
+def test_batch_privacy_refusal_closes_job_without_recording_a_failed_attempt(fanout_status):
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 1,
+            'lease_epoch': 4,
+            'fanout_status': fanout_status,
+            'attempt_count': 2,
+        },
+    )
+
+    transaction = _Transaction()
+    assert jobs._mark_finalization_fenced_txn(transaction, ref, 1, 4, now, privacy_blocked=True)
+    update = transaction.updates[0][1]
+    assert update['status'] == 'completed'
+    assert update['terminal_outcome'] == 'stale'
+    assert update['last_failure_code'] == 'batch_privacy_blocked'
+    assert 'attempt_count' not in update
+    if fanout_status == 'completed':
+        assert 'fanout_status' not in update
+    else:
+        assert update['fanout_status'] == 'fenced'
+
+
 def test_completed_fenced_job_replays_as_a_fenced_result():
     ref = _Ref(
         'job-1',
@@ -1155,6 +1183,7 @@ def test_final_attempt_atomically_closes_its_bound_processing_conversation():
                 'status': 'dead_letter',
                 'updated_at': _now(),
                 'terminal_at': _now(),
+                'expires_at': _now() + timedelta(days=90),
                 'terminal_outcome': 'failure',
                 'lease_expires_at': _now(),
                 'reconcile_after_at': jobs.firestore.DELETE_FIELD,
@@ -1406,7 +1435,7 @@ class _SummaryJobQuery:
         return self
 
     def limit(self, cap):
-        assert cap == 1
+        assert cap in (1, finalization_queue_age.QUEUE_AGE_READ_CAP)
         self.cap = cap
         return self
 
@@ -1430,6 +1459,9 @@ class _SummaryJobQuery:
         return SimpleNamespace(get=lambda: [[SimpleNamespace(value=value)]])
 
     def stream(self):
+        if self.clock is None:  # The capped missing-audio wait stock is the only unordered read.
+            assert ('last_failure_code', '==', jobs.LIVE_ARCHIVE_UNCOMMITTED) in self.filters and self.cap
+            return iter(())
         assert self.cap == 1 and self.clock in ('created_at', 'terminal_at')
         self.calls.append(('stream', self.filters, self.clock))
         rows = sorted(
@@ -1493,10 +1525,10 @@ def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_sh
 
     assert len(projection.read_ids) == jobs.FINALIZATION_PROJECTION_SHARD_COUNT
     counts = [filters for kind, filters, _clock in job_query.calls if kind == 'count']
-    assert len(counts) == 2
+    assert len(counts) == 3
     assert counts[0] == [('status', '==', 'dead_letter')]
     reads = [(filters, clock) for kind, filters, clock in job_query.calls if kind == 'stream']
-    assert len(reads) == 4  # Every document stream is ordered and capped at one row.
+    assert len(reads) == 4  # Every ordered document stream is capped at one row.
     assert ([('status', '==', 'dead_letter')], 'terminal_at') in reads
     assert summary == {
         'accepted': 8,
@@ -1514,6 +1546,8 @@ def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_sh
         'oldest_nonterminal_age_seconds': 0.0,
         'oldest_blocked_byok_age_seconds': 0.0,
         'oldest_dead_letter_age_seconds': 0.0,
+        'archive_waits': 0,
+        'oldest_archive_wait_age_seconds': 0.0,
     }
 
 
@@ -2013,6 +2047,59 @@ def test_complete_orphan_fences_a_live_processor_that_renewed_its_lease():
 
     assert processing_recovery._complete_orphan_conversation_txn(transaction, renewed, scanned, now) is False
     assert transaction.updates == []
+
+
+@pytest.mark.parametrize(
+    'saved_output',
+    [{'summary_output_present': True}, {'summary_completed_at': 1234}, {'status': 'completed'}],
+)
+def test_idle_orphan_sweep_preserves_completed_enrichment(saved_output):
+    now = _now()
+    opened_at = now - timedelta(minutes=30)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': opened_at,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=opened_at, conversation_id='idle'),
+            'structured': {'title': 'Saved title', 'overview': 'Saved notes'},
+            **saved_output,
+        },
+    )
+    tx = _Transaction()
+    result = processing_recovery._complete_orphan_conversation_txn(
+        tx, row, opened_at, now, expected_idle_open_at=opened_at
+    )
+    if row.data['status'] == 'completed':
+        assert result is False and tx.updates == []
+    else:
+        assert result is True
+        updated = {**row.data, **tx.updates[0][1]}
+        assert updated['status'] == 'completed'
+        assert updated['deferred'] is False
+        assert updated['idle_backlog']['opened_at'] == opened_at
+        assert updated['structured'] == row.data['structured']
+
+
+def test_idle_orphan_sweep_fences_a_different_first_open_receipt():
+    now = _now()
+    old_open = now - timedelta(minutes=30)
+    new_open = old_open + timedelta(minutes=1)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': new_open,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=new_open, conversation_id='idle'),
+        },
+    )
+    tx = _Transaction()
+    assert not processing_recovery._complete_orphan_conversation_txn(
+        tx, row, new_open, now, expected_idle_open_at=old_open
+    )
+    assert tx.updates == []
 
 
 def test_complete_orphan_fences_deferred_and_terminal_and_discarded_rows():
@@ -2656,3 +2743,49 @@ def test_meeting_receipt_refuses_foreign_owner(marked_row):
         _now(),
     ) == {'status': 'fenced'}
     assert transaction.updates == transaction.sets == []
+
+
+def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle')
+    row = dict(status='completed', deferred=True, idle_backlog=marker)
+    # A background read can race with the idle marker being written.
+    assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, False)
+    assert not tx.updates
+    assert jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == now
+    for bad in [
+        {},
+        {**marker, 'opened_at': now},
+        {**marker, 'conversation_id': 'donor'},
+        {**marker, 'mode': 'title_emoji'},
+    ]:
+        assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', {**row, 'idle_backlog': bad}), now, True)
+
+
+def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=now, conversation_id='idle')
+    ref = _Ref(
+        'idle',
+        dict(
+            status='processing', processing_admitted_at=now + timedelta(seconds=15), deferred=False, idle_backlog=marker
+        ),
+    )
+    assert not terminal_title.recover_deferred_processing_failure_txn(
+        tx, ref, expected_idle_open_at=now - timedelta(seconds=1)
+    )
+    completed = _Ref('idle', {**ref.data, 'status': 'completed'})
+    assert not terminal_title.recover_deferred_processing_failure_txn(tx, completed, expected_idle_open_at=now)
+    assert not tx.updates
+    assert terminal_title.recover_deferred_processing_failure_txn(tx, ref, expected_idle_open_at=now)
+    updates = dict(tx.updates[-1][1])
+    assert updates.pop('idle_backlog.opened_at') is None
+    marker['opened_at'] = None
+    ref.data.update(updates)
+    later = now + timedelta(minutes=1)
+    assert not jobs._reacquire_deferred_processing_txn(tx, ref, later, False)
+    assert jobs._reacquire_deferred_processing_txn(tx, ref, later, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == later

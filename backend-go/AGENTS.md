@@ -35,20 +35,21 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
   `docstore.Fenced`**, so a write for an account being deleted is refused by the store itself.
 - **A job row holds references and receipts, never payload.** Logs and metrics hold closed
   causes and durations, never ids of users or conversations, keys, or remote text.
-- **No hidden inputs.** No `time.Now`, `os.Getenv`, globals, `init`, or `context.Background`
-  outside `cmd/`. Take a `clock.Clock`, a typed config value, and the caller's context.
 - **Closed sets are types** with exhaustive switches. Steps and causes are declared in the
   kind's `Declaration`; an undeclared one is refused or recorded as `unknown`.
 - **Plain SQL, typed rows.** No ORM. A schema change is a new numbered file in `migrations/`.
 - **Tests ship with the code** and run against real Postgres and the Firestore emulator. There
   is no fake queue and no database fake. A fix ships with a test that fails without it.
 - **Nothing silences a check.** Fix the code, or change the rule in its own reviewed change.
+- **Rollout gates are physics, not hours** (`ruling: R-20261215-01`). No bare-hour hold over 15 min
+  (Tier 1) or 60 min (Tier 2), no extra intermediate rung, no gate on a staging env that does not exist,
+  unless it names a `PHYSICS:` clock or a David ruling ID; an unannotated hold is non-binding.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. |
+| `make check` | Vet, lint, architecture, Docker, rolloutcheck, route coverage and race tests. Requires Postgres. `make verify-pr` also guards migrations. |
 | `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
 | `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
 | `make fmt` | Format. |

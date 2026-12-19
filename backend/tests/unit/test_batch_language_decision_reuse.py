@@ -377,7 +377,7 @@ async def test_sampled_speech_unit_multilingual_answer_is_recorded(monkeypatch):
 async def test_sampled_silent_unit_multilingual_answer_is_not_recorded(monkeypatch):
     db = FakeFirestore()
     speaking(monkeypatch, None, SPEECH)
-    answers = iter([JA, EN])
+    answers = iter([EN])
     response, staged, probe = await upload(
         monkeypatch,
         user_language='en',
@@ -387,8 +387,8 @@ async def test_sampled_silent_unit_multilingual_answer_is_not_recorded(monkeypat
         store=store_for(db),
         decision=lambda *a, **k: next(answers),
     )
-    # The silent unit's answer is not the conversation's language; the speech sample admits.
-    assert response.status_code == 503 and len(staged) == 1 and probe.call_count == 2 and db.writes == []
+    # Only the speech sample can vote.
+    assert response.status_code == 503 and len(staged) == 1 and probe.call_count == 1 and db.writes == []
 
 
 def test_store_reads_one_point_document_and_rejects_unavailable_answers():

@@ -107,9 +107,25 @@ class DeviceService {
     SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
   }
 
-  Future<void> reconnectSavedDevice(String trigger) async {
+  /// Clears a persisted manual-disconnect suppression even while the kill switch
+  /// is active so a user-initiated reconnect during a kill window does not leave
+  /// the device suppressed once the flag turns off.
+  void _clearManualDisconnect(String id) {
+    final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
+    if (ids.remove(id)) {
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+    }
+  }
+
+  Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
+    if (userInitiated) {
+      final id = savedReconnect.target();
+      if (id != null && !_staleBondRecoveryRequired && !reconnectPaused) {
+        _clearManualDisconnect(id);
+      }
+    }
     savedReconnect.start();
-    await savedReconnect.ensure(trigger);
+    await savedReconnect.ensure(trigger, userInitiated: userInitiated);
   }
 
   final DeviceConnectionBuilder _connectionBuilder;
@@ -386,15 +402,24 @@ class DeviceService {
     }
   }
 
-  final Mutex _mutex = Mutex();
+  /// One lock per device: a connect that hangs on one pendant (the current device reconnecting, an
+  /// old one out of range) must not hold up a tap on another.
+  final Map<String, Mutex> _mutexes = {};
 
+  Mutex _mutexFor(String deviceId) => _mutexes.putIfAbsent(deviceId.toUpperCase(), Mutex.new);
+
+  /// [cancelled] is checked once the device's lock is held: a tap the pairing screen has given up on
+  /// must not go on to connect the device after waiting its turn.
   Future<DeviceConnection?> ensureConnection(
     String deviceId, {
     bool force = false,
     bool automatic = false,
+    bool Function()? cancelled,
   }) async {
-    await _mutex.acquire();
+    final mutex = _mutexFor(deviceId);
+    await mutex.acquire();
     try {
+      if (cancelled?.call() == true) return null;
       if (automatic && (_manuallyDisconnected(deviceId) || SharedPreferencesUtil().btDevice.id != deviceId)) {
         return null;
       }
@@ -449,7 +474,7 @@ class DeviceService {
       _firstConnectedAt ??= DateTime.now();
       return _connections[deviceId];
     } finally {
-      _mutex.release();
+      mutex.release();
     }
   }
 
@@ -530,19 +555,28 @@ class DeviceService {
     _devices.add(device);
   }
 
-  Future<void> forgetDevice(String deviceId) async {
+  Future<void> forgetDevice(
+    String deviceId, {
+    bool removeAccessory = true,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
     await _configureSavedReconnect(deviceId, false);
+    if (cancelled()) return;
     clearStaleBondRecoveryRequirement();
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
       await BleHostApi().unmanageDevice(deviceId);
     }
+    if (cancelled()) return;
 
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
+    if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
     try {

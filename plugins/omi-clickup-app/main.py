@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi import Depends, FastAPI, Request, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 import html
 import json
@@ -17,6 +17,18 @@ from simple_storage import SimpleUserStorage, SimpleSessionStorage
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_query_delivery,
+    require_status,
+    session_uid,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 from clickup_settings_auth import (
     COOKIE_MAX_AGE_SECONDS,
     COOKIE_NAME,
@@ -39,9 +51,6 @@ app = FastAPI(
     description="Voice-activated ClickUp task creation via OMI",
     version="1.0.0"
 )
-
-# Store OAuth states temporarily (in production, use Redis or similar)
-oauth_states = {}
 
 # Background task for timeout monitoring
 background_task = None
@@ -166,7 +175,7 @@ async def shutdown_event():
 
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage with list selection."""
     if not uid:
         return {
@@ -180,6 +189,9 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("ClickUp")
+
     # Get user info
     user = SimpleUserStorage.get_user(uid)
 
@@ -187,7 +199,7 @@ async def root(uid: str = Query(None)):
         # Not authenticated - show auth page
         auth_url = f"/auth?uid={quote(uid, safe='')}"
         safe_auth_url = html.escape(auth_url, quote=True)
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -255,7 +267,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # Authenticated - show list selection page
     lists = user.get("available_lists", [])
@@ -279,7 +291,7 @@ async def root(uid: str = Query(None)):
         # Names come straight from ClickUp; escape at the HTML boundary.
         list_options += f'<option value="{html.escape(str(lst["id"]))}" {selected_attr}>{html.escape(display_name)}</option>'
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -490,23 +502,27 @@ async def root(uid: str = Query(None)):
             </script>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth")
-async def auth_start(uid: str = Query(..., description="User ID from OMI")):
+async def auth_start(
+    request: Request,
+    uid: str = Query(..., description="User ID from OMI"),
+    omi_token: str = Query(None),
+):
     """Start OAuth flow for ClickUp authentication."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("ClickUp")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
 
     try:
-        # Generate state parameter for CSRF protection
+        # A random state bound to this browser and account by a signed cookie.
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = uid
-
-        # Get authorization URL
         auth_url = clickup_client.get_authorization_url(redirect_uri, state)
-
-        return RedirectResponse(url=auth_url)
+        response = RedirectResponse(url=auth_url)
+        start_oauth(response, uid, state)
+        return start_session(response, uid)
     except Exception as e:
         print(f"❌ OAuth initialization error: {type(e).__name__}", flush=True)
         raise HTTPException(status_code=500, detail=f"OAuth initialization failed: {type(e).__name__}")
@@ -540,10 +556,11 @@ async def auth_callback(
             status_code=400
         )
 
-    # Verify state and get uid
-    uid = oauth_states.get(state)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value or the query.
+    uid = finish_oauth(request, state)
     if not uid:
-        return HTMLResponse(
+        return clear_oauth(HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -561,7 +578,7 @@ async def auth_callback(
             </html>
             """,
             status_code=400
-        )
+        ))
 
     try:
         # Exchange code for access token
@@ -584,15 +601,15 @@ async def auth_callback(
             team_id = workspaces[0]["id"]
             team_name = workspaces[0]["name"]
 
+        # Rebinding a linked account needs this browser's signed-in session for it,
+        # or re-authorizing the same ClickUp user. A shared workspace proves nothing.
+        clickup_user_id = str((user_info or {}).get("id") or "").strip()
         existing_user = SimpleUserStorage.get_user(uid)
         if isinstance(existing_user, dict) and existing_user.get("access_token"):
-            stored_team_id = str(existing_user.get("team_id") or "").strip()
-            new_team_id = str(team_id or "").strip()
-            same_workspace = bool(stored_team_id) and stored_team_id == new_team_id
-            if not session_matches(request, uid) and not same_workspace:
-                if state in oauth_states:
-                    del oauth_states[state]
-                return HTMLResponse(
+            stored_user_id = str(existing_user.get("clickup_user_id") or "").strip()
+            same_user = bool(stored_user_id) and stored_user_id == clickup_user_id
+            if not session_matches(request, uid) and session_uid(request) != uid and not same_user:
+                return clear_oauth(HTMLResponse(
                     content=f"""
                     <html>
                         <head>
@@ -610,7 +627,7 @@ async def auth_callback(
                     </html>
                     """,
                     status_code=403,
-                )
+                ))
 
         if workspaces and team_id:
             lists = clickup_client.get_all_lists(access_token, team_id)
@@ -628,12 +645,9 @@ async def auth_callback(
             available_workspaces=workspaces,
             available_lists=lists,
             available_members=members,
-            timezone="America/Los_Angeles"  # Default timezone
+            timezone="America/Los_Angeles",  # Default timezone
+            clickup_user_id=clickup_user_id or None,
         )
-
-        # Clean up state
-        if state in oauth_states:
-            del oauth_states[state]
 
         safe_team_name = html.escape(str(team_name))
         safe_continue_url = html.escape(f"/?uid={quote(uid, safe='')}", quote=True)
@@ -687,7 +701,7 @@ async def auth_callback(
             samesite="lax",
             secure=getattr(getattr(request, "url", None), "scheme", "") == "https",
         )
-        return response
+        return clear_oauth(response)
 
     except HTTPException:
         raise
@@ -717,8 +731,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with ClickUp)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
 
     return {
@@ -834,7 +849,7 @@ async def logout(
         return {"success": False, "error": "Failed to log out."}
 
 
-@app.post("/webhook")
+@app.post("/webhook", dependencies=[Depends(require_query_delivery)])
 async def webhook(
     request: Request,
     uid: str = Query(..., description="User ID from OMI"),
@@ -1358,6 +1373,7 @@ async def test_interface(uid: str = Query("test_user_123"), dev: str = Query(Non
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "omi-clickup-tasks"}
 

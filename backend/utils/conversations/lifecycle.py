@@ -11,6 +11,7 @@ from __future__ import annotations
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import server_batch
+from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
@@ -41,6 +42,7 @@ from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
+from utils.conversations import finalization_status
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -240,7 +242,7 @@ def ingest_sync_conversation(
     if assigned.get('recording'):
         from utils.conversations.v3.triggers import changed
 
-        changed(uid, assigned['id'])
+        changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
     record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
     if created:
@@ -256,6 +258,7 @@ def persist_processed_conversation(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
+    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Persist a processing result and report whether the conversation still exists.
 
@@ -283,6 +286,8 @@ def persist_processed_conversation(
         kwargs['expected_capture_group'] = expected_capture_group
     if capture_group_notes_refresh is not None:
         kwargs['capture_group_notes_refresh'] = capture_group_notes_refresh
+    if interrupted_notes_fence is not None:
+        kwargs['interrupted_notes_fence'] = interrupted_notes_fence
     return conversations_db.persist_processing_result_with_lifecycle(uid, conversation_data, **kwargs)
 
 
@@ -389,8 +394,9 @@ def complete_server_batch_capture(
     lease_epoch: int,
     *,
     firestore_client: Any = None,
+    register_sealed_native: bool = False,
 ) -> str:
-    """Atomically close a registered zero-preview capture and its leased job."""
+    """Atomically close a zero-preview capture and its leased job."""
     return jobs_db.complete_server_batch_capture(
         uid,
         conversation_id,
@@ -399,6 +405,7 @@ def complete_server_batch_capture(
         dispatch_generation,
         lease_epoch,
         firestore_client=firestore_client,
+        register_sealed_native=register_sealed_native,
     )
 
 
@@ -672,7 +679,11 @@ def reacquire_deferred_processing(uid: str, conversation_id: str, admitted_at: d
 
 
 def recover_deferred_processing_failure(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment and expose a non-spinning terminal.
 
@@ -680,7 +691,9 @@ def recover_deferred_processing_failure(
     partial recovery write cannot strand a row in ``processing`` while the
     stale sweep intentionally excludes deferred conversations.
     """
-    return jobs_db.recover_deferred_processing_failure(uid, conversation_id, expected_admitted_at=expected_admitted_at)
+    return jobs_db.recover_deferred_processing_failure(
+        uid, conversation_id, expected_admitted_at=expected_admitted_at, expected_idle_open_at=expected_idle_open_at
+    )
 
 
 def begin_merge(uid: str, conversation_id: str) -> bool:
@@ -1023,6 +1036,9 @@ def delete_empty_recording_conversation(
 
 def _log_retained_empty_recording_audio(uid: str, conversation_id: str) -> None:
     """System-initiated teardown preserves audio independently of row contents."""
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        logger.info('Retained audio for empty conversation retained_raw_objects=unmeasured count_error=none')
+        return
     count: int | str = 'unknown'
     count_error = 'none'
     try:
@@ -1192,6 +1208,7 @@ def request_finalization(
     conversation_id: str,
     *,
     has_byok_keys: bool,
+    listen_local_byok: bool = False,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     extra_updates: Mapping[str, Any] | None = None,
     require_cloud_tasks: bool = False,
@@ -1270,6 +1287,9 @@ def request_finalization(
             )
             return dict(intent) | {'route': 'blocked_byok'}
         resumed = jobs_db.resume_blocked_byok_job_for_live_session(intent['job_id'], firestore_client=firestore_client)
+        if listen_local_byok:
+            route = 'listen_local' if resumed['job_id'] and resumed['dispatch_generation'] is not None else 'noop'
+            return dict(resumed) | {'route': route}
         return dict(resumed) | {'route': 'pusher'}
 
     if not is_listen_finalization_dispatch_enabled():
@@ -1304,37 +1324,8 @@ def request_finalization(
 
 
 def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | None:
-    """Return the authoritative, privacy-safe state for this conversation's job."""
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation:
-        return None
-    job_id = conversation.get('finalization_job_id')
-    if not isinstance(job_id, str) or not job_id:
-        return None
-    job = jobs_db.get_finalization_job(job_id)
-    if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
-        return None
-
-    status = str(job.get('status') or 'unknown')
-    terminal_outcome = str(job.get('terminal_outcome') or 'unknown')
-    if terminal_outcome not in {'success', 'failure', 'stale'}:
-        terminal_outcome = 'unknown'
-    fanout_status = str(job.get('fanout_status') or 'unknown')
-    if fanout_status not in {'pending', 'leased', 'completed', 'fenced'}:
-        fanout_status = 'unknown'
-    return {
-        'job_id': job_id,
-        'status': status,
-        'terminal': status in jobs_db.TERMINAL_JOB_STATUSES,
-        # A queued job may be safely replayed by the reconciler; a leased job
-        # is actively owned until its fenced lease expires.
-        'retryable': status == 'queued',
-        'attempt_count': int(job.get('attempt_count') or 0),
-        'task_retry_count': int(job.get('task_retry_count') or 0),
-        'meeting_treatment_eligible': bool(job.get('meeting_treatment_eligible', False)),
-        'terminal_outcome': terminal_outcome,
-        'fanout_status': fanout_status,
-    }
+    return finalization_status.project(uid, conversation_id, conversation)
 
 
 # The end that fired, typed for the ledger. A bare capture end (a socket

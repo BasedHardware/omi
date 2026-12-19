@@ -7,12 +7,14 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Lock
 
+from utils.observability import ambient as ambient_metrics
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
 from database.firestore_write_probe import count_committed_writes, probe_enabled, probe_installed
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_PATHS
+from utils.summary_quality import valid_title
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,27 @@ RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and proce
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
+SET_ASIDE = Counter(
+    'omi_conversations_v3_set_aside_total',
+    'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
+    'outcome full is a park whose list had no room',
+    ['reason', 'outcome'],
+)
+END_LOCK_WAIT_SECONDS = Histogram(
+    'omi_conversations_v3_end_lock_wait_seconds',
+    'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
+    '(not held), busy (held, answered at once), got or gave_up (after waiting, end_priority.py), stopped',
+    ['outcome'],
+    buckets=(0.25, 0.5, 1, 2, 3, 5, 8, 12),
+)
+END_LOCK_YIELDS = Counter(
+    'omi_conversations_v3_end_lock_yields_total',
+    'Background builder passes that met a waiting End before an outline model call, by what they did: '
+    'yielded, capped (four yields in the 60-second window opened by the first yield) or redis_error',
+    ['outcome'],
+)
+
+
 RACES = Counter(
     'omi_conversations_v3_races_total',
     'Retryable reconcile outcomes answered with a coalesced wake or a task retry',
@@ -63,6 +86,14 @@ MEMORY_EXTRACTIONS = Counter(
     'Memory extraction and redrive outcomes for work owed by a summary pass',
     ['outcome'],
 )
+MEMORY_BUSY = Counter(
+    'omi_conversations_v3_memory_busy_total',
+    'Retryable memory route responses from the owner lock or conversation claim',
+    ['reason'],
+)
+MEMORY_BUSY.labels('lock')
+MEMORY_BUSY.labels('claim')
+
 STAGE_HANDOFFS = Counter(
     'omi_conversations_v3_stage_handoffs_total',
     'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',
@@ -72,6 +103,10 @@ WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
+QUARANTINED_PENDING = Counter(
+    'omi_conversations_v3_quarantined_pending_total',
+    'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
@@ -118,7 +153,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
@@ -407,6 +442,9 @@ def _end_clock(row):
 def observe_server_to_summary(row, now):
     end, ended_at = _end_clock(row)
     landed_at = row.get(SPEECH_LANDED_FIELD)
+    seconds = ambient_metrics.summary_seconds(row, now.timestamp())
+    if seconds is not None:
+        ambient_metrics.END_TO_SUMMARY.observe(seconds)
     # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
     # the sources used by this window. Pending/admission stamps on the summary row can be written after
     # grouping and would hide that time. Older projections without a landing stamp do not enter this series.
@@ -423,6 +461,169 @@ def observe_end_to_done(row, path):
 def observe_summary_wait(until, result):
     if until in ('outline', 'summary') and result in ('ready', 'outline', 'timeout', 'off'):
         safe_metric(lambda: SUMMARY_WAIT.labels(until, result).inc())
+
+
+# End request series. One definition for every account: the start is the arrival of the End request at the
+# server (utils/conversations/v3/end_requests.py), which every app build produces, never an instant only some
+# experiment stores. An experiment arm is a label of the by-arm twins and changes nothing else. The row stamps
+# below are written for every account and read by nothing but these series and offline comparisons.
+END_REQUESTED_FIELD = 'v3_end_requested_at'
+FIRST_TITLE_FIELD = 'v3_first_title_at'
+END_REQUEST_RESULTS = ('matched', 'missing')
+END_REQUEST_TO_SUMMARY = Histogram(
+    'omi_conversations_v3_end_request_to_summary_seconds',
+    'End request arrival to the first stored summary of a user-ended conversation',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_SUMMARY_BY_ARM = Histogram(
+    'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+    'End request arrival to the first stored summary of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_TITLE = Histogram(
+    'omi_conversations_v3_end_request_to_title_seconds',
+    'End request arrival to the first valid title of a user-ended conversation, zero when it was already titled',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TO_TITLE_BY_ARM = Histogram(
+    'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+    'End request arrival to the first valid title of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_MATCHES = Counter(
+    'omi_conversations_v3_end_request_matches_total',
+    'First stored summaries of user-ended conversations, by whether their End request was found',
+    ['result'],
+)
+# End tap series. The app sends the instant the person pressed End with every End request, whatever its
+# experiments (header ``end_requests.TAPPED_AT_HEADER``), so the wait between the tap and the request, which
+# differs by experiment on the phone, is measured for every account by one rule. An app build from before the
+# header sends none: its requests are counted ``absent`` and only the End request series above cover it.
+END_TAPPED_FIELD = 'v3_end_tapped_at'
+END_TAP_RESULTS = ('accepted', 'absent', 'malformed', 'ahead', 'stale')
+# Up to the oldest tap that is accepted (end_requests.TAP_MAX_BEHIND).
+TAP_TO_REQUEST_SECONDS_BUCKETS = (0.25, 0.5, 1, 2, 3, 5, 10, 30, 60, 120, 300, 600)
+END_TAP_TO_REQUEST = Histogram(
+    'omi_conversations_v3_end_tap_to_request_seconds',
+    'End tap on the phone to the arrival of its End request at the server',
+    buckets=TAP_TO_REQUEST_SECONDS_BUCKETS,
+)
+END_TAP_TO_REQUEST_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+    'End tap on the phone to the arrival of its End request at the server, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=TAP_TO_REQUEST_SECONDS_BUCKETS,
+)
+END_TAP_TO_SUMMARY = Histogram(
+    'omi_conversations_v3_end_tap_to_summary_seconds',
+    'End tap on the phone to the first stored summary of a user-ended conversation',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_SUMMARY_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+    'End tap on the phone to the first stored summary of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_TITLE = Histogram(
+    'omi_conversations_v3_end_tap_to_title_seconds',
+    'End tap on the phone to the first valid title of a user-ended conversation, zero when it was already titled',
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TAP_TO_TITLE_BY_ARM = Histogram(
+    'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
+    'End tap on the phone to the first valid title of a user-ended conversation, by experiment arm',
+    ['end', 'experiment', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_REQUEST_TAPS = Counter(
+    'omi_conversations_v3_end_request_taps_total',
+    'End requests by what they carried as the tap instant',
+    ['result'],
+)
+for outcome in END_REQUEST_RESULTS:
+    END_REQUEST_MATCHES.labels(outcome)
+for outcome in END_TAP_RESULTS:
+    END_REQUEST_TAPS.labels(outcome)
+for experiment in TRACKED_EXPERIMENTS:
+    for arm_name in EXPERIMENT_ARMS:
+        END_REQUEST_TO_SUMMARY_BY_ARM.labels('manual', experiment, arm_name)
+        END_REQUEST_TO_TITLE_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_REQUEST_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_SUMMARY_BY_ARM.labels('manual', experiment, arm_name)
+        END_TAP_TO_TITLE_BY_ARM.labels('manual', experiment, arm_name)
+
+
+def _stored_title(row):
+    structured = row.get('structured')
+    return structured.get('title') if isinstance(structured, dict) else None
+
+
+def first_title_stamp(prior, write, now):
+    """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
+
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
+    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
+    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    """
+    if (
+        write.get('v3_derived', prior.get('v3_derived')) is not True
+        or write.get('backfilled')
+        or prior.get('backfilled')
+    ):
+        return {}
+    if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
+        return {}
+    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+        return {}
+    return {FIRST_TITLE_FIELD: now}
+
+
+def observe_end_tap(uid, result, arrived_at, tapped_at):
+    """One call per End request: what it carried as the tap instant, and the wait from an accepted tap to
+    the arrival. A tap the phone's clock puts slightly after the arrival counts as zero seconds."""
+    END_REQUEST_TAPS.labels(result if result in END_TAP_RESULTS else 'malformed').inc()
+    if tapped_at is None:
+        return
+    seconds = max(0.0, (arrived_at - tapped_at).total_seconds())
+    END_TAP_TO_REQUEST.observe(seconds)
+    _observe_by_experiment(END_TAP_TO_REQUEST_BY_ARM, 'manual', seconds, uid)
+
+
+def observe_end_request(uid, requested_at, stored_at, title_at, tapped_at=None):
+    """One call per first stored summary of a user-ended conversation.
+
+    ``requested_at`` is the End request that ended it (None when none was found: counted, not timed),
+    ``stored_at`` when the summary was stored, ``title_at`` when the row first had a valid title (None
+    when that is not known). A title that was there before the request counts as zero seconds.
+    ``tapped_at`` is the tap instant that request carried (None when it carried none): the End tap series
+    take the same two samples from it, and the End request series are observed exactly as without it.
+    """
+    requested_at = policy.capture_clock(requested_at) if isinstance(requested_at, datetime) else None
+    END_REQUEST_MATCHES.labels('matched' if requested_at else 'missing').inc()
+    stored_at = policy.capture_clock(stored_at) if isinstance(stored_at, datetime) else None
+    if requested_at is None or stored_at is None:
+        return
+    seconds = max(0.0, (stored_at - requested_at).total_seconds())
+    END_REQUEST_TO_SUMMARY.observe(seconds)
+    _observe_by_experiment(END_REQUEST_TO_SUMMARY_BY_ARM, 'manual', seconds, uid)
+    title_at = policy.capture_clock(title_at) if isinstance(title_at, datetime) else None
+    if title_at is not None:
+        seconds = max(0.0, (title_at - requested_at).total_seconds())
+        END_REQUEST_TO_TITLE.observe(seconds)
+        _observe_by_experiment(END_REQUEST_TO_TITLE_BY_ARM, 'manual', seconds, uid)
+    tapped_at = policy.capture_clock(tapped_at) if isinstance(tapped_at, datetime) else None
+    if tapped_at is None:
+        return
+    seconds = max(0.0, (stored_at - tapped_at).total_seconds())
+    END_TAP_TO_SUMMARY.observe(seconds)
+    _observe_by_experiment(END_TAP_TO_SUMMARY_BY_ARM, 'manual', seconds, uid)
+    if title_at is not None:
+        seconds = max(0.0, (title_at - tapped_at).total_seconds())
+        END_TAP_TO_TITLE.observe(seconds)
+        _observe_by_experiment(END_TAP_TO_TITLE_BY_ARM, 'manual', seconds, uid)
 
 
 # The max gives each settled group one sample. At the candidate thresholds, use the last
@@ -460,12 +661,63 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# The first explicit open of a v3 conversation (first_open.py), by its age since it ended.
+FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
+FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
+for age in FIRST_OPEN_AGES:
+    FIRST_OPENS.labels(age)
 # visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
 # kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
 # that is not ready for an outline, where main shows a placeholder instead.
 OUTLINE_REUSE = Counter(
     'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
 )
+# Outline model calls by why the pass asked (path) and why no stored outline answered (miss). It counts the same
+# calls as MODEL_CALLS{kind="outline"}, so the two sum to the same total. The labels come from the pass's in-memory
+# state (utils/conversations/v3/outline_calls.py, its PATHS and MISSES): bounded enums, never an account,
+# conversation or content label.
+OUTLINE_CALLS = Counter(
+    'omi_conversations_v3_outline_calls_total',
+    'Outline model calls by path (ready, on_open, retry) and miss reason (new, lines, background, preceding, '
+    'failed, other)',
+    ['path', 'miss'],
+)
+# Initialize each reachable series so a later first occurrence has a zero baseline.
+OUTLINE_CALLS.labels('retry', 'failed')
+for _path in ('ready', 'on_open'):
+    for _miss in ('new', 'lines', 'background', 'preceding', 'other'):
+        OUTLINE_CALLS.labels(_path, _miss)
+
+
+def outline_called(labels):
+    path, miss = labels or ('ready', 'other')
+    safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
+
+
+# Which tier each builder outline dispatch took, and why Standard when it was not Flex
+# (service._outline_route). Bounded enum, never an account or content label.
+OUTLINE_ROUTES = (
+    'flex',
+    'claim_refused',
+    'not_background',
+    'unfinished',
+    'manual_end',
+    'publication_deadline',
+    'pass_window',
+)
+OUTLINE_ROUTE = Counter(
+    'omi_conversations_v3_outline_route_total',
+    'Builder outline dispatches by route: flex, or the reason the call went to streaming Standard',
+    ['route'],
+)
+for _route in OUTLINE_ROUTES:
+    OUTLINE_ROUTE.labels(_route)
+
+
+def outline_routed(route):
+    safe_metric(lambda: OUTLINE_ROUTE.labels(route).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',

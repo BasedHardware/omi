@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.enrichment.retry_reason import expected_retry_reason
 from fastapi.responses import JSONResponse
 
@@ -15,6 +16,7 @@ from config.listen_finalization import durable_attempt_cap_enabled as _durable_a
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from database import conversation_finalization_jobs as jobs_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.conversation_finalization import (
@@ -61,6 +63,33 @@ def _parse_task_payload(payload: Any) -> tuple[str, int] | None:
     if not isinstance(generation, int) or isinstance(generation, bool) or generation < 1:
         return None
     return job_id, generation
+
+
+async def _drop_privacy_refusal(
+    error: BatchPrivacyBlocked, job_id: str, dispatch_generation: int, lease_epoch: int, job: dict[str, Any]
+) -> JSONResponse:
+    # Honor the existing decision for this delivery. The policy
+    # check owns its freshness window, so do not retry a refusal.
+    completed = await run_blocking(
+        db_executor,
+        jobs_db.mark_finalization_fenced,
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        privacy_blocked=True,
+    )
+    if not completed:
+        return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
+    logger.warning(
+        'listen finalization dropped job_hash=%s dispatch_generation=%s failure=%s reason=%s',
+        finalization_diagnostic_id(job_id),
+        dispatch_generation,
+        jobs_db.BATCH_PRIVACY_BLOCKED,
+        error.reason.value,
+    )
+    record_capture_finalization_terminal('stale', job.get('created_at'))
+    record_conversation_finalization_client_terminal('cancelled', job)
+    return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': jobs_db.BATCH_PRIVACY_BLOCKED})
 
 
 async def _retry_or_dead_letter(
@@ -284,18 +313,38 @@ async def run_listen_finalization_job(
 
         try:
             trigger = trigger_for_finalization_job(job)
-            disposition = await finalize_persisted_conversation(
-                job['uid'],
-                job['conversation_id'],
-                finalization_job_id=job_id,
-                dispatch_generation=dispatch_generation,
-                lease_epoch=claimed_lease_epoch,
-                trigger=trigger,
-                background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
-                final_attempt=max(task_retry_count, failed_attempts)
-                >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+            with finalization_notes_operation(job_id, job.get('notes_gateway_protocol'), job.get('created_at')):
+                disposition = await finalize_persisted_conversation(
+                    job['uid'],
+                    job['conversation_id'],
+                    finalization_job_id=job_id,
+                    dispatch_generation=dispatch_generation,
+                    lease_epoch=claimed_lease_epoch,
+                    trigger=trigger,
+                    background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
+                    final_attempt=max(task_retry_count, failed_attempts)
+                    >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+                )
+        except ServerBatchArchiveNotClosed:
+            yielded = await run_blocking(
+                db_executor,
+                jobs_db.mark_finalization_retryable,
+                job_id,
+                dispatch_generation,
+                claimed_lease_epoch,
+                jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
             )
+            if yielded:
+                return JSONResponse(status_code=200, content={'status': 'deferred'})
+            return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
+        except BatchPrivacyBlocked as error:
+            return await _drop_privacy_refusal(error, job_id, dispatch_generation, claimed_lease_epoch, job)
         except ConversationFinalizationError as error:
+            if isinstance(error.__cause__, BatchPrivacyBlocked):
+                return await _drop_privacy_refusal(
+                    error.__cause__, job_id, dispatch_generation, claimed_lease_epoch, job
+                )
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before
                 # acknowledging the job. The lease-fenced transaction also
@@ -390,11 +439,10 @@ async def run_listen_finalization_job(
     except Exception as error:
         logger.warning(
             'listen finalization worker failed stage=handler exception_type=%s job_hash=%s dispatch_generation=%s '
-            'reason=%s',
+            'reason=worker_failed',
             type(error).__name__,
             finalization_diagnostic_id(job_id),
             dispatch_generation,
-            'server_batch_archive_not_closed' if isinstance(error, ServerBatchArchiveNotClosed) else 'worker_failed',
         )
         if claimed_lease_epoch is not None:
             try:

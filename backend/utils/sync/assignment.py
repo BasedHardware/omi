@@ -1,14 +1,11 @@
 """Atomic sync intake and conservative, speaker-independent relevance policy.
-
-The assignment index contains only interval metadata, never transcript text.
-Firestore retries the whole read/append/write operation on contention. There is
-no expiring lock that lets a late worker overwrite a newer transcript.
-"""
+Index holds interval metadata only; Firestore retries on contention with no expiring lock."""
 
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
+from config import batch_pipeline_ambient as ambient
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
@@ -16,6 +13,7 @@ from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
 import logging
+from database.conversation_queue_flow import stage_conversation_flow
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar
 from uuid import NAMESPACE_URL, uuid5
 
@@ -24,8 +22,10 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
-from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
+from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -58,7 +58,14 @@ from utils.conversations.recorded_time import recorded_span, sync_recorded_end, 
 from utils.conversations.relevance import sync_intake_decision
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations.smart_merge_policy import user_managed as _policy_user_managed
-from utils.conversations.relevance_rules import deterministic_relevance
+from database.conversation_idle_policy import UNDO_HIDE_REASON
+from utils.sync.assignment_policy import (
+    apply_idle_contribution,
+    fragment_rule,
+    needs_fragment_review as needs_fragment_review,
+    placed_donors,
+    undone_anchor,
+)
 from utils.batch_pipeline.live_projection import replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -106,6 +113,14 @@ class SyncAssignmentDiscoveryRequired(Exception):
     """Restart read-only target rerouting with bounded live metadata hints."""
 
 
+class SyncDiscoveredTargetDenied(Exception):
+    """A dynamically discovered live target is denied by recording policy.
+
+    Raised before any write, only for a caller that opted into
+    ``exclude_recording_denied``; the caller reassigns without that target.
+    """
+
+
 # Firestore rejects any write that leaves a document above 1 MiB
 # (FIRESTORE_MAX_DOCUMENT_BYTES), and a temporal merge only ever grows the
 # canonical conversation. When the canonical's next write is estimated above
@@ -134,28 +149,6 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     if not assignment_keys_compatible(left, right, uid):
         fields.append('capture_key')
     return '_'.join(fields) or 'none'
-
-
-def needs_fragment_review(segments: list[dict]) -> bool:
-    """Whether the deterministic relevance rules discard this transcript outright.
-
-    Speaker IDs, profiles, and is_user are intentionally not consulted. Even a
-    false positive keeps a recoverable transcript, and subsequent content is assessed
-    over the entire merged recording, allowing automatic promotion. Everything
-    the rules cannot settle stays ``keep`` here and is assessed by the
-    relevance step when the sync pipeline processes it.
-    """
-    verdict, rule = fragment_rule(segments)
-    # Segments with no recognized words are unknown content here, not filler:
-    # intake keeps them, and the relevance step settles them when processed.
-    return verdict == 'discard' and rule != 'empty_transcript'
-
-
-def fragment_rule(segments: list[dict]) -> tuple[Optional[str], str]:
-    return deterministic_relevance(
-        [s.get('text', '') for s in segments],
-        sum(max(0, s['end'] - s['start']) for s in segments),
-    )
 
 
 def interval_matches(row: dict, incoming: dict) -> bool:
@@ -250,6 +243,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
+    exclude_recording_denied: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -271,14 +265,23 @@ def assign_in_transaction(
     span is fully inside the explicit target's. The transaction re-reads both
     rows and refuses the whole assignment when that proof no longer holds, so a
     late append can never turn a partial overlap into a merge.
+
+    ``exclude_recording_denied`` is for the fenced batch projector only (its
+    ``encode`` runs the batch privacy fence). It keeps recording-policy-denied
+    ``batch_live_v1`` rows out of live overlap, donor and bridge selection,
+    refuses a denied discovered target with ``SyncDiscoveredTargetDenied`` and
+    replans around denied candidate or donor ancestry. Every other caller keeps
+    the unfiltered behavior.
     """
     # The SDK may retry this body after contention; only its winning plan may log success.
     finish_size_attempt(logger, committed=False)
     if absorbed is not None:
         absorbed.clear()
     incoming = deepcopy(incoming)
+    initial_target_id = target_id
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
     lineage_binding = incoming.pop('_sync_lineage_binding', None)
+    discovered_target = incoming.pop('_sync_discovered_target', False) is True and exclude_recording_denied
     capture_clock_shift = float(incoming.pop('_sync_capture_clock_offset', 0.0) or 0.0)
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
@@ -290,7 +293,9 @@ def assign_in_transaction(
 
     def load(cid: str) -> dict | None:
         if cid not in read:
-            row = collection.document(cid).get(transaction=transaction).to_dict()
+            ref = collection.document(cid)
+            row = ref.get(transaction=transaction).to_dict()
+            note_stored_conversation(transaction, ref, row)
             if row and not row.get('deleted') and isinstance(row.get('transcript_segments'), dict):
                 try:
                     # Validate before canonical/candidate admission; later merge
@@ -310,6 +315,22 @@ def assign_in_transaction(
                 user_ref.collection('deleted_conversations').document(cid).get(transaction=transaction).exists
             )
         return tombstones[cid]
+
+    user_sync_enabled: list[bool] = []
+
+    def recording_denied(row: dict | None) -> bool:
+        # Same recording-policy rule as the batch privacy fence; read the user
+        # document lazily only when a batch_live_v1 candidate needs account state.
+        if not exclude_recording_denied or not row or row.get('record_lane_owner') != 'batch_live_v1':
+            return False
+        if recording_policy_denies(row, True):
+            return True
+        if not user_sync_enabled:
+            raw_user = user_ref.get(transaction=transaction).to_dict()
+            user_sync_enabled.append(
+                not account_recording_policy_denies(raw_user if isinstance(raw_user, dict) else {})
+            )
+        return recording_policy_denies(row, user_sync_enabled[0])
 
     # Read the incoming key too: retries and deleted canonical anchors must never
     # overwrite a tombstone. Redirects are server-authored, not user deletions.
@@ -383,6 +404,7 @@ def assign_in_transaction(
         current = decode(target)
         obligations = record_obligations() if current.get('discarded') and record_obligations is not None else ()
         result, survivors = replace_record(current, incoming, record_span, obligations=obligations)
+        apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
             if current.get('recording'):
@@ -447,12 +469,23 @@ def assign_in_transaction(
         # recreate the donor as a duplicate row. A deleted survivor supersedes it.
         target_id, target = resolve(target_id)
 
+    if discovered_target and target and recording_policy_denies(target, True):
+        # A dynamically discovered live target (never an explicit intake target)
+        # denied by its own fields: the caller reassigns without it. This costs
+        # no read; an account-level denial surfaces from the fence below.
+        raise SyncDiscoveredTargetDenied()
+    explicit_target_ids = (
+        frozenset() if discovered_target else frozenset(cid for cid in (initial_target_id, target_id) if cid)
+    )
+
     # Discovery is a hint only. Re-read every candidate under the same
     # transaction as the append, so deletion, lifecycle and provenance win.
     temporal_live = False
     if not target_id and live_candidate_ids and live_overlap_enabled():
         live_rows = [
-            row for cid in live_candidate_ids if (row := load(cid)) and cid not in full_ids and not tombstoned(cid)
+            row
+            for cid in live_candidate_ids
+            if (row := load(cid)) and cid not in full_ids and not tombstoned(cid) and not recording_denied(row)
         ]
         live_id = choose_live_overlap(live_rows, incoming, uid=user_ref.id)
         if live_id:
@@ -551,6 +584,7 @@ def assign_in_transaction(
 
     live_stats: Optional[dict] = None
     privacy_excluded: frozenset[str] = frozenset()
+    privacy_excluded_reason: str = BatchPrivacyReason.CONVERSATION_DELETED.value
     custody_card_reads: set[str] = set()
 
     def custody_card(cid: str) -> dict | None:
@@ -602,6 +636,7 @@ def assign_in_transaction(
             extent['started_at'] = incoming['started_at'] + timedelta(seconds=min(s['start'] for s in selected))
             extent['finished_at'] = incoming['started_at'] + timedelta(seconds=max(s['end'] for s in selected))
         recorded_input_finish = extent['finished_at']
+        own_extent = {**extent}
         if plan_target_id and plan_target:
             matched[plan_target_id] = plan_target
             target_span = (
@@ -643,6 +678,9 @@ def assign_in_transaction(
                 ):
                     # Live and user-managed rows can only be explicit targets.
                     if not auto_mergeable(raw) and cid != plan_target_id:
+                        continue
+                    # Privacy-denied batch_live_v1 rows must never be merged into or absorbed as donors.
+                    if cid not in (plan_target_id, own_id) and recording_denied(raw):
                         continue
                     # Reliability experiment end_open_conversation: a recording row stays on one side of
                     # every End. A row found by time or hint that began on the other side of an End from
@@ -693,13 +731,12 @@ def assign_in_transaction(
                 )
         if merge_before_processing.enabled():
             if not plan_target_id and not receipt_owner and processed_ids:
-                # Keep an enriched identity as the parent, preferring the retry
-                # anchor. Late bridges must never turn completed notes into a
-                # discarded donor after the maximum hold has elapsed.
+                # Completed notes are never a donor. Parent: the retry anchor, else the earliest one this audio touches.
+                near = {cid for cid in processed_ids if interval_matches(matched[cid], own_extent)} or processed_ids
                 canonical = (
                     own_id
                     if own_id is not None and own_id in processed_ids
-                    else min(processed_ids, key=lambda cid: (matched[cid]['started_at'], cid))
+                    else min(near, key=lambda cid: (matched[cid]['started_at'], cid))
                 )
             protected_donors = processed_ids - {canonical}
             if absorb_contained_processed_donor and plan_target_id and own_id in protected_donors:
@@ -714,16 +751,29 @@ def assign_in_transaction(
                     speech_interval=speech_interval,
                     custody_anchor=custody_anchor,
                 )
+        if undone_anchor(matched, incoming, own_id):
+            raise SyncAssignmentSuperseded('sync anchor was undone')
+        if placed := placed_donors(matched, canonical, incoming):
+            # A placed row's quiet speech never folds into a row without its mark (missing-target placement).
+            return plan(
+                excluded | placed,
+                segment_indices,
+                isolated_id=isolated_id,
+                speech_interval=speech_interval,
+                custody_anchor=custody_anchor,
+            )
         if canonical in privacy_excluded:
             # No safe alternative to the rejected retry owner. Do not overwrite
             # it as a "new" row after removing it from the match set.
-            raise BatchPrivacyBlocked('conversation_deleted', conversation_id=canonical)
+            raise BatchPrivacyBlocked(privacy_excluded_reason, conversation_id=canonical)
         current = matched.get(canonical)
         created = current is None
         if isolated_id and created and load(isolated_id) is not None:
             raise SyncAssignmentConflict(
                 'isolated privacy target is not appendable', subtype=Reason.PROVENANCE_MISMATCH
             )
+        if created and (canonical in excluded or (load(canonical) or {}).get('home_hidden_reason') == UNDO_HIDE_REASON):
+            raise SyncAssignmentSuperseded('sync anchor was undone')
         if created and tombstoned(canonical):
             # User deletion hard-deletes the row, so `own` cannot fence it. A
             # re-upload segmented like the original reproduces the deleted
@@ -1012,7 +1062,12 @@ def assign_in_transaction(
         persist_identity(user_ref.id, result, incoming, live_row)
         result['has_content'] = bool(segments)
         result['sync_content_revision'] = max([row.get('sync_content_revision') or 0 for row in records] + [0]) + 1
-        if processing_hold.enabled():
+        apply_idle_contribution(result, incoming, records, survivors)
+        if survivors and ambient.CLOCK in incoming:
+            # A late append must not replace the admission clock for newer speech.
+            clocks = [ambient.source_clock(r) for r in [incoming, *records]]
+            result[ambient.CLOCK] = max((c for c in clocks if c), key=lambda clock: clock['end'], default=None)
+        if processing_hold.enabled() and result.get('processing_tier') != 'historical':
             result[processing_hold.FIELD] = processing_hold.activity_patch(
                 result,
                 time.time(),
@@ -1091,6 +1146,7 @@ def assign_in_transaction(
                 for cid in live_candidate_ids
                 if (raw := load(cid))
                 and not tombstoned(cid)
+                and not recording_denied(raw)
                 and raw.get('status') in ('in_progress', 'processing')
                 and capture_mismatch(raw, incoming, user_ref.id) == 'none'
                 and discoverable_live_overlap(raw, incoming)
@@ -1163,7 +1219,7 @@ def assign_in_transaction(
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:
-            _omit_unchanged_authority_fields(payload, current)
+            omit_unchanged_conversation_authority(payload, current)
         estimated_bytes = _stored_document_bytes(collection.document(canonical), payload, current, invalidate)
         absorption_bytes = max(
             [estimated_bytes]
@@ -1204,32 +1260,57 @@ def assign_in_transaction(
     excluded: frozenset[str] = frozenset()
     segment_indices = tuple(range(len(incoming['transcript_segments'])))
 
-    def isolated_privacy_plan():
+    def isolated_privacy_plan(indices: tuple[int, ...]) -> _Plan:
         nonlocal live_stats, excluded
         isolated_id = str(uuid5(NAMESPACE_URL, f'sync-privacy-replan:{incoming["id"]}'))
         live_stats = None
         excluded = frozenset(read) - {isolated_id}
-        result = plan(excluded, segment_indices, isolated_id=isolated_id)
+        result = plan(excluded, indices, isolated_id=isolated_id)
         logger.info('event=sync_assignment_target outcome=privacy_isolated created=%s', str(result.created).lower())
         return result
 
-    try:
-        chosen = replacement or plan(excluded, segment_indices)
-    except BatchPrivacyBlocked as error:
-        if error.reason in STRUCTURAL_REASONS:
-            # An unrelated donor graph/budget must not withhold this live
-            # input. The isolated plan reruns every source and target fence.
-            chosen = isolated_privacy_plan()
-        else:
-            if error.reason != BatchPrivacyReason.CONVERSATION_DELETED or not error.conversation_id:
+    own_ids = frozenset(cid for cid in (own_id, incoming['id']) if cid)
+
+    def recording_refusal(error: BatchPrivacyBlocked) -> bool:
+        # Only the fenced projector opts in; every other caller keeps failing closed.
+        return bool(
+            exclude_recording_denied
+            and error.reason == BatchPrivacyReason.RECORDING_PRIVACY_CHANGED
+            and error.conversation_id
+        )
+
+    def replannable_privacy_refusal(error: BatchPrivacyBlocked) -> bool:
+        if error.reason == BatchPrivacyReason.CONVERSATION_DELETED:
+            return bool(error.conversation_id)
+        # A recording refusal on an explicit caller target or this input's own
+        # retry anchor fails closed. Only candidate, donor, or ancestor refusals
+        # (including a plain own anchor carrying a denied ancestor) replan.
+        return recording_refusal(error) and error.conversation_id not in (explicit_target_ids | own_ids)
+
+    def privacy_plan(seed: frozenset[str], indices: tuple[int, ...]) -> _Plan:
+        """Plan once, then at most one read-only replan before isolating this input.
+
+        Bounded: two plans and one isolated plan at most. A replanned plan never
+        writes over a stored row (a redirect tombstone included) as a new row.
+        """
+        nonlocal excluded, privacy_excluded, privacy_excluded_reason
+        try:
+            return plan(seed, indices)
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                # An unrelated donor graph/budget must not withhold this live
+                # input. The isolated plan reruns every source and target fence.
+                return isolated_privacy_plan(indices)
+            if not replannable_privacy_refusal(error):
                 raise
-            # Validation can also discover deleted ancestry on an otherwise live
-            # donor. One read-only re-plan excludes every row carrying that source;
-            # prepare already fenced the input's own anchor and explicit target.
+            # Validation can also discover deleted or recording-policy-denied
+            # ancestry on an otherwise live donor. One read-only re-plan excludes
+            # every row carrying that source.
             denied = error.conversation_id
-            excluded = privacy_excluded = frozenset(
-                {denied} | {cid for cid, row in read.items() if row and denied in (row.get('sync_merged_from') or [])}
-            )
+            assert denied is not None
+            privacy_excluded_reason = error.reason.value
+            carriers = {cid for cid, row in read.items() if row and denied in (row.get('sync_merged_from') or [])}
+            excluded = privacy_excluded = frozenset(seed | {denied} | carriers)
             logger.info('event=sync_assignment_target outcome=privacy_replan excluded=%d', len(excluded))
             record_fallback(
                 component='sync_dispatch',
@@ -1239,15 +1320,28 @@ def assign_in_transaction(
                 outcome='degraded',
                 log=logger,
             )
+            if recording_refusal(error):
+                if discovered_target and target_id in privacy_excluded:
+                    # The discovered target (or its ancestry) is denied: reassign without it.
+                    raise SyncDiscoveredTargetDenied() from error
+                if own_ids & privacy_excluded:
+                    # The retry anchor (or the row it redirects into) is unwritable.
+                    # Keep this input in its own row; the anchor and its tombstone
+                    # stay untouched.
+                    return isolated_privacy_plan(indices)
             try:
-                chosen = plan(excluded, segment_indices)
+                chosen = plan(excluded, indices)
             except BatchPrivacyBlocked as second_error:
-                if (
-                    second_error.reason != BatchPrivacyReason.CONVERSATION_DELETED
-                    and second_error.reason not in STRUCTURAL_REASONS
-                ):
+                if not replannable_privacy_refusal(second_error) and second_error.reason not in STRUCTURAL_REASONS:
                     raise
-                chosen = isolated_privacy_plan()
+                return isolated_privacy_plan(indices)
+            if chosen.created and read.get(chosen.canonical) is not None:
+                # The replan fell back to a stored row it no longer matches (for
+                # example the input's own redirect tombstone). Never overwrite it.
+                return isolated_privacy_plan(indices)
+            return chosen
+
+    chosen = replacement or privacy_plan(excluded, segment_indices)
     stamp_gap_refused = False
     if (
         lineage_binding == 'stamp_fallback'
@@ -1297,13 +1391,15 @@ def assign_in_transaction(
         target_id, target, target_hint = None, None, None
         live_stats = None
         stamp_fallback_live = False
-        excluded = frozenset({refused_id})
+        excluded = privacy_excluded | {refused_id}
         # Reroute discovery is observation-only. Read every hint before writes
         # for contention and gate-3 classification, without adopting a live row.
         for cid in live_candidate_ids:
             load(cid)
         segment_indices = chosen.kept
-        chosen = plan(excluded, segment_indices)
+        # Keep rows a privacy replan already excluded, and handle a refusal the
+        # reroute meets the same bounded way as the first plan.
+        chosen = privacy_plan(excluded, segment_indices)
         stamp_gap_refused = True
     if (
         live_stats is not None
@@ -1515,6 +1611,7 @@ def assign_in_transaction(
     for accepted in [chosen, *extra_plans]:
         remember_size_payload(accepted.canonical, accepted.result)
         payload = accepted.payload
+        stage_conversation_flow(transaction, accepted.matched.get(accepted.canonical) or {}, payload)
         if accepted.created:
             # DELETE_FIELD is invalid in a Firestore set without merge.
             clears: dict = {}
@@ -1532,6 +1629,14 @@ def assign_in_transaction(
         for cid, patch in (accepted.custody_updates or {}).items():
             transaction.update(collection.document(cid), patch)
         index.write(accepted.result, set(accepted.matched) | {accepted.canonical})
+        if accepted.created:
+            # The encoder can add a first-week stamp. Return the committed
+            # scheduling fields to the producer alongside the logical row.
+            for field in ('finished_at', 'created_at', 'started_at', 'first_week_summary', 'processing_tier'):
+                if field in payload:
+                    accepted.result[field] = deepcopy(payload[field])
+                else:
+                    accepted.result.pop(field, None)
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
         survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]
@@ -1563,21 +1668,6 @@ def assign_in_transaction(
     result['_sync_projected_size_bucket'] = projected_size_bucket(chosen.estimated_bytes)
     capture_assignment_metrics(result, [chosen, *extra_plans])
     return result, created, survivors
-
-
-def _omit_unchanged_authority_fields(payload: dict, current: dict) -> None:
-    """Drop authority fields the update would rewrite with the value already stored.
-
-    ``current`` is this transaction's read of the row, so an omitted field is
-    still the committed value (a concurrent change aborts the transaction).
-    An update replaces only the fields it names, so the stored document is
-    identical; the batch-privacy fence then rotates the owner's token only for
-    a real authority change. A field absent from the row is never omitted:
-    absent consent means enabled, which an explicit value may change.
-    """
-    for field in CONVERSATION_AUTHORITY_FIELDS:
-        if field in payload and field in current and payload[field] == current[field]:
-            del payload[field]
 
 
 def _donor_redirect_patch(row: dict, canonical: str) -> dict:

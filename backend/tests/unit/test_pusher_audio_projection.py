@@ -49,7 +49,7 @@ def world(monkeypatch):
         def __init__(self, name):
             self.name = name
 
-        def list_blobs(self, prefix):
+        def list_blobs(self, prefix, *, fields=None):
             lists.append(prefix)
             return [b for (bucket, path), b in blobs.items() if bucket == self.name and path.startswith(prefix)]
 
@@ -73,7 +73,7 @@ def world(monkeypatch):
         )
         return path
 
-    def update(uid, cid, payload, *, expected_audio_files=None):
+    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False):
         if gone[0]:
             return False
         if expected_audio_files is not None:
@@ -227,6 +227,7 @@ def test_bounded_state_and_missing_inventory_fail_toward_listing(world, monkeypa
 
 def test_exact_metadata_prefers_regional_copy_like_full_listing(world, monkeypatch):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')  # dual-bucket rollback mode
     path = world.add(100)
     world.add(100, bucket='regional', generation=2)
     exact = projection.get_uploaded_audio_chunks('u', 'c', [path])
@@ -235,6 +236,17 @@ def test_exact_metadata_prefers_regional_copy_like_full_listing(world, monkeypat
     assert exact[0]['generation'] == 2
     with pytest.raises(ValueError):
         projection.get_uploaded_audio_chunks('u', 'c', ['raw-live/u/c/pack'])
+
+
+def test_exact_metadata_skips_the_derived_probe_by_default(world, monkeypatch):
+    # SCA-6215: no writer routes chunks to the derived bucket, so its probe is skipped.
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
+    monkeypatch.delenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', raising=False)
+    path = world.add(100)
+    world.add(100, bucket='regional', generation=2)
+    exact = projection.get_uploaded_audio_chunks('u', 'c', [path])
+    assert exact == storage.list_audio_chunks('u', 'c', source_identity=True)
+    assert exact[0]['generation'] == 1
 
 
 @pytest.mark.parametrize('failure', ['changed', 'raced', 'deleted'])
@@ -840,6 +852,8 @@ async def test_overflow_inventory_is_bounded_and_reports_failed_handoff(world, m
 
 
 def test_confirmed_empty_cold_discovery_is_distinct_from_privacy_deferral(world, monkeypatch):
+    monkeypatch.setattr(full_projection.audio_archive, 'admitted', lambda *_: True)
+    monkeypatch.setattr(full_projection, 'validated_uncovered_packs', lambda *_: [])
     monkeypatch.setattr(full_projection, 'projection_owner_gone', lambda *_: False)
     write = MagicMock(side_effect=AssertionError('empty inventory must not write the conversation'))
     monkeypatch.setattr(projection.record_projection_rebuild, 'apply_projection', write)

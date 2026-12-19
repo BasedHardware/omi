@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -169,6 +171,9 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
+    def get_user_subscription_promo(self, uid):
+        return None
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -190,6 +195,12 @@ def env(monkeypatch):
             play_billing, name, SimpleNamespace(**{label: lambda uid, label=label: effects.append(label)})
         )
     monkeypatch.setattr(play_billing, 'clear_fair_use_on_upgrade', lambda uid: effects.append('fair_use'))
+    releases = []
+    monkeypatch.setattr(
+        play_billing,
+        'go_paid_release',
+        SimpleNamespace(stored_plan=users.get_user_subscription, after_paid_save=lambda *args: releases.append(args)),
+    )
     stripe_subs = []
 
     def stripe_list(limit=10, status=None, **_):
@@ -203,7 +214,9 @@ def env(monkeypatch):
         if name.startswith('PLAY_') or name in (config.ANDROID_BILLING_ENV, config.MIN_BUILD_ENV):
             monkeypatch.delenv(name)
     monkeypatch.setenv(config.ACCOUNT_ID_KEY_ENV, TEST_ACCOUNT_KEY)
-    return SimpleNamespace(store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs)
+    return SimpleNamespace(
+        store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs, releases=releases
+    )
 
 
 def _row(env, uid=UID):
@@ -226,6 +239,7 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert (row.plan, row.status, row.provider) == (PlanType.unlimited_v2, SubscriptionStatus.active, 'play')
     assert row.current_period_end == NOW + 30 * DAY and row.cancel_at_period_end is False
     assert row.stripe_subscription_id is None
+    assert row.trial_start is None and row.trial_end is None
     # The configured trial offer is an active entitlement, not proof of a first charge.
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
     # Same side effects as a Stripe Omi Pro upgrade.
@@ -236,6 +250,10 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
         'unlock_all_action_items',
         'fair_use',
     ]
+    # A free owner's parked Go chunks are released after the write, as on Stripe (F6).
+    [(uid, source, previous, granted)] = env.releases
+    assert (uid, source) == (UID, f'play:{play_db.token_key(TOKEN)}:{NOW + 30 * DAY}')
+    assert previous.plan == PlanType.basic and granted.plan == PlanType.unlimited_v2
     doc = env.store.docs[play_db.token_key(TOKEN)]
     assert doc['uid'] == UID and doc['base_plan_id'] == 'monthly' and doc['auto_renewing'] is True
     assert doc['obfuscated_account_id'] == play_billing.obfuscated_account_id(UID)
@@ -260,6 +278,8 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, trial, play_db.token_key(TOKEN))
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
 
+    assert (_row(env).trial_start, _row(env).trial_end) == (NOW - DAY, NOW + 7 * DAY)
+
     converted_resource = resource(expiry=NOW + 37 * DAY)
     converted_resource['lineItems'][0]['offerPhase'] = {'basePrice': {}}
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.1234-5678-9012-34567'
@@ -267,6 +287,7 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, converted, play_db.token_key(TOKEN))
     written = env.users.writes[-1][1]
     assert written['_first_week_payment_status'] == 'active'
+    assert 'trial_start' not in written and 'trial_end' not in written
     # With no paid phase/order, the still-trialing marker is not cleared into a false payment.
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = None
     unconfirmed = play_billing._first_week_payment_context(play_billing.read_state(converted_resource))
@@ -661,7 +682,7 @@ def _byok_subscription_json(monkeypatch, platform, build):
     monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
     monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
-    response = users.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         request=Request({'type': 'http', 'headers': []}),
         uid=UID,
         x_app_platform=platform,

@@ -4,6 +4,7 @@ Abandoned workers retain their reservation and pending dirty versions. New
 admission and reclamation share one transaction, fenced by the current run_id.
 """
 
+import logging
 import os
 import math
 from hashlib import sha256
@@ -12,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from typing import Any
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.api_core.exceptions import DeadlineExceeded as FirestoreDeadlineExceeded
 
@@ -36,6 +39,8 @@ from utils.other.list_budget import (
     budgeted_document_get,
     budgeted_stream_list,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _review_store():
@@ -130,9 +135,24 @@ def mark_dirty(uid, refs, *, canary=False, firestore_client=None):
         if start + WRITE_CHUNK >= len(refs):
             batch.set(state, {'score': firestore.Increment(weight)}, merge=True)
             batch.set(database.collection('dream_due').document(uid), {'due_at': priority_due})
-        batch.commit()
+        results = batch.commit()
+        # The existing atomic change_count transform returns 1 only for the
+        # first mark. A refresh of an already-dirty reference is not admission.
+        _record_dirty_admissions(results, len(refs[start : start + WRITE_CHUNK]))
         trim_dirty(uid, firestore_client=database)
     return True
+
+
+def _record_dirty_admissions(results, ref_count):
+    try:
+        admitted = sum(
+            any(value.integer_value == 1 for value in result.transform_results)
+            for result in (results or [])[:ref_count]
+        )
+        if admitted:
+            record_queue_rows('dream_dirty', 'in', admitted)
+    except Exception:
+        logger.warning('event=dream_dirty_flow_unavailable')
 
 
 def dirty_count(uid, *, transaction=None, firestore_client=None, budget=None):
@@ -172,7 +192,7 @@ def trim_dirty(uid, *, firestore_client=None):
     while (excess := dirty_count(uid, firestore_client=database) - DIRTY_LIMIT) > 0:
         oldest = dirty_refs(uid, limit=min(excess, WRITE_CHUNK), newest=False, firestore_client=database)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def trim(tx):
             # Recheck size in the transaction: a pass may have drained records
             # after the outer count. Only prune current excess, never spare refs.
@@ -182,6 +202,9 @@ def trim_dirty(uid, *, firestore_client=None):
             victims = [s for s, row in current if row.get('version') == s.to_dict()['version']][:excess_now]
             for snapshot in victims:
                 tx.delete(snapshot.reference)
+                stage_queue_rows(
+                    tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None), disposition='retired'
+                )
             if victims:
                 tx.set(state, {'dirty_dropped': firestore.Increment(len(victims))}, merge=True)
 
@@ -478,7 +501,7 @@ def finish(
     # Seed-only refs have review metadata, never an inspected dirty version.
     deferred_ids = {dirty_id(*ref.split('/', 1)) for ref in deferred - set(seeded)}
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def complete(tx):
         data = state.get(transaction=tx).to_dict() or {}
         current_lease = data.get('lease') or {}
@@ -598,7 +621,11 @@ def finish(
                     frontier = min(frontier, min(remaining_times) - timedelta(microseconds=1))
             watermark = max(watermark, frontier)
         encoded = _review_store().encode_doc(uid, {'source': settled})
+        stage_queue_rows(
+            tx, 'dream_dirty', 'noop', len(waiting) - sum(s.reference.path in acknowledged_paths for s in waiting)
+        )
         for snapshot in acknowledged:
+            stage_queue_rows(tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None))
             tx.delete(snapshot.reference)
         for snapshot in waiting:
             if snapshot.reference.path not in acknowledged_paths:
@@ -702,6 +729,10 @@ def finish(
         if not release:
             next_due = now + timedelta(seconds=1740)
         tx.set(database.collection('dream_due').document(uid), {'due_at': next_due})
+        if success and next_due > now:
+            stage_queue_rows(tx, 'dream_due', 'done')
+        elif not success:
+            stage_queue_rows(tx, 'dream_due', 'noop')
         return settled
 
     report.update(complete(database.transaction()))

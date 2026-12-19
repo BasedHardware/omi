@@ -9,8 +9,11 @@ class CaptureProvider extends CaptureController {
     super.externalActions,
     super.conversationLocationCapture,
     super.inProgressConversationLoader,
+    super.nativeTranscriptDrain,
     super.audioCodecLoader,
     super.recordingTelemetry,
+    super.microphoneInput,
+    super.requestMicrophone,
     super.speakerHaptic,
     super.walService,
     super.connectivity,
@@ -36,6 +39,7 @@ class CaptureProvider extends CaptureController {
     super.calendarGapMonitor,
     super.mobileStandardBatch,
     super.excludeSpeaker,
+    super.excludeLine,
     LocalSegmentStore? localSegmentStore,
   }) : localSegmentStore = localSegmentStore ?? LocalSegmentStore.disabled() {
     addListener(_persistLiveSegments);

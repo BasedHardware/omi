@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+
+String _idToken(String sub, int exp) =>
+    'header.${base64Url.encode(utf8.encode(jsonEncode({'sub': sub, 'exp': exp}))).replaceAll('=', '')}.signature';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -103,6 +107,49 @@ void main() {
 
     expect(prefs.containsKey('nativeAuthToken'), isFalse);
     expect(await secure.read(key: 'authToken'), 'rotated-token');
+  });
+
+  test('a starting engine keeps a natively renewed mirror that expires later', () async {
+    final renewed = _idToken('account-a', 2000);
+    SharedPreferences.setMockInitialValues({'nativeAuthToken': renewed, 'authTokenSecureMigrated': true});
+    FlutterSecureStorage.setMockInitialValues({'authToken': _idToken('account-a', 1000)});
+    await SharedPreferencesUtil.init(secureStorage: const FlutterSecureStorage(), mirrorNativeAuthToken: true);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('nativeAuthToken'), renewed);
+
+    // A token Dart renews later, another account's token and an unreadable one all replace it.
+    for (final next in [_idToken('account-a', 3000), _idToken('account-b', 1500), 'opaque-token']) {
+      SharedPreferencesUtil().authToken = next;
+      await pumpEventQueue();
+      expect(prefs.getString('nativeAuthToken'), next);
+    }
+
+    await SharedPreferencesUtil().clear();
+    expect(prefs.containsKey('nativeAuthToken'), isFalse);
+  });
+
+  test('dropping an expired token keeps the natively renewed mirror, sign-out removes it', () async {
+    final renewed = _idToken('account-a', 2000);
+    SharedPreferences.setMockInitialValues({'nativeAuthToken': renewed, 'authTokenSecureMigrated': true});
+    FlutterSecureStorage.setMockInitialValues({'authToken': _idToken('account-a', 1000)});
+    const secure = FlutterSecureStorage();
+    await SharedPreferencesUtil.init(secureStorage: secure, mirrorNativeAuthToken: true);
+    final prefs = await SharedPreferences.getInstance();
+
+    SharedPreferencesUtil().dropExpiredAuthToken();
+    await pumpEventQueue();
+    expect(SharedPreferencesUtil().authToken, isEmpty);
+    expect(await secure.read(key: 'authToken'), isNull);
+    expect(prefs.getString('nativeAuthToken'), renewed);
+
+    // The next engine starts with no token of its own and still leaves Android's copy.
+    await SharedPreferencesUtil.init(secureStorage: secure, mirrorNativeAuthToken: true);
+    expect(prefs.getString('nativeAuthToken'), renewed);
+
+    SharedPreferencesUtil().authToken = '';
+    await pumpEventQueue();
+    expect(prefs.containsKey('nativeAuthToken'), isFalse);
   });
 
   test('a duplicate-item keychain write deletes the stale entry and rewrites', () async {

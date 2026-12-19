@@ -1,0 +1,3 @@
+{
+  "change": "Audio recorded offline on older Omi pendants (firmware 3.0.20/3.0.21) while capture was paused in the app is now discarded on sync instead of being saved or uploaded."
+}

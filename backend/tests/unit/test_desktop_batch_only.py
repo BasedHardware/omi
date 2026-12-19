@@ -561,10 +561,7 @@ async def test_real_controller_closes_empty_archive_and_only_removes_inactive_no
     assert await controller.process_conversation('conversation') is (not active)
     assert (ROW in db.documents) is active
     controller.schedule_finalization.assert_not_awaited()
-    if active:
-        inventory.assert_not_called()
-    else:
-        inventory.assert_called_once_with('owner', 'conversation')
+    inventory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -821,3 +818,12 @@ def test_closed_empty_cleanup_requires_explicit_never_received_proof(monkeypatch
     )
     assert deleted is (received is False)
     assert (ROW in db.documents) is (received is not False)
+
+
+def test_server_batch_audio_offers_its_transactional_read_to_the_home_receipt_hint(monkeypatch):
+    db = StrictFirestore({ROW: capture()})
+    noted = []
+    monkeypatch.setattr(server_batch_audio, 'note_stored_conversation', lambda tx, ref, row: noted.append((ref, row)))
+    server_batch_audio.note_server_batch_audio('owner', 'conversation', 1000, 1001, firestore_client=db)
+    [(ref, row)] = noted
+    assert ref.path == ROW and 'server_batch_audio_end' not in row

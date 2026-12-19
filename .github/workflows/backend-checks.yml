@@ -9,18 +9,18 @@ on:
         type: string
         required: false
         default: ''
-  push:
-    branches: main
   pull_request:
     branches: main
 
 concurrency:
   group: backend-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  # A newer PR push supersedes that PR's older run. A newer main push must not
-  # cancel the running one: with cancel-in-progress false GitHub replaces only
-  # the pending run in the group, so the running SHA finishes and the newest
-  # pending SHA runs next — main always gets a complete run.
+  # A newer PR push supersedes that PR's older run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
 
 env:
   # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches
@@ -36,16 +36,81 @@ env:
 jobs:
   changes:
     name: Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
       has_backend_runtime_env: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_backend_runtime_env) }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+          sparse-checkout-cone-mode: false
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. This job gates every other one through
+        # `needs` (run 49289423924 attempt 1 is the same class in Backend Unit
+        # Tests), so keep it alive and retry the hydration, verified against
+        # HEAD, rather than failing a clean commit at the merge gate
+        # (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: /.github/actions/detect-changes/ /scripts/changed-files /scripts/pre_push_ci_prediction.py /.github/scripts/plan-desktop-release.py /desktop/macos/scripts/desktop_flow_contract.py
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent. The all-refs
+            # refspec keeps the full history detection diffs against.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
 
       - name: Detect changed paths
         id: changes
@@ -61,7 +126,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@v6

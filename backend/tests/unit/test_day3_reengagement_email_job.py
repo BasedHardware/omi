@@ -164,7 +164,7 @@ def test_main_logs_terminal_probe_totals_on_success_and_error(monkeypatch, day3_
     from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_CALLER
 
     def run():
-        FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:day3_terminal').inc(2)
+        FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:day3_terminal', 'other', 'other').inc(2)
         if fail:
             raise RuntimeError('synthetic job failure')
 

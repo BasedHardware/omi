@@ -9,13 +9,14 @@ import pytest
 from prometheus_client import REGISTRY
 
 import llm_gateway.gateway.executor as executor
+from llm_gateway.gateway import flex_admission
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import GatewayConfig, load_gateway_config
 from llm_gateway.gateway.credentials import build_byok_credential_context, build_omi_managed_credential_context
 from llm_gateway.gateway.errors import (
     GatewayCapabilityMismatchError,
     GatewayCredentialFailureError,
-    GatewayInvalidRequestError,
+    GatewayError,
     GatewayInvalidRouteConfigError,
     GatewayProviderFailureError,
     GatewayProviderRequestRejectedError,
@@ -55,6 +56,57 @@ LANE_ID = 'omi:auto:chat-structured'
 CHAT_AGENT_LANE_ID = 'omi:auto:chat-agent'
 ACTIVE_ROUTE = 'route.chat_structured.2026_06_27.001'
 LKG_ROUTE = 'route.chat_structured.2026_06_20.001'
+
+
+@pytest.fixture(autouse=True)
+def healthy_flex_gate(monkeypatch):
+    # Exercise provider retry and reserve contracts with expansion admitted.
+    now = flex_admission.time.monotonic()
+    gate = flex_admission.Gate(updated=now, healthy_since=now - 61)
+    monkeypatch.setattr(flex_admission, 'gate', gate)
+    return gate
+
+
+@pytest.mark.asyncio
+async def test_gate_closes_during_429_backoff(monkeypatch, healthy_flex_gate):
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': 'omi:auto:conv-structure', 'messages': [{'role': 'user', 'content': 'Synthetic'}]}
+    )
+    provider = FakeChatCompletionProvider(
+        [
+            ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, retry_after_seconds=2, upstream_http_status=429),
+            fake_success_response(resolved.active_route.primary),
+        ]
+    )
+
+    async def trip(seconds):
+        healthy_flex_gate.healthy_since = None
+
+    monkeypatch.setattr(executor, 'sleep_for_provider_retry', trip)
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    assert (healthy_flex_gate.attempts, healthy_flex_gate.fallbacks) == (1, 1)
+    assert provider.calls[-1].timeout_ms >= 40_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lane,tier', [('conv-structure', None), ('memory-l1', 'flex'), ('conversation-v3-summary', 'flex')]
+)
+async def test_cold_gate_preserves_only_baseline(monkeypatch, lane, tier):
+    monkeypatch.setattr(flex_admission, 'gate', flex_admission.Gate())
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, 'on')
+    lane = f'omi:auto:{lane}'
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=57_000
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == [tier]
 
 
 @pytest.mark.asyncio
@@ -362,6 +414,7 @@ async def test_executor_attempt_trace_retains_each_retry_and_fallback() -> None:
         (FailureClass.INVALID_CONFIG, GatewayInvalidRouteConfigError),
         (FailureClass.CAPABILITY_MISMATCH, GatewayCapabilityMismatchError),
         (FailureClass.PROVIDER_INVALID_REQUEST, GatewayProviderRequestRejectedError),
+        (FailureClass.PROVIDER_402_OMI_PAID, GatewayProviderFailureError),
         (FailureClass.BYOK_AUTH, GatewayCredentialFailureError),
         (FailureClass.BYOK_QUOTA, GatewayCredentialFailureError),
         (FailureClass.BYOK_RATE_LIMIT, GatewayCredentialFailureError),
@@ -1044,6 +1097,42 @@ async def test_flex_first_success_sends_flex_once(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    'failure_class', [None, FailureClass.TIMEOUT_BEFORE_OUTPUT, FailureClass.PROVIDER_429_OMI_PAID]
+)
+@pytest.mark.parametrize('background_budget', [None, 80_000])
+@pytest.mark.asyncio
+async def test_single_dispatch_flex_has_no_standard_fallback(monkeypatch, failure_class, background_budget):
+    lane = 'omi:auto:conv-structure'
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on' if background_budget else 'off')
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    outcome = ProviderFailure(failure_class) if failure_class else fake_success_response(resolved.active_route.primary)
+    provider = FakeChatCompletionProvider([outcome])
+    trace = AttemptTrace(keyed=True)
+
+    async def execute():
+        return await execute_chat_completion(
+            resolved,
+            omi_credentials(),
+            ProviderRegistry({'openai': provider}),
+            attempt_trace=trace,
+            single_dispatch_flex=True,
+            background_flex_budget_ms=background_budget,
+        )
+
+    if failure_class:
+        with pytest.raises(GatewayError):
+            await execute()
+    else:
+        await execute()
+
+    assert len(provider.calls) == len(trace.attempts) == 1
+    assert provider.calls[0].request['service_tier'] == 'flex'
+
+
+@pytest.mark.parametrize(
     'failure_class',
     [
         FailureClass.PROVIDER_429_OMI_PAID,
@@ -1310,6 +1399,7 @@ async def test_background_flex_retries_within_shared_budget(monkeypatch, lane, b
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
     )
 
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (2, 0)
     assert slept == [2]
     assert [call.request['service_tier'] for call in provider.calls] == ['flex', 'flex']
     assert [call.timeout_ms for call in provider.calls] == pytest.approx([flex_ms, flex_ms - 2_000], abs=1)
@@ -1336,6 +1426,7 @@ async def test_background_flex_preserves_standard_reserve_after_rejections(
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
     )
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (expected_flex_calls, 1)
     assert slept == ([2] if expected_flex_calls == 2 else [])
     assert [call.request.get('service_tier') for call in provider.calls] == ['flex'] * expected_flex_calls + [None]
     assert provider.calls[-1].timeout_ms >= 45_000
@@ -1410,6 +1501,55 @@ async def test_scoped_flex_needs_background_intent_and_standard_reserve(monkeypa
     )
     assert [call.request.get('service_tier') for call in provider.calls] == [None]
     assert provider.calls[0].timeout_ms == pytest.approx(standard_ms, abs=1)
+
+
+@pytest.mark.parametrize(
+    'lane, caller, header, expected',
+    [
+        ('conversation-v3-summary', 'backend', 'x-omi-background-flex-budget-ms', None),
+        ('conversation-v3-summary', 'backend', 'x-omi-background-summary-flex-budget-ms', 57_000),
+        ('conversation-v3-summary', 'desktop', 'x-omi-background-summary-flex-budget-ms', None),
+        ('conversation-v3-outline', 'backend', 'x-omi-background-flex-budget-ms', 57_000),
+    ],
+)
+def test_gateway_summary_budget_requires_new_backend_header(lane, caller, header, expected):
+    from starlette.requests import Request
+
+    from llm_gateway.routers import openai_compatible
+
+    request = Request({'type': 'http', 'headers': [(header.encode(), b'57000')]})
+    assert openai_compatible._background_flex_budget(request, caller, f'omi:auto:{lane}') == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lane, switch, retry_switch, budget, expected_tier',
+    [
+        ('conversation-v3-summary', 'on', 'on', 57_000, 'flex'),
+        ('conversation-v3-summary', 'on', 'on', None, None),
+        ('conversation-v3-summary', 'on', 'on', 53_000, None),
+        ('conversation-v3-summary', 'off', 'on', 57_000, None),
+        ('conversation-v3-summary', 'on', 'off', 57_000, None),
+        ('conversation-v3-summary-open', 'on', 'on', 57_000, None),
+    ],
+)
+async def test_v3_summary_flex_requires_scoped_background_intent(
+    monkeypatch, lane, switch, retry_switch, budget, expected_tier
+):
+    lane = f'omi:auto:{lane}'
+    monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, switch)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, retry_switch)
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+    _install_retry_clock(monkeypatch)
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == [expected_tier]
 
 
 @pytest.mark.asyncio
@@ -1557,8 +1697,71 @@ async def test_background_flex_timeout_with_receipt_stops_dispatch(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_background_outline_requires_explicit_opt_in(monkeypatch):
-    monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+@pytest.mark.parametrize('receipt', [False, True])
+async def test_v3_summary_flex_timeout_spends_the_standard_reserve(monkeypatch, receipt):
+    """A timed-out background summary Flex attempt falls back to Standard inside the 42s reserve."""
+    from llm_gateway.gateway.accounting import ProviderResponseMetadata
+
+    lane = executor.V3_SUMMARY_LANE
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, 'on')
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    accounting = ProviderResponseMetadata() if receipt else None
+    provider = FakeChatCompletionProvider(
+        [
+            ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT, accounting=accounting),
+            fake_success_response(resolved.active_route.primary),
+        ]
+    )
+    _install_retry_clock(monkeypatch)
+    trace = AttemptTrace()
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'openai': provider}),
+        attempt_trace=trace,
+        background_flex_budget_ms=57_000,
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    flex_ms, standard_ms = (call.timeout_ms for call in provider.calls)
+    assert flex_ms == 57_000 - executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS[lane]
+    # The frozen clock spends no time on the Flex call; Standard keeps the caller's deadline.
+    assert executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS[lane] <= standard_ms <= 57_000
+    assert trace.attempts[0].usage_status == UsageStatus.INDETERMINATE
+
+
+@pytest.mark.asyncio
+async def test_keyed_v3_summary_flex_timeout_still_stops(monkeypatch):
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, 'on')
+    resolved = resolve_chat_completion_route(
+        gateway_config(),
+        {'model': executor.V3_SUMMARY_LANE, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]},
+    )
+    provider = FakeChatCompletionProvider([ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)])
+    _install_retry_clock(monkeypatch)
+    with pytest.raises(GatewayProviderFailureError):
+        await execute_chat_completion(
+            resolved,
+            omi_credentials(),
+            ProviderRegistry({'openai': provider}),
+            attempt_trace=AttemptTrace(),
+            background_flex_budget_ms=57_000,
+            single_dispatch_flex=True,
+        )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('switch, expected_tier', [(None, 'flex'), ('off', None), ('false', None)])
+async def test_background_outline_flex_defaults_on_and_off_rolls_back(monkeypatch, switch, expected_tier):
+    if switch is None:
+        monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(executor.OUTLINE_FLEX_SWITCH, switch)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    _install_retry_clock(monkeypatch)
     lane = 'omi:auto:conversation-v3-outline'
     resolved = resolve_chat_completion_route(
         gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
@@ -1567,4 +1770,89 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=110_000
     )
-    assert [call.request.get('service_tier') for call in provider.calls] == [None]
+    assert [call.request.get('service_tier') for call in provider.calls] == [expected_tier]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outline_switch, summary_switch, expected',
+    [
+        ('on', None, {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
+        ('off', 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
+        ('on', 'on', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': 'flex'}),
+        ('on', 'off', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
+    ],
+)
+async def test_outline_and_summary_flex_switch_independently(monkeypatch, outline_switch, summary_switch, expected):
+    """SCA-6906: outline Flex can ramp while summary stays Standard, and the reverse."""
+    for name, value in ((executor.OUTLINE_FLEX_SWITCH, outline_switch), (executor.SUMMARY_FLEX_SWITCH, summary_switch)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    _install_retry_clock(monkeypatch)
+    tiers = {}
+    for name, budget in (('conversation-v3-outline', 110_000), ('conversation-v3-summary', 57_000)):
+        lane = f'omi:auto:{name}'
+        resolved = resolve_chat_completion_route(
+            gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+        )
+        provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+        await execute_chat_completion(
+            resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
+        )
+        tiers[name] = provider.calls[0].request.get('service_tier')
+    assert tiers == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'budget,expected_tiers',
+    [(55_000, ['flex']), (0, [None])],
+)
+async def test_async_desktop_flex_rides_the_reserved_routes_luna_fallback(monkeypatch, budget, expected_tiers):
+    lane = 'omi:auto:desktop-vertex-flash-lite'
+    request = {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    resolved = resolve_chat_completion_route(gateway_config(), request)
+    route = resolved.active_route
+    assert route.primary.provider == 'gemini' and route.fallbacks[0].model == LUNA_MODEL
+    vertex = FakeChatCompletionProvider([ProviderFailure(FailureClass.RESERVED_CAPACITY_UNAVAILABLE)])
+    luna = FakeChatCompletionProvider([{**fake_success_response(route.fallbacks[0]), 'service_tier': 'flex'}])
+    _install_retry_clock(monkeypatch)
+
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'gemini': vertex, 'openai': luna}),
+        background_flex_budget_ms=budget,
+    )
+
+    assert 'service_tier' not in vertex.calls[0].request
+    assert [call.request.get('service_tier') for call in luna.calls] == expected_tiers
+    if budget:
+        # The Standard reserve keeps 20s of the 55s budget under the desktop client's 60s timeout.
+        assert luna.calls[0].timeout_ms == pytest.approx(35_000, abs=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', sorted(executor.ASYNC_JOB_FLEX_LANES))
+async def test_async_job_flex_timeout_spends_the_standard_reserve(monkeypatch, lane):
+    request = {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    resolved = resolve_chat_completion_route(gateway_config(), request)
+    route = resolved.active_route
+    luna_ref = route.primary if route.primary.provider == 'openai' else route.fallbacks[0]
+    vertex = FakeChatCompletionProvider([ProviderFailure(FailureClass.RESERVED_CAPACITY_UNAVAILABLE)])
+    luna = FakeChatCompletionProvider(
+        [ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT), fake_success_response(luna_ref)]
+    )
+    _install_retry_clock(monkeypatch)
+
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'gemini': vertex, 'openai': luna}),
+        background_flex_budget_ms=55_000,
+    )
+
+    assert [call.request.get('service_tier') for call in luna.calls] == ['flex', None]

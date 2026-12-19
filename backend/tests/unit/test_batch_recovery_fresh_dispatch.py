@@ -72,8 +72,8 @@ def test_fresh_window_is_off_unless_a_bounded_value_is_set(monkeypatch, value, e
         ('900', 0),
         ('901', 901),
         ('86400', 86400),
-        ('604800', 604800),
-        ('604801', 0),
+        ('172800', 172800),
+        ('172801', 0),
     ]
     + [('x', 0)],
 )
@@ -91,7 +91,12 @@ class _FreshQuery:
         self.docs, self.filters, self.order, self.after, self.count = docs, filters, order, after, count
 
     def where(self, field, op, value):
-        assert (field, op) in {('state', '=='), ('recovery_state', '=='), ('enqueued_at', '>=')}
+        assert (field, op) in {
+            ('state', '=='),
+            ('recovery_state', '=='),
+            ('enqueued_at', '>='),
+            ('quarantined_at', '>='),
+        }
         return _FreshQuery(self.docs, (*self.filters, (field, op, value)), self.order, self.after, self.count)
 
     def order_by(self, field):
@@ -101,10 +106,10 @@ class _FreshQuery:
         return doc_id
 
     def start_after(self, cursor):
-        return _FreshQuery(self.docs, self.filters, self.order, (cursor['enqueued_at'], cursor['__name__']), self.count)
+        return _FreshQuery(self.docs, self.filters, self.order, (cursor[self.order[0]], cursor['__name__']), self.count)
 
     def select(self, fields):
-        assert fields == ('owner_id', 'enqueued_at')
+        assert fields in (('owner_id', 'enqueued_at'), ('owner_id', 'enqueued_at', 'quarantined_at'))
         self.fields = fields
         return self
 
@@ -113,9 +118,9 @@ class _FreshQuery:
         return self
 
     def stream(self):
-        assert self.order == ('enqueued_at', '__name__')
+        assert self.order in (('enqueued_at', '__name__'), ('quarantined_at', '__name__'))
         keep = lambda data: all(data.get(f) == v if op == '==' else data.get(f, -1) >= v for f, op, v in self.filters)
-        rows = sorted((data['enqueued_at'], doc_id) for doc_id, data in self.docs.items() if keep(data))
+        rows = sorted((data[self.order[0]], doc_id) for doc_id, data in self.docs.items() if keep(data))
         return iter(
             [
                 SimpleNamespace(
@@ -138,9 +143,10 @@ def test_fresh_page_holds_only_recent_units_without_an_intent_oldest_first():
         'state': state,
         'recovery_state': recovery,
         'enqueued_at': at,
+        'quarantined_at': at,
     }
     docs = {
-        'zz-old': unit(50),  # Admitted before the window: left to the walk.
+        'zz-old': unit(50),  # Refused before the window: left to the walk.
         'b-new': unit(130),
         'a-new': unit(130),
         'c-newest': unit(190),
@@ -150,7 +156,7 @@ def test_fresh_page_holds_only_recent_units_without_an_intent_oldest_first():
     }
     client = SimpleNamespace(collection=lambda name: _FreshQuery(docs))
     page = fresh_recovery_candidates(client, 'test', 100, limit=64)
-    assert page == [('a-new', 'o', 130), ('b-new', 'o', 130), ('c-newest', 'o', 190)]
+    assert page == [('a-new', 'o', 130, 130), ('b-new', 'o', 130, 130), ('c-newest', 'o', 190, 190)]
     assert fresh_recovery_candidates(client, 'test', 100, limit=2) == page[:2]
     assert fresh_recovery_candidates(client, 'test', 100, limit=64, after={'at': 130, 'id': 'a-new'}) == page[1:]
     # The page size is capped like the walk's.
@@ -162,7 +168,7 @@ def test_fresh_page_holds_only_recent_units_without_an_intent_oldest_first():
 def test_the_sweep_is_the_same_with_the_window_on_or_off(lane, monkeypatch):
     """The document-order sweep keeps its whole pass and never reads a window page."""
     lane.walk.return_value = [('w-1', OWNER), ('w-2', OWNER)]
-    lane.fresh.return_value = [('f-1', OWNER, 40.0)]
+    lane.fresh.return_value = [('f-1', OWNER, 40.0, 40.0)]
     assert lane.recovery.sweep() == {'queued': 2}
     assert lane.walk.call_args.kwargs == {'limit': 8, 'after_id': None}
     monkeypatch.delenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS')
@@ -172,10 +178,33 @@ def test_the_sweep_is_the_same_with_the_window_on_or_off(lane, monkeypatch):
     assert dispatched(lane.recovery) == ['w-1', 'w-2', 'w-1', 'w-2']
 
 
+def test_just_refused_jobs_enter_the_fresh_page_even_after_a_long_admission_wait():
+    from database.batch_pipeline_quarantine_recovery import fresh_recovery_candidates
+
+    base = {'owner_id': OWNER, 'state': 'quarantined', 'recovery_state': 'held'}
+    now = 2000
+    jobs = {f'wait-{wait}': {**base, 'enqueued_at': now - wait, 'quarantined_at': now} for wait in (899, 900, 901)}
+    jobs['older-refusal'] = {**base, 'enqueued_at': 1, 'quarantined_at': now - 901}
+    jobs['legacy'] = {**base, 'enqueued_at': now - 900}
+    client = SimpleNamespace(collection=lambda _: _FreshQuery(jobs))
+    page = fresh_recovery_candidates(client, 'test', now - 900, limit=2)
+    assert [r[0] for r in page] == ['wait-899', 'wait-900']
+    last_id, _, last_refusal, _ = page[-1]
+    assert fresh_recovery_candidates(client, 'test', now - 900, after={'at': last_refusal, 'id': last_id}) == [
+        ('wait-901', OWNER, now, now - 901)
+    ]
+    # Legacy rows without a refusal stamp still enter the optional admission-time scan.
+    assert {r[0] for r in fresh_recovery_candidates(client, 'test', now - 900, catchup=True)} == {
+        'legacy',
+        'wait-899',
+        'wait-900',
+    }
+
+
 def test_window_unset_plans_nothing_and_reads_nothing(lane, monkeypatch):
     monkeypatch.delenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '86400')
-    lane.fresh.return_value = [('f-1', OWNER, 40.0)]
+    lane.fresh.return_value = [('f-1', OWNER, 40.0, 40.0)]
     assert lane.recovery.plan_windows() == []
     assert lane.recovery.window_pass() == {}
     lane.fresh.assert_not_called()
@@ -184,20 +213,20 @@ def test_window_unset_plans_nothing_and_reads_nothing(lane, monkeypatch):
 
 
 def test_window_pass_hands_lately_refused_units_over_oldest_first(lane):
-    lane.fresh.return_value = [('f-1', OWNER, 40.0), ('f-2', OWNER, 41.0)]
+    lane.fresh.return_value = [('f-1', OWNER, 40.0, 40.0), ('f-2', OWNER, 41.0, 41.0)]
     assert lane.recovery.window_pass() == {'queued': 2}
     assert dispatched(lane.recovery) == ['f-1', 'f-2']
     # The window's lower edge follows the clock (100 s in the fixture).
     assert lane.fresh.call_args.args[2] == 100 - 600
-    assert lane.fresh.call_args.kwargs == {'limit': 8, 'after': None}
+    assert lane.fresh.call_args.kwargs == {'limit': 8, 'after': None, 'catchup': False}
     lane.fresh.assert_called_once()  # No catch-up page unless its window is set.
     lane.walk.assert_not_called()  # The window pass never reads the sweep's page.
 
 
 def test_ownerless_row_advances_the_window_cursor_without_dispatch(lane):
     lane.fresh.side_effect = [
-        [(f'missing-{i}', None, 32.0) for i in range(8)],
-        [('valid', OWNER, 33.0)],
+        [(f'missing-{i}', None, 32.0, 32.0) for i in range(8)],
+        [('valid', OWNER, 33.0, 33.0)],
     ]
     assert lane.recovery.window_pass() == {'queued': 1}
     assert dispatched(lane.recovery) == ['valid']
@@ -205,11 +234,11 @@ def test_ownerless_row_advances_the_window_cursor_without_dispatch(lane):
 
 
 def test_a_full_fresh_page_continues_on_the_next_pass_and_a_short_one_wraps(lane):
-    lane.fresh.return_value = [(f'f-{index}', OWNER, 40.0 + index) for index in range(8)]
+    lane.fresh.return_value = [(f'f-{index}', OWNER, 40.0 + index, 40.0 + index) for index in range(8)]
     lane.recovery.window_pass()
     # A full page continues after its last row on the next pass.
     assert lane.recovery._window_after['fresh'] == {'at': 47.0, 'id': 'f-7'}
-    lane.fresh.return_value = [('f-8', OWNER, 48.0)]
+    lane.fresh.return_value = [('f-8', OWNER, 48.0, 48.0)]
     lane.recovery.window_pass()
     assert lane.fresh.call_args.kwargs['after'] == {'at': 47.0, 'id': 'f-7'}
     # A short page reached the newest unit: the next pass starts at the window's oldest edge again.
@@ -217,11 +246,11 @@ def test_a_full_fresh_page_continues_on_the_next_pass_and_a_short_one_wraps(lane
 
 
 def test_rows_of_owners_the_rule_does_not_admit_do_not_use_up_the_pass(lane):
-    others = [(f'o-{index:02d}', 'other-owner', 10.0 + index) for index in range(16)]
-    mine = [('m-1', OWNER, 30.0), ('m-2', OWNER, 31.0)]
+    others = [(f'o-{index:02d}', 'other-owner', 10.0 + index, 10.0 + index) for index in range(16)]
+    mine = [('m-1', OWNER, 30.0, 30.0), ('m-2', OWNER, 31.0, 31.0)]
     rows = others + mine
 
-    def page(client, namespace, since, *, limit, after):
+    def page(client, namespace, since, *, limit, after, catchup):
         start = 0 if after is None else next(i for i, r in enumerate(rows) if r[0] == after['id']) + 1
         return rows[start : start + limit]
 
@@ -230,7 +259,7 @@ def test_rows_of_owners_the_rule_does_not_admit_do_not_use_up_the_pass(lane):
     assert dispatched(lane.recovery) == ['m-1', 'm-2']
     assert lane.fresh.call_count == 3  # Two full pages of other owners, then the short page.
     # Bounded: a window filled with other owners costs at most four pages a pass.
-    rows[:] = [(f'o-{index:03d}', 'other-owner', 10.0 + index) for index in range(80)]
+    rows[:] = [(f'o-{index:03d}', 'other-owner', 10.0 + index, 10.0 + index) for index in range(80)]
     lane.fresh.reset_mock()
     assert lane.recovery.window_pass() == {}
     assert lane.fresh.call_count == 4
@@ -238,7 +267,7 @@ def test_rows_of_owners_the_rule_does_not_admit_do_not_use_up_the_pass(lane):
 
 
 def test_an_owner_the_rule_does_not_admit_is_left_to_the_sweep(lane):
-    lane.fresh.return_value = [('f-other', 'other-owner', 40.0), ('f-mine', OWNER, 41.0)]
+    lane.fresh.return_value = [('f-other', 'other-owner', 40.0, 40.0), ('f-mine', OWNER, 41.0, 41.0)]
     assert lane.recovery.window_pass() == {'queued': 1}
     assert dispatched(lane.recovery) == ['f-mine']
     lane.walk.return_value = [('f-other', 'other-owner')]
@@ -249,11 +278,14 @@ def test_an_owner_the_rule_does_not_admit_is_left_to_the_sweep(lane):
 def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(lane, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '86400')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '16')
-    old = [(f'old-{index}', OWNER, -5000.0 + index) for index in range(5)]
+    old = [('old-0', OWNER, -5000.0, -5000.0)] + [
+        (f'old-{index}', 'other-owner', -5000.0 + index, -5000.0 + index) for index in range(1, 5)
+    ]
 
-    def page(client, namespace, since, *, limit, after):
-        if since == 100 - 600:
-            return [('new-1', OWNER, 90.0), ('old-0', OWNER, 91.0)]
+    def page(client, namespace, since, *, limit, after, catchup):
+        if not catchup:
+            assert since == 100 - 600
+            return [('new-1', OWNER, 90.0, 90.0), ('old-0', OWNER, 91.0, 91.0)]
         assert since == 100 - 86400 and limit == 2
         start = 0 if after is None else next(i for i, r in enumerate(old) if r[0] == after['id']) + 1
         return old[start : start + limit]
@@ -262,7 +294,7 @@ def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(l
     assert lane.recovery.plan_windows() == [
         ('new-1', OWNER, 'fresh'),
         ('old-0', OWNER, 'fresh'),  # Found by both pages: handed over once.
-        ('old-1', OWNER, 'catchup'),
+        ('old-1', 'other-owner', 'catchup'),
     ]
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-2', 'old-3']
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-4']
@@ -282,10 +314,10 @@ def test_a_failed_window_page_dispatches_nothing_and_leaves_the_sweep_alone(lane
 def test_a_window_unit_that_cannot_be_handed_over_is_not_retried_every_pass(lane):
     clock = [100.0]
     lane.recovery.clock = lambda: clock[0]
-    lane.fresh.return_value = [('f-stuck', OWNER, 40.0), ('f-ok', OWNER, 41.0)]
+    lane.fresh.return_value = [('f-stuck', OWNER, 40.0, 40.0), ('f-ok', OWNER, 41.0, 41.0)]
     lane.recovery.dispatch = Mock(side_effect=lambda sid, uid: 'held' if sid == 'f-stuck' else 'queued')
     assert lane.recovery.window_pass() == {'held': 1, 'queued': 1}
-    lane.fresh.return_value = [('f-stuck', OWNER, 40.0)]  # Still held, so still in the window.
+    lane.fresh.return_value = [('f-stuck', OWNER, 40.0, 40.0)]  # Still held, so still in the window.
     assert lane.recovery.window_pass() == {}
     assert dispatched(lane.recovery) == ['f-stuck', 'f-ok']
     lane.walk.return_value = [('f-stuck', OWNER)]
@@ -298,13 +330,13 @@ def test_a_window_unit_that_cannot_be_handed_over_is_not_retried_every_pass(lane
 def test_skip_memory_is_bounded(lane, monkeypatch):
     monkeypatch.setattr(module, 'FRESH_SKIP_LIMIT', 3)
     lane.recovery.dispatch = Mock(return_value='disabled')
-    lane.fresh.return_value = [(f'f-{index}', OWNER, 40.0 + index) for index in range(5)]
+    lane.fresh.return_value = [(f'f-{index}', OWNER, 40.0 + index, 40.0 + index) for index in range(5)]
     lane.recovery.window_pass()
     assert list(lane.recovery._fresh_skip) == ['f-2', 'f-3', 'f-4']
 
 
 def test_window_pass_and_sweep_do_not_block_each_other(lane):
-    lane.fresh.return_value = [('f-1', OWNER, 40.0)]
+    lane.fresh.return_value = [('f-1', OWNER, 40.0, 40.0)]
     lane.walk.return_value = [('w-1', OWNER)]
     assert lane.recovery._sweeping.acquire(blocking=False)  # The sweep is mid-scan.
     try:
@@ -324,7 +356,7 @@ def test_lane_and_outcome_are_counted(lane):
         'omi_batch_pipeline_recovery_dispatch_total', {'lane': lane_name, 'outcome': outcome}
     )
     before = {key: count(*key) or 0 for key in [('fresh', 'queued'), ('walk', 'pending'), ('walk', 'other')]}
-    lane.fresh.return_value = [('f-1', OWNER, 40.0)]
+    lane.fresh.return_value = [('f-1', OWNER, 40.0, 40.0)]
     lane.walk.return_value = [('w-1', OWNER), ('w-2', OWNER)]
     lane.recovery.dispatch = Mock(side_effect=['queued', 'pending', 'never-seen-before'])
     lane.recovery.window_pass()
@@ -340,7 +372,11 @@ def test_oldest_wait_gauge_reads_the_oldest_unit_found_and_zero_when_none(lane):
     gauge = lambda lane_name: REGISTRY.get_sample_value(
         'omi_batch_pipeline_recovery_window_oldest_wait_seconds', {'lane': lane_name}
     )
-    lane.fresh.return_value = [('f-other', 'other-owner', 10.0), ('f-1', OWNER, 40.0), ('f-2', OWNER, 70.0)]
+    lane.fresh.return_value = [
+        ('f-other', 'other-owner', 10.0, 10.0),
+        ('f-1', OWNER, 95.0, 40.0),
+        ('f-2', OWNER, 97.0, 70.0),
+    ]
     lane.recovery.plan_windows()
     assert gauge('fresh') == 60.0  # 100 s on the clock, admitted at 40 s; the other owner is not counted.
     assert gauge('catchup') == 0.0

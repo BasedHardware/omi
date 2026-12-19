@@ -1,12 +1,16 @@
 """Restrictive lease revocation for privacy-fenced work, without resurrection."""
 
 from typing import Any
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_account_authority_schema import account_recording_policy_denies
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
-# A provider-STT unit (C8) has no lease to revoke; its fenced release also clears merge_pending so
-# OrderedMerge stops holding the owner's later captures behind it (no purge follows every fence).
+# A provider-STT unit (C8) has no lease to revoke. Every fenced release (provider or GPU) clears
+# merge_pending so OrderedMerge stops holding the owner's later captures behind it (no purge
+# follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
 
 
@@ -19,7 +23,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     """
     reference = client.collection(f'{namespace}_jobs').document(segment_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def revoke(transaction):
         job = reference.get(transaction=transaction).to_dict() or {}
         if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
@@ -32,10 +36,25 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
                 expected_generation=job.get('privacy_generation'),
             )
+            # A revoked journal generation leaves the account privacy row unchanged.
+            if job.get('journal_generation') is not None:
+                from database.pendant_journal_intake import check_journal_generation
+
+                check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
         except BatchPrivacyBlocked:
-            update = {'state': 'privacy_blocked', 'token': '', 'lease_until': 0.0, 'privacy_blocked_at': now}
-            if job['state'] in PROVIDER_STATES:
-                update['merge_pending'] = False
+            # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
+            # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
+            # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
+            # never skips privacy_blocked, so every later capture, fresh ones included, waited
+            # behind it (2026-12-03: 1,167 such heads across 65 owners, 9-28 days old).
+            update = {
+                'state': 'privacy_blocked',
+                'token': '',
+                'lease_until': 0.0,
+                'privacy_blocked_at': now,
+                'merge_pending': False,
+            }
+            flow.stage_job(transaction, job, {**job, **update})
             transaction.update(reference, update)
             return True
         return False
@@ -46,19 +65,123 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     return revoked
 
 
-# Drainer cause 2 (privacy-lane ruling faf00e, 2026-11-07): the ONLY fields a
-# privacy-blocked record_pending defer may write. It touches no user data.
-PRIVACY_DEFER_FIELDS = frozenset({'available_at'})
+def deleted_head_update(now: float, reason: BatchPrivacyReason = BatchPrivacyReason.CONVERSATION_DELETED) -> dict:
+    """The terminal fields of a retired ready FIFO head (SCA-9622)."""
+    return {
+        'state': 'privacy_blocked',
+        'token': '',
+        'lease_until': 0.0,
+        'merge_pending': False,
+        'next': '',
+        'privacy_blocked_at': now,
+        'privacy_blocked_reason': reason.value,
+    }
 
 
-def _check_privacy_defer_fields(update: dict) -> dict:
-    if not update or set(update) - PRIVACY_DEFER_FIELDS:
-        raise ValueError('privacy defer may change available_at only')
+def retirable_head_reason(client: Any, transaction: Any, job: dict) -> BatchPrivacyReason | None:
+    """The refusal that retires ``job`` as a dead head, or None to keep it parked.
+
+    Two refusals never clear while the unit waits, so its head would block the owner forever:
+    - ``conversation_deleted``: the owner deleted the conversation (any cloud sync setting).
+    - ``recording_privacy_changed`` while the owner's cloud sync is off now: a ``batch_live_v1``
+      recording the owner opted out of keeping (David, 2026-12-17, SCA-9622: erase these heads,
+      transcribe the units behind them).
+    Pending account deletion, privacy holds, a generation change and a recording-policy refusal
+    of a sync-on owner keep the head parked.
+    """
+    try:
+        assert_batch_write_allowed(
+            client,
+            transaction,
+            job['owner_id'],
+            conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+            expected_generation=job.get('privacy_generation'),
+        )
+    except BatchPrivacyBlocked as error:
+        reason = error.reason
+    else:
+        return None
+    if reason == BatchPrivacyReason.CONVERSATION_DELETED:
+        return reason
+    if reason != BatchPrivacyReason.RECORDING_PRIVACY_CHANGED:
+        return None
+    user = client.collection('users').document(job['owner_id']).get(transaction=transaction)
+    return reason if user.exists and account_recording_policy_denies(user.to_dict() or {}) else None
+
+
+def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: str, now: float) -> str | None:
+    """Unlink a dead ready FIFO head and make it terminal ``privacy_blocked``; return the reason.
+
+    The scheduler only rotates past a privacy-refused head, so every unit behind one waited
+    forever (SCA-9622). Preconditions are re-read in this transaction: still ``ready``, no lease,
+    still its queue's head, and the fence still refuses it for a retirable reason
+    (``retirable_head_reason``). The unlink is the conversation purge's own (``detach_job``);
+    erasure of the row and its objects stays with the conversation purge or the recording-policy
+    late sweep, as for every other fenced unit. A second caller finds the head moved and writes
+    nothing (None).
+    """
+    from database.batch_pipeline_detach import detach_job
+
+    reference = client.collection(f'{namespace}_jobs').document(segment_id)
+    touched: list[tuple[str, str]] = []
+
+    @track_queue_transaction(firestore.transactional)
+    def retire(transaction):
+        touched.clear()
+        job = reference.get(transaction=transaction).to_dict() or {}
+        if job.get('state') != 'ready' or job.get('token'):
+            return None
+        queue_key = f"{job['priority']}_{job['owner_key']}"
+        queue = client.collection(f'{namespace}_queues').document(queue_key).get(transaction=transaction)
+        if (queue.to_dict() or {}).get('head') != segment_id:
+            return None
+        reason = retirable_head_reason(client, transaction, job)
+        if reason is None:
+            return None
+        update = deleted_head_update(now, reason)
+        flow.stage_job(transaction, job, {**job, **update})
+        touched.extend(detach_job(client, namespace, segment_id, job, transaction))
+        transaction.update(reference, update)
+        touched.append(('jobs', segment_id))
+        return reason.value
+
+    retired = retire(client.transaction())
+    if retired:
+        mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
+    return retired
+
+
+# The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:
+# a blocked record_pending row's available_at (drainer cause 2, privacy-lane ruling faf00e,
+# 2026-11-07) and a blocked overflow-stamped ready row's overflow_due_at (#27881, the pump's scan).
+OVERFLOW_DEFER_FIELD = 'overflow_due_at'  # provider_stt_admission.OVERFLOW_DUE_FIELD
+PRIVACY_DEFER_FIELDS = frozenset({'available_at', OVERFLOW_DEFER_FIELD})
+
+
+def _check_privacy_defer_fields(update: dict, field: str = 'available_at') -> dict:
+    if field not in PRIVACY_DEFER_FIELDS or set(update) != {field}:
+        raise ValueError(f'privacy defer may change {field} only')
     return update
 
 
 def privacy_defer_update(until: float) -> dict:
     return _check_privacy_defer_fields({'available_at': float(until)})
+
+
+def overflow_privacy_defer_update(until: float) -> dict:
+    return _check_privacy_defer_fields({OVERFLOW_DEFER_FIELD: float(until)}, OVERFLOW_DEFER_FIELD)
+
+
+def overflow_defer_due(job: dict, now: float) -> bool:
+    """A row the overflow pump's scan (``aged_ready``) reads now: the only row its privacy defer may write."""
+    due = job.get(OVERFLOW_DEFER_FIELD)
+    return (
+        job.get('state') == 'ready'
+        and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
+        and isinstance(due, (int, float))
+        and not isinstance(due, bool)
+        and due <= now
+    )
 
 
 def defer_privacy_blocked_record(client: Any, namespace: str, segment_id: str, until: float, now: float) -> bool:
@@ -92,6 +215,47 @@ def defer_privacy_blocked_record(client: Any, namespace: str, segment_id: str, u
             )
         except BatchPrivacyBlocked:
             transaction.update(reference, _check_privacy_defer_fields(privacy_defer_update(until)))
+            return True
+        return False
+
+    deferred = defer(client.transaction())
+    if deferred:
+        mirror_refresh(namespace, [('jobs', segment_id)])  # A2 shadow: no-op unless shadow mode
+    return deferred
+
+
+def defer_privacy_blocked_overflow(client: Any, namespace: str, segment_id: str, until: float, now: float) -> bool:
+    """Move a due, privacy-blocked overflow-stamped ready row out of the overflow pump's scan until `until`.
+
+    The pump's move and its settle are full job writes, so the store flush privacy fence
+    refuses both: a blocked owner's stamped rows stayed at the head of the bounded aged_ready
+    scan and no unit behind them moved (#27881). The same contract as
+    defer_privacy_blocked_record: an UPDATE of the existing job document (a purged job is never
+    recreated) that changes overflow_due_at only, after the fence is rechecked in this
+    transaction. The row stays ready, unattempted and stamped, so the GPU ring keeps it,
+    erasure keeps ownership, and the pump reads it again at `until` if the fence has lifted.
+    """
+    reference = client.collection(f'{namespace}_jobs').document(segment_id)
+
+    @firestore.transactional
+    def defer(transaction):
+        snapshot = reference.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        job = snapshot.to_dict() or {}
+        if not overflow_defer_due(job, now):
+            return False
+        try:
+            assert_batch_write_allowed(
+                client,
+                transaction,
+                job['owner_id'],
+                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                expected_generation=job.get('privacy_generation'),
+            )
+        except BatchPrivacyBlocked:
+            update = _check_privacy_defer_fields(overflow_privacy_defer_update(until), OVERFLOW_DEFER_FIELD)
+            transaction.update(reference, update)
             return True
         return False
 

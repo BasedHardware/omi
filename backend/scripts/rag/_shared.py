@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from dotenv import load_dotenv
 from langchain_openai import OpenAIEmbeddings
 from pinecone import Pinecone
+from pydantic import SecretStr
 
 from database.pinecone_partition_index import owner_index
 
@@ -27,7 +28,10 @@ import database.conversations as conversations_db
 
 uid = 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2'
 
-openai_embeddings = OpenAIEmbeddings(model="text-embedding-3-large")
+openai_embeddings = OpenAIEmbeddings(
+    model="text-embedding-3-large",
+    api_key=SecretStr(os.environ["OMI_RAG_OPERATOR_OPENAI_API_KEY"]),
+)
 
 
 def query_vectors(query: str, uid: str, k: int = 1000) -> List[List[Any]]:

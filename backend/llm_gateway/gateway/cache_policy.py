@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -14,25 +15,54 @@ import yaml
 
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS
 
+OUTLINE_LANE = 'omi:auto:conversation-v3-outline'
 POLICY_FILE = Path(__file__).resolve().parents[1] / 'config' / 'cache_policies.yaml'
 INTERNAL_POLICY = '_gateway_cache_policy'
 
 
 @lru_cache(maxsize=1)
-def cache_policies() -> dict[str, Any]:
-    with POLICY_FILE.open() as source:
+def cache_policies(path: Path = POLICY_FILE) -> dict[str, Any]:
+    with path.open() as source:
         policies = yaml.safe_load(source)
     values = [policies['default'], *policies['lanes'].values(), *policies['prefixes'].values()]
     for provider_policy in policies.get('providers', {}).values():
         values.extend(provider_policy.get('lanes', {}).values())
         values.extend(provider_policy.get('prefixes', {}).values())
     for value in values:
-        if value not in {'explicit', 'implicit', 'off'}:
+        if value not in {'explicit', 'implicit', 'off', 'legacy_explicit'}:
             raise ValueError('Invalid gateway cache policy')
+    for value in policies['service_tiers'].values():
+        if value not in {'standard', 'flex', 'flex_first', 'caller_flex'}:
+            raise ValueError('Invalid gateway service tier')
+    explicit_lanes = {lane for lane, policy in policies['lanes'].items() if policy == 'explicit'}
+    if explicit_lanes != policies['prefix_probes'].keys():
+        mismatches = explicit_lanes ^ policies['prefix_probes'].keys()
+        raise ValueError(f'Explicit caching and prefix probes must match: {", ".join(sorted(mismatches))}')
     return policies
 
 
+def validate_policy_coverage(lanes: set[str], *, path: Path = POLICY_FILE) -> None:
+    policies = cache_policies(path)
+    for field in ('lanes', 'service_tiers'):
+        missing = lanes - policies[field].keys()
+        if missing:
+            raise ValueError(f'Missing gateway {field} in cache_policies.yaml: {", ".join(sorted(missing))}')
+
+
+def lane_service_tier(lane: str) -> str | None:
+    return cache_policies()['service_tiers'].get(lane)
+
+
+def lanes_for_service_tier(tier: str) -> frozenset[str]:
+    return frozenset(lane for lane, declared in cache_policies()['service_tiers'].items() if declared == tier)
+
+
 def lane_cache_policy(lane: str, *, provider: str | None = None) -> str:
+    mode = _declared_cache_mode(lane, provider=provider)
+    return 'explicit' if mode == 'legacy_explicit' else mode
+
+
+def _declared_cache_mode(lane: str, *, provider: str | None = None) -> str:
     policies = cache_policies()
     provider_policy = policies.get('providers', {}).get(provider, {}) if provider else {}
     if lane in provider_policy.get('lanes', {}):
@@ -82,10 +112,17 @@ def estimated_prefix_tokens(prefix: object, tools: object = None) -> int:
     return len(json.dumps([prefix, tools], ensure_ascii=False, separators=(',', ':'))) // 4
 
 
+def _outline_explicit_cache_enabled() -> bool:
+    """Kill switch: LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off returns the outline lane to implicit caching."""
+    return os.getenv('LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE', 'true').strip().lower() not in {'off', 'false', '0', 'no'}
+
+
 def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str, model: str) -> None:
     from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 
     policy = lane_cache_policy(lane, provider=provider)
+    if lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled():
+        policy = 'implicit'
     seed = lane in {'omi:auto:dream-reasoning', 'omi:auto:chat-agent'} or 'session' in lane
     messages = request.get('messages', [])
     prefix, _ = split_prefix(messages, seed=seed)

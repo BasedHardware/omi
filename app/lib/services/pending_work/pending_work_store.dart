@@ -140,7 +140,7 @@ class PendingWorkStore extends ChangeNotifier {
   int _session = 0;
   int _attentionRevision = 0;
 
-  /// Lights Home's bell next to new recaps. Server read state, so the phone and the Mac agree.
+  /// Lights the Activity row next to new recaps. Server read state, so the phone and the Mac agree.
   final ValueNotifier<bool> hasUnseenAttention = ValueNotifier(false);
 
   /// v3 conversations that failed and that Activity has shown, so the bell's attention dot lights
@@ -290,6 +290,11 @@ class PendingWorkStore extends ChangeNotifier {
     switch (result) {
       case ApiSuccess(:final data):
         _retryAllKey = null;
+        // The server claims a bounded batch: rows it did not answer stay retryable for the next tap.
+        final answered = {for (final op in data) op.itemId};
+        for (final id in marked) {
+          if (!answered.contains(id)) _replace(id, (i) => i.copyWith(retryState: AttentionRetryState.none));
+        }
         for (final op in data) {
           _replace(op.itemId, (i) => i.copyWith(retryState: op.state));
         }

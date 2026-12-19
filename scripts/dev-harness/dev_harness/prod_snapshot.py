@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -36,6 +37,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from backend.database.firestore_target import resolve_database_id  # noqa: E402
 
 SNAPSHOT_ENV = "OMI_HARNESS_PROD_SNAPSHOT"
 PROJECT = "based-hardware"
@@ -51,7 +55,6 @@ CLOUD_RUN = {
     "backend-sync": "backend-sync",
     "backend-sync-backfill": "backend-sync-backfill",
     "backend-integration": "backend-integration",
-    "backend-projection-pump": "backend-projection-pump",
 }
 GKE = {
     "prod-omi-backend-listen": "backend-listen",
@@ -242,7 +245,8 @@ def _firestore_plain(value: Mapping[str, Any]) -> Any:
 
 def _rollout_ramp(token: str) -> dict[str, Any]:
     """The one rollout control document. It holds percentages and modes, no user data."""
-    url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/rollout_cohorts/_ramp"
+    database = resolve_database_id(PROJECT)
+    url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{database}/documents/rollout_cohorts/_ramp"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(request, timeout=30) as response:
         document = json.loads(response.read())
@@ -260,6 +264,7 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
         for marker, service in (
             ("backend-sync-backfill", "backend-sync-backfill"),
             ("backend-integration", "backend-integration"),
+            ("receipts", "backend-integration"),  # receipt-wait backend (route never applied, SCA-8243)
             ("backend-sync", "backend-sync"),
             ("backend-listen", "backend-listen"),
             ("backend", "backend"),
@@ -268,11 +273,30 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
                 return service
         return label
 
+    def backend_of(rule: Mapping[str, Any]) -> str:
+        if "service" in rule:
+            return rule["service"]
+        # A weighted canary rule: model the arm serving most of the traffic.
+        arms = rule["routeAction"]["weightedBackendServices"]
+        return max(arms, key=lambda arm: arm["weight"])["backendService"]
+
     routes: list[tuple[str, str]] = []
+    if matcher.get("routeRules"):
+        # Route rules (SCA-9172): the first match in priority order wins, so keep that order.
+        for rule in sorted(matcher["routeRules"], key=lambda rule: rule["priority"]):
+            for match in rule["matchRules"]:
+                if set(match) == {"fullPathMatch"}:
+                    pattern = match["fullPathMatch"]
+                elif set(match) == {"prefixMatch"} and match["prefixMatch"].endswith("/"):
+                    pattern = match["prefixMatch"] + "*"
+                else:  # Methods, templates and bare prefixes: the edge router cannot express them.
+                    raise ValueError(f"unsupported route rule match {sorted(match)}")
+                routes.append((pattern, service_of(backend_of(rule))))
+        return routes, service_of(matcher["defaultService"])
     for rule in matcher.get("pathRules", []):
         for path in rule.get("paths", []):
             if path != "/*":
-                routes.append((path, service_of(rule["service"])))
+                routes.append((path, service_of(backend_of(rule))))
     # Longest pattern first is the load balancer's own precedence.
     routes.sort(key=lambda route: len(route[0]), reverse=True)
     return routes, service_of(matcher["defaultService"])

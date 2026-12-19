@@ -11,6 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
@@ -36,6 +37,8 @@ from database.action_items_cache import (
     write_cached_list,
 )
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
+from config.llm_spend import pinecone_enabled
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from config.firestore_read_levers import lever_enabled
 from utils.action_items_list_guard import enforce_hot_client_list_ceiling, enforce_stale_client_list_refusal
 from utils.metrics import record_action_items_list_cache
@@ -147,6 +150,10 @@ def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> L
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
+        if isinstance(item, dict) and item.get('is_locked', False):
+            description = item.get('description') or ''
+            if isinstance(description, str):
+                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -338,6 +345,20 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
+            if data.get('completed') is True:
+                # The committed write alone proves the reminder must not fire:
+                # cancel it without the follow-up read (best-effort). A completed
+                # row reconciles to the cancel message, so reuse the shared path.
+                try:
+                    sync_action_item_reminder(
+                        user_id=uid,
+                        action_item_id=update['id'],
+                        description='',
+                        completed=True,
+                        due_at=None,
+                    )
+                except Exception:
+                    logger.warning('action_item_reminder_cancel_failed action_item_id=%s', update['id'])
             continue
         if not stored:
             continue
@@ -653,11 +674,6 @@ def get_action_items(
     has_more = truncated or len(action_items) > limit
     action_items = action_items[:limit]
 
-    for item in action_items:
-        if item.get('is_locked', False):
-            description = item.get('description') or ''
-            item['description'] = (description[:70] + '...') if len(description) > 70 else description
-
     response_items = _safe_action_item_responses(action_items, uid=uid)
     if truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
@@ -702,8 +718,11 @@ def search_action_items(
     limit: int = Query(10, ge=1, le=50, description="Maximum results"),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    """Semantic search across action items using vector similarity."""
-    action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    """Search action items: vector similarity, or term overlap when Pinecone is off."""
+    if pinecone_enabled():
+        action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    else:
+        action_item_ids = lexical_search_action_item_ids(uid, query, limit=limit)
     if not action_item_ids:
         return {"action_items": []}
 
@@ -996,35 +1015,6 @@ def get_conversation_action_items_count(conversation_id: str, uid: str = Depends
     return action_items_db.get_action_items_count_by_conversation(uid, conversation_id)
 
 
-class ConversationActionItemsDeleteResponse(BaseModel):
-    status: str
-    deleted_count: int
-
-
-@router.delete(
-    "/v1/conversations/{conversation_id}/action-items",
-    response_model=ConversationActionItemsDeleteResponse,
-    tags=['action-items'],
-)
-def delete_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Delete all action items for a specific conversation."""
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
-    existing = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    existing_ids = [item['id'] for item in existing]
-
-    deleted_count = action_items_db.delete_action_items_for_conversation(uid, conversation_id)
-
-    if existing_ids:
-        delete_action_item_vectors_batch(uid, existing_ids)
-
-    return {"status": "Ok", "deleted_count": deleted_count}
-
-
 @router.post("/v1/action-items/batch", response_model=BatchCreateActionItemsResponse, tags=['action-items'])
 def create_action_items_batch(
     action_items: List[ActionItemCreateRequest],
@@ -1119,6 +1109,16 @@ def share_action_items(request: ShareTasksRequest, uid: str = Depends(auth.get_c
     return {"url": build_share_url(f"/tasks/{token}"), "token": token}
 
 
+def _enforce_task_share_owner_active(sender_uid: str) -> None:
+    try:
+        if account_deletion_blocks_user_work(sender_uid):
+            raise HTTPException(status_code=404, detail="Share link expired or not found")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Shared tasks unavailable") from exc
+
+
 @router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
 def get_shared_action_items(token: str):
     """Public endpoint — get shared task preview (no auth required)."""
@@ -1127,6 +1127,7 @@ def get_shared_action_items(token: str):
         raise HTTPException(status_code=404, detail="Share link expired or not found")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Fetch tasks — only expose description + due_at, skip locked items
@@ -1160,6 +1161,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
         raise HTTPException(status_code=400, detail="Cannot accept your own shared tasks")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Pre-validate: check which items exist and which are locked

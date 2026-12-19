@@ -6,6 +6,12 @@
 # replacing a watched regular file with a symlink cannot bypass validation.
 set -euo pipefail
 
+null_delimited=0
+if [ "${1:-}" = --null ]; then
+  null_delimited=1
+  shift
+fi
+
 # Three-dot `A...B` is the merge-base of A and B versus B — the PR change set.
 # Never rewrite that to first-parent (`B^1`): GitHub's pull_request merge ref
 # has BASE as first parent, a local merge has the branch as first parent, and
@@ -19,4 +25,7 @@ if [ "$#" -eq 1 ] && [[ "$1" == *...* ]]; then
   set -- "$merge_base" "$right_revision"
 fi
 
+if [ "$null_delimited" -eq 1 ]; then
+  exec git diff --name-only -z --no-renames --diff-filter=ACMRTD "$@"
+fi
 exec git diff --name-only --no-renames --diff-filter=ACMRTD "$@"

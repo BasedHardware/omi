@@ -32,6 +32,14 @@
               "value": "based-hardware"
             },
             {
+              "name": "OMI_CUSTOMER_DATA_PROJECT",
+              "value": "based-hardware"
+            },
+            {
+              "name": "FIRESTORE_DATABASE_ID",
+              "value": "omi-uc1"
+            },
+            {
               "name": "OMI_MESSAGING_RETENTION_DAYS",
               "value": "30"
             },

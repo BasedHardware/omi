@@ -105,13 +105,6 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   @override
   bool get syncCompleted => false;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts {
-    final total = uploadedWals.length;
-    final done = uploadedWals.where((w) => w.status == WalStatus.synced).length;
-    return (processed: done, total: total);
-  }
-
-  @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds {
     // Models a tracked upload batch: everything uploaded stays in the total
     // until its job resolves (status moves to synced).

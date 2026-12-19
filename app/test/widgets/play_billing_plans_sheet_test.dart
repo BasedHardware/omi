@@ -38,9 +38,12 @@ import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import '../support/recording_analytics.dart';
 import '../support/fake_play_billing.dart';
 import '../support/surface_render.dart';
 
@@ -70,9 +73,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       trialEligible: trialEligible,
       playBilling: play,
       prepaidCodeRedeem: prepaidCodeRedeem,
@@ -100,6 +101,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     checkoutSessions++;
     await whileCheckoutInFlight?.call();
@@ -291,6 +293,7 @@ Future<_World> _pump(
 }
 
 void main() {
+  late RecordingAnalytics analytics;
   setUpAll(loadSurfaceRenderFonts);
 
   setUp(() async {
@@ -299,9 +302,14 @@ void main() {
     TranscriptionAllowanceCache.clear();
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     PlatformManager.initializeForLocalHarness();
+    AnalyticsManager.resetForTesting();
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
   });
 
   tearDown(() {
+    AnalyticsManager.resetForTesting();
     Env.clearApiBaseUrlOverrideForTesting();
   });
 
@@ -340,6 +348,11 @@ void main() {
     await tester.tap(find.byKey(const Key('play_subscribe')));
     await tester.pumpAndSettle();
     expect(world.platform.launched.single.offerToken, 'token-monthly');
+    analytics.expectSingle('Checkout Opened', {
+      'plan': 'unlimited_v2',
+      'billing_interval': 'month',
+      'provider': 'play',
+    });
     expect(world.server.received, isEmpty);
     expect(find.byType(PaymentWebViewPage), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -366,6 +379,7 @@ void main() {
 
       expect(world.usage.buysThroughPlay, isTrue);
       expect(world.platform.launched, isEmpty);
+      expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
       if (from == 'free_minutes_warning') {
         expect(find.byType(PlansSheet), findsNothing, reason: 'Play\'s Subscribe is never offered from the row');
         expect(find.byKey(const Key('play_subscribe')), findsNothing);
@@ -375,6 +389,16 @@ void main() {
       }
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  testWidgets('refused Play launch emits no checkout opening', (tester) async {
+    final world = await _pump(tester, [_response()]);
+    world.platform.launchResult = false;
+    await tester.tap(find.byKey(const Key('play_subscribe')));
+    await tester.pumpAndSettle();
+
+    expect(world.platform.launched, hasLength(1));
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('pending Play payment says so and grants nothing yet', (tester) async {
     final world = await _pump(tester, [_response()]);
@@ -924,6 +948,30 @@ void main() {
       expect(find.byKey(const Key('trial_paywall_timeline_pending')), findsNothing);
     }, variant: TargetPlatformVariant.only(platform));
   }
+
+  testWidgets('a stored Stripe yearly-only arm buys the monthly trial displayed by Play', (tester) async {
+    OnboardingPaywallTests.debugRead =
+        ({required assign}) async => const OnboardingPaywallArms(trialTerms: TrialTerms.yearlyOnly);
+    addTearDown(() => OnboardingPaywallTests.debugRead = null);
+    final exposures = <String>[];
+    TrialTerms.debugRecordExposure = (key, variant) {
+      exposures.add(variant);
+      return true;
+    };
+    addTearDown(() => TrialTerms.debugRecordExposure = null);
+    final world = await _pump(tester, [_response()],
+        platform: FakePlayPlatform(details: omiProDetails(trialPeriod: 'P3D')),
+        child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)));
+    await tester.tap(find.byKey(const Key('trial_paywall_monthly')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 days free, then ₹2,500.00/month'), findsWidgets);
+    world.platform.onLaunch = [playPurchase(PurchaseStatus.canceled)];
+    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+    await tester.pumpAndSettle();
+    expect(world.platform.launched.single.offerToken, 'token-monthly-trial');
+    expect(world.usage.checkoutSessions, 0);
+    expect(exposures, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('trial paywall shows Play prices, hides the Stripe code hint, and buys the Play trial offer',
       (tester) async {
@@ -1483,9 +1531,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 0,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         playBilling: playConfig,
         prepaidCodeRedeem: true,
       )

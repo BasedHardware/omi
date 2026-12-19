@@ -10,6 +10,7 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/desktop-backend-contracts.yml"
       - "backend/testing/contracts/**"
@@ -74,6 +75,18 @@ on:
       - "backend/utils/sync/**"
       - "backend/utils/task_intelligence/**"
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request supersedes this run; main pushes,
+  # dispatches and nightly calls never cancel. The literal prefix keeps this
+  # workflow's group its own when called (github.workflow names the caller).
+  group: desktop-backend-contracts-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -82,6 +95,8 @@ env:
 
 jobs:
   desktop-core-e2e-t0:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -103,6 +118,8 @@ jobs:
         run: ./desktop/macos/scripts/desktop-core-harness.sh --self-check --skip-backend-contracts
 
   contracts:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     defaults:
       run:

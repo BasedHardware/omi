@@ -9,6 +9,7 @@ import httpx
 
 from config.dream_agent import admission_for
 from config.rollout_cohorts import warm_rollout_cohorts
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils import dream_capacity
 from utils.dream_cost import (
     charge_attempts,
@@ -229,7 +230,7 @@ async def model_turn(
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        raise CapacityWait('usage_budget_exhausted')
+        raise CapacityWait('cloud_admission_refused')
     if lane not in {MAIN_LANE, VERIFY_LANE}:
         raise ValueError('dream_invalid_lane')
     _estimate, completion = attempt_room(
@@ -271,9 +272,13 @@ async def model_turn(
         }
     else:
         request.update(tools=list(mount.tools), tool_choice='auto')
-    if usage_sink is not None:
-        usage_sink['usage_unknown'] = True
     async with get_llm_gateway_semaphore():
+        if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+            if on_usage is not None:
+                await on_usage(_zero_turn())
+            raise ValueError('account_pending_deletion')
+        if usage_sink is not None:
+            usage_sink['usage_unknown'] = True
         response = await get_llm_gateway_client().post(
             get_llm_gateway_base_url() + '/v1/chat/completions',
             headers=headers,

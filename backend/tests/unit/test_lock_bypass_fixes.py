@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories are properly guarded
 across all previously-bypassed endpoints by calling the real code paths.
 """
 
+import asyncio
 from unittest.mock import MagicMock, call, patch
 import os
 import pytest
@@ -11,6 +12,13 @@ import sys
 from datetime import datetime, timedelta, timezone, tzinfo
 from types import ModuleType, SimpleNamespace
 from zoneinfo import ZoneInfo
+
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
+    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -142,6 +150,8 @@ _stubs = [
     'google.cloud.tasks_v2',
     'google.cloud.firestore_v1',
     'google.cloud.firestore_v1.FieldFilter',
+    'google.cloud.firestore_v1.base_document',
+    'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
     'langchain_core',
     'langchain_core.callbacks',
@@ -400,6 +410,13 @@ class TestSyncAudioLockEnforcement:
 class TestFolderConversationRedaction:
     """H1: Folder listing must redact locked conversation content via the real endpoint."""
 
+    @pytest.fixture(autouse=True)
+    def prepared_folder_rows(self, monkeypatch):
+        import database.conversations as conversations_db
+
+        # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
+        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
+
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""
         import database.folders as folders_db
@@ -641,7 +658,7 @@ class TestConversationToolFiltering:
         assert 'Conversation #1' in result
         assert 'Conversation #2' not in result  # Only 1 unlocked conv should appear
 
-    def test_search_tool_filters_locked(self):
+    def test_search_tool_filters_locked(self, monkeypatch):
         """search_conversations_tool must exclude locked results."""
         import database.conversations as conversations_db
         import database.vector_db as vector_db
@@ -651,9 +668,9 @@ class TestConversationToolFiltering:
             _make_conversation(locked=True),
             _make_conversation(locked=False, conversation_id='conv-2'),
         ]
-        conversations_db.get_conversations_by_id = MagicMock(return_value=data)
-        vector_db.query_vectors = MagicMock(return_value=[{'id': 'conv-1'}, {'id': 'conv-2'}])
-        users_db.get_people_by_ids = MagicMock(return_value=[])
+        monkeypatch.setattr(conversations_db, 'get_conversations_by_id', MagicMock(return_value=data))
+        monkeypatch.setattr(vector_db, 'query_vectors', MagicMock(return_value=[{'id': 'conv-1'}, {'id': 'conv-2'}]))
+        monkeypatch.setattr(users_db, 'get_people_by_ids', MagicMock(return_value=[]))
 
         from utils.retrieval.tools.conversation_tools import search_conversations_tool
 
@@ -709,7 +726,7 @@ class TestMemoryToolFiltering:
 
         config = {'configurable': {'user_id': 'test-uid'}}
         with patch.object(memory_tools, 'MemoryService') as memory_service:
-            memory_service.return_value.read.side_effect = [[locked, locked], [visible], []]
+            memory_service.return_value.read.side_effect = [[locked, locked], [visible]]
             result = get_memories_tool.invoke({'limit': 2, 'offset': 0}, config=config)
 
         assert 'LATER_VISIBLE_CONTENT' in result
@@ -717,6 +734,33 @@ class TestMemoryToolFiltering:
             call('test-uid', limit=2, offset=0),
             call('test-uid', limit=500, offset=2),
         ]
+
+    def test_get_memories_date_miss_grows_the_scan_window_geometrically(self):
+        """A date-scoped miss must not re-walk the prefix with many offset pages."""
+        from models.memories import MemoryDB
+        from utils.retrieval.tools import memory_tools
+        from utils.retrieval.tools.memory_tools import get_memories_tool
+
+        payload = _make_memory(locked=False)
+        payload['created_at'] = '2024-01-01T00:00:00+00:00'
+        old = MemoryDB.model_validate(payload)
+        reads = []
+
+        def fake_read(uid, *, limit, offset):
+            reads.append((limit, offset))
+            return [old] * min(limit, 5000 - offset)
+
+        config = {'configurable': {'user_id': 'test-uid'}}
+        with patch.object(memory_tools, 'MemoryService') as memory_service:
+            memory_service.return_value.read.side_effect = fake_read
+            result = get_memories_tool.invoke(
+                {'limit': 50, 'offset': 0, 'start_date': '2999-01-01T00:00:00+00:00'}, config=config
+            )
+
+        assert 'No memories found' in result
+        # Old 500-row offset pages re-walked the prefix ten times (~27.5k rows walked).
+        assert reads == [(50, 0), (500, 50), (1650, 550), (2800, 2200)]
+        assert sum(limit + offset for limit, offset in reads) < 8000
 
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
@@ -898,6 +942,7 @@ class TestMcpSseLockRedaction:
             end_date=None,
             categories=[],
             extra_field_paths=None,
+            hide_home=True,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
@@ -927,7 +972,9 @@ class TestMcpSseLockRedaction:
             )
 
         assert [memory['id'] for memory in result['memories']] == ['visible-1', 'visible-2']
-        memory_service.return_value.search_mcp.assert_called_once_with('test-uid', 'memory', limit=2)
+        memory_service.return_value.search_mcp.assert_called_once_with(
+            'test-uid', 'memory', limit=2, project_fields=sse_memories._memory_search_fields
+        )
 
     def test_mcp_sse_search_memories_schema_documents_limit_bounds(self):
         """MCP clients should see the same limit bounds enforced by execute_tool."""
@@ -973,28 +1020,27 @@ class TestUsersLockEnforcement:
                 result = delete_followup_question_endpoint(memory_id="conv-1", uid="test-uid")
         assert result["result"] == "test result"
 
-    def test_daily_summary_excludes_locked(self):
+    def test_daily_summary_excludes_locked(self, monkeypatch):
         """L3: test_daily_summary must filter locked conversations before processing."""
-        import database.conversations as conversations_db
-        import database.notifications as notification_db
-        import database.daily_summaries as daily_summaries_db
+        from routers import users
 
         data = [
             _make_conversation(locked=True),
             _make_conversation(locked=False, conversation_id="conv-2"),
             _make_conversation(locked=True, conversation_id="conv-3"),
         ]
-        conversations_db.get_conversations = MagicMock(return_value=data)
-        notification_db.get_user_time_zone = MagicMock(return_value=None)
-        notification_db.get_all_tokens = MagicMock(return_value=["token1"])
-        daily_summaries_db.create_daily_summary = MagicMock(return_value="summary-1")
-
-        from routers.users import test_daily_summary
+        monkeypatch.setattr(users.conversations_db, 'get_conversations', MagicMock(return_value=data))
+        monkeypatch.setattr(users.notification_db, 'get_user_time_zone', MagicMock(return_value=None))
+        monkeypatch.setattr(users.notification_db, 'get_all_tokens', MagicMock(return_value=['token1']))
+        monkeypatch.setattr(users.daily_summaries_db, 'create_daily_summary', MagicMock(return_value='summary-1'))
+        monkeypatch.setattr(users, 'require_generated_compute', MagicMock())
+        monkeypatch.setattr(users, 'enforce_chat_quota', MagicMock())
+        monkeypatch.setattr(users, '_memories_learned_payload', MagicMock(return_value=[]))
 
         mock_gen = MagicMock(return_value={"headline": "Test", "overview": "Overview"})
         with patch("routers.users.generate_comprehensive_daily_summary", mock_gen):
             with patch("routers.users.send_notification"):
-                result = test_daily_summary(uid="test-uid")
+                users.test_daily_summary(uid="test-uid")
 
         # Verify only unlocked conversations were passed to summary generation
         call_args = mock_gen.call_args
@@ -1002,15 +1048,19 @@ class TestUsersLockEnforcement:
         assert len(conversations_passed) == 1
         assert conversations_passed[0].id == "conv-2"
 
-    def test_gdpr_export_includes_locked(self):
+    def test_gdpr_export_includes_locked(self, monkeypatch):
         """H6: GDPR export must include locked conversations (Art. 15)."""
-        import database.conversations as conversations_db
-        import database.chat as chat_db
+        from services.users import data_export
 
         locked_conv = _make_conversation(locked=True)
         unlocked_conv = _make_conversation(locked=False, conversation_id="conv-2")
-        conversations_db.iter_all_conversations = MagicMock(return_value=iter([locked_conv, unlocked_conv]))
-        chat_db.iter_all_messages = MagicMock(return_value=iter([]))
+        monkeypatch.setattr(
+            data_export.conversations_db,
+            'iter_all_conversations',
+            lambda *args, **kwargs: iter([locked_conv, unlocked_conv]),
+        )
+        monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
+        monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
 
         memory_service = MagicMock()
         exported_memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-1"}))
@@ -1032,13 +1082,14 @@ class TestUsersLockEnforcement:
                             return_value=iter(()),
                         ):
                             with patch("services.users.data_export.MemoryService", return_value=memory_service):
-                                from services.users.data_export import iter_user_data_export
+                                with patch.object(data_export, "export_plugin_user_state", return_value={}):
+                                    from services.users.data_export import iter_user_data_export
 
-                                # Exercise the export producer directly and keep every
-                                # user-data source hermetic. This test module can be
-                                # collected after the real data-export module, so its
-                                # import-time dependency stubs are not reliable isolation.
-                                body = "".join(iter_user_data_export(uid="test-uid"))
+                                    # Exercise the export producer directly and keep every
+                                    # user-data source hermetic. This test module can be
+                                    # collected after the real data-export module, so its
+                                    # import-time dependency stubs are not reliable isolation.
+                                    body = "".join(iter_user_data_export(uid="test-uid"))
 
         import json
 
@@ -1068,7 +1119,7 @@ class TestMcpRestLockRedaction:
 
         from routers.mcp import get_conversations
 
-        result = get_conversations(SimpleNamespace(headers={}), uid='test-uid')
+        result = asyncio.run(get_conversations(SimpleNamespace(headers={}), uid='test-uid'))
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
@@ -1101,7 +1152,10 @@ class TestScheduledDailySummaryLockFilter:
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
         conversations_db.get_conversations = MagicMock(return_value=[locked_conv, unlocked_conv])
 
-        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True):
+        # The account-deletion fences read Firestore; this test owns only the lock filter.
+        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
+            'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
+        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},
@@ -1513,14 +1567,21 @@ class TestIntegrationListLockRedaction:
 class TestConversationListRedaction:
     """get_conversations router endpoint must redact locked conversation content."""
 
-    def test_conversation_list_redacts_locked(self):
+    def test_conversation_list_redacts_locked(self, monkeypatch):
         """Main conversation list must clear action_items/events/transcript for locked."""
-        import database.conversations as conversations_db
+        from routers import conversations
 
         locked_conv = _make_conversation(locked=True)
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
 
-        conversations_db.get_conversations_without_photos = MagicMock(return_value=[locked_conv, unlocked_conv])
+        monkeypatch.setattr(
+            conversations.conversations_db,
+            'get_conversations_without_photos',
+            MagicMock(return_value=[locked_conv, unlocked_conv]),
+        )
+        monkeypatch.setattr(
+            conversations.paid_lock_recovery.users_db, 'get_user_valid_subscription', MagicMock(return_value=None)
+        )
 
         with patch('routers.conversations.auth') as mock_auth:
             mock_auth.get_current_user_uid = MagicMock(return_value='test-uid')

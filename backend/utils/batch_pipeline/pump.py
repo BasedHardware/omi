@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import contextvars
+import inspect
 import logging
 import time
 import threading
@@ -18,8 +19,10 @@ from config.batch_pipeline import (
     publish_concurrency as configured_publish_concurrency,
     admission_parallel_calls_enabled,
     dispatch_overlap_enabled,
+    dispatch_grant_max_age_seconds,
     idle_poll_max_seconds,
 )
+from utils.batch_pipeline.dispatch_receipts import GrantReceipts
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
     BatchWorker,
@@ -44,9 +47,20 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.stage_timings import StageTimings
-from utils.executors import admission_executor, db_executor, run_blocking, sync_executor
+from utils.executors import (
+    admission_executor,
+    create_task_with_read_origin,
+    db_executor,
+    run_blocking,
+    sync_executor,
+)
 
 logger = logging.getLogger(__name__)
+
+# Constant Firestore read origins for the worker's own loops (closed set, never ids). Task creation
+# copies the context, so their reads stop recording 'unset'; run_blocking hands them on to threads.
+LANE_READ_ORIGIN = 'task:batch_worker_lane'
+MAINTENANCE_READ_ORIGIN = 'task:batch_worker_maintenance'
 
 # Set per lane task: a cycle that claimed leases is not an empty queue, even
 # when every lease was deferred (allowance-exhausted owners), so it must not
@@ -68,6 +82,53 @@ ADMISSION_LEASES_PER_CALL = 4
 # Head-wait timer (rule commit_wake): how soon a drain that failed after publication (contention) is tried once more.
 DRAIN_RETRY_SECONDS = 2.0
 ADMISSION_CALL_TIMEOUT_SECONDS = 10
+# SCA-6816 step 1 (metrics only): the proposed local-permit TTL. A dispatch
+# recheck within this many seconds of its flight's first admission grant (same
+# segment and lease) is one a permit would have answered locally.
+DISPATCH_PERMIT_TTL_SECONDS = 15
+# Bound on remembered flight grants; entries are dropped when their flight ends.
+# Above flights (4) x batch_size (32) so eviction only guards against a leak.
+ADMISSION_GRANTS_MEMO = 1024
+
+
+class _AdmissionWaits:
+    """Seconds per stage for one dispatch recheck; HTTP leaves may add from pool threads."""
+
+    __slots__ = ('_guard', '_seconds', '_open')
+
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._seconds: dict[str, float] = {}
+        self._open: dict[object, tuple[str, float]] = {}
+
+    def begin(self, stage: str) -> object:
+        """Start a stage; a recheck that times out still counts it up to the snapshot."""
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
+        key = object()
+        with self._guard:
+            self._open[key] = (stage, time.monotonic())
+        return key
+
+    def end(self, key: object) -> None:
+        with self._guard:
+            opened = self._open.pop(key, None)
+        if opened is not None:
+            self.add(opened[0], time.monotonic() - opened[1])
+
+    def add(self, stage: str, seconds: float) -> None:
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
+        with self._guard:
+            self._seconds[stage] = self._seconds.get(stage, 0.0) + seconds
+
+    def snapshot(self) -> dict[str, float]:
+        now = time.monotonic()
+        with self._guard:
+            seconds = dict(self._seconds)
+            for stage, opened in self._open.values():
+                seconds[stage] = seconds.get(stage, 0.0) + now - opened
+            return seconds
 
 
 async def _drain_task(task):
@@ -83,7 +144,7 @@ async def _drain_task(task):
 class Pump:
     def __init__(
         self,
-        scheduler: Scheduler,
+        scheduler: Scheduler | None,
         worker: BatchWorker,
         *,
         merge: OrderedMerge | None = None,
@@ -110,10 +171,12 @@ class Pump:
             or not 1 <= flights <= 4
         ):
             raise ValueError('invalid bounded pump configuration')
-        self.scheduler = scheduler
-        self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+        self._local = scheduler
         self.worker = worker
-        self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
+        # A remote-only pump has no local queue to recover, sample or merge.
+        if scheduler is not None:
+            self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+            self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
         self.metrics = metrics
         self.batch_size = batch_size
         self.poll_seconds = poll_seconds
@@ -125,6 +188,10 @@ class Pump:
         # live until the actual HTTP leaf returns, even if its async wait times out.
         self._admission_locks: dict[str, list] = {}
         self._admission_lock_guard = threading.Lock()
+        # (segment_id, lease token) -> monotonic send time of the flight admission
+        # that granted it. Telemetry only (SCA-6816); never consulted for a decision.
+        self._admission_grants: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._admission_grants_guard = threading.Lock()
         # Optional single-owner lease for the recovery/drain tick. None keeps
         # every pump running it (single-replica and test behaviour).
         self.leader = leader
@@ -147,10 +214,19 @@ class Pump:
         # Only the serialized model thread reads/writes this. Retain a timed-out
         # wave until all started policy leaves drain, bounding pending dispatch work.
         self._draining_dispatch: Future[dict] | None = None
+        # segment_id -> (scheduler that leased it, lease) while a flight holds it,
+        # so a shutdown deadline can refund work it will not finish.
+        self._held: dict[str, tuple[Any, LeasedWork]] = {}
         self._maintenance = asyncio.Lock()
         self.shadow = shadow
         self._normal_flights = 0
         self.timings = timings or StageTimings()
+
+    @property
+    def scheduler(self) -> Scheduler:
+        if self._local is None:
+            raise RuntimeError('local scheduler disabled')
+        return self._local
 
     async def run(self, stop_event: asyncio.Event) -> None:
         """SIGTERM sets stop_event; in-flight chains drain with heartbeats intact."""
@@ -163,11 +239,15 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = asyncio.create_task(self._maintain_loop(halt))
+        maintaining = []
+        if self._local is not None:
+            maintaining.append(create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN))
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
-            asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
+            create_task_with_read_origin(
+                self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0), origin=LANE_READ_ORIGIN
+            )
             for index in range(self.flights)
         ]
         try:
@@ -178,7 +258,7 @@ class Pump:
             halt.set()
             outcomes = await asyncio.gather(*lanes, return_exceptions=True)
             relaying.cancel()
-            await asyncio.gather(maintaining, relaying, return_exceptions=True)
+            await asyncio.gather(relaying, *maintaining, return_exceptions=True)
             await self._wait_timers.close()
         errors = [v for v in outcomes if isinstance(v, BaseException)]
         for error in errors:
@@ -284,7 +364,7 @@ class Pump:
         borrow_when_fresh_busy: bool = False,
     ) -> int:
         with self.timings.measure('pump_cycle'):
-            if maintain and not self._maintenance.locked():
+            if maintain and self._local is not None and not self._maintenance.locked():
                 async with self._maintenance:
                     await self._maintain()
             if stop_event is not None and stop_event.is_set():
@@ -359,8 +439,26 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
-    def _authorize_call(self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None) -> dict:
+    @property
+    def recheck_compute(self):
+        return self.authorize_compute
+
+    def _receipts_ineligible(self, leases: list[LeasedWork]) -> str | None:
+        """Why this flight takes no grant window; None when it may (SCA-5987 PR C)."""
+        return None
+
+    def _authorize_call(
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
+        sent=None,
+    ) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
+        waiting = waits.begin('lock') if waits is not None else None
         owners = sorted({v.item.owner_id for v in leases})
         with self._admission_lock_guard:
             entries = []
@@ -372,15 +470,27 @@ class Pump:
             with contextlib.ExitStack() as stack:
                 for _, entry in entries:
                     stack.enter_context(entry[0])
+                if waits is not None:
+                    waits.end(waiting)
                 if expired is not None and expired.is_set():
                     return {}
                 try:
-                    authorize = self.authorize_compute
-                    part = (authorize(leases) or {}) if authorize else {}
+                    authorize = self.recheck_compute if recheck else self.authorize_compute
+                    asking = waits.begin('http') if waits is not None else None
+                    # Before the request leaves: the server cannot decide earlier, so a grant's
+                    # age measured from here never under-counts (SCA-5987 PR C).
+                    sending = time.monotonic()
+                    try:
+                        part = (authorize(leases) or {}) if authorize else {}
+                    finally:
+                        if waits is not None:
+                            waits.end(asking)
                     if observed is not None:
                         # Observe each grant at the actual HTTP leaf. The executor and
                         # event loop may deliver its result after other GPU work.
                         observed.update(dict.fromkeys(part.get('allowed', ()), time.monotonic()))
+                    if sent is not None:
+                        sent.update(dict.fromkeys(part.get('allowed', ()), sending))
                     result = {
                         'allowed': list(part.get('allowed') or []),
                         'retry_after': dict(part.get('retry_after') or {}),
@@ -407,8 +517,110 @@ class Pump:
             held_reason.update(part.get('held_reason', {}))
         return {'allowed': allowed, 'retry_after': retry_after, 'held_reason': held_reason}
 
+    def _remember_grants(self, leases: list[LeasedWork], granted_at: dict[str, float]) -> None:
+        """Keep the first grant time per (segment, lease) for recheck telemetry.
+
+        Times come from the HTTP leaf that returned each grant, so neither the owner-lock
+        wait nor an earlier serialized call in the same flight ages a grant."""
+        try:
+            with self._admission_grants_guard:
+                for lease in leases:
+                    at = granted_at.get(lease.item.segment_id)
+                    if at is not None:
+                        self._admission_grants.setdefault((lease.item.segment_id, lease.token), at)
+                while len(self._admission_grants) > ADMISSION_GRANTS_MEMO:
+                    self._admission_grants.popitem(last=False)
+        except Exception:
+            pass
+
+    def _forget_grants(self, leases: list[LeasedWork]) -> None:
+        try:
+            with self._admission_grants_guard:
+                for lease in leases:
+                    self._admission_grants.pop((lease.item.segment_id, lease.token), None)
+        except Exception:
+            pass
+
+    def _count_rechecks(self, leases: list[LeasedWork], now: float) -> None:
+        """Count each rechecked segment by its age against the proposed permit TTL.
+
+        A segment with no remembered grant counts as outside: a permit could not
+        have answered it.
+        """
+        try:
+            within = 0
+            with self._admission_grants_guard:
+                for lease in leases:
+                    granted = self._admission_grants.get((lease.item.segment_id, lease.token))
+                    if granted is not None and now - granted <= DISPATCH_PERMIT_TTL_SECONDS:
+                        within += 1
+            if within:
+                worker_metrics.dispatch_recheck(True, within)
+            if len(leases) - within:
+                worker_metrics.dispatch_recheck(False, len(leases) - within)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _observe_grants(leases: list[LeasedWork], grant_sent: dict[str, float], lost) -> None:
+        """SCA-5987 PR C coverage while the window is off: each submit's grant age, unknown and lost."""
+        try:
+            now = time.monotonic()
+            unknown = gone = 0
+            for lease in leases:
+                segment = lease.item.segment_id
+                if segment in lost:
+                    gone += 1
+                elif (sent := grant_sent.get(segment)) is None:
+                    unknown += 1
+                else:
+                    worker_metrics.dispatch_grant_age(now - sent)
+            worker_metrics.dispatch_grant_window('unknown', unknown)
+            worker_metrics.dispatch_grant_window('lost', gone)
+        except Exception:
+            pass
+
+    def _grant_receipts(
+        self, leases: list[LeasedWork], grant_sent: dict[str, float], lost: set[str], *, eligible: bool
+    ) -> GrantReceipts | None:
+        """SCA-5987 PR C: this flight's lease-time grants as receipts, only with the window on.
+
+        Off (the default), for Go flights or for a worker that cannot enforce them at the model
+        handoff, None keeps every submit on the synchronous recheck.
+        """
+        window = dispatch_grant_max_age_seconds()
+        if not window or not eligible:
+            return None
+        required = {
+            v.item.segment_id for v in leases if cap_dispatch_enabled(v.item.owner_id, 'batch') and not v.item.shadow
+        }
+        if not required:
+            return None
+        process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
+        try:
+            accepts = 'dispatch_receipts' in inspect.signature(process).parameters
+        except (TypeError, ValueError):
+            accepts = False
+        if not accepts:
+            return None
+        return GrantReceipts(
+            {segment: sent for segment, sent in grant_sent.items() if segment in required},
+            window,
+            lost=lambda segment: segment in lost,
+        )
+
     def _authorize_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop) -> dict:
         """Recheck one ASR dispatch, synchronously from the model thread."""
+        started = time.monotonic()
+        self._count_rechecks(leases, started)
+        waits = _AdmissionWaits()
+        try:
+            return self._recheck_dispatch(leases, loop, waits)
+        finally:
+            waits.add('total', time.monotonic() - started)
+            worker_metrics.dispatch_admission_wait(waits.snapshot())
+
+    def _recheck_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop, waits) -> dict:
         with self.timings.measure('dispatch_admission'):
             if self._draining_dispatch is not None:
                 if not self._draining_dispatch.done():
@@ -422,7 +634,7 @@ class Pump:
             if enabled and (len(leases) > ADMISSION_LEASES_PER_CALL or candidate):
                 calls = -(-len(leases) // ADMISSION_LEASES_PER_CALL)
                 deadline = time.monotonic() + ADMISSION_CALL_TIMEOUT_SECONDS * calls
-                result, stale = self._dispatch_wave(leases, loop, deadline, candidate)
+                result, stale = self._dispatch_wave(leases, loop, deadline, candidate, waits=waits)
                 if stale:
                     # Refresh only grants stranded behind someone else's GPU work.
                     # Denials retain their reason and retry delay, and settled grants
@@ -430,25 +642,25 @@ class Pump:
                     result['allowed'] = [segment for segment in result['allowed'] if segment not in stale]
                     with self.timings.measure('dispatch_refresh'):
                         refresh, _ = self._dispatch_wave(
-                            [lease for lease in leases if lease.item.segment_id in stale], loop, deadline
+                            [lease for lease in leases if lease.item.segment_id in stale], loop, deadline, waits=waits
                         )
                     result = self._merge_admission([result, refresh])
                 return result
             return self._merge_admission(
                 [
-                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
+                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits, recheck=True)
                     for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
                 ]
             )
 
-    def _dispatch_wave(self, leases, loop, deadline, candidate=None):
+    def _dispatch_wave(self, leases, loop, deadline, candidate=None, waits=None):
         if time.monotonic() >= deadline:
             worker_metrics.admission('timeout')
             return {}, set()
         expired = threading.Event()
         observed: dict[str, float] = {}
         pending = asyncio.run_coroutine_threadsafe(
-            self._authorize_flight(leases, expired, observed if candidate else None), loop
+            self._authorize_flight(leases, expired, observed if candidate else None, waits, recheck=True), loop
         )
         try:
             run_vad = getattr(self.worker, 'run_prepared_vad', None)
@@ -456,7 +668,12 @@ class Pump:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
-            result = pending.result(timeout=remaining)
+            blocked = time.monotonic() if waits is not None else 0.0
+            try:
+                result = pending.result(timeout=remaining)
+            finally:
+                if waits is not None:
+                    waits.add('overlap_wait', time.monotonic() - blocked)
         except TimeoutError:
             worker_metrics.admission('timeout')
             expired.set()
@@ -470,12 +687,19 @@ class Pump:
         stale = {segment for segment, answered in observed.items() if answered < handoff} if handoff else set()
         return result, stale
 
-    async def _authorize_flight_timed(self, leases: list[LeasedWork]) -> dict:
+    async def _authorize_flight_timed(self, leases: list[LeasedWork], observed=None, sent=None) -> dict:
         with self.timings.measure('admission'):
-            return await self._authorize_flight(leases)
+            return await self._authorize_flight(leases, observed=observed, sent=sent)
 
     async def _authorize_flight(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
+        sent=None,
     ) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
@@ -485,16 +709,28 @@ class Pump:
         """
 
         parallel = admission_parallel_calls_enabled()
+        cap = ADMISSION_LEASES_PER_CALL
         ordered = leases
         if parallel:
             groups: dict[str, list[LeasedWork]] = {}
             for lease in leases:
                 groups.setdefault(lease.item.owner_id, []).append(lease)
             ordered = [lease for group in groups.values() for lease in group]
-        pending = [
-            ordered[start : start + ADMISSION_LEASES_PER_CALL]
-            for start in range(0, len(ordered), ADMISSION_LEASES_PER_CALL)
-        ]
+        # Spend unused space in the last call at earlier owner boundaries.
+        # E.g. AAA|BB can overlap, whereas AAAB|B must wait for B twice.
+        slack = -len(ordered) % cap if parallel else 0
+        pending = []
+        start = 0
+        while start < len(ordered):
+            end = min(start + cap, len(ordered))
+            if end < len(ordered):
+                for cut in range(end, end - slack - 1, -1):
+                    if ordered[cut - 1].item.owner_id != ordered[cut].item.owner_id:
+                        slack -= end - cut
+                        end = cut
+                        break
+            pending.append(ordered[start:end])
+            start = end
         parts = []
         while pending and not (expired is not None and expired.is_set()):
             wave, remaining, owners = [], [], set()
@@ -502,12 +738,26 @@ class Pump:
                 call_owners = {v.item.owner_id for v in call}
                 if len(wave) < (4 if parallel else 1) and owners.isdisjoint(call_owners):
                     wave.append(call)
-                    owners.update(call_owners)
                 else:
                     remaining.append(call)
+                # A later call must not overtake an earlier, blocked call
+                # for the same owner, even when it could join this wave.
+                owners.update(call_owners)
             parts.extend(
                 await asyncio.gather(
-                    *(run_blocking(admission_executor, self._authorize_call, call, expired, observed) for call in wave)
+                    *(
+                        run_blocking(
+                            admission_executor,
+                            self._authorize_call,
+                            call,
+                            expired,
+                            observed,
+                            waits,
+                            recheck=recheck,
+                            sent=sent,
+                        )
+                        for call in wave
+                    )
                 )
             )
             pending = remaining
@@ -552,6 +802,8 @@ class Pump:
         if cycle is not None:
             cycle[0] = True
         claimed = leases
+        scheduler = self.scheduler
+        self._held.update((v.item.segment_id, (scheduler, v)) for v in claimed)
         done = asyncio.Event()
         lost: set[str] = set()
         renew = asyncio.create_task(self._renew(leases, done, lost))
@@ -566,6 +818,11 @@ class Pump:
             required = [
                 v for v in leases if v.item.requires_compute_admission or cap_dispatch_enabled(v.item.owner_id, 'batch')
             ]
+            # Send times of this flight's lease-time grants (SCA-5987 PR C), on this process's
+            # monotonic clock. Per flight and per lease, so a re-leased unit never inherits one.
+            grant_sent: dict[str, float] = {}
+            # Only Python-fenced flights: a Go flight publishes without the persist fence.
+            grant_window_eligible = self._receipts_ineligible(leases) is None
             if required:
                 receipt = {}
                 try:
@@ -573,11 +830,12 @@ class Pump:
                         self.authorize_compute = compute_client_from_env()
                 except Exception:
                     pass  # Missing configuration is a policy denial, never GPU permission.
+                granted_at: dict[str, float] = {}
                 if self.authorize_compute:
                     calls = -(-len(required) // ADMISSION_LEASES_PER_CALL)
                     try:
                         receipt = await asyncio.wait_for(
-                            self._authorize_flight_timed(required),
+                            self._authorize_flight_timed(required, observed=granted_at, sent=grant_sent),
                             timeout=ADMISSION_CALL_TIMEOUT_SECONDS * calls,
                         )
                     except Exception as error:
@@ -586,6 +844,11 @@ class Pump:
                 else:
                     worker_metrics.admission('unconfigured')
                 permitted = set(receipt.get('allowed') or [])
+                # A grant this flight's lease-time admission did not return is no grant.
+                for segment in set(grant_sent) - permitted:
+                    del grant_sent[segment]
+                if permitted:
+                    self._remember_grants(required, {k: v for k, v in granted_at.items() if k in permitted})
                 retries = receipt.get('retry_after') or {}
                 held_reason = receipt.get('held_reason') or {}
                 for lease in required:
@@ -606,6 +869,7 @@ class Pump:
                 if not leases:
                     return 0
             dispatch_kwargs = {}
+            receipts = None
             dispatch_retries = {}
             if any(cap_dispatch_enabled(v.item.owner_id, 'batch') for v in leases):
 
@@ -619,6 +883,10 @@ class Pump:
                     becomes provider permission.
                     """
                     selected = [v for v in leases if v.item.segment_id in segments]
+                    if not isinstance(receipts, GrantReceipts):
+                        # Window off or not offered: this submit rechecks, and
+                        # its grant age is observed here. With GrantReceipts the worker observes at assembly.
+                        self._observe_grants(selected, grant_sent, lost)
                     receipt = {}
                     if self.authorize_compute is not None:
                         receipt = self._authorize_dispatch(selected, loop)
@@ -635,6 +903,9 @@ class Pump:
                     return {segment: (None if segment in permitted else held.get(segment, '')) for segment in segments}
 
                 dispatch_kwargs['authorize_dispatch'] = authorize_dispatch
+                receipts = self._grant_receipts(leases, grant_sent, lost, eligible=grant_window_eligible)
+                if receipts is not None:
+                    dispatch_kwargs['dispatch_receipts'] = receipts
             prepare = getattr(self.worker, 'prepare_first', None)
             if prepare is not None and not (stop_event is not None and stop_event.is_set()):
                 prepared = prepare([v.item for v in leases if v.item.segment_id not in lost])
@@ -713,7 +984,7 @@ class Pump:
                             # The HPA sizes on worker_flight: idle-only release must not buy a GPU.
                             (
                                 'worker_flight_deep'
-                                if all(v.item.priority == Priority.DEEP for v in leases)
+                                if all(v.item.priority >= Priority.DEEP for v in leases)
                                 else 'worker_flight'
                             ),
                             sync_executor,
@@ -765,6 +1036,10 @@ class Pump:
             except Exception as error:
                 logger.error('event=batch_chain outcome=retry exception_type=%s', type(error).__name__)
                 results = []
+            finally:
+                if receipts is not None:
+                    # A closed flight drops its grants.
+                    receipts.close()
             result_map = {v.segment_id: v for v in results}
             for segment, result in result_map.items():
                 if isinstance(result, HeldWork) and segment in dispatch_retries:
@@ -812,9 +1087,32 @@ class Pump:
                         await _drain_task(cleanup)
                         raise
             finally:
+                self._forget_grants(claimed)
+                for lease in claimed:
+                    # A later flight may have re-claimed this segment; keep its entry.
+                    if self._held.get(lease.item.segment_id, (None, None))[1] is lease:
+                        del self._held[lease.item.segment_id]
                 self._normal_flights -= 1
                 done.set()
                 await _drain_task(asyncio.shield(renew))
+
+    async def refund_held(self) -> int:
+        """Shutdown deadline: hand back every lease a flight still holds.
+
+        Like the fatal-GPU path, the refund charges no attempt and makes the
+        unit claimable again at once. Each defer is fenced by its token, so a
+        flight that already published (or lost its lease) is untouched, and
+        the abandoned flight's own later publication is refused.
+        """
+        refunded = 0
+        for scheduler, lease in list(self._held.values()):
+            try:
+                if await run_blocking(db_executor, scheduler.defer, lease.item.segment_id, lease.token, time.time(), 1):
+                    refunded += 1
+            except Exception as error:
+                # Lease expiry remains the durable fallback for this unit.
+                logger.error('event=batch_drain_deadline outcome=refund_error exception_type=%s', type(error).__name__)
+        return refunded
 
     async def _release(self, leases: list[LeasedWork]) -> None:
         for lease in leases:
@@ -912,7 +1210,7 @@ class Pump:
                 await self._run_blocking(
                     'publication',
                     db_executor,
-                    self.scheduler.defer,
+                    getattr(self.scheduler, 'defer_authorized', self.scheduler.defer),
                     segment,
                     lease.token,
                     time.time(),

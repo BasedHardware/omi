@@ -42,7 +42,11 @@ final class OmiBleCaptureSession {
             timer?.invalidate()
             timer = nil
         } else if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+            let timer = Timer.scheduledTimer(
+                withTimeInterval: 5.0, repeats: true
+            ) { [weak self] _ in self?.tick() }
+            timer.tolerance = 1.0
+            self.timer = timer
         }
         emit()
     }
@@ -267,5 +271,63 @@ final class OmiCaptureStorageProgress {
     func isActive(_ uuid: String, now: TimeInterval) -> Bool {
         guard let last = lastDataAt[uuid] else { return false }
         return now - last < Self.window
+    }
+}
+
+/// A pendant voice question asked while no Flutter engine runs. After iOS ends the app, CoreBluetooth
+/// relaunches it in the background with no scene, so Dart cannot hear the tap. Native acknowledges
+/// the tap, keeps the question's audio like Dart's voice session (headerless frames, second tap or
+/// 15 s ends it) and saves it for Dart, which sends it once an engine runs.
+struct OmiPendingVoiceQuestion {
+    static let maxSeconds: TimeInterval = 15
+    static let directoryName = "pendant-voice-pending"
+    private static let headerSize = 3
+    // 15 s of 10 ms codec frames, with room for retransmits.
+    private static let maxFrames = 2000
+
+    let peripheralUuid: String
+    let startedAt: Date
+    private(set) var frames: [Data] = []
+
+    init(peripheralUuid: String, startedAt: Date) {
+        self.peripheralUuid = peripheralUuid
+        self.startedAt = startedAt
+    }
+
+    /// Firmware button payload: little-endian UInt32 state, 1 = single tap.
+    static func isSingleTap(_ value: Data) -> Bool { value.starts(with: [1, 0, 0, 0]) }
+
+    mutating func append(packet: Data) {
+        guard packet.count > Self.headerSize, frames.count < Self.maxFrames else { return }
+        frames.append(packet.subdata(in: packet.startIndex + Self.headerSize..<packet.endIndex))
+    }
+
+    /// The file Dart reads, or nil when no audio arrived.
+    func encoded() -> Data? {
+        guard !frames.isEmpty else { return nil }
+        return try? SafeJSON.data(withJSONObject: [
+            "version": 1,
+            "peripheral_uuid": peripheralUuid,
+            "created_at_ms": CheckedIntegerConversion.epochMs(startedAt),
+            "frames": frames.map { $0.base64EncodedString() },
+        ])
+    }
+
+    static func directory(_ files: FileManager = .default) -> URL? {
+        files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    /// Writes the question for Dart. False when it has no audio or the write fails.
+    func save(in directory: URL?) -> Bool {
+        guard let directory, let data = encoded() else { return false }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let name = "\(CheckedIntegerConversion.epochMs(startedAt))-\(UUID().uuidString).json"
+            try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

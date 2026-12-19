@@ -64,18 +64,15 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
             'backend-sync': {
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend-sync'])),
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': '2'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_BACKFILL_ORDER_UID_ALLOWLIST', 'value': 'sensitive-uid-123'},
-                    {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
-                    {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
                 ]
             },
             'backend-sync-backfill': {
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend-sync-backfill'])),
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
-                    {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
-                    {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                 ]
             },
             'backend-integration': {
@@ -100,7 +97,8 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
     )
     assert by_service['backend'].unallowlisted_live_only == ()
     assert by_service['backend-sync'].allowlisted_live_only == (
-        'FAIR_USE_EXEMPT_UIDS',
+        'DREAM_AGENT_FULL_CONTEXT_UIDS',
+        'OMI_BACKEND_SYNC_WORKERS',
         'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
     )
     assert by_service['backend-sync'].unallowlisted_live_only == ()
@@ -161,7 +159,7 @@ def test_drift_check_catches_missing_sync_redrive_flags_and_redacts_values(check
             'backend-sync': {
                 'env': [
                     {'name': 'FIRST_SUMMARY_DEADLINE_ENABLED', 'value': 'true'},
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
                     {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
                 ]
@@ -169,7 +167,7 @@ def test_drift_check_catches_missing_sync_redrive_flags_and_redacts_values(check
             'backend-sync-backfill': {
                 'env': [
                     {'name': 'FIRST_SUMMARY_DEADLINE_ENABLED', 'value': 'true'},
-                    {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': 'sensitive-uid-123'},
+                    {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': 'sensitive-uid-123'},
                     {'name': 'SYNC_DURABLE_REDRIVE_GUARD', 'value': 'true'},
                     {'name': 'SYNC_LEGACY_COMPLETION_CONVERGENCE', 'value': 'true'},
                 ]
@@ -305,7 +303,7 @@ def _sync_env(*, queue: str, repair: str, uid_allowlist: str = '') -> list[dict]
         {'name': 'DEMAND_PROCESSING_UID_ALLOWLIST', 'value': uid_allowlist},
         {'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://handler.example/run'},
         {'name': 'TYPESENSE_HOST', 'valueFrom': {'secretKeyRef': {'name': 'TYPESENSE_HOST', 'key': 'latest'}}},
-        {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': SENSITIVE_UID},
+        {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': SENSITIVE_UID},
     ]
 
 
@@ -358,7 +356,7 @@ def test_replay_2026_10_18_reads_serving_revision_not_template(checker, tmp_path
     assert mismatches['SYNC_TASKS_QUEUE'].expected_hash == checker.value_hash('value', 'sync-jobs')
     assert mismatches['SYNC_TASKS_QUEUE'].target == SERVING_REVISION
     assert sync.missing_from_live == ()
-    assert sync.allowlisted_live_only == ('FAIR_USE_EXEMPT_UIDS',)
+    assert sync.allowlisted_live_only == ('DREAM_AGENT_FULL_CONTEXT_UIDS',)
     assert sync.value_unchecked_keys == 1  # env_var binding without rendered state
     assert sync.status == 'DRIFT'
     # Published fingerprint is the redacted one (a sensitive key is present).
@@ -3831,7 +3829,7 @@ def test_cloud_run_secret_alias_resolves_through_annotation(checker, tmp_path: P
         {'name': 'DEMAND_PROCESSING_UID_ALLOWLIST', 'value': ''},
         {'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://handler.example/run'},
         {'name': 'TYPESENSE_HOST', 'valueFrom': {'secretKeyRef': {'name': 'SHARED_TOKEN', 'key': 'latest'}}},
-        {'name': 'FAIR_USE_EXEMPT_UIDS', 'value': SENSITIVE_UID},
+        {'name': 'DREAM_AGENT_FULL_CONTEXT_UIDS', 'value': SENSITIVE_UID},
     ]
     state = _replay_state(serving_env=serving_env)
     # Annotate both serving revision and template so fingerprints stay comparable.
@@ -4385,3 +4383,32 @@ def test_every_deployed_cloud_run_role_allows_only_its_live_release_stamp(checke
     for result in results:
         assert 'OMI_BACKEND_RELEASE_SHA' in result.allowlisted_live_only
         assert result.unallowlisted_live_only == ('UNEXPECTED_SYNTHETIC_KEY',)
+
+
+def test_dev_drift_requires_exact_sync_routing_overlay(checker, tmp_path: Path) -> None:
+    manifest = _two_service_manifest(tmp_path)
+    manifest.write_text(manifest.read_text().replace('prod:', 'dev:'))
+    url = 'https://worker.example.org/v2/sync-jobs/run'
+    routing = {
+        'SYNC_BACKFILL_TASKS_HANDLER_URL': url,
+        'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE': url,
+        'SYNC_BACKFILL_TASKS_QUEUE': 'backfill',
+    }
+    overlay = tmp_path / 'sync-routing.env'
+    overlay.write_text(''.join(f'{key}={value}\n' for key, value in routing.items()))
+    entries = [{'name': key, 'value': value} for key, value in routing.items()]
+    entries.append({'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://other/run'})
+    state = {'services': {'backend': {'env': []}, 'backend-sync': {'env': entries}}}
+    rendered = tmp_path / 'state.json'
+    rendered.write_text(json.dumps(state))
+    args = dict(env='dev', manifest_path=manifest, rendered_state_path=rendered)
+    with pytest.raises(ValueError, match='does not bind'):
+        checker.expected_cloud_run_env(**args)
+    _, _, expected = checker.expected_cloud_run_env(**args, sync_routing_env_file=overlay)
+    for entry in entries:
+        assert expected['backend-sync'][entry['name']] == checker.env_entry_hash(entry)
+
+    entries[0]['value'] = 'https://stale.example.org/v2/sync-jobs/run'
+    rendered.write_text(json.dumps(state))
+    with pytest.raises(ValueError, match='contradicts the manifest'):
+        checker.expected_cloud_run_env(**args, sync_routing_env_file=overlay)

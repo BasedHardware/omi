@@ -25,6 +25,7 @@ import re
 from typing import Optional
 
 SYNC_CLOCK_RUN_FIELD = 'sync_clock_run'
+ESTIMATED_POLICY = 'estimated_source_isolated_v1'
 
 # Lowercase alphanumeric, bounded: the run is a client nonce, never user text.
 # Only the part directly before the trailing timestamp counts, so a device name

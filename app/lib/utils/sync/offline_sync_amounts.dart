@@ -61,8 +61,18 @@ bool walIsSyncable(Wal wal) => switch (wal.syncDisplayState) {
 /// says which conversation the audio belongs to, not that its transcript holds
 /// every second, so these copies are shown as "being checked", never as saved,
 /// and they still upload. Display only; custody and upload never read this.
+///
+/// A recording the server last answered with the record wait ([Wal.recordWaitCopy])
+/// is the same thing without the stamp: the server's own record of that conversation
+/// holds the audio, and it keeps the phone copy out until it can prove nothing is missing.
 bool walIsConversationCopy(Wal wal) =>
-    wal.status == WalStatus.miss && !walIsOnDevice(wal) && (wal.conversationId?.isNotEmpty ?? false);
+    wal.status == WalStatus.miss &&
+    !walIsOnDevice(wal) &&
+    ((wal.conversationId?.isNotEmpty ?? false) || wal.recordWaitCopy);
+
+/// Uploaded recordings still waiting for the server's result ("Uploaded files awaiting results").
+/// A server-held recording ([Wal.serverHeld]) is not waiting for one.
+int uploadsAwaitingResults(Iterable<Wal> uploaded) => uploaded.where((w) => !w.serverHeld).length;
 
 /// Where unsynced audio is sitting right now. Drives the Sync details sheet.
 class SyncPipelineAmounts {
@@ -72,6 +82,9 @@ class SyncPipelineAmounts {
     required this.onPhoneSeconds,
     required this.processingSeconds,
     this.checkingSeconds = 0,
+    this.uploadedCount = 0,
+    this.allowanceHeldCount = 0,
+    this.allowanceHeldSeconds = 0,
   });
 
   factory SyncPipelineAmounts.of(Iterable<Wal> wals, {int? nowSeconds}) =>
@@ -79,10 +92,16 @@ class SyncPipelineAmounts {
 
   factory SyncPipelineAmounts.fromPending(Iterable<Wal> wals) {
     var onDeviceSeconds = 0, onDeviceBytes = 0, onPhoneSeconds = 0, processingSeconds = 0, checkingSeconds = 0;
+    var uploadedCount = 0, allowanceHeldCount = 0, allowanceHeldSeconds = 0;
     for (final w in wals) {
       final seconds = w.seconds > 0 ? w.seconds : 0;
       if (w.status == WalStatus.uploaded) {
         processingSeconds += seconds;
+        uploadedCount++;
+        if (w.allowanceHeldByServer) {
+          allowanceHeldCount++;
+          allowanceHeldSeconds += seconds;
+        }
       } else if (w.status == WalStatus.miss && walIsSyncable(w)) {
         if (walIsOnDevice(w)) {
           onDeviceSeconds += seconds;
@@ -100,6 +119,9 @@ class SyncPipelineAmounts {
       onPhoneSeconds: onPhoneSeconds,
       processingSeconds: processingSeconds,
       checkingSeconds: checkingSeconds,
+      uploadedCount: uploadedCount,
+      allowanceHeldCount: allowanceHeldCount,
+      allowanceHeldSeconds: allowanceHeldSeconds,
     );
   }
 
@@ -109,7 +131,22 @@ class SyncPipelineAmounts {
   /// Every second recorded on the phone and waiting for its upload, copies included.
   /// Storage and support figures use this total.
   final int onPhoneSeconds;
+
+  /// Every uploaded second, held or not.
   final int processingSeconds;
+
+  final int uploadedCount;
+
+  /// The uploads the server holds for the monthly allowance ([Wal.allowanceHeldByServer]),
+  /// part of [uploadedCount] and [processingSeconds]. They wait; they are not transcribing.
+  final int allowanceHeldCount;
+  final int allowanceHeldSeconds;
+
+  /// Uploaded audio the server is turning into conversations: everything uploaded but held audio.
+  int get transcribingSeconds => processingSeconds - allowanceHeldSeconds;
+
+  /// Uploads exist and the server holds every one of them for the allowance.
+  bool get onlyAllowanceHeldUploads => uploadedCount > 0 && allowanceHeldCount == uploadedCount;
 
   /// The part of [onPhoneSeconds] that is copies of conversations the server already
   /// created ([walIsConversationCopy]), being checked.

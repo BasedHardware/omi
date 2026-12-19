@@ -79,10 +79,16 @@ async def test_wait_subscribes_before_snapshot_and_replays_multiple_completed_jo
     class Redis:
         pubsub = Subscription
 
+        async def mget(self, keys):
+            finished = {sync_jobs.receipt_note_key('owner', job) for job in jobs if jobs[job] == 'completed'}
+            return ['1' if key in finished else None for key in keys]
+
     async def get_redis():
         return Redis()
 
     class Request:
+        headers = {'x-app-version': '1.0.601'}
+
         async def is_disconnected(self):
             return False
 
@@ -102,9 +108,10 @@ async def test_wait_subscribes_before_snapshot_and_replays_multiple_completed_jo
     body = SyncReceiptsWaitRequest(job_ids=['a', 'b', 'c'])
     waiter = asyncio.create_task(sync.wait_for_sync_receipts(body, Request(), 'owner'))
     await asyncio.wait_for(listening.wait(), 2)
-    assert len(snapshots) == 3
+    assert snapshots == []
     jobs.update(b='completed', c='completed')
     messages.put_nowait({'type': 'message', 'data': 'b'})
     result = await asyncio.wait_for(waiter, 2)
-    assert {x['job_id'] for x in result['receipts']} == {'b', 'c'}
-    assert await sync.wait_for_sync_receipts(body, Request(), 'owner') == result
+    assert [x['job_id'] for x in result['receipts']] == ['b']
+    replay = await sync.wait_for_sync_receipts(body, Request(), 'owner')
+    assert {x['job_id'] for x in replay['receipts']} == {'b', 'c'}

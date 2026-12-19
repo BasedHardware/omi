@@ -25,6 +25,12 @@ Three guards:
    call-specific SEMANTICS_ALLOWLIST, including in existing/unchanged files (#23400).
    Merge-base debt and inline allow comments cannot suppress this rule.
 
+4. The same per-file no-increase ratchet over iOS Swift main-thread I/O in changed
+   app/ios/Runner/**/*.swift files: synchronous UserDefaults writes, JSON encode/decode and
+   volume-capacity queries count unless they sit lexically inside an explicit background-queue
+   closure (`<queue>.async {`, `.asyncAfter(...) {`, `Task.detached {`) whose innermost
+   enclosing queue closure is not `DispatchQueue.main` / `MainActor.run`.
+
 Escape hatch: on the offending line (for a proxy hook, its declaration line) or on the line
 directly above it, write
     // omi-perf-allow: <rule-id> -- <reason>
@@ -52,6 +58,8 @@ APP_ROOT = "app/lib/"
 MAIN_DART = "app/lib/main.dart"
 EXCLUDED_PREFIXES = ("app/lib/gen/", "app/lib/l10n/")
 EXCLUDED_SUFFIXES = (".g.dart", ".gen.dart", ".freezed.dart", ".mocks.dart")
+SWIFT_ROOT = "app/ios/Runner/"
+SWIFT_EXCLUDED_SUFFIXES = (".g.swift",)
 ALLOW = re.compile(r"//\s*omi-perf-allow:\s*([\w\-, ]+?)\s+--\s+\S")
 
 SYNC_IO_METHODS = (
@@ -78,6 +86,7 @@ class Rule:
     # Only files whose repo path matches count for this rule.
     path_filter: re.Pattern[str] | None = None
     absolute: bool = False
+    language: str = "dart"
 
 
 def _call_args(text: str, open_paren: int) -> str:
@@ -162,6 +171,12 @@ RULES: tuple[Rule, ...] = (
         accept=lambda text, match: _in_ui_scope(text, match.start(), "list"),
     ),
     Rule(
+        "wal-index-sha256",
+        re.compile(r"\b_?sha256\s*\.\s*(?:convert|bind|startChunkedConversion)\s*\("),
+        "avoid per-save SHA-256 over index bytes (#27165); document a bounded input at the call site",
+        path_filter=re.compile(r"^app/lib/utils/wal_index_worker\.dart$"),
+    ),
+    Rule(
         "sync-file-io",
         re.compile(rf"\.(?:{SYNC_IO_METHODS})\s*\("),
         "the async File/Directory API (await file.readAsString(), dir.list(), FileStat.stat)",
@@ -201,12 +216,42 @@ RULES: tuple[Rule, ...] = (
         re.compile(r"\bshrinkWrap\s*:\s*true\b"),
         "a sliver (CustomScrollView + SliverList); shrinkWrap lays out every child up front",
     ),
+    Rule(
+        "swift-userdefaults-write-on-main",
+        re.compile(r"\bUserDefaults\.standard\.set\s*\(|\bdefaults\.set\s*\(|\bSafeDefaults\.(?:store|setPlistRecords)\s*\("),
+        "write UserDefaults from a serial background queue (`queue.async { ... }`); keep the main thread for UI",
+        accept=lambda text, match: not _swift_off_main(text, match.start()),
+        language="swift",
+    ),
+    Rule(
+        "swift-sync-json-on-main",
+        re.compile(
+            r"\bSafeJSON\.data\s*\(|\bJSONSerialization\.(?:data|jsonObject)\s*\("
+            r"|\bJSONEncoder\s*\(\s*\)\s*\.encode\s*\(|\bJSONDecoder\s*\(\s*\)\s*\.decode\s*\("
+        ),
+        "encode/decode on a background queue (`queue.async { ... }` / `Task.detached`) and hop back to main with the result",
+        accept=lambda text, match: not _swift_off_main(text, match.start()),
+        language="swift",
+    ),
+    Rule(
+        "swift-sync-disk-space-on-main",
+        re.compile(r"\bvolumeAvailableCapacity(?:For\w+Usage)?Key\b|\battributesOfFileSystem\s*\("),
+        "query volume capacity on a background queue (`DispatchQueue.global(qos: .utility).async { ... }`)",
+        accept=lambda text, match: not _swift_off_main(text, match.start()),
+        language="swift",
+    ),
 )
 RULE_IDS: tuple[str, ...] = tuple(rule.id for rule in RULES)
 PROXY_HOOK_RULE = "proxy-hook-notify"
 
 
+def is_swift_source(path: str) -> bool:
+    return path.startswith(SWIFT_ROOT) and path.endswith(".swift") and not path.endswith(SWIFT_EXCLUDED_SUFFIXES)
+
+
 def is_contract_source(path: str) -> bool:
+    if is_swift_source(path):
+        return True
     if not path.startswith(APP_ROOT) or not path.endswith(".dart"):
         return False
     if path.startswith(EXCLUDED_PREFIXES) or path.endswith(EXCLUDED_SUFFIXES):
@@ -235,9 +280,12 @@ def _allowed_at(text: str, line_start: int, line_end: int, rule_id: str) -> bool
 def find_hits(text: str, path: str = "app/lib/x.dart") -> dict[str, list[int]]:
     """Map rule id -> 1-based line numbers of every counted hit in [text]."""
     hits: dict[str, list[int]] = {rule_id: [] for rule_id in RULE_IDS}
-    masked = _mask(text)
+    language = "swift" if path.endswith(".swift") else "dart"
+    masked = _mask_swift(text) if language == "swift" else _mask(text)
     semantics_seen: set[tuple[str, str]] = set()
     for rule in RULES:
+        if rule.language != language:
+            continue
         if rule.path_filter is not None and not rule.path_filter.match(path):
             continue
         for match in rule.pattern.finditer(masked):
@@ -286,6 +334,192 @@ def compare(path: str, head_text: str, base_text: str | None) -> list[str]:
                 f"{path}: {rule_id} {base_counts[rule_id]} → {head_count} (lines {lines}{more}); use {fix_for(rule_id)}"
             )
     return regressions
+
+
+# ── Swift main-thread I/O ─────────────────────────────────────────────────────
+
+
+@lru_cache(maxsize=32)
+def _mask_swift(text: str) -> str:
+    """Swift lexical mask: blank comments and string literals, keep `\\(...)` interpolation code.
+
+    Handles nested block comments, multi-line triple-quoted strings and extended `#"..."#` delimiters.
+    Offsets and newlines are preserved.
+    """
+    out = list(text)
+
+    def blank(start: int, end: int) -> None:
+        for pos in range(start, end):
+            if text[pos] != "\n":
+                out[pos] = " "
+
+    def code(index: int, interpolation: bool = False) -> int:
+        depth = 0
+        while index < len(text):
+            if text.startswith("//", index):
+                end = text.find("\n", index)
+                end = len(text) if end < 0 else end
+                blank(index, end)
+                index = end
+            elif text.startswith("/*", index):
+                start, nesting = index, 1
+                index += 2
+                while index < len(text) and nesting:
+                    if text.startswith("/*", index):
+                        nesting += 1
+                        index += 2
+                    elif text.startswith("*/", index):
+                        nesting -= 1
+                        index += 2
+                    else:
+                        index += 1
+                blank(start, index)
+            elif text[index] == '"' or (text[index] == "#" and re.match(r'#+"', text[index:])):
+                hashes = len(re.match(r"#*", text[index:]).group())
+                start = index
+                index += hashes
+                quote = '"""' if text.startswith('"""', index) else '"'
+                index += len(quote)
+                blank(start, index)
+                closer = quote + "#" * hashes
+                escape = "\\" + "#" * hashes
+                while index < len(text):
+                    if text.startswith(closer, index):
+                        blank(index, index + len(closer))
+                        index += len(closer)
+                        break
+                    if text.startswith(escape + "(", index):
+                        blank(index, index + len(escape) + 1)
+                        index = code(index + len(escape) + 1, True)
+                    elif text.startswith(escape, index):
+                        end = min(len(text), index + len(escape) + 1)
+                        blank(index, end)
+                        index = end
+                    elif quote == '"' and text[index] == "\n":
+                        break  # unterminated single-line literal: stop at the line end
+                    else:
+                        blank(index, index + 1)
+                        index += 1
+            elif interpolation and text[index] == ")" and depth == 0:
+                blank(index, index + 1)
+                return index + 1
+            else:
+                if text[index] == "(":
+                    depth += 1
+                elif text[index] == ")":
+                    depth -= 1
+                index += 1
+        return index
+
+    code(0)
+    return "".join(out)
+
+
+def _swift_receiver(masked: str, dot: int) -> str:
+    """The receiver expression ending just before [dot] (identifiers, dots, balanced calls)."""
+    index = dot
+    while index > 0 and masked[index - 1].isspace():
+        index -= 1
+    end = index
+    while index > 0:
+        char = masked[index - 1]
+        if char == ")":
+            depth = 0
+            for back in range(index - 1, -1, -1):
+                if masked[back] == ")":
+                    depth += 1
+                elif masked[back] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        index = back
+                        break
+            else:
+                break
+        elif char.isalnum() or char == "_":
+            index -= 1
+        elif char == ".":
+            index -= 1
+            while index > 0 and masked[index - 1].isspace():
+                index -= 1
+        elif char.isspace():
+            peek = index - 1
+            while peek > 0 and masked[peek - 1].isspace():
+                peek -= 1
+            if peek > 0 and masked[peek - 1] == ".":
+                index = peek - 1
+                while index > 0 and masked[index - 1].isspace():
+                    index -= 1
+            else:
+                break
+        else:
+            break
+    collapsed = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", "()", masked[index:end])
+    return re.sub(r"\s+", "", collapsed)
+
+
+def _swift_closure_is_main_actor(masked: str, brace: int) -> bool:
+    return re.match(r"\{\s*(?:\[[^\]]*\]\s*)?@MainActor\b", masked[brace:]) is not None
+
+
+def _swift_closure_after(masked: str, index: int) -> tuple[int, int] | None:
+    """Span of the closure passed at [index]: `{...}`, `(args) {...}` or `(execute: {...})`."""
+    rest = re.match(r"\s*", masked[index:])
+    index += rest.end()
+    if masked[index : index + 1] == "(":
+        close = _matching(masked, index, "(", ")")
+        inner = re.search(r"\b(?:execute|operation|body)\s*:\s*\{", masked[index:close])
+        if inner:
+            brace = index + inner.end() - 1
+            return brace, _matching(masked, brace, "{", "}")
+        index = close + 1
+        index += re.match(r"\s*", masked[index:]).end()
+    if masked[index : index + 1] == "{":
+        return index, _matching(masked, index, "{", "}")
+    return None
+
+
+@lru_cache(maxsize=32)
+def _swift_queue_spans(masked: str) -> tuple[tuple[int, int, bool], ...]:
+    """(start, end, off_main) for every explicit queue closure.
+
+    Off main: `<queue>.async`/`.asyncAfter` on any receiver except `.main`, and `Task.detached`.
+    On main: `DispatchQueue.main.async/asyncAfter/sync`, `MainActor.run`, `Task { @MainActor`.
+    A plain `Task {` or `<queue>.sync {` is transparent: it inherits its caller's context.
+    """
+    spans: list[tuple[int, int, bool]] = []
+    for match in re.finditer(r"\.\s*(async|asyncAfter|sync)\b", masked):
+        receiver = _swift_receiver(masked, match.start())
+        if not receiver:
+            continue
+        on_main = re.search(r"(?:^|\.)main$", receiver) is not None
+        if match.group(1) == "sync" and not on_main:
+            continue
+        span = _swift_closure_after(masked, match.end())
+        if span:
+            spans.append((span[0], span[1], not on_main))
+    for match in re.finditer(r"\bTask\s*\.\s*detached\b", masked):
+        span = _swift_closure_after(masked, match.end())
+        if span:
+            spans.append((span[0], span[1], not _swift_closure_is_main_actor(masked, span[0])))
+    for match in re.finditer(r"\bMainActor\s*\.\s*run\b", masked):
+        span = _swift_closure_after(masked, match.end())
+        if span:
+            spans.append((span[0], span[1], False))
+    for match in re.finditer(r"(?<![\w.])Task\b(?:\s*<[^>{]*>)?", masked):
+        if re.match(r"\s*\.", masked[match.end() :]):
+            continue
+        span = _swift_closure_after(masked, match.end())
+        if span and _swift_closure_is_main_actor(masked, span[0]):
+            spans.append((span[0], span[1], False))
+    return tuple(sorted(spans))
+
+
+def _swift_off_main(text: str, position: int) -> bool:
+    """True when the innermost explicit queue closure around [position] runs off the main thread."""
+    enclosing = [span for span in _swift_queue_spans(_mask_swift(text)) if span[0] < position < span[1]]
+    if not enclosing:
+        return False
+    return max(enclosing, key=lambda span: (span[0], not span[2]))[2]
 
 
 # ── provider graph ────────────────────────────────────────────────────────────
@@ -885,7 +1119,7 @@ def main(argv: list[str] | None = None) -> int:
             _print_graph_failure(graph_problems)
         if semantics_problems or graph_problems:
             return 1
-        print("OK: no app/lib Dart sources in changed files for INV-PERF-1.")
+        print("OK: no app/lib Dart or app/ios/Runner Swift sources in changed files for INV-PERF-1.")
         return 0
     if not args.base:
         print("FAIL: --base is required for the UI isolate ratchet.")
@@ -914,7 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         return 1
 
-    print(f"OK: INV-PERF-1 — no UI-isolate cost increase across {len(changed)} changed app/lib file(s).")
+    print(f"OK: INV-PERF-1 — no UI-isolate or iOS main-thread I/O increase across {len(changed)} changed file(s).")
     return 0
 
 

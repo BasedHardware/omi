@@ -109,10 +109,14 @@ finally:
     if _rm_mp:
         sys.modules.pop('python_multipart', None)
 
-from fastapi import HTTPException  # noqa: E402
+from fastapi import APIRouter, FastAPI, HTTPException  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+import fakeredis  # noqa: E402
 import pydantic  # noqa: E402
 
+from database import redis_db  # noqa: E402
 from routers.users import SetUserWebhookUrlRequest  # noqa: E402
+from utils import webhooks  # noqa: E402
 
 
 def test_missing_url_returns_422():
@@ -224,3 +228,91 @@ def test_get_missing_webhook_url_validates_as_nullable_response():
 
     assert result == {'url': None}
     assert users_mod.UserWebhookUrlResponse.model_validate(result).url is None
+
+
+@pytest.mark.parametrize(
+    'type_name,url', [('memory_created', 'https://example.com/hook'), ('audio_bytes', 'https://example.com/audio,5')]
+)
+def test_url_only_put_does_not_enable_or_reset_a_disabled_webhook(type_name, url):
+    with (
+        patch.object(users_mod, 'set_user_webhook_url_only_db') as setdb,
+        patch.object(users_mod, 'disable_user_webhook_db') as disable,
+        patch.object(users_mod, 'enable_user_webhook_db') as enable,
+        patch.object(users_mod, 'record_dev_webhook_success') as reset_health,
+    ):
+        result = users_mod.update_user_webhook_endpoint(type_name, SetUserWebhookUrlRequest(url=url), 'u')
+        assert result == {'status': 'ok'}
+        setdb.assert_called_once_with('u', type_name, url)
+        enable.assert_not_called()
+        disable.assert_not_called()
+        reset_health.assert_not_called()
+
+
+def test_url_only_put_clearing_url_disables_delivery():
+    with (
+        patch.object(users_mod, 'set_user_webhook_url_only_db'),
+        patch.object(users_mod, 'disable_user_webhook_db') as disable,
+        patch.object(users_mod, 'enable_user_webhook_db') as enable,
+    ):
+        users_mod.update_user_webhook_endpoint('memory_created', SetUserWebhookUrlRequest(url=''), 'u')
+        disable.assert_called_once_with('u', 'memory_created')
+        enable.assert_not_called()
+
+
+def test_url_only_put_is_registered_and_keeps_legacy_post_behavior():
+    app = FastAPI()
+    # Reuse the real route objects: path, method, payload validation and dependencies.
+    router = APIRouter()
+    router.routes.extend(
+        route for route in users_mod.router.routes if route.path == '/v1/users/developer/webhook/{wtype}'
+    )
+    app.include_router(router)
+    app.dependency_overrides[users_mod.auth.get_current_user_uid] = lambda: 'u'
+    with (
+        patch.object(users_mod, 'set_user_webhook_url_only_db') as setdb,
+        patch.object(users_mod, 'disable_user_webhook_db') as disable,
+        patch.object(users_mod, 'enable_user_webhook_db') as enable,
+        patch.object(users_mod, 'record_dev_webhook_success'),
+        TestClient(app) as client,
+    ):
+        saved = client.put('/v1/users/developer/webhook/realtime_transcript', json={'url': 'https://example.com/hook'})
+        assert saved.status_code == 200, saved.json()
+        assert saved.json()['status'] == 'ok'
+        setdb.assert_called_once()
+        enable.assert_not_called()
+        disable.assert_not_called()
+        legacy = client.post(
+            '/v1/users/developer/webhook/realtime_transcript', json={'url': 'https://example.com/hook'}
+        )
+        assert legacy.status_code == 200
+        enable.assert_called_once()
+
+
+@pytest.mark.parametrize('initial', [None, False, True])
+def test_http_put_then_status_read_preserves_delivery_state(monkeypatch, initial):
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
+    kind = users_mod.WebhookType.realtime_transcript
+    if initial is not None:
+        switch = redis_db.enable_user_webhook_db if initial else redis_db.disable_user_webhook_db
+        switch('u', kind)
+    monkeypatch.setattr(users_mod, 'set_user_webhook_url_only_db', redis_db.set_user_webhook_url_only_db)
+    monkeypatch.setattr(users_mod, 'user_webhook_status_db', redis_db.user_webhook_status_db)
+    monkeypatch.setattr(users_mod, 'webhook_first_time_setup', webhooks.webhook_first_time_setup)
+    app = FastAPI()
+    router = APIRouter()
+    router.routes.extend(
+        route
+        for route in users_mod.router.routes
+        if route.path in ('/v1/users/developer/webhook/{wtype}', '/v1/users/developer/webhooks/status')
+    )
+    app.include_router(router)
+    app.dependency_overrides[users_mod.auth.get_current_user_uid] = lambda: 'u'
+    with TestClient(app) as client:
+        assert (
+            client.put(f'/v1/users/developer/webhook/{kind.value}', json={'url': 'https://example.com/new'}).status_code
+            == 200
+        )
+        status = client.get('/v1/users/developer/webhooks/status')
+        assert status.status_code == 200, status.text
+        assert status.json()[kind.value] is (initial is True)
+        assert redis_db.get_user_webhook_db('u', kind) == 'https://example.com/new'

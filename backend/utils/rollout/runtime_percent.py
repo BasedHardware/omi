@@ -69,7 +69,7 @@ RUNTIME_PERCENT_ERROR_SECONDS = Gauge(
 )
 RUNTIME_PERCENT_VALUE = Gauge(
     'omi_runtime_percent',
-    'Effective runtime rollout percent after the TTL read and nesting clamp, including environment fallback.',
+    'Runtime rollout control after nesting clamp. Go Batch reports the cached control, not admission eligibility.',
     ['name', 'revision', 'revision_name'],
     registry=None,
     multiprocess_mode='liveall',
@@ -90,6 +90,7 @@ class RampSnapshot:
     updated_by: str | None = None
     reason: str | None = None
     error_seconds: float = 0.0
+    expires: float = float('inf')
 
 
 class RampEnvironmentError(ValueError):
@@ -140,6 +141,9 @@ class _RampCache:
         self.error_since: float | None = None
 
     def _refresh(self, done: Future) -> None:
+        # Expiry runs from the read's start: a read that returns, or is installed,
+        # late never extends the life of the value it saw (SCA-9064).
+        started = time.monotonic()
         try:
             env = deployment_env()
             document = self.reader()
@@ -149,10 +153,9 @@ class _RampCache:
             # SDK errors can carry paths and payloads; keep the line content-free.
             logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
             with self.lock:
-                now = time.monotonic()
                 if self.error_since is None:
-                    self.error_since = now
-                self.expires = now + TTL_SECONDS
+                    self.error_since = time.monotonic()
+                self.expires = started + TTL_SECONDS
                 self.inflight = None
             _export(self.snapshot_now())
             done.set_result(None)
@@ -160,7 +163,7 @@ class _RampCache:
         with self.lock:
             self.loaded = loaded
             self.error_since = None
-            self.expires = time.monotonic() + TTL_SECONDS
+            self.expires = started + TTL_SECONDS
             self.inflight = None
         _export(self.snapshot_now())
         done.set_result(None)
@@ -204,6 +207,7 @@ class _RampCache:
         with self.lock:
             loaded, error_since = self.loaded, self.error_since
             pending = self.inflight is not None
+            expires = self.expires
         error_seconds = 0.0 if error_since is None else max(0.0, time.monotonic() - error_since)
         if loaded is None:
             return RampSnapshot(
@@ -233,6 +237,7 @@ class _RampCache:
             updated_by=doc['updated_by'],
             reason=doc['reason'],
             error_seconds=error_seconds,
+            expires=expires,
         )
 
     def invalidate(self) -> None:
@@ -259,7 +264,7 @@ def runtime_revision() -> str:
 
 
 def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
-    """The same runtime read and env parsers as the consuming config predicates.
+    """Export numeric controls using the consuming config parsers.
 
     Export the numeric controls even when a UID cohort/enable switch prevents a
     particular request from using them. Invalid summary config stays NaN so a
@@ -278,6 +283,13 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
+        # Idle scrapes can be 60s apart. Report the last Firestore control while
+        # refreshing; only admission needs a grant younger than the 30s TTL.
+        store.GO_BATCH_BUCKET_PERCENT: (
+            snapshot.percents.get(store.GO_BATCH_BUCKET_PERCENT, math.nan)
+            if snapshot.source == 'firestore'
+            else percent(store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source == 'lkg' else 0.0)
+        ),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.
         'first-summary': 100.0,
@@ -287,9 +299,9 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
             percent('batch-vendor-routing', parse_percent(os.getenv('BATCH_VENDOR_ROUTING_PERCENT', '0'))), batch
         ),
         'new-owner-cell1': percent('new-owner-cell1', owner_default),
-        # Telemetry only. Go admission reads this name strictly (no last-known-good) in
-        # utils/rollout/go_finalization_admission.py and opens only at exactly 100.
+        # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
         'go-finalization': percent('go-finalization', 0.0),
+        store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
     }
 
 
@@ -386,6 +398,10 @@ def runtime_percent(name: str, *, env_default: float) -> float:
 
 
 def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
+    if name == store.GO_BATCH_BUCKET_PERCENT and (
+        snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
+    ):
+        return env_default
     if snapshot.source == 'pending':
         return 0.0
     return snapshot.percents.get(name, env_default)

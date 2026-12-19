@@ -30,6 +30,8 @@ import hashlib
 from typing import Any, Callable, TypeVar
 
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
+from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -44,6 +46,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 
+from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -55,6 +58,7 @@ from database.batch_pipeline_store import (
     is_policy_hold,
     is_queue_dispositioned,
 )
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # The shared queue predicate import creates no Firestore client.
@@ -129,6 +133,7 @@ class CustomerData:
 
 
 def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, after=None):
+    capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
     selected = [
         row
         for (table, _), row in rows.items()
@@ -138,7 +143,7 @@ def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, af
         and (owner_key is None or row.get('owner_key') == owner_key)
         and (priority is None or row.get('priority') == priority)
         and type(row.get('capture_at')) in (int, float)
-        and now - 14400 <= row['capture_at'] <= now
+        and capture_start_floor <= row['capture_at'] <= now
         and (after is None or (row['capture_at'], row['segment_id']) < tuple(after))
     ]
     return deepcopy(sorted(selected, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)[:limit])
@@ -167,7 +172,10 @@ class SimTransaction:
         # Same refusals as FirestoreTransaction.put/patch (conformance: tests/integration/test_store_conformance.py).
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -182,8 +190,8 @@ class SimTransaction:
     def first_pending(self, owner_key: str) -> dict | None:
         return self.store.first_pending(owner_key)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return self.store.pending_page(owner_key, limit)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return self.store.pending_page(owner_key, limit, after=after)
 
     def fresh_first_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=False)
@@ -273,13 +281,14 @@ class SimStore:
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         rows = sorted(
             (row['capture_at'], key)
             for (table, key), row in self.rows.items()
             if table == 'jobs'
             and row.get('state') == 'allowance_held'
             and (owner_key is None or row['owner_key'] == owner_key)
+            and (before is None or row['capture_at'] < before)
             and (after is None or (row['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
@@ -303,6 +312,18 @@ class SimStore:
         candidates.sort()
         return [segment_id for _, segment_id in candidates[: max(1, min(limit, 100))]]
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        if state not in _DUE_FIELDS:
+            raise ValueError('only recoverable states may be scanned')
+        field = _DUE_FIELDS[state]
+        candidates = []
+        for segment_id in self._by_state.get(state, ()):
+            value = self.rows[('jobs', segment_id)].get(field)
+            if value is not None and value <= now and (after is None or (value, segment_id) > tuple(after)):
+                candidates.append((value, segment_id))
+        candidates.sort()
+        return [(segment_id, value) for value, segment_id in candidates[: max(1, min(limit, 100))]]
+
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
 
@@ -325,16 +346,21 @@ class SimStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Mirrors database.batch_pipeline_store.ready_for_capacity."""
-        return sum(
+        limit = ready_count_cap(cap)
+        count = sum(
             1
             for segment_id in self._by_state.get('ready', ())
             if (row := self.rows[('jobs', segment_id)]).get('priority') == priority
             and row.get('merge_pending') is True
             and (row.get('compute_decision') or {}).get('outcome') in {'unattempted', 'allowed'}
             and row.get('available_at', float('inf')) <= now
+            and (since is None or row['available_at'] > since)
         )
+        return count if limit is None else min(count, limit)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         """Mirrors database.batch_pipeline_store.oldest_admissible_ready."""
@@ -348,7 +374,7 @@ class SimStore:
                 return enqueued_at
         return None
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Mirrors database.batch_pipeline_store.aged_ready."""
         rows = sorted(
             (row['overflow_due_at'], segment_id, row)
@@ -356,6 +382,7 @@ class SimStore:
             if isinstance((row := self.rows[('jobs', segment_id)]).get('overflow_due_at'), (int, float))
             and (row.get('compute_decision') or {}).get('outcome') == 'unattempted'
             and row['overflow_due_at'] <= now
+            and (after is None or (row['overflow_due_at'], segment_id) > tuple(after))
         )
         return [dict(row) for _, _, row in rows[: max(1, min(limit, AGED_READY_SCAN_LIMIT))]]
 
@@ -387,7 +414,7 @@ class SimStore:
     ) -> list[str]:
         from config.batch_pipeline import control_candidate_fanout
 
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         prefix = f'p{priority}_'
         rows = [(self.rows['control', key], key) for key in self._controls]
@@ -415,11 +442,38 @@ class SimStore:
             job.get('privacy_generation'),
         ):
             return False
-        revoked = {**job, 'state': 'privacy_blocked', 'token': '', 'lease_until': 0.0, 'privacy_blocked_at': now}
-        if job['state'] in PROVIDER_STATES:
-            revoked['merge_pending'] = False
+        revoked = {
+            **job,
+            'state': 'privacy_blocked',
+            'token': '',
+            'lease_until': 0.0,
+            'privacy_blocked_at': now,
+            'merge_pending': False,
+        }
         self.apply(('jobs', segment_id), revoked)
         return True
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Model of database/batch_pipeline_recovery.retire_deleted_conversation_head."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        job = self.rows.get(('jobs', segment_id), {})
+        if job.get('state') != 'ready' or job.get('token'):
+            return None
+        if self.rows.get(('queues', f"{job['priority']}_{job['owner_key']}"), {}).get('head') != segment_id:
+            return None
+        client = self.customer.client
+        transaction = client.transaction()
+        try:
+            reason = retirable_head_reason(client, transaction, job)
+        finally:
+            client.transactions.clear()
+        if reason is None:
+            return None
+        self.run(lambda tx: unlink_ready_in_transaction(tx, job))
+        self.apply(('jobs', segment_id), {**job, **deleted_head_update(now, reason)})
+        return reason.value
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Model of cancel_fenced_recovery: revocation-only write allowed after privacy rejects ordinary writes."""
@@ -453,6 +507,20 @@ class SimStore:
         self.apply(('jobs', segment_id), {**job, 'available_at': float(until)})
         return True
 
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.defer_privacy_blocked_overflow (overflow_due_at only)."""
+        job = self.rows.get(('jobs', segment_id))
+        if not job or not overflow_defer_due(job, now):
+            return False
+        if not self.customer.blocked(
+            job['owner_id'],
+            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job.get('privacy_generation'),
+        ):
+            return False
+        self.apply(('jobs', segment_id), {**job, **overflow_privacy_defer_update(until)})
+        return True
+
     # -- Query helpers --------------------------------------------------
     def packing_candidates(self, owner_key: str) -> list[dict]:
         rows = sorted(
@@ -465,11 +533,12 @@ class SimStore:
             result.append({field: deepcopy(row[field]) for field in batch_packing.JOB_FIELDS if field in row})
         return result
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        rows = sorted(
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        keys = (
             (self.rows[('jobs', segment_id)]['capture_at'], segment_id)
             for segment_id in self._pending_by_owner.get(owner_key, ())
         )
+        rows = sorted(key for key in keys if after is None or key > after)
         return [deepcopy(self.rows[('jobs', segment_id)]) for _, segment_id in rows[: max(1, min(limit, 160))]]
 
     def first_pending(self, owner_key: str, *, ready_only: bool = False) -> dict | None:
@@ -585,13 +654,16 @@ class SimStore:
         scope.pop('snapshots', None)
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
         due = (
             obligation
             for (table, key), row in self.rows.items()
             if table == 'results'
             and (obligation := outbox.due_obligation(key, row)) is not None
             and obligation.due_at <= now
+            and (due_after is None or obligation.due_at > due_after)
         )
         return sorted(due, key=lambda row: (row.due_at, row.key.segment_id))[: max(1, min(limit, 200))]
 
@@ -651,7 +723,7 @@ class SimStore:
         return owners
 
     def service_frontier(self, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         name = f'p{priority}_service'
         values = [self.rows[('control', key)][name] for key in self._controls if name in self.rows[('control', key)]]

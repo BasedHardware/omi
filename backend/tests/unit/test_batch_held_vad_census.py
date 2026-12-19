@@ -44,8 +44,7 @@ def test_ordinary_saved_zero_is_evidence_but_never_erases_speech(
     row(client)['measured_held_vad_speech_seconds'] = prior
     job = recovery.protocol.prepare('bad', binding.owner_id, 100)
     assert recovery.protocol.start('bad', job['recovery']['token'], 100, provider='modulate')
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     assert recovery.recover('bad', binding.owner_id) == expected
     assert row(client)['measured_held_vad_speech_seconds'] == (0 if prior is None else prior)
     assert bool(row(client).get('result')) == (expected == 'reconciled')
@@ -209,8 +208,7 @@ def test_paid_saved_zero_never_erases_speech(setup, monkeypatch, legacy_dependen
     job = protocol.prepare('bad', binding.owner_id, 'plan', old, 100)
     assert protocol.start('bad', job['speech_redrive']['token'], 'plan', 100)
     row(client)['measured_held_vad_speech_seconds'] = prior
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     assert redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV) == expected
     assert row(client)['measured_held_vad_speech_seconds'] == (0 if prior is None else prior)
     artifacts.fetch_audio.assert_not_called()

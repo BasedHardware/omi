@@ -859,6 +859,12 @@ def get_action_items_by_conversation(
     return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields)
 
 
+def has_completed_action_item(uid: str) -> bool:
+    """Whether the owner ever completed a task: one limit-1 read on the single-field ``completed`` index."""
+    query = db.collection('users').document(uid).collection(action_items_collection)
+    return bool(query.where(filter=FieldFilter('completed', '==', True)).select([]).limit(1).get())
+
+
 def get_action_items_count_by_conversation(uid: str, conversation_id: str) -> Dict[str, int]:
     """Return total / completed / incomplete action-item counts for one conversation.
 
@@ -982,6 +988,28 @@ def update_action_item(
     return FirestoreActionItems(uid, firestore_client=db).update_document(
         action_item_id, update_data, expected_chat_state=expected_chat_state
     )
+
+
+def mirror_completion_to_conversation(
+    uid: str, action_item_id: str, completed: Any, task: Optional[Dict[str, Any]] = None
+) -> None:
+    """A task ticked anywhere (the Tasks page, chat, a reminder sync) is the same commitment its
+    conversation lists in its own copy: keep that copy in step, or the conversation goes on showing
+    it open. Called after a write that changed the task (the store's writes, a chat edit's undo), with
+    the row already read where there is one. The task's own write has landed and never fails because of this."""
+    if type(completed) is not bool:
+        return
+    try:
+        from database import conversations as conversations_db
+
+        task = task or get_action_item(uid, action_item_id) or {}
+        conversation_id = task.get('conversation_id')
+        if conversation_id:
+            conversations_db.set_task_completion_on_action_items(
+                uid, conversation_id, action_item_id, task.get('description'), completed
+            )
+    except Exception as exc:
+        logger.error(f'Failed to mirror task completion to its conversation: {exc}')
 
 
 @after_write('action_items')
@@ -1597,6 +1625,9 @@ class FirestoreActionItems:
             if updated:
                 if changed:
                     self._post_commit(lambda: bump_action_items_list_version(uid))
+                    self._post_commit(
+                        lambda: mirror_completion_to_conversation(uid, action_item_id, update_data.get('completed'))
+                    )
                 if update_data.get('completed') is True:
                     self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
             return updated
@@ -1622,6 +1653,11 @@ class FirestoreActionItems:
         if update_data.get('completed') is True:
             self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
+        self._post_commit(
+            lambda: mirror_completion_to_conversation(
+                uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
+            )
+        )
         return True
 
     def restore_channel_document(
@@ -1863,6 +1899,11 @@ class FirestoreActionItems:
             result.updated_ids.append(entry['id'])
             if update_data.get('completed') is True:
                 self._post_commit(lambda item_id=entry['id']: _record_followup_completion(uid, item_id))
+            self._post_commit(
+                lambda item_id=entry['id'], done=update_data.get('completed'): mirror_completion_to_conversation(
+                    uid, item_id, done
+                )
+            )
         if result.updated_ids:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return result
@@ -2045,6 +2086,11 @@ class FirestoreActionItems:
         self._transaction_write(self.transaction, 'update', ref, payload)
         self._save_receipt(owner, mutation_id, digest, True)
         self._post_commit(lambda: bump_action_items_list_version(self.space_id))
+        self._post_commit(
+            lambda: mirror_completion_to_conversation(
+                self.space_id, action_item_id, payload.get('completed'), {**current, 'id': action_item_id}
+            )
+        )
         if payload.get('completed') is True:
             self._post_commit(lambda: _record_followup_completion(self.space_id, action_item_id))
         return True

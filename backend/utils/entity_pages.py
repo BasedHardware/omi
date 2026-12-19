@@ -16,7 +16,17 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
 from database import transcript_multipart
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
+from models.memory_apply import ApplyStatus, WriterAdmissionError, WriterMode
+from models.product_memory import LedgerWriteReason, MemorySubjectScope
 from models.review import EntityRef, ReviewItem
+from utils.memory.canonical_memory_adapter import (
+    extraction_memory_id,
+    mint_direct_user_write_authority,
+    write_canonical_external_memory,
+)
+from utils.memory.knowledge_ledger import LedgerProvenance, evidence_id_for_ledger_provenance, save_fact
+from utils.memory.memory_system import ensure_canonical_apply_control_state
+from utils.memory.required_promotion import required_processing_payload
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 MAX_RELATED = 30
@@ -270,6 +280,30 @@ def conversation_entities(uid: str, conversation_id: str) -> list[EntityRef]:
     return sorted(refs.values(), key=lambda ref: (ref.type == 'person', ref.name.casefold(), ref.entity_id))[:4]
 
 
+def _pending_identity_question(uid: str, identities: list[str]) -> ReviewItem | None:
+    from utils.review import dream_visible
+
+    if not store.remaining_today(uid):
+        return None
+    show_dream = None
+    for proposal in store.list_proposals(uid):
+        if proposal['item']['kind'] != 'same_person':
+            continue
+        item = ReviewItem.model_validate(proposal['item'])
+        if not item.same_person or not {item.same_person.left.entity_id, item.same_person.right.entity_id}.intersection(
+            identities
+        ):
+            continue
+        if store.proposal_record_is_dream_origin(uid, proposal):
+            if show_dream is None:
+                show_dream = dream_visible(uid)
+            if not show_dream:
+                continue
+        if store.offer_item(uid, item, proposal.get('source', {}), proposal['evidence_version']):
+            return item
+    return None
+
+
 def get_entity_page(uid: str, entity_id: str) -> EntityPage:
     node = resolve_entity(uid, entity_id)
     entity_id = node['entity_id']
@@ -354,17 +388,7 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
                     duration_seconds=max(0, int((end - start).total_seconds())),
                 )
             )
-    pending = None
-    for proposal in store.list_proposals(uid):
-        if proposal['item']['kind'] == 'agent_proposal':
-            continue
-        item = ReviewItem.model_validate(proposal['item'])
-        if item.same_person and {item.same_person.left.entity_id, item.same_person.right.entity_id}.intersection(
-            identities
-        ):
-            if store.offer_item(uid, item, {}, proposal['evidence_version']):
-                pending = item
-                break
+    pending = _pending_identity_question(uid, identities)
     return EntityPage(
         entity_id=entity_id,
         type=node['type'],
@@ -397,27 +421,62 @@ def write_entity_summary(uid: str, entity_id: str, summary: str, *, updated_at: 
 def save_user_fact(
     uid: str, entity_id: str, text: str, *, action_id: str | None = None, predicate: str | None = None
 ) -> str:
-    """Canonical direct-user append, authority 600; never a legacy projection write."""
-    from models.product_memory import LedgerWriteReason, MemorySubjectScope
-    from utils.memory.canonical_memory_adapter import mint_direct_user_write_authority
-    from utils.memory.knowledge_ledger import LedgerProvenance, save_fact
-
+    """Append a private user assertion through the owner's admitted canonical writer."""
+    client = store.client()
+    mode = ensure_canonical_apply_control_state(uid, db_client=client).writer_mode
+    provenance = LedgerProvenance(
+        source_id=entity_id, source_type='explicit_user_statement', action_id=action_id or uuid4().hex
+    )
+    if mode == WriterMode.compatibility:
+        # An initial append has no superseded row. Apply classifies it by schema
+        # even with direct-user authority, so keep this payload free of ledger fields.
+        payload = required_processing_payload(
+            {
+                'id': extraction_memory_id(
+                    uid=uid, source_id=provenance.action_id, content=text, subject_entity_id=entity_id
+                ),
+                'content': text,
+                'manually_added': True,
+                'visibility': 'private',
+                'subject_scope': MemorySubjectScope.third_party.value,
+                'subject_entity_id': entity_id,
+                'predicate': predicate,
+                'evidence': [
+                    {
+                        'evidence_id': evidence_id_for_ledger_provenance(uid, provenance),
+                        'source_id': provenance.source_id,
+                        'source_type': provenance.source_type,
+                    }
+                ],
+            },
+            source_surface='entity_correction',
+        )
+        return write_canonical_external_memory(uid, payload, db_client=client)
+    if mode != WriterMode.ledger:
+        raise WriterAdmissionError('No entity fact writer is admitted')
     return save_fact(
         uid,
         text,
-        provenance=LedgerProvenance(
-            source_id=entity_id, source_type='explicit_user_statement', action_id=action_id or uuid4().hex
-        ),
+        provenance=provenance,
         write_reason=LedgerWriteReason.direct_user_statement,
         subject_entity_id=entity_id,
         subject_scope=MemorySubjectScope.third_party,
         predicate=predicate,
         user_asserted=True,
-        db_client=store.client(),
+        db_client=client,
         _direct_user_authority=mint_direct_user_write_authority(),
     )
 
 
 def correct_entity(uid: str, entity_id: str, text: str) -> None:
     node = resolve_entity(uid, entity_id)
-    save_user_fact(uid, node['entity_id'], text)
+    try:
+        save_user_fact(uid, node['entity_id'], text)
+    except RuntimeError as exc:
+        # A mode change after planning is returned by apply as invalid_patch.
+        # The adapter only preserves its admission reason in the exception text.
+        if str(exc).startswith(f'canonical write failed: {ApplyStatus.invalid_patch} (') and (
+            ' writer is not admitted while writer mode is ' in str(exc)
+        ):
+            raise WriterAdmissionError('Entity fact writer admission changed') from exc
+        raise

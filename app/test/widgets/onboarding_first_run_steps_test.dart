@@ -120,6 +120,55 @@ void main() {
       expect(source.requested, isEmpty);
       expect(next, 1);
     });
+
+    for (final locale in ['en', 'de', 'ja', 'ar', 'th']) {
+      testWidgets('largest text on a narrow phone in $locale: both buttons at full size, each reachable and tappable',
+          (tester) async {
+        tester.view.physicalSize = const Size(640, 1136);
+        tester.view.devicePixelRatio = 2;
+        tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (final next in ['allow', 'not_now']) {
+          var left = 0;
+          final source = _Source(OmiPermissionStatus.askable);
+          await tester.pumpWidget(MaterialApp(
+            locale: Locale(locale),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: PermissionPrimingStep(
+                key: UniqueKey(),
+                permission: OnboardingPermission.notifications,
+                goNext: () => left++,
+                source: source,
+              ),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+
+          for (final action in ['allow', 'not_now']) {
+            final button = find.byKey(Key('permission_priming_${action}_notifications'));
+            await tester.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).first);
+            await tester.pumpAndSettle();
+            final label = find.descendant(of: button, matching: find.byType(Text));
+            expect(MediaQuery.textScalerOf(tester.element(label)).scale(10) / 10, closeTo(3.1, 0.001),
+                reason: '$action label is not at the reader\'s size');
+            expect(tester.getRect(button).height, greaterThanOrEqualTo(tester.getRect(label).height));
+          }
+
+          final button = find.byKey(Key('permission_priming_${next}_notifications'));
+          await tester.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).first);
+          await tester.pumpAndSettle();
+          await tester.tap(button);
+          await tester.pump();
+          await tester.pump();
+          expect(left, 1);
+          expect(source.requested, next == 'allow' ? [OnboardingPermission.notifications] : isEmpty);
+        }
+      });
+    }
   });
 
   group('FirstMemoryStep', () {

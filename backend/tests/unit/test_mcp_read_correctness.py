@@ -65,7 +65,7 @@ def test_mcp_pre_origin_projection_preserves_fetch_bounds_and_conversation_origi
     ]
     monkeypatch.setattr(conversations, 'fetch_conversation_for_detail', lambda *a, **k: stored)
     result = conversations.get_conversation_by_id(
-        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100}
+        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100, 'format': 'segments'}
     )
     projected = result['conversation']
     assert result['truncated']
@@ -168,6 +168,7 @@ def test_batch_honors_twenty_ids_under_large_unicode_payload(monkeypatch):
         'get_mcp_conversations_by_id',
         lambda *a, **k: [card(cid, '漢' * 24000) for cid in ids],
     )
+    # No format: projecting transcript_segments keeps the per-segment format it was written for.
     result = conversations.get_conversations_by_ids(
         OWNER, {'conversation_ids': ids, 'max_chars': 4000, 'fields': ['transcript_segments', 'structured.title']}
     )
@@ -365,9 +366,10 @@ def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
         lambda *a: {'status': 'failed'} if a[-1] == '2026-10-21' else None,
     )
     monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a: 0 if a[1].day == 20 else 120)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', lambda *args, **kwargs: [])
     args = {'start_date': '2026-10-20', 'end_date': '2026-10-22', 'limit': 2}
     first = other.get_daily_summaries(OWNER, args)
-    assert [row['status'] for row in first['daily_summaries']] == ['not_generated', 'failed']
+    assert [row['status'] for row in first['daily_summaries']] == ['pending_next_recap', 'failed']
     second = other.get_daily_summaries(OWNER, {**args, 'cursor': first['next_cursor']})
     assert second['daily_summaries'] == [
         {'date': '2026-10-20', 'status': 'no_recordings', 'generated_at': None, 'timezone': 'UTC'}
@@ -569,7 +571,7 @@ def test_large_account_default_is_bounded_and_never_materializes_all(monkeypatch
     service.read_mcp_filtered.assert_not_called()
 
 
-def test_bounded_window_end_reports_no_pageable_continuation(monkeypatch):
+def test_bounded_window_end_continues_into_the_next_older_window(monkeypatch):
     stored = [
         {'id': f'memory-{i}', 'content': 'Synthetic fact', 'created_at': NOW - timedelta(seconds=i)} for i in range(200)
     ]
@@ -592,10 +594,12 @@ def test_bounded_window_end_reports_no_pageable_continuation(monkeypatch):
         if cursor is None:
             break
 
-    # The bounded window is 150 rows; the last page ends it without a cursor.
-    assert len(seen) == len(set(seen)) == 150
+    # The first 150-row window is full, so its end continues into the older
+    # window; the short second window ends paging without a cursor.
+    assert len(seen) == len(set(seen)) == 200
     assert page['has_more'] is False
     assert page['scan_truncated'] is True
+    assert page['source_window_start'] == 150
     assert 'bounded' in page['coverage']
     assert 'sort=updated_desc' in page['coverage'] and 'no cursor' in page['coverage']
 

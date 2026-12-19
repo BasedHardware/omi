@@ -110,8 +110,8 @@ class DeviceBatteryGroup extends StatelessWidget {
   }
 
   Color get _color {
-    if (batteryLevel > 75) return OmiColors.success;
-    if (batteryLevel > 20) return OmiColors.warning;
+    // Neutral until critical, as iOS shows battery.
+    if (batteryLevel > 20) return OmiColors.textPrimary;
     return OmiColors.danger;
   }
 
@@ -132,15 +132,13 @@ class DeviceBatteryGroup extends StatelessWidget {
 }
 
 /// Shown instead of the device controls while the device is not connected.
-class DeviceDisconnectedCard extends StatelessWidget {
-  const DeviceDisconnectedCard({super.key});
+class DeviceDisconnectedMessage extends StatelessWidget {
+  const DeviceDisconnectedMessage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(OmiSpacing.xxl),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxl, vertical: OmiSpacing.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

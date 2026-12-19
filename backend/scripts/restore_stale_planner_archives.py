@@ -61,6 +61,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.operator_firestore import operator_firestore_database
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.firestore_index_registry import STALE_PLANNER_ARCHIVE_SCAN_QUERY, STALE_PLANNER_RESTORE_REVERT_QUERY
 from database.legal_holds import (
@@ -732,7 +733,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     from google.cloud import firestore
 
-    db_client = firestore.Client(project=args.project)
+    db_client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
     now = datetime.now(timezone.utc)
     run_id = f"stale_planner_{mode}_{now.strftime('%Y%m%dT%H%M%SZ')}"
     report = run(

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Build tooling only: validate_mobile_build_config.sh checks API_BASE_URL pairing and generated envied codegen before mobile builds. No shipped app behavior changes."
+}

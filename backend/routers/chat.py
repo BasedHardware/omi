@@ -90,6 +90,7 @@ from utils.chat import (
     transcribe_pcm_bytes,
 )
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
+from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
@@ -110,7 +111,7 @@ from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
 from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
 from utils.subscription import enforce_chat_quota
 from utils import share_links
-from utils.other import endpoints as auth, storage
+from utils.other import chat_file_thumbnails, endpoints as auth, storage
 from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
@@ -184,15 +185,6 @@ def _transcription_http_error(failure: TranscriptionFailure, error: BaseExceptio
         f'retryable={failure.retryable} stage={stage} error_kind={kind}'
     )
     return HTTPException(status_code=failure.status_code, detail=failure.as_detail())
-
-
-def _cleanup_temp_voice_wavs(paths: List[str], uid: str) -> None:
-    for path in paths:
-        if path.startswith(f'/tmp/{uid}_') or Path(path).resolve().parent == Path('syncing', uid).resolve():
-            try:
-                Path(path).unlink()
-            except OSError:
-                pass
 
 
 class MessageReportResponse(BaseModel):
@@ -412,7 +404,7 @@ def get_messages(
     # FastAPI validates the response against Message, so one malformed/legacy stored row would
     # 500 the whole page; skip bad rows the same way the send path does.
     return Message.deserialize_many_safe(
-        messages,
+        chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages),
         on_error=lambda record, exc: logger.warning(
             'Skipping malformed chat message %s for uid=%s: %s',
             record.get('id') if isinstance(record, dict) else None,
@@ -778,7 +770,9 @@ async def transcribe_voice_message(
 
     # Process all files in a single loop
     def _save_wav(path, file_obj):
-        with open(path, "wb") as buffer:
+        if not is_sync_path_segment(uid):
+            raise HTTPException(status_code=400, detail='Invalid voice directory')
+        with open(path, "xb") as buffer:
             shutil.copyfileobj(file_obj, buffer)
 
     try:
@@ -1530,6 +1524,11 @@ async def transcribe_voice_message_stream(
         parity_capture.persist()
 
 
+def safe_upload_filename(filename: Optional[str]) -> str:
+    """Strip client directory components for both POSIX and Windows uploads."""
+    return Path(filename.replace("\\", "/")).name if filename else "upload"
+
+
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
@@ -1541,8 +1540,7 @@ def upload_file_chat(
     files_chat = []
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -1587,21 +1585,18 @@ def upload_file_chat(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
     files_chat_dict = [fc.model_dump() for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
     ordered = iter(files_chat)
-    response = [
-        (stored_videos.get(i) or next(ordered)).client_dump() for i in range(len(files_chat) + len(stored_videos))
+    return [
+        chat_file_thumbnails.sign_chat_file_dict(uid, (stored_videos.get(i) or next(ordered)).client_dump())
+        for i in range(len(files_chat) + len(stored_videos))
     ]
-
-    return response
 
 
 # CLEANUP: Remove after new app goes to prod ----------------------------------------------------------
@@ -1622,8 +1617,7 @@ def upload_file_chat_v1(
     thumb_source_by_name = {}
     files_chat = []
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -1662,18 +1656,14 @@ def upload_file_chat_v1(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
     files_chat_dict = [fc.model_dump() for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
-    response = [fc.model_dump() for fc in files_chat]
-
-    return response
+    return [chat_file_thumbnails.sign_chat_file_dict(uid, fc.model_dump()) for fc in files_chat]
 
 
 @router.post(

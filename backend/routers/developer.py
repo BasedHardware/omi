@@ -19,6 +19,7 @@ from routers.developer_segments_models import (
 import asyncio
 import hashlib
 import json
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from functools import partial
@@ -38,6 +39,7 @@ import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_tombstones
 from database.firestore_read_metrics import FirestoreReadSite
 
@@ -94,7 +96,7 @@ from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.from_segments_timing import FromSegmentsTiming, mark_from_segments_persisted
-from utils.other.raise_site import raise_site_of
+from utils.other.raise_site import raise_site_of, serialized_detail_bytes
 from utils.other.request_deadline import (
     FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
@@ -109,7 +111,13 @@ from utils.llm.gateway_error_contract import (
     retryable_processing_response,
     retryable_provider_failure_http_exception,
 )
-from utils.other.list_budget import finish_list_budget, list_read_budget_for_request
+from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+    ListReadBudgetExhausted,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY,
+    finish_list_budget,
+    list_read_budget_for_request,
+)
 from utils.observability.external_lists import (
     observe_action_items_page,
     observe_action_items_rows,
@@ -118,7 +126,7 @@ from utils.observability.external_lists import (
 from utils.observability.firestore_request_reads import ReadComponent, read_component
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
-from utils.developer_item_reads import project_structured_defaults, read_conversation_item
+from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.conversations import transcribing_hold
 from config.home import home_transcription_presentation_gate_enabled
 from config.refactor_modes import FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, serving_for
@@ -153,6 +161,7 @@ from utils.executors import (
     db_executor,
     from_segments_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     postprocess_executor,
     run_blocking,
     start_background_task,
@@ -177,6 +186,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(route_class=FromSegments503Route)
 FROM_SEGMENTS_CLAIM_STALE_AFTER = timedelta(minutes=15)
 FROM_SEGMENTS_PROCESSING_BUDGET_SECONDS = 300.0
+# These clients retry a keyed upload until it answers 200, so their worker keeps
+# its own budget and its claim after the HTTP wait ends.
+BACKGROUND_FROM_SEGMENTS_EXECUTORS = {
+    'mobile_ios': ios_from_segments_executor,
+    'desktop_macos': macos_from_segments_executor,
+}
 
 _FROM_SEGMENTS_CONVERSATION_NAMESPACE = uuid.UUID('fb2f1f36-3c84-47a4-9c62-b3f6fdb3fd13')
 
@@ -499,6 +514,8 @@ def search_memories_vector(
 ):
     """Search developer-readable default memory memory through hydrated vector candidates.
 
+    By default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.
+
     This narrow developer API vector endpoint fails closed unless the authenticated
     Developer API app/key has a verified memories.read scope and a persisted app/key
     default-read grant. Vector hits are hydrated through the universal repository
@@ -785,13 +802,13 @@ def update_memory(
         )
 
     memory_service = MemoryService(db_client=db)
+    if request.visibility is not None and request.visibility not in ['public', 'private']:
+        raise HTTPException(status_code=422, detail="visibility must be 'public' or 'private'")
     if request.content is not None:
         if not request.content.strip():
             raise HTTPException(status_code=422, detail="content must not be empty")
         memory_service.update_content(uid, memory_id, request.content.strip())
     if request.visibility is not None:
-        if request.visibility not in ['public', 'private']:
-            raise HTTPException(status_code=422, detail="visibility must be 'public' or 'private'")
         try:
             memory_service.update_visibility(uid, memory_id, request.visibility)
         except CanonicalVisibilityRetryError as exc:
@@ -1295,7 +1312,7 @@ def get_developer_daily_summaries(
             raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         returned_count = len(summaries)
         status = 200
-        return {'summaries': summaries}
+        return {'summaries': redact_developer_summaries(summaries, auth, authorize_memory_external_default_memory_read)}
     finally:
         _audit_developer_read(
             request=request,
@@ -1342,7 +1359,7 @@ def get_developer_daily_summary(
             raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         status = 200
         returned_count = 1
-        return validated
+        return redact_developer_summaries([validated], auth, authorize_memory_external_default_memory_read)[0]
     finally:
         _audit_developer_read(
             request=request,
@@ -1447,7 +1464,11 @@ def _ask_context_from_conversations(conversations: List[Conversation]) -> str:
     tags=["Conversations"],
     operation_id="ask",
 )
-def ask_conversations(request: DeveloperAskRequest, uid: str = Depends(get_uid_with_conversations_read_ask)):
+def ask_conversations(
+    request: DeveloperAskRequest,
+    uid: str = Depends(get_uid_with_conversations_read_ask),
+    http_request: Request = None,  # type: ignore[assignment]
+):
     """
     Answer a natural-language question grounded in the user's own conversations.
 
@@ -1461,12 +1482,30 @@ def ask_conversations(request: DeveloperAskRequest, uid: str = Depends(get_uid_w
     if not question:
         raise HTTPException(status_code=400, detail="question must not be empty")
 
+    started = getattr(getattr(http_request, 'state', None), REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    budget = list_read_budget_for_request(
+        http_request,
+        route='developer-ask',
+        seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+    )
     # Exclude discarded conversations from retrieval (the search default includes
     # them), so a deleted/discarded conversation is never fed into the LLM.
     try:
-        results = search_conversations(uid, question, per_page=request.limit, include_discarded=False)
-    except ConversationSearchUnavailableError as exc:
-        raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
+        results = search_conversations(
+            uid, question, per_page=request.limit, include_discarded=False, read_budget=budget
+        )
+    except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
+        error = HTTPException(status_code=503, detail="Search temporarily unavailable")
+        fields = {
+            'event': 'developer_ask_search_503',
+            'route': '/v1/dev/user/ask',
+            'http_status': error.status_code,
+            'raise_site': 'developer_ask_search_unavailable',
+            'body_bytes': serialized_detail_bytes(error.detail),
+            'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+        }
+        logger.warning('developer_ask_search_503 %s', json.dumps(fields, sort_keys=True), extra=fields)
+        raise error from exc
     items = results.get("items", []) if isinstance(results, dict) else []
     conversation_ids = [item["id"] for item in items if item.get("id")][: request.limit]
     if not conversation_ids:
@@ -1574,6 +1613,7 @@ def get_conversations(
         budget_kwargs = {'budget': budget} if budget is not None else {}
 
         next_cursor = None
+        offset_advance = None
         if not include_transcript and folder_id is None and starred is None:
             try:
                 conversations, next_cursor = conversation_cards_page_core(
@@ -1602,6 +1642,8 @@ def get_conversations(
                 raise HTTPException(
                     status_code=400, detail="cursor requires include_transcript=false and no folder/starred filter"
                 )
+            # Defined after cached_external_list(..., locals()) so the cache key is unchanged.
+            page: dict = {}
             conversations = conversations_db.get_conversations_without_photos(
                 uid,
                 limit + 1,
@@ -1614,18 +1656,28 @@ def get_conversations(
                 categories=[c.value for c in category_list],
                 folder_id=folder_id,
                 starred=starred,
+                list_route='developer-conversations',
+                cursor_page=page,
                 **budget_kwargs,
             )
-            has_more = len(conversations) > limit
+            over = len(conversations) > limit
+            # A long hidden run can end the read short while more rows remain (page['has_more']).
+            has_more = over or page.get('has_more') is True
+            # `offset` counts storage rows and hidden rows are storage rows, so advance by the rows the
+            # read consumed, not by the rows shown. The lookahead row was consumed but is not returned.
+            storage_rows = page.get('storage_rows')
+            if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
+                offset_advance = storage_rows - (1 if over else 0)
             conversations = conversations[:limit]
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
+        advance = len(conversations) if offset_advance is None else offset_advance
         pagination_headers(
             response,
             limit=limit,
             has_more=has_more,
-            next_offset=offset + len(conversations) if next_cursor is None and conversations else None,
+            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
             next_cursor=next_cursor,
         )
 
@@ -2030,7 +2082,13 @@ def _apply_late_from_segments_context(
         stored_calendar_context = calendar_context.to_storage_dict()
         updates['external_data.calendar_meeting_context'] = stored_calendar_context
 
-    if not updates or not conversations_db.update_conversation(uid, conversation_id, updates):
+    if not updates:
+        return existing_conversation
+    # A live socket times its rollover from the calendar window (SCA-6366).
+    calendar_row = conversation_id if stored_calendar_context is not None else None
+    with bump_conversation_epoch(uid, calendar_row, writer=EpochWriter.CALENDAR_CONTEXT):
+        applied = conversations_db.update_conversation(uid, conversation_id, updates)
+    if not applied:
         return existing_conversation
 
     if 'folder_id' in updates:
@@ -2190,7 +2248,7 @@ def _ingest_conversation_from_segments(
             if (
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
-            ) or (stale_claim is not None and (client_kind == 'mobile_ios' or async_notes)):
+            ) or (stale_claim is not None and (client_kind in BACKGROUND_FROM_SEGMENTS_EXECUTORS or async_notes)):
                 # The persisted projection is display data. Strip it before
                 # model validation so it cannot block or drive transcript reuse.
                 resumable_conversation = OmiConversation.model_validate(
@@ -2352,7 +2410,7 @@ def _process_validated_from_segments(
     async_notes: bool,
 ) -> Steps[ConversationResponse]:
     require_request_budget()
-    resumable_processing = bool(conversation_id and (client_kind == 'mobile_ios' or async_notes))
+    resumable_processing = bool(conversation_id and (client_kind in BACKGROUND_FROM_SEGMENTS_EXECUTORS or async_notes))
     if conversation_id:
         if create_payload is None:
             claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
@@ -2537,7 +2595,7 @@ async def _run_continued_from_segments(
         return error
 
 
-def _run_inline_ios_from_segments(process: Callable[[], Steps[ConversationResponse]]) -> ConversationResponse:
+def _run_background_from_segments(process: Callable[[], Steps[ConversationResponse]]) -> ConversationResponse:
     try:
         return run_inline(_budgeted_from_segments_steps(process))
     except Exception as error:
@@ -2563,12 +2621,11 @@ async def create_conversation_from_segments_user(
     keyed = bool(request.client_session_id or request.sent_blank_client_session_id)
     timing = FromSegmentsTiming(http_request.state.from_segments_started, client_kind, keyed)
     http_request.state.from_segments_timing = timing
-    keyed_ios = keyed and client_kind == 'mobile_ios'
-    async_notes = (
-        keyed
-        and client_kind in {'desktop_macos', 'mobile_ios'}
-        and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
+    background_executor = BACKGROUND_FROM_SEGMENTS_EXECUTORS.get(client_kind) if keyed else None
+    async_notes = background_executor is not None and serving_for(
+        FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off'
     )
+    timing.continued = async_notes
     try:
         prepared = await await_within_request_deadline(
             lambda: run_blocking(
@@ -2577,7 +2634,7 @@ async def create_conversation_from_segments_user(
                 partial(
                     _prepare_conversation_from_segments,
                     uid,
-                    request,
+                    developer_segments.repair_segments(request, client_kind),
                     client_device_id=device_ctx.client_device_id,
                     client_platform=device_ctx.platform,
                     client_kind=client_kind,
@@ -2593,13 +2650,13 @@ async def create_conversation_from_segments_user(
             # After an unkeyed create commits, a retry has no stable identity
             # to reuse. Keep waiting for its response once processing starts.
             return await run_in_threadpool(lambda: run_inline(prepared()))
-        if not async_notes and not keyed_ios:
+        if background_executor is None:
             return await await_within_request_deadline(
                 lambda: run_blocking(from_segments_executor, lambda: run_inline(prepared()))
             )
         if not async_notes:
             return await await_within_request_deadline(
-                lambda: run_blocking(ios_from_segments_executor, _run_inline_ios_from_segments, prepared)
+                lambda: run_blocking(background_executor, _run_background_from_segments, prepared)
             )
 
         require_request_budget()
@@ -2706,27 +2763,96 @@ def delete_conversation_endpoint(
     - **conversation_id**: The ID of the conversation to delete
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+        # A prior attempt may have purged the lake transcript blob before failing
+        # with 503; fall back to the raw parent row so retries can finish cleanup.
+        try:
+            conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503, detail='Conversation storage deletion is busy, please retry'
+            ) from error
+    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
+    import os
+
+    from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.legal_holds import (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        destructive_operation_gate,
+    )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.other.storage import delete_owner_prompt_embedding_cache
+    from utils.conversations.deletion_batch_purge import deferred_batch_purges
+    from utils.log_sanitizer import sanitize
+    from utils.other import object_lake
+    from utils.other.account_gate_http import account_gate_busy_http_exception
+    from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
-    conversation_tombstones.record_deletion(uid, conversation_id)
-    # Prompt vectors are derived evidence even when primary audio is retained.
-    delete_owner_prompt_embedding_cache(uid, conversation_id)
-    # Must run before delete_conversation_and_frame_evidence purges the parent doc
-    # below: Firestore does not cascade subcollection deletes, and the GCS objects
-    # have no other cleanup path once the parent doc is gone.
-    delete_conversation_screen_frames(uid, conversation_id)
-    # Deletes the conversation doc itself (and any sync-merge sources) as its
-    # default deleter, alongside photo/frame-request GCS evidence.
-    delete_conversation_and_frame_evidence(uid, conversation_id)
+    try:
+        with deferred_batch_purges(uid):
+            with destructive_operation_gate(
+                uid,
+                kind='audio_conversation_deletion',
+                wait_seconds=20.0,
+                peer_kinds=frozenset({'explicit_memory_deletion'}),
+            ):
+                conversation_tombstones.record_deletion(uid, conversation_id)
+                delete_owner_prompt_embedding_cache(uid, conversation_id)
+                source_ids = list(conversation.get('sync_merged_from') or [])
+                if os.getenv('BUCKET_CANONICAL_AUDIO'):
+                    try:
+                        raw = conversations_db.get_conversation_raw_snapshot(
+                            uid, conversation_id, field_paths=['sync_merged_from']
+                        )
+                    except Exception as error:
+                        raise HTTPException(
+                            status_code=503, detail='Conversation storage deletion is busy, please retry'
+                        ) from error
+                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                try:
+                    delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                except StoragePrefixPurgeError as error:
+                    logger.error(
+                        'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
+                        uid,
+                        conversation_id,
+                        'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
+                        sanitize(error),
+                    )
+                    raise HTTPException(
+                        status_code=503, detail='Conversation storage deletion is busy, please retry'
+                    ) from error
+                # Must run before delete_conversation_and_frame_evidence purges the parent doc
+                # below: Firestore does not cascade subcollection deletes, and the GCS objects
+                # have no other cleanup path once the parent doc is gone.
+                delete_conversation_screen_frames(uid, conversation_id)
+
+            # Deletes the conversation doc itself (and any sync-merge sources) as its
+            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
+            # the gate-exception handler so retained sync-donor retraction conflicts map
+            # to retryable 409 rather than 500.
+            try:
+                delete_conversation_and_frame_evidence(uid, conversation_id)
+            except object_lake.LakeFetchError as error:
+                raise HTTPException(
+                    status_code=503, detail='Conversation storage deletion is busy, please retry'
+                ) from error
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
+        raise account_gate_busy_http_exception() from error
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     return {"success": True}
@@ -2954,7 +3080,7 @@ def create_goal(
     goal_data = {
         'id': f"goal_{uuid.uuid4().hex[:12]}",
         'title': request.title.strip(),
-        'desired_outcome': request.desired_outcome or request.title.strip(),
+        'desired_outcome': (request.desired_outcome or '').strip() or request.title.strip(),
         'why_it_matters': request.why_it_matters,
         'success_criteria': request.success_criteria,
         'horizon_at': request.horizon_at,

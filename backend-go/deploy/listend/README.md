@@ -1,0 +1,128 @@
+# listend
+
+By default the chart has zero replicas, no NEG, zero external canary traffic and
+zero edge audio. The protected first-install workflow still pins the relay and
+paired receiver, and its inverse only removes the untouched dark revision.
+This chart never writes a URL map. No external writer or activation is enabled here.
+
+## Prepare, advance and reverse the relay canary
+
+1. Save the deployed Helm revision and image, then prepare the candidate with a
+   pinned relay digest, positive replicas, the private production upstream, Firebase
+   project, NEG name and a dedicated backend service with a `listend` name segment. Verify the service points at
+   that NEG and the ready pods run the approved image. Keep the incumbent healthy.
+   The relay's `edgePercent` controls LEP1 **within** relay sessions. A separate
+   `route.canaryPercent` is the intended external share of new /v4/listen sockets.
+   Start with `route.canaryPercent=1` and `edgePercent=0`. The image publisher
+   (`listend-image-only`) and the zero-replica `listend-dark-apply` and
+   `listend-dark-rollback` rehearsal do not activate the canary.
+2. Set `route.podCIDRs` from the relay network and `route.receiverTrustedCIDRs`
+   from the receiver in the same order. Record the rendered Service annotation
+   `omi.me/listend-route` as a JSON object under `route`. Save the fingerprinted
+   production URL map under `before` and the receiver's effective
+   `LISTEN_EDGE_TRUSTED_CIDRS` and `LISTEN_EDGE_ENABLED` under `receiver`.
+   Keep this admission file immutable for the inverse. Do not include other env.
+3. From backend/, run `python -m scripts.listend_routes admission.json`. The
+   planner validates canonical networks against receiver readback, refuses a split
+   incumbent and outputs only a fingerprinted patch. /v3/listen, web, live words
+   and all unrelated paths stay on their original backends. A separately approved
+   writer must check the candidate, probes and SLOs before applying that patch.
+4. After the writer verifies the live share, session failures, reconnects and
+   first-text latency against the incumbent, prepare the next share (25, then
+   100). Save a new admission file per share using the **original unsplit**
+   `before`, the new rendered route annotation and current receiver readback.
+   Run `python -m scripts.listend_routes admission-25.json --advance live-1.json`,
+   then repeat with `admission-100.json` and a fresh `live-25.json` after the
+   next evidence check. The planner reconstructs the previous split and rejects
+   drift before emitting a patch with the live fingerprint. At 100% the rule
+   names just the relay and its URL-map test is restored when the map uses tests.
+   Edge audio is a separate cohort. Check VAD shadow mismatch below 0.1% and
+   rotations per session-hour within 2% before expanding it.
+5. To stop new admissions, run the command with the admission file for the
+   **currently applied** share and `--inverse live-map.json`.
+   It requires the precise expected post-install map and a fresh fingerprint.
+   Apply through the same protected writer. On drift, stop and reconcile.
+6. Keep the relay up for established sockets. After route propagation, Release
+   runs `python -m scripts.listend_routes admission.json --drained` with its
+   authorized read-only context. This is a live read. It reads the production
+   URL map and Deployment, lists all relay pods, scrapes each pod's
+   `omi_listend_active_sessions` through the Kubernetes API, and rechecks pod
+   UIDs and route fingerprint. It accepts no saved counts. Missing, stale or
+   nonzero samples and a read exceeding two scrape intervals (30s) block
+   removal. Repeat after sessions finish. Only after success restore the saved
+   Helm revision and verify readiness, image, route and replica count.
+   Never use a timer as proof that sockets are gone.
+
+During pod replacement Kubernetes spends 2s in a native preStop sleep. SIGTERM
+then makes /readyz return 503 while /healthz stays live. The 80s removal delay
+and up to 30s session jitter overlap the 8s HTTP shutdown after removal, leaving
+8s for cleanup under the 120s grace period. The distroless image needs no shell.
+
+From the repository root run `helm lint backend-go/deploy/listend` and
+`helm template listend backend-go/deploy/listend`. Route fixtures live in
+`backend/tests/unit/test_listend_routes.py`.
+
+## Live LEP1 sample and kill switch (SCA-9616)
+
+Only Omi Control Release operates this after separate pre-live approval and
+under SCA-2225 production writer custody. Keep the existing 100% external
+route. The 1% cohort hashes a token subject across eligible users and has
+no staff restriction. Never use a dark rollback (uninstall), route inverse,
+or historical Helm rollback for this switch.
+
+1. Record the reviewed main SHA, deployed revision from `helm status
+   prod-omi-listend -n prod-omi-backend`, computed values, Deployment image
+   digest, its full OCI source revision, serving pod UIDs, and the URL map
+   fingerprint. Verify capacity, private upstream, Service/NEG and the
+   dedicated unweighted `/v4/listen` rule. Stop on drift. Margin owns receiver
+   configuration. Require explicit enabled trust and shadow env on all serving
+   receiver pods, matching relay pod CIDRs, and fresh GMP bulk scrapes before
+   promotion. Pod-range trust does not authenticate an individual relay.
+2. In **Upgrade Backend Listen Helm Chart**, use a new main dispatch with
+   `environment=prod`, `branch=main`, `expected_sha` equal to that workflow
+   SHA, `listend_source_sha` and `listend_image` from the running relay,
+   `helm_revision` equal to the current revision and all other overrides
+   at defaults. Leave break glass off. Select **listend-edge-one** for 0→1.
+   **Kill switch** uses **listend-edge-zero** for 1→0 with a fresh revision
+   read and the same pinned image and live values. Receiver and telemetry
+   failures do not gate the inverse. On a failed run inspect Helm status
+   and actual pods first, since atomic recovery can advance the revision.
+3. Confirm the next deployed revision, ready and updated replicas equal to
+   desired, every serving pod at the target percent, previous UIDs drained
+   and gone, and unchanged route, NEG, image and capacity settings. Compare
+   socket counts, reconnects, failed handshakes, first-text latency and
+   `increase(omi_listend_socket_close_errors_total[10m])` with baseline.
+   Watch `omi_listend_active_sessions` by pod and admission during the drain.
+   Do not expect the live relay's total session count to go to zero.
+4. For prod-omi-gke / prod-omi-backend, check
+   `sum(increase(omi_listen_edge_batches_total[10m]))` over complete post-drain
+   scrape windows. Require positive batches after promotion. Healthy sockets
+   can mask passthrough. Revert for socket degradation, lost trust or missing
+   evidence. After rollback verify zero active edge sessions and no further
+   batch increases with healthy scrapes. Missing series alone prove nothing.
+   Margin owns shadow mismatch below 0.1% with nonzero compared windows,
+   rotations per session-hour within ±2% of direct eligible sessions, and
+   the subsequent 24h equal-session CPU, pod and cost readback. No expansion
+   is authorized here.
+
+## Live image upgrade and its inverse (SCA-9683)
+
+Omi Control Release runs this under the same lock. It replaces only the relay
+digest. Route, NEG, replicas, edge percentage and every other value stay.
+
+1. Publish the image with `gcp_backend.yml` `listend-image-only` and record
+   the digest, its source SHA (an ancestor of main) and the current Helm
+   revision. Save the running digest and its source SHA for the inverse.
+2. Dispatch **listend-image** with the same pinned fields as the edge modes,
+   `listend_image` set to the new digest and `listend_source_sha` to its source.
+   The job verifies the image's OCI revision, refuses the running digest, and
+   lets Helm apply only a render that differs from the live revision in the
+   image. Pods roll at the chart's 25% surge and unavailability: each old pod
+   stops taking new sockets, drains for up to 120s, and its clients reconnect
+   to a ready pod. The job then waits until every previous pod is gone and
+   every ready pod runs the new digest.
+3. **Inverse:** dispatch **listend-image** again with the previous digest, its
+   source SHA and the new revision. It is the same reviewed path in reverse.
+
+Offline from the repository root with Helm 3, Python 3, PyYAML and jq, run
+`omi-heavy run -- python3 -m unittest discover -s .github/scripts -p 'test_listend*.py'`.
