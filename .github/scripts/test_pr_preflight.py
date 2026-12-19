@@ -705,6 +705,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "pr-head-repo",
                 "desktop-changelog-data",
                 "mobile-changelog-data",
                 "deferred-work-markers",
