@@ -154,7 +154,11 @@ def _unsettled(store):
             for (table, name), row in store.rows.items()
             if table == 'artifacts' and row.get('write_pending_until') and row['write_pending_until'] <= before
         )
-        return [(name, due_at) for due_at, name in due if after is None or (due_at, name) > tuple(after)][:limit]
+        return [
+            (name, due_at, store.rows['artifacts', name]['kind'])
+            for due_at, name in due
+            if after is None or (due_at, name) > tuple(after)
+        ][:limit]
 
     return unsettled
 
@@ -180,7 +184,7 @@ def test_a_raising_row_and_a_page_of_staying_rows_never_stop_the_reaper(monkeypa
         }
     work, key = stage(store)
 
-    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
+    monkeypatch.setattr(staging, '_due_page', _unsettled(store))
     store.client, store.namespace = object(), 'batch_pipeline_test'
     staging.REAP_SCAN.reset()
     assert staging.reap(store, NOW) == 1
@@ -205,9 +209,63 @@ def test_a_page_of_go_custody_rows_never_holds_the_reapers_page(monkeypatch):
         }
         store.rows['owners', owner_key(owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 1}
     work, key = stage(store)
-    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
+    monkeypatch.setattr(staging, '_due_page', _unsettled(store))
     store.client, store.namespace = object(), 'batch_pipeline_test'
     staging.REAP_SCAN.reset()
     assert staging.reap(store, NOW) == 1
     assert store.rows['artifacts', key]['cleanup_after'] == NOW
     assert all('write_pending_until' in store.rows['artifacts', f'000-go-{n:03}'] for n in range(100))
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_receipt_attempts_on_callback_replay_and_redelivery(enabled):
+    from database import batch_pipeline_staging as staging
+    from prometheus_client import REGISTRY
+
+    def attempts():
+        return tuple(
+            REGISTRY.get_sample_value(f'omi_batch_pipeline_result_reservation_{metric}_total', {'stage': 'attach'})
+            for metric in ('candidates', 'reads')
+        )
+
+    before = attempts()
+    calls = []
+
+    class Receipt:
+        def get(self, table, key):
+            calls.append((table, key))
+            raise TimeoutError('read failed')
+
+    def commit(tx):
+        staging.retire_attached_result(tx, {}, 'segment', 'gs://bucket/result#1', enabled=enabled)
+        return True
+
+    def replay(callback):
+        for _ in range(2):
+            try:
+                callback(Receipt())
+            except TimeoutError:
+                assert enabled
+        return True
+
+    for _ in range(2):
+        staging.run_result_attach(replay, commit, 'gs://bucket/result#1', enabled=enabled)
+    for uri in ('shadow:segment', 'invalid'):
+        staging.retire_attached_result(MemoryTransaction({}), {}, 'segment', uri, enabled=False)
+    assert len(calls) == (4 if enabled else 0)
+    candidates, reads = before
+    assert candidates is not None and reads is not None
+    assert attempts() == (candidates + (0 if enabled else 4), reads + (4 if enabled else 0))
+
+
+def test_worker_exports_all_reservation_stages():
+    from prometheus_client import CollectorRegistry
+    from database.batch_pipeline_staging import RESULT_RESERVATION_COLLECTORS
+
+    registry = CollectorRegistry()
+    for collector in RESULT_RESERVATION_COLLECTORS:
+        registry.register(collector)
+    for metric, stages in [('candidates', ('upload', 'recover', 'attach')), ('reads', ('bind', 'attach'))]:
+        for stage in stages:
+            name = f'omi_batch_pipeline_result_reservation_{metric}_total'
+            assert registry.get_sample_value(name, {'stage': stage}) is not None

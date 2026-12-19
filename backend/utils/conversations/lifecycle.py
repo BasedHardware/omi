@@ -11,6 +11,7 @@ from __future__ import annotations
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import server_batch
+from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
@@ -1035,6 +1036,9 @@ def delete_empty_recording_conversation(
 
 def _log_retained_empty_recording_audio(uid: str, conversation_id: str) -> None:
     """System-initiated teardown preserves audio independently of row contents."""
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        logger.info('Retained audio for empty conversation retained_raw_objects=unmeasured count_error=none')
+        return
     count: int | str = 'unknown'
     count_error = 'none'
     try:

@@ -1,10 +1,8 @@
 name: Deploy Backend Pusher to GKE
 
 on:
-  workflow_run:
-    workflows: [Auto Deploy Backend Pusher to GKE (Development)]
-    types: [completed]
-    branches: [main]
+  # Development qualifies the image. The deployer dispatches the qualified
+  # digest and its run ID under the production lock, with a known inverse.
   workflow_dispatch:
     inputs:
       environment:
@@ -118,6 +116,9 @@ jobs:
       # Every promote step below is gated on this, so no shared-config apply and no
       # Helm happen; a green conclusion means "canary qualified".
       CANARY_ONLY: ${{ inputs.pusher_canary_only }}
+      # Free-form dispatch inputs reach run: blocks only as quoted shell
+      # variables ($DISPATCH_ENVIRONMENT, $SERVICE), never inline expressions.
+      DISPATCH_ENVIRONMENT: ${{ github.event.inputs.environment }}
     permissions:
       actions: 'read'
       contents: 'read'
@@ -147,19 +148,19 @@ jobs:
               exit 1
             fi
           fi
-          if [[ "${{ github.event.inputs.environment }}" != "development" && "${{ github.event.inputs.environment }}" != "prod" ]]; then
-            echo "Invalid environment: ${{ github.event.inputs.environment }}. Must be 'development' or 'prod'."
+          if [[ "$DISPATCH_ENVIRONMENT" != "development" && "$DISPATCH_ENVIRONMENT" != "prod" ]]; then
+            echo "Invalid environment: ${DISPATCH_ENVIRONMENT}. Must be 'development' or 'prod'."
             exit 1
           fi
-          if [[ "${{ env.SERVICE }}" != "pusher" && "${{ env.SERVICE }}" != "llm-gateway" ]]; then
-            echo "Invalid service: ${{ env.SERVICE }}. Must be 'pusher' or 'llm-gateway'."
+          if [[ "$SERVICE" != "pusher" && "$SERVICE" != "llm-gateway" ]]; then
+            echo "Invalid service: ${SERVICE}. Must be 'pusher' or 'llm-gateway'."
             exit 1
           fi
-          if [[ "${{ env.SERVICE }}" == "llm-gateway" && "${{ github.event.inputs.environment }}" != "development" ]]; then
+          if [[ "$SERVICE" == "llm-gateway" && "$DISPATCH_ENVIRONMENT" != "development" ]]; then
             echo "LLM Gateway deploys are dev-only until the prod launch checklist is explicitly completed."
             exit 1
           fi
-          if [[ -n "$PUSHER_ROLE_IMAGE_DIGEST_INPUT" && ( "${{ env.SERVICE }}" != "pusher" || "${{ github.event.inputs.environment }}" != "development" ) ]]; then
+          if [[ -n "$PUSHER_ROLE_IMAGE_DIGEST_INPUT" && ( "$SERVICE" != "pusher" || "$DISPATCH_ENVIRONMENT" != "development" ) ]]; then
             echo "pusher_role_image_digest applies only to a development Pusher deploy; production ships a dev-qualified digest via pusher_image_digest."
             exit 1
           fi
@@ -191,12 +192,15 @@ jobs:
 
       - name: Validate live-capacity-gate break-glass inputs
         if: env.SERVICE == 'pusher' && github.event.inputs.skip_live_capacity_gate == 'true'
+        env:
+          BREAK_GLASS_CONFIRM: ${{ github.event.inputs.break_glass_confirm }}
+          BREAK_GLASS_REASON: ${{ github.event.inputs.break_glass_reason }}
         run: |
-          if [[ "${{ github.event.inputs.break_glass_confirm }}" != "skip-live-capacity-gate" ]]; then
+          if [[ "$BREAK_GLASS_CONFIRM" != "skip-live-capacity-gate" ]]; then
             echo "ERROR: skip_live_capacity_gate requires break_glass_confirm=skip-live-capacity-gate." >&2
             exit 1
           fi
-          if [[ -z "${{ github.event.inputs.break_glass_reason }}" ]]; then
+          if [[ -z "$BREAK_GLASS_REASON" ]]; then
             echo "ERROR: skip_live_capacity_gate requires a non-empty break_glass_reason." >&2
             exit 1
           fi
@@ -218,7 +222,7 @@ jobs:
           WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
+          if [[ "$DISPATCH_ENVIRONMENT" == prod ]]; then
             # Dispatch stays on main for WIF. Execute admission using immutable
             # workflow controls before switching to the separately pinned runtime.
             if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_SHA" != "$WORKFLOW_CONTROL_SHA" ]]; then
@@ -247,7 +251,7 @@ jobs:
             git checkout --detach "$DEPLOY_SHA"
           fi
           CHECKED_OUT_SHA=$(git rev-parse HEAD)
-          if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
+          if [[ "$DISPATCH_ENVIRONMENT" == prod ]]; then
             if [[ "$CHECKED_OUT_SHA" != "$DEPLOY_SHA" ]]; then
               echo "Runtime checkout does not match admitted source." >&2
               exit 1
@@ -261,7 +265,7 @@ jobs:
           echo "Admitted deployment source: $CHECKED_OUT_SHA"
           echo "CHECKED_OUT_SHA=$CHECKED_OUT_SHA" >> "$GITHUB_ENV"
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
-          if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
+          if [[ "$DISPATCH_ENVIRONMENT" == prod ]]; then
             echo "PINNED_PUSHER_RELEASE_SHA=$PINNED_PUSHER_RELEASE_SHA" >> "$GITHUB_ENV"
           fi
 
@@ -362,7 +366,7 @@ jobs:
       - name: Resolve Firestore gate source
         run: |
           set -euo pipefail
-          if [[ "${{ env.SERVICE }}" == "pusher" && "${{ github.event.inputs.environment }}" == "prod" ]]; then
+          if [[ "$SERVICE" == "pusher" && "$DISPATCH_ENVIRONMENT" == "prod" ]]; then
             if [[ ! "${QUALIFIED_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
               echo "Qualified Pusher source SHA is missing or malformed." >&2
               exit 1
@@ -418,10 +422,12 @@ jobs:
 
       - name: Bootstrap LLM Gateway dev service token
         if: env.SERVICE == 'llm-gateway' && github.event.inputs.environment == 'development'
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.release_version }}
         run: |
           SECRET_NAME="OMI_LLM_GATEWAY_SERVICE_TOKEN"
           if gcloud secrets describe "$SECRET_NAME" --project="${{ vars.GCP_PROJECT_ID }}" >/dev/null 2>&1; then
-            if [[ "${{ github.event.inputs.release_version }}" == "rotate-dev-token" ]]; then
+            if [[ "$RELEASE_VERSION" == "rotate-dev-token" ]]; then
               echo "Rotating $SECRET_NAME in ${{ vars.GCP_PROJECT_ID }}."
               openssl rand -base64 48 | tr -d '\n' | gcloud secrets versions add "$SECRET_NAME" \
                 --project="${{ vars.GCP_PROJECT_ID }}" \
@@ -505,20 +511,20 @@ jobs:
       - name: Build and Push Docker image
         if: env.SERVICE == 'llm-gateway' || (github.event.inputs.environment != 'prod' && github.event.inputs.pusher_role_image_digest == '')
         run: |
-          if [[ "${{ env.SERVICE }}" == "llm-gateway" ]]; then
-            docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/Dockerfile .
+          if [[ "$SERVICE" == "llm-gateway" ]]; then
+            docker build -t "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" -f backend/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/Dockerfile \
-              --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
+              --image "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}"
           else
             docker build \
               --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}" \
-              -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
+              -t "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" -f backend/pusher/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/pusher/Dockerfile \
-              --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
+              --image "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}"
           fi
-          docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
+          docker push "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}"
 
       - name: Resolve immutable development Pusher image
         if: env.SERVICE == 'pusher' && github.event.inputs.environment != 'prod' && github.event.inputs.pusher_role_image_digest == ''
@@ -1040,7 +1046,7 @@ jobs:
           GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
           REGION: ${{ env.REGION }}
         run: |
-          if [[ "${{ env.SERVICE }}" == "llm-gateway" ]]; then
+          if [[ "$SERVICE" == "llm-gateway" ]]; then
             test -n "$LLM_GATEWAY_GSA"
             python3 -m pip install -q pyyaml
             python3 backend/scripts/validate-llm-gateway-env.py \
@@ -1181,7 +1187,7 @@ jobs:
           bash backend/scripts/probe-llm-gateway-from-cloud-run.sh \
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --region "${{ env.REGION }}" \
-            --image "gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}" \
+            --image "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" \
             --gateway-url "${{ steps.gateway-serving.outputs.gateway_url }}" \
             --network "${{ vars.CLOUD_RUN_VPC_NETWORK }}" \
             --subnet "${{ vars.CLOUD_RUN_VPC_SUBNET }}" \
@@ -1206,7 +1212,7 @@ jobs:
             restartPolicy: Never
             containers:
               - name: smoke
-                image: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
+                image: gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}
                 command: ["sh", "-c", "python scripts/smoke-llm-gateway.py --url \"\$SMOKE_URL\" --token \"\$SMOKE_TOKEN\" --check-metrics --metrics-token \"\$METRICS_SECRET\""]
                 env:
                   - name: SMOKE_URL
@@ -1249,25 +1255,26 @@ jobs:
       # If required, use the Cloud Run url output in later steps
       - name: Show Output
         if: env.CANARY_ONLY != 'true'
-        run: echo "${{ env.SERVICE }} deployed to ${{ github.event.inputs.environment }}"
+        run: echo "${SERVICE} deployed to ${DISPATCH_ENVIRONMENT}"
 
       - name: Record live-capacity-gate break-glass use
         if: always() && env.SERVICE == 'pusher' && github.event.inputs.skip_live_capacity_gate == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BREAK_GLASS_REASON: ${{ github.event.inputs.break_glass_reason }}
         run: |
           set -euo pipefail
           # Match the repo's break-glass audit convention from gcp_backend.yml.
           # The gate being unusable is the defect; this issue tracks fixing it.
           gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "Pusher live capacity gate bypassed for ${CHECKED_OUT_SHA:0:10} (${{ github.event.inputs.environment }})" \
+            --title "Pusher live capacity gate bypassed for ${CHECKED_OUT_SHA:0:10} (${DISPATCH_ENVIRONMENT})" \
             --body "$(printf '%s\n' \
               "Pusher deploy ran without the live surge-capacity gate." \
               "" \
               "- SHA: \`${CHECKED_OUT_SHA}\` (verified ancestor of main)" \
-              "- Environment: ${{ github.event.inputs.environment }}" \
+              "- Environment: ${DISPATCH_ENVIRONMENT}" \
               "- Operator: @${GITHUB_ACTOR}" \
-              "- Reason: ${{ github.event.inputs.break_glass_reason }}" \
+              "- Reason: ${BREAK_GLASS_REASON}" \
               "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
               "" \
               "The gate being unusable is the defect. Fix the gate, then close this.")" || true

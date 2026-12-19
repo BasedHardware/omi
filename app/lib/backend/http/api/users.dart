@@ -1206,12 +1206,16 @@ class DevicePairingState {
     this.firstPairedAt,
     this.firstDevicePairedAt,
     this.accountCreatedAt,
+    this.isFirstTimeBuyer,
+    this.firstPairingSeenAt,
   });
 
   final bool previouslyPaired;
   final String? firstPairedAt;
   final String? firstDevicePairedAt;
   final String? accountCreatedAt;
+  final bool? isFirstTimeBuyer;
+  final String? firstPairingSeenAt;
 
   factory DevicePairingState.fromJson(Map<String, dynamic> json) {
     final previouslyPaired = json['previously_paired'];
@@ -1223,6 +1227,8 @@ class DevicePairingState {
       firstPairedAt: json['first_paired_at'] as String?,
       firstDevicePairedAt: json['first_device_paired_at'] as String?,
       accountCreatedAt: json['account_created_at'] as String?,
+      isFirstTimeBuyer: json['is_first_time_buyer'] as bool?,
+      firstPairingSeenAt: json['first_pairing_seen_at'] as String?,
     );
   }
 }

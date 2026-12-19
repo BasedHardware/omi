@@ -172,7 +172,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -254,18 +254,8 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	if needsDocs && opt.mode == ModeFull && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Mode == ModeFull }) && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		return errors.New("full write units require the loopback Firestore emulator")
 	}
-	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
-	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-	// The conversation list's Home negotiation reads Python's client markers when Redis is set.
-	optional := slices.ContainsFunc(selected, usesRateLimiter) || slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "conversations" })
-	if b.redisRequired || (host != "" && port != "" && optional) {
-		if host == "" || port == "" {
-			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
-		}
-		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
-		if err != nil {
-			return err
-		}
+	if err = b.openRedis(selected); err != nil {
+		return err
 	}
 	if needsDocs {
 		if err = b.openDocs(startup, auth, opt.names); err != nil {
@@ -366,7 +356,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account

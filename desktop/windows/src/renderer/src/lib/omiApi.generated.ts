@@ -2539,6 +2539,8 @@ export interface DevicePairingStateResponse {
   account_created_at?: string | null;
   first_device_paired_at?: string | null;
   first_paired_at?: string | null;
+  first_pairing_seen_at?: string | null;
+  is_first_time_buyer?: boolean | null;
   previously_paired: boolean;
 }
 
@@ -5695,6 +5697,17 @@ export interface SharedTranscriptSegment {
   text: string;
 }
 
+export interface ShopifyGrantClaimRequest {
+  token: string;
+}
+
+export interface ShopifyGrantClaimResponse {
+  ends_at: number;
+  months: number;
+  plan: string;
+  status: string;
+}
+
 export interface ShortlistEligibility {
   inside_due_window: boolean;
   open: boolean;
@@ -7869,6 +7882,8 @@ export interface OmiApiSchemas {
   "SharedSection": SharedSection;
   "SharedStructured": SharedStructured;
   "SharedTranscriptSegment": SharedTranscriptSegment;
+  "ShopifyGrantClaimRequest": ShopifyGrantClaimRequest;
+  "ShopifyGrantClaimResponse": ShopifyGrantClaimResponse;
   "ShortlistEligibility": ShortlistEligibility;
   "SimpleActionItem": SimpleActionItem;
   "SimpleChatMessage": SimpleChatMessage;
@@ -10133,6 +10148,7 @@ export interface OmiApiPaths {
         "204": void;
         "401": void;
         "422": HTTPValidationError;
+        "503": void;
       };
     };
   };
@@ -11486,6 +11502,16 @@ export interface OmiApiPaths {
       operationId: "accept_retention_offer_endpoint_v1_payments_retention_offer_post";
       responses: {
         "200": RetentionOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/shopify-grant/claim": {
+    post: {
+      operationId: "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post";
+      responses: {
+        "200": ShopifyGrantClaimResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20491,6 +20517,27 @@ export async function accept_retention_offer_endpoint_v1_payments_retention_offe
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ShopifyGrantClaimRequest, init?: OmiApiClientInit): Promise<ShopifyGrantClaimResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/shopify-grant/claim`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

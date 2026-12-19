@@ -22,6 +22,10 @@ REQUIRED_SOURCE_CHECKS: dict[str, str] = {
 REQUIRED_SOURCE_CHECK_NAMES = tuple(REQUIRED_SOURCE_CHECKS)
 EVENT_DELIVERY_GRACE_SECONDS = 10 * 60
 RECENT_TAG_WITHOUT_CHECK_SECONDS = 10 * 60
+# Completed Codemagic desktop builds took 35 minutes to 2 hours 2 minutes, but
+# one in-progress check froze the hourly train for 18+ days (Nov-Dec 2026).
+# A non-completed check older than this no longer counts as an active release.
+STALE_CODEMAGIC_CHECK_SECONDS = 6 * 60 * 60
 # The planner never sleeps on a source gate. It used to poll for up to 90
 # minutes, which outlived the GitHub App installation token minted at job start
 # (those expire after 60 minutes): every poll past expiry failed with "gh: Bad
@@ -639,7 +643,91 @@ def watch_source_candidate(repository: str, source_sha: str, *, max_polls: int, 
     return 0
 
 
-def active_release_reason(repository: str, latest_tag: str | None) -> str | None:
+def codemagic_check_run(repository: str, sha: str) -> tuple[dict[str, object] | None, str | None]:
+    """Return the newest Codemagic check run for sha, tolerating a missing started_at."""
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repository}/commits/{sha}/check-runs?filter=all&per_page=100",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        error = result.stderr.strip() or result.stdout.strip() or "unknown gh api error"
+        return None, error
+    try:
+        pages = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, "gh api returned invalid check-runs JSON"
+    if not isinstance(pages, list):
+        return None, "gh api returned invalid check-runs pages"
+
+    matching_runs: list[tuple[tuple[int, datetime, datetime], dict[str, object]]] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            return None, "gh api returned an invalid check-runs page"
+        check_runs = page.get("check_runs")
+        if not isinstance(check_runs, list):
+            return None, "gh api returned an invalid check-runs payload"
+        for check_run in check_runs:
+            if not isinstance(check_run, dict):
+                return None, "gh api returned an invalid check run"
+            if check_run.get("name") == CODEMAGIC_CHECK_NAME:
+                matching_runs.append((codemagic_check_run_sort_key(check_run), check_run))
+
+    if not matching_runs:
+        return None, None
+    return max(matching_runs, key=lambda run: run[0])[1], None
+
+
+def codemagic_check_run_sort_key(check_run: dict[str, object]) -> tuple[int, datetime, datetime]:
+    """Order check runs even when started_at is absent, which check_run_sort_key rejects.
+
+    GitHub assigns a larger numeric id to each newly created check run, including
+    reruns, so the id orders a newer queued run (no started_at) above an older
+    completed run. Timestamps remain the deterministic fallback for a missing id.
+    """
+    timestamps: list[datetime] = []
+    for field_name in ("started_at", "completed_at"):
+        value = check_run.get(field_name)
+        timestamp = datetime.min.replace(tzinfo=timezone.utc)
+        if isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+            except ValueError:
+                parsed = None
+            if parsed is not None and parsed.tzinfo is not None:
+                timestamp = parsed.astimezone(timezone.utc)
+        timestamps.append(timestamp)
+    check_run_id = check_run.get("id")
+    numeric_id = check_run_id if type(check_run_id) is int and check_run_id > 0 else 0
+    return (numeric_id, timestamps[0], timestamps[1])
+
+
+def codemagic_check_started_age_seconds(check_run: dict[str, object]) -> int | None:
+    started_at = check_run.get("started_at")
+    if not isinstance(started_at, str):
+        return None
+    try:
+        started = datetime.fromisoformat(started_at[:-1] + "+00:00" if started_at.endswith("Z") else started_at)
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        return None
+    return max(0, int(time.time() - started.astimezone(timezone.utc).timestamp()))
+
+
+def active_release_reason(
+    repository: str,
+    latest_tag: str | None,
+    *,
+    stale_check_seconds: int = STALE_CODEMAGIC_CHECK_SECONDS,
+) -> str | None:
     if latest_tag is None:
         return None
 
@@ -647,11 +735,28 @@ def active_release_reason(repository: str, latest_tag: str | None) -> str | None
     if not sha:
         return None
 
-    status, conclusion, error = codemagic_check_status(repository, sha)
+    check_run, error = codemagic_check_run(repository, sha)
     if error:
         return f"could not read GitHub check runs for {latest_tag}: {error}"
 
+    status = check_run.get("status") if check_run is not None else None
+    conclusion = check_run.get("conclusion") if check_run is not None else None
+    if status is not None and not isinstance(status, str):
+        return f"could not read GitHub check runs for {latest_tag}: gh api returned a check run with an invalid status"
+    if conclusion is not None and not isinstance(conclusion, str):
+        return (
+            f"could not read GitHub check runs for {latest_tag}: gh api returned a check run with an invalid conclusion"
+        )
+
     if status and status != "completed":
+        started_age = codemagic_check_started_age_seconds(check_run) if check_run is not None else None
+        age = started_age if started_age is not None else tag_creation_age_seconds(latest_tag)
+        if stale_check_seconds > 0 and age is not None and age > stale_check_seconds:
+            print(
+                f"::warning::{CODEMAGIC_CHECK_NAME} for {latest_tag} is {status} after {age}s, "
+                f"exceeding the {stale_check_seconds}s stale-check limit; treating it as stale."
+            )
+            return None
         return f"{CODEMAGIC_CHECK_NAME} for {latest_tag} is {status}"
 
     if status is None:
@@ -688,6 +793,15 @@ def main() -> int:
         "--codemagic-source-gate",
         action="store_true",
         help="Let the tag-bound Codemagic compile, signing, and smoke workflow gate the candidate",
+    )
+    parser.add_argument(
+        "--stale-codemagic-check-seconds",
+        type=int,
+        default=STALE_CODEMAGIC_CHECK_SECONDS,
+        help=(
+            "Treat a non-completed Codemagic check older than this many seconds as stale "
+            f"(default {STALE_CODEMAGIC_CHECK_SECONDS}; 0 or less disables the age limit)"
+        ),
     )
     parser.add_argument("--watch-source-sha")
     parser.add_argument("--watch-max-polls", type=int, default=1)
@@ -804,7 +918,9 @@ def main() -> int:
                 set_output("reason", f"Desktop candidate already exists for fallback source: {existing_candidate}")
                 return 0
 
-    active_reason = active_release_reason(args.repository, latest_tag)
+    active_reason = active_release_reason(
+        args.repository, latest_tag, stale_check_seconds=args.stale_codemagic_check_seconds
+    )
     if active_reason:
         set_output("should_release", "false")
         set_output("reason", f"Release already active: {active_reason}.")

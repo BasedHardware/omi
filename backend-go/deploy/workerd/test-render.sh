@@ -82,6 +82,41 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
   exit 1
 fi
 
+# SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
+for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+  [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
+done
+quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
+[[ "$quiet" != *GO_BATCH_SESSION_NATIVE_RECORD* && "$quiet" != *GO_BATCH_ROUTE_METRICS_ENABLED* ]] ||
+  { echo 'empty nativeRecord/routeMetrics still rendered their env' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
+  echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# The workerd-install "Admit isolated claims" preflight must let these two toggles change on a
+# running worker, and still refuse any other env change.
+workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
+claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
+[[ "$claims_jq" == *'(claims == ($target[0] | claims))'* ]] || { echo 'could not extract the claims preflight' >&2; exit 1; }
+pod() {
+  jq -n --argjson extra "$1" '{spec:{replicas:2,template:{spec:{serviceAccountName:"prod-omi-workerd",containers:[{
+    name:"workerd", image:"gcr.io/based-hardware/workerd@sha256:0", env:([
+      {name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}},
+      {name:"WORKERS",value:"4"},{name:"INTAKE_PORT",value:"10443"}] + $extra)}]}}}}'
+}
+claims_ok() {
+  jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
+    --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
+}
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the native Record toggles' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the native Record toggles' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"3"}]' ||
+  { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
+  { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }
+
 transition="$chart/check-intake-transition.sh"
 off='{}'
 # Release values supply the listener fields. Helm get values --all also includes chart defaults.

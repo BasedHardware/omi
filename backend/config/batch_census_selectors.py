@@ -110,7 +110,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        'a8c61f416f34203d3b2dc2f57269d72a16d527bfae22ab699b7daa267fc12642',
+        '6e3f0ba3083cd2b13eeba440b2592bb7eafd516e34a0f1d9877aa049efc11bd9',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',

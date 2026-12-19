@@ -1624,51 +1624,6 @@ def get_person_speaker_embedding(uid: str, person_id: str) -> Optional[list]:
     return person_data.get('speaker_embedding')
 
 
-def set_person_speech_sample_transcript(uid: str, person_id: str, sample_index: int, transcript: str) -> bool:
-    """
-    Update transcript at a specific index in the speech_sample_transcripts array.
-
-    Args:
-        uid: User ID
-        person_id: Person ID
-        sample_index: Index of the sample/transcript to update
-        transcript: The transcript text to set
-
-    Returns:
-        True if updated successfully, False if person not found or index out of bounds
-    """
-    person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
-
-    if not person_doc.exists:
-        return False
-
-    person_data = person_doc.to_dict()
-    samples = person_data.get('speech_samples', [])
-    transcripts = person_data.get('speech_sample_transcripts', [])
-
-    # Validate index
-    if sample_index < 0 or sample_index >= len(samples):
-        return False
-
-    # Extend transcripts array if needed
-    while len(transcripts) < len(samples):
-        transcripts.append('')
-
-    transcripts[sample_index] = transcript
-
-    write_person(
-        db,
-        person_ref,
-        'update',
-        {
-            'speech_sample_transcripts': transcripts,
-            'updated_at': datetime.now(timezone.utc),
-        },
-    )
-    return True
-
-
 def update_person_speech_samples_after_migration(
     uid: str,
     person_id: str,

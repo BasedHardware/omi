@@ -3,8 +3,9 @@ import { getGcpBillingClient } from "@/lib/services/gcp-billing";
 import { bigQueryFailure, WallSourceError } from "@/lib/wall-source-error";
 
 /**
- * Reader for the one margin ledger (SCA-5490, basis 2026-11-28.1): the TV's
- * cost chart and Variable margin tile read `omi_finops.spend_daily` and the
+ * Reader for the one margin ledger (SCA-5490, line membership basis 2026-11-28.1):
+ * the TV's cost chart and Software profit tile (headline profit basis 2026-12-18.1
+ * from 2026-12-19, David Zhang) read `omi_finops.spend_daily` and the
  * `omi_finops.margin_daily` view the finops job's loader creates, instead of
  * re-deriving cost from the billing export, vendor APIs and dated constants.
  *
@@ -99,7 +100,13 @@ WITH latest AS (
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.monthly_software_profit_median_usd_7d') AS FLOAT64) AS monthly_software_profit_median_usd_7d,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_pct') AS FLOAT64) AS trial_adjusted_gross_margin_pct,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_pct_7d') AS FLOAT64) AS trial_adjusted_gross_margin_pct_7d,
-    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_median_pct_7d') AS FLOAT64) AS trial_adjusted_gross_margin_median_pct_7d
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_median_pct_7d') AS FLOAT64) AS trial_adjusted_gross_margin_median_pct_7d,
+    -- Profit basis 2026-12-18.1 (reader-first: null on a margin_daily view that predates the columns).
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.prepaid_revenue_usd_day') AS FLOAT64) AS prepaid_revenue_usd_day,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_conversion_rate_organic') AS FLOAT64) AS trial_conversion_rate_organic,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.prepaid_basis_monthly_software_profit_usd_7d') AS FLOAT64) AS prepaid_basis_monthly_software_profit_usd_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.prepaid_basis_gross_margin_pct_7d') AS FLOAT64) AS prepaid_basis_gross_margin_pct_7d,
+    JSON_VALUE(TO_JSON_STRING(m), '$.profit_headline_basis_version') AS profit_headline_basis_version
   FROM \`based-hardware.omi_finops.margin_daily\` AS m
   WHERE ${WINDOW}
 ), matched_plans AS (
@@ -126,7 +133,10 @@ SELECT TO_JSON_STRING(STRUCT(
           monthly_software_profit_usd, monthly_software_profit_usd_7d,
           monthly_software_profit_median_usd_7d,
           trial_adjusted_gross_margin_pct, trial_adjusted_gross_margin_pct_7d,
-          trial_adjusted_gross_margin_median_pct_7d
+          trial_adjusted_gross_margin_median_pct_7d,
+          prepaid_revenue_usd_day, trial_conversion_rate_organic,
+          prepaid_basis_monthly_software_profit_usd_7d, prepaid_basis_gross_margin_pct_7d,
+          profit_headline_basis_version
         FROM margin ORDER BY day) AS margin,
   ARRAY(SELECT AS STRUCT day, segment, component, usd, run_id
         FROM matched_plans ORDER BY day, segment, component) AS plans,
@@ -186,6 +196,15 @@ export interface LedgerMarginDay {
   trialAdjustedGrossMarginPct?: number | null;
   trialAdjustedGrossMarginPct7d?: number | null;
   trialAdjustedGrossMarginMedianPct7d?: number | null;
+  /** Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid-term revenue $/day. Null before the view has it. */
+  prepaidRevenueUsdDay?: number | null;
+  trialConversionRateOrganic?: number | null;
+  /** 7-day monthly software profit and gross margin on basis 2026-12-18.1, computed by the view. */
+  prepaidBasisMonthlySoftwareProfitUsd7d?: number | null;
+  prepaidBasisGrossMarginPct7d?: number | null;
+  /** The view's headline profit basis today: "2026-12-18.1" from 2026-12-19 on a row whose 7-day
+   * new-basis figures exist, else "2026-11-28.1" (the old basis). */
+  profitHeadlineBasisVersion?: string | null;
 }
 
 export interface LedgerPlanCost {
@@ -293,6 +312,13 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
         trialAdjustedGrossMarginMedianPct7d: num(
           r.trial_adjusted_gross_margin_median_pct_7d
         ),
+        prepaidRevenueUsdDay: num(r.prepaid_revenue_usd_day),
+        trialConversionRateOrganic: num(r.trial_conversion_rate_organic),
+        prepaidBasisMonthlySoftwareProfitUsd7d: num(
+          r.prepaid_basis_monthly_software_profit_usd_7d
+        ),
+        prepaidBasisGrossMarginPct7d: num(r.prepaid_basis_gross_margin_pct_7d),
+        profitHeadlineBasisVersion: str(r.profit_headline_basis_version),
       },
     ];
   });
