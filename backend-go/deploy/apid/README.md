@@ -678,9 +678,9 @@ targetless requests up to 64 MiB from established external owners. An unlinked s
 file preserves the wire for a single handoff before staging. No retry to Python follows
 a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
 
-Rollout order (enforced by `DEPLOY_AFTER: workerd` in `omi-deployer` and Release):
-1. Verify `SERVING: prod-omi-workerd` with `#28956` (`POST /internal/batch/session-receipt` live); `DEPLOY_AFTER: workerd` holds `backend-sync` automatically until `workerd` serves the merge SHA.
-2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so `GO_BATCH_SESSION_UID_ALLOWLIST` (`go-batch-session-uid-allowlist`) is present in `prod-omi-backend-secrets`.
+Rollout order (Release; verify before queueing/merging this PR — do NOT set `DEPLOY_AFTER: workerd` on a PR with no `workerd` files, or `omi-deployer` holds `backend-sync` waiting for `workerd` to serve a SHA it never builds):
+1. Verify `SERVING: prod-omi-workerd` already includes `#28956` (`POST /internal/batch/session-receipt` live) before merging/deploying `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`.
+2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so existing Secret Manager key `go-batch-session-uid-allowlist` is mapped to `GO_BATCH_SESSION_UID_ALLOWLIST` in `prod-omi-backend-secrets` before `apid-install`.
 3. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
 4. Verify direct origin reachability, SQL admission rights, staging bucket lifecycle/permissions,
    matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
