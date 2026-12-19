@@ -205,6 +205,12 @@ func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 // carries none. A record kind's chunks must each lie inside one sealed range,
 // and a Finish must name the seal of one of them.
 func validateRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) error {
+	if details.PartialContent != "" {
+		if !validPage(kind, details, chunks) {
+			return session.ErrRecordRanges
+		}
+		return nil
+	}
 	if kind == session.ExternalUpload {
 		if len(details.RecordRanges) != 0 || details.Finish != nil {
 			return session.ErrRecordExternal
@@ -273,7 +279,8 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
 		return out, err
 	}
-	if details.Kind == session.ExternalUpload {
+	// Page fills bind to the recording but never contribute a seal or Finish.
+	if !hasRecordEvidence(details) {
 		return out, nil
 	}
 	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
@@ -487,4 +494,21 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		return session.ErrDeleted
 	}
 	return err
+}
+
+func validPage(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) bool {
+	if kind != session.NativeRecord || !ValidKey(session.IdempotencyKey(details.PartialContent)) || len(details.RecordRanges) != 0 || details.Finish != nil {
+		return false
+	}
+	for _, c := range chunks {
+		var meta session.Metadata
+		if json.Unmarshal(c.Metadata, &meta) != nil || meta.PartialContent != details.PartialContent {
+			return false
+		}
+	}
+	return true
+}
+
+func hasRecordEvidence(d session.UploadDetails) bool {
+	return d.Kind != session.ExternalUpload && d.PartialContent == ""
 }

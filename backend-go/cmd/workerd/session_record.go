@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -55,13 +56,17 @@ func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire
 	if !known {
 		return "", http.StatusUnprocessableEntity, "record_kind"
 	}
+	page, valid := w.partialPage(kind, chunks)
+	if !valid {
+		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
+	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
 			return "", http.StatusUnprocessableEntity, "record_external_evidence"
 		}
 		return kind, 0, ""
 	}
-	if _, ok := rules.MergeRanges(nil, w.RecordRanges); !ok || len(w.RecordRanges) == 0 {
+	if _, ok := rules.MergeRanges(nil, w.RecordRanges); page == "" && (!ok || len(w.RecordRanges) == 0) {
 		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
 	}
 	if f := w.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
@@ -137,4 +142,22 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+func (w sessionRecordWire) partialPage(kind session.Kind, chunks []sessionAudioWire) (string, bool) {
+	var page, target string
+	for i, c := range chunks {
+		if i == 0 {
+			page, target = c.Meta.PartialContent, c.Meta.ConversationID
+		}
+		if c.Meta.PartialContent != page || (page != "" && (c.Meta.ConversationID != target || c.Route != session.GPU)) {
+			return "", false
+		}
+	}
+	if page != "" {
+		if kind != session.NativeRecord || !sessionstore.ValidKey(session.IdempotencyKey(page)) || len(w.RecordRanges) != 0 || w.Finish != nil {
+			return "", false
+		}
+	}
+	return page, true
 }

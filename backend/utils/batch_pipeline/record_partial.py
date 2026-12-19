@@ -191,6 +191,11 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
 async def drain_partial(store, pending, current, client, artifacts, units_reader, *, now, provider_outbox_factory=None):
     if not config.enabled() or not pending.get('partial_coordinator'):
         raise ValueError('partial record barrier disabled')
+    if pending.get('go_partial_page'):
+        from utils.batch_pipeline.go_native_record import settle_page
+
+        await settle_page(store, pending, now)
+        return {'outcome': 'partial'}
     run = pending.get('partial_run')
     late = bool(run and (run.get('generation', 0) > 1 or run.get('complete')))
     if current.get('discarded'):
@@ -266,13 +271,26 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         units,
         content,
         now,
+        client=client,
         provider_outbox_factory=provider_outbox_factory,
     )
     return {'outcome': 'partial'}
 
 
 async def admit_page(
-    store, pending, current, barrier, artifacts, plan, run, units, content, now, *, provider_outbox_factory=None
+    store,
+    pending,
+    current,
+    barrier,
+    artifacts,
+    plan,
+    run,
+    units,
+    content,
+    now,
+    *,
+    client=None,
+    provider_outbox_factory=None,
 ):
     uid, cid = pending['owner_id'], pending['conversation_id']
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
@@ -295,6 +313,18 @@ async def admit_page(
         native_record=True,
         language=row.get('language'),
     )
+    retry = pending.get('partial_retry')
+    indices = list(range(len(units)))
+    if retry:
+        if retry['content'] != content:
+            raise ValueError('partial continuation ownership changed')
+        indices = retry['indices']
+        units = [units[i] for i in indices]
+    elif config.workerd_enabled() and not receipt_enabled and not row.get('server_batch_only'):
+        from utils.batch_pipeline.go_partial_record import Page, route
+
+        if await route(store, pending, current, units, Page(content, barrier, run), client, artifacts, now) is not None:
+            return
     items = [
         WorkItem(
             digest([content, i]),
@@ -308,7 +338,7 @@ async def admit_page(
             requires_compute_admission=True,
             language_receipt_enabled=True if receipt_enabled else None,
         )
-        for i, (start, duration, _) in enumerate(units)
+        for i, (start, duration, _) in zip(indices, units)
     ]
     binding = ProjectionBinding(
         uid,
@@ -380,6 +410,7 @@ async def admit_page(
         'record_partial_generation': run['generation'],
         'record_partial_page': run['page'],
         'record_partial_content': content,
+        **({'record_partial_retry': retry} if retry else {}),
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }

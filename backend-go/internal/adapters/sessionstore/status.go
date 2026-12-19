@@ -10,17 +10,18 @@ import (
 
 // UploadStatus describes the current processing state of an upload.
 type UploadStatus struct {
-	JobID      string        `json:"job_id"`
-	Status     string        `json:"status"`
-	Files      int           `json:"total_files"`
-	Total      int           `json:"total_segments"`
-	Processed  int           `json:"processed_segments"`
-	Successful int           `json:"successful_segments"`
-	Failed     int           `json:"failed_segments"`
-	Lane       string        `json:"lane"`
-	PollAfter  int           `json:"poll_after_ms"`
-	Reason     string        `json:"reason_code,omitempty"`
-	Result     *UploadResult `json:"result,omitempty"`
+	FailedPageKeys []string      `json:"failed_page_keys,omitempty"`
+	JobID          string        `json:"job_id"`
+	Status         string        `json:"status"`
+	Files          int           `json:"total_files"`
+	Total          int           `json:"total_segments"`
+	Processed      int           `json:"processed_segments"`
+	Successful     int           `json:"successful_segments"`
+	Failed         int           `json:"failed_segments"`
+	Lane           string        `json:"lane"`
+	PollAfter      int           `json:"poll_after_ms"`
+	Reason         string        `json:"reason_code,omitempty"`
+	Result         *UploadResult `json:"result,omitempty"`
 }
 
 // UploadResult lists the conversations and failure counts for a finished upload.
@@ -40,7 +41,7 @@ type UploadResult struct {
 // so queue_tenants_pkey stays usable.
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,
 			upload_details,ready_at,allowance_deadline FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT c.state,
+		SELECT c.state,CASE WHEN c.metadata->>'partial_content' IS NOT NULL THEN c.chunk_key ELSE '' END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
@@ -65,8 +66,8 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	for rows.Next() {
 		var state session.State
 		var deleted, dirty, hasResult, noText, creates, held bool
-		var cid string
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
+		var cid, pageKey string
+		if err := rows.Scan(&state, &pageKey, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
@@ -75,6 +76,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		if held && !deleted {
 			parked++
 		}
+		status.notePageFailure(pageKey, deleted, state)
 		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
 	}
 	if err := rows.Err(); err != nil {
@@ -190,4 +192,10 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 		}
 	}
 	return finished, nil
+}
+
+func (status *UploadStatus) notePageFailure(pageKey string, deleted bool, state session.State) {
+	if pageKey != "" && (deleted || state == session.Failed) {
+		status.FailedPageKeys = append(status.FailedPageKeys, pageKey)
+	}
 }

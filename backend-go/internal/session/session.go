@@ -170,6 +170,7 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	PartialContent    string       `json:"partial_content,omitempty"`
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`

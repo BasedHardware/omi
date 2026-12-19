@@ -1015,7 +1015,7 @@ class Projector:
             '_batch_replace_live': {
                 'start': item.capture_at,
                 'end': item.capture_at + item.duration_seconds,
-                # Masked speech must not serve as evidence that the source recording was silent.
+                **({'preserve_existing': True} if binding.partial_record else {}),
                 'terminal_empty_outcome': (
                     None if item.live_receipt_overlap_samples else (session.entry.get('result') or {}).get('outcome')
                 ),

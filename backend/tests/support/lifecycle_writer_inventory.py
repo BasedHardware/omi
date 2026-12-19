@@ -96,6 +96,10 @@ FIELD_SITES = {
         ),
         ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
     ],
+    # Only a fully successful partial page closes its content fence.
+    'utils/batch_pipeline/go_partial_record.py': [
+        ('release.body', 'status', "'completed'", ('status',)),
+    ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (

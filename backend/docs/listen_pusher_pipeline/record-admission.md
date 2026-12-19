@@ -1268,3 +1268,11 @@ Drain procedure (configuration/deployment requires operator authorization):
    returns to 100 when age falls below five minutes. Throughput rollback is
    limit 100 / concurrency 1, acknowledging slower drain. Keep admission, BYOK,
    account and lease fences enabled; do not disable quiet checks to drain debt.
+
+### Partial Record pages on workerd
+
+`GO_BATCH_PARTIAL_RECORD_ROUTE` defaults to off. Only `on` plus the external native route, cohort and authenticated `partial_record` readiness admits a page. Upgrade all publishers before enabling. A single native request carries the coordinator's page digest in every chunk's `meta.partial_content`. It carries neither sealed ranges nor Finish. The chunk key hashes `partial:<digest>:<ordinary key>` as ASCII with SHA-256. Each fill preserves existing words. A successful flush marks the fill published in the same SQL transaction so a later complete replacement cannot replay it.
+
+The page ledger and coordinator marker commit before submission. On rollback keep status and publication serving. Terminal counts and `failed_page_keys` return only failed indices to the original Python reservation. A missing reply cannot release custody. Only a completed page advances actual frame coverage. Complete sealing still requires independent proof.
+
+See [page rollout and replay tests](changes/2026-12-18-workerd-partial-pages.md) and the [Go session admission fences](changes/2026-12-04-go-session-admission-fences.md) for deletion and expired paid reservations.

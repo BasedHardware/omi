@@ -122,7 +122,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord})
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord, "partial_record": s.nativeRecord})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
@@ -191,6 +191,7 @@ func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDeta
 	}
 	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
 	details.Kind = kind
+	details.PartialContent = wire.Chunks[0].Meta.PartialContent
 	return details, refusal, detail
 }
 
