@@ -46,7 +46,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
-from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
+from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
@@ -134,6 +134,7 @@ class WalkHint:
     parallel_candidate: bool = False
     # The walk step's monotonic deadline: checked between parts, caps waits.
     deadline: float | None = None
+    wal_step: wal_pair_sample.Step | None = None
 
 
 class StepDeadline(Exception):
@@ -1326,6 +1327,7 @@ class Projector:
                         )
                         receipt = receipt_box[0]
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
+                        wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the
@@ -1731,7 +1733,10 @@ class Projector:
             return Walk(
                 list(dict.fromkeys(sid for group in groups.values() for sid in group)), advanced, stop='owe_error'
             )
+        wal_step = None
         for _ in range(max(1, limit)):
+            prior_count = wal_step.created_count if wal_step is not None else 0
+            wal_step = None
             if time.monotonic() >= deadline:
                 more = True
                 stop = 'deadline'
@@ -1777,7 +1782,10 @@ class Projector:
                 else:
                     job, entry, binding = self.store.read(segment_id)
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+                if drain and wal_pair_sample.enabled():
+                    wal_step = wal_pair_sample.Step(prior_count if previous == entry.get('previous_segment_id') else 0)
                 hint = WalkHint(
+                    wal_step=wal_step,
                     successor=drain,
                     prefetched=inputs,
                     defer_index=deferred,
