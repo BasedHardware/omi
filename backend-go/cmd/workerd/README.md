@@ -99,6 +99,52 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 | A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
+## Release only — one Go Batch summary cohort (SCA-7612)
+
+Only Release may dispatch this report through the protected prod environment.
+Merging the command alone does not enable measurement. Follow the rollout
+lead's December 19 decision for this readback, even if other SQL access exists.
+
+1. Wait for #29311 and the report to land. Release applies manual sessionstore
+   015 through `workerd-install` with `release_version=migrate-only:<rendered_sha256>`
+   bound to the reviewed release identity. Verify 015, then verify the serving
+   Python consumers handle the outbox marker and report the first durable commit
+   before installing enabled workerd. Confirm both ready replicas serve the
+   admitted report image with intake measurement enabled, the projected
+   `omi_image_revision` and the delivery receiver working.
+2. Choose a new whole-second UTC start S. Immediately before S record the
+   actual Go Batch ramp value and revision, both serving pod image digests,
+   and the serving `backend-sync` and `backend-integration` revisions and shares
+   from Cloud Run `status.traffic`. Hold on mixed or unverifiable serving state.
+   Reserve S on SCA-7612 and check prior dispatches so nobody repeats it.
+3. At or after S + 18 minutes, Release dispatches `gcp_backend.yml` on `main`
+   **once** with `environment=prod`, `mode=workerd-summary-cohort`,
+   `requested_by=Release`, `release_version=<YYYY-MM-DDTHH:MM:SSZ>` (S) and
+   `workerd_digest=sha256:<64 lowercase hex digits>` from the serving image.
+   Leave all other inputs at defaults. Approve only this original attempt.
+   Watch sessions write latency and Cloud SQL CPU. Stop on either increase,
+   timeout or failure. Never retry, poll the report or delete the window's
+   uniquely named Job to repeat it. No interactive database or pod access.
+4. The step summary contains one JSON array. Use its common `cutoff` (database
+   statement time). Repeat the pins at cutoff and check ramp history, pod
+   rollouts and traffic changes throughout [S, cutoff], including moves that
+   reverted between readings. Attach the JSON unchanged and both sets of pins
+   with the run link to SCA-7612. A move, mixed revision or gap voids the
+   window. Resolve the cause and choose a fresh S.
+5. Pipeline owns acceptance. Require coverage of the stable [S, S + 15 minutes)
+   cohort, cutoff at least 180 seconds after its end, the expected external
+   upload group and the serving digest's first 40 hex characters in every
+   revision. For every row require
+   `on_time + late + pending + terminal + unobserved = eligible`.
+   Hold on missing coverage (including null revision), leakage or mismatch.
+   Preserve all groups. Empty or failed means unknown.
+
+The Job runs only `workerd summary-cohort <S>` with the existing runtime
+database reference. It binds one RFC3339 UTC instant at PostgreSQL microsecond
+precision and rolls back one read-only transaction (30s statement, 2s lock
+timeout). Roll back the report by withholding dispatch approval or reverting
+this change. There are no report data writes to undo.
+
 ## Preflight
 
 Run `workerd preflight` with the deployment's environment and service account before

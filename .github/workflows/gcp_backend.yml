@@ -11,6 +11,7 @@
 #                        in the same GitHub Environment as deploy, so the prod
 #                        registry keeps the prod approval and WIF binding.
 #   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
+#   workerd-summary-cohort  Release only. Observe one mature UTC window on the serving digest.
 #   workerd-image-only  Publish only the admitted prod workerd image.
 #   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
@@ -91,7 +92,7 @@ on:
         required: false
         default: ''
       release_version:
-        description: 'Release version (optional). db-resize: <instance>:<tier>, e.g. prod-jobs:db-custom-4-16384'
+        description: 'workerd-summary-cohort: UTC start YYYY-MM-DDTHH:MM:SSZ. db-resize: <instance>:<tier>. Otherwise optional release version.'
         required: false
         default: ''
       mode:
@@ -104,6 +105,7 @@ on:
           - build-only
           - listend-image-only
           - workerd-image-only
+          - workerd-summary-cohort
           - workerd-install
           - workerd-rollback
           - workerd-install-batchshadow
@@ -173,7 +175,7 @@ on:
         required: false
         default: ''
       workerd_digest:
-        description: 'workerd-install only. sha256 digest of gcr.io/based-hardware/workerd to install.'
+        description: 'workerd sha256 digest to install, or pinned serving digest for workerd-summary-cohort.'
         required: false
         default: ''
       workerd_identity:
@@ -361,6 +363,91 @@ jobs:
               .name == "projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at" and
               .ttlConfig.state == "ACTIVE"
             ) | [.name, .ttlConfig.state] | @tsv' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  workerd-summary-cohort:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BasedHardware/omi' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'workerd-summary-cohort' &&
+      inputs.environment == 'prod' &&
+      !inputs.break_glass_lock && !inputs.skip_eligibility_proof
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    env:
+      START: ${{ inputs.release_version }}
+      DIGEST: ${{ inputs.workerd_digest }}
+    steps:
+      - name: Validate a single mature window before auth
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          jq -e '.inputs |
+            .environment == "prod" and .deploy_targets == "cloud-run-only" and .cloud_run_service == "all" and
+            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and .deploy_gateway == "false" and
+            (.requested_by | test("[^[:space:]]")) and
+            (del(.mode,.environment,.deploy_targets,.cloud_run_service,.break_glass_lock,.skip_eligibility_proof,
+              .deploy_gateway,.requested_by,.release_version,.workerd_digest) | all(. == "" or . == null))
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$START" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+          epoch="$(date -u -d "$START" +%s 2>/dev/null)"
+          (( $(date +%s) >= epoch + 1080 ))
+      - name: Authenticate existing production workflow identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: based-hardware
+      - name: Observe once with the serving runtime account
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::Cohort unknown. Stop without retry." >&2' ERR
+          # Create only. Retain the unique window name as a replay fence.
+          job="workerd-cohort-$(date -u -d "$START" +%s)"
+          k=(kubectl -n prod-omi-backend)
+          "${k[@]}" get deployment/prod-omi-workerd -o json 2>/dev/null |
+            jq -e --arg job "$job" --arg start "$START" --arg image "gcr.io/based-hardware/workerd@$DIGEST" '
+              select(.status.observedGeneration == .metadata.generation and .spec.replicas > 0 and
+                .status.replicas == .spec.replicas and .status.updatedReplicas == .spec.replicas and
+                .status.readyReplicas == .spec.replicas) |
+              .spec.template.spec |
+              select(.serviceAccountName == "prod-omi-workerd" and .automountServiceAccountToken == false and
+                (.initContainers | length) == 0 and (.containers | length) == 1 and
+                any(.volumes[]; .name == "summary-cohort" and .downwardAPI != null)) |
+              .containers[0] as $c |
+              select($c.name == "workerd" and $c.image == $image and ($c.command | length) == 0) |
+              [$c.env[] | select(.name == "DATABASE_URL")] as $db |
+              select($db == [{name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}}]) |
+              # Keep only the database reference. No serving labels, TLS volumes or other credentials.
+              del(.volumes) | .containers[0] |=
+                (.args=["summary-cohort",$start] | .env=$db |
+                 del(.envFrom,.volumeMounts,.readinessProbe,.startupProbe,.livenessProbe,.ports,.lifecycle)) |
+              {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job},spec:{
+                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never")}}}
+            ' 2>/dev/null | "${k[@]}" create -f - >/dev/null 2>&1
+          "${k[@]}" wait --for=condition=complete "job/$job" --timeout=130s >/dev/null 2>&1
+          # Never stream raw logs or diagnostics into Actions or the summary.
+          report="$("${k[@]}" logs "job/$job" -c workerd 2>/dev/null | jq -ecs '
+            select(length == 1) | .[0] | select(type == "array" and length > 0 and all(.[];
+              (keys == ["committed_attempts","committed_retries","cutoff","delivery_seconds_p50_p90",
+                "eligible","kind","late","on_time","pending","revision","terminal","unobserved"]) and
+              (.cutoff | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([.][0-9]+)?Z\\z")) and
+              (.kind == "external_upload" or .kind == "native_record" or .kind == "wal") and
+              (.revision == null or (.revision | test("^[0-9a-f]{40}\\z"))) and
+              ([.eligible,.on_time,.late,.pending,.terminal,.unobserved,.committed_attempts,.committed_retries]
+                | all(type == "number")) and
+              (.delivery_seconds_p50_p90 | . == null or (type == "array" and length == 2 and all(type == "number")))))
+          ' 2>/dev/null)"
+          printf '    %s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
 
   db-resize:
     # Inputs are capped at 25, so the target rides release_version as <instance>:<tier>.
