@@ -4744,6 +4744,14 @@ FIELD_SITES = {
     ],
     'utils/stt/streaming.py': [('ProviderAccountRejection.__init__', 'status', 'status', ('status',))],
     'utils/subscription.py': [('reconcile_basic_plan_with_stripe', 'status', 'SubscriptionStatus.active', ('status',))],
+    'utils/subscription_schedule_discounts.py': [
+        (
+            'schedule_to_dict',
+            'status',
+            "getattr(schedule, 'status', None)",
+            ('current_phase', 'end_behavior', 'id', 'metadata', 'phases', 'status', 'subscription'),
+        )
+    ],
     'utils/sync/assignment.py': [
         (
             '_donor_redirect_patch',
