@@ -126,11 +126,21 @@ static inline void notify_tap()
     queue_tap(SINGLE_TAP);
 }
 
+/* A double tap waits up to TAP_FRAME_WAIT_MS for its audio frame. Once a newer double queues, an
+ * older one waits at most TAP_LATE_FRAME_MS from recognition. 600 ms is twice the app's 300 ms
+ * at-rest send lag (fallbackPackets in end_checkpoint.dart), and below the 840 ms minimum between a
+ * double, the next double and a single, so a single never meets two waiting doubles unless both
+ * are still behind an unsent tap. */
+#define TAP_FRAME_WAIT_MS 2000
+#define TAP_LATE_FRAME_MS 600
+
 /* Single and double taps share sixteen slots and are submitted in arrival
  * order (seq), not slot order: a freed low slot can hold a newer tap. Only
  * the first tap in line is sent or retried, and each slot holds its original
  * connection until done. A double tap waits at most 2 s for its audio frame,
- * less if a single tap queues behind it. Under persistent failure the queue
+ * or 600 ms from recognition once a newer double queues, and a single queued
+ * behind it releases it at once, so two doubles are released together only
+ * while both wait behind an unsent tap. Under persistent failure the queue
  * drains one tap per 300 ms after any frame wait, so sustained tapping can
  * fill every slot: such a tap is logged as queue full and its connection
  * reference released. */
@@ -140,6 +150,7 @@ struct pending_tap {
     uint32_t frame;
     uint32_t marker;
     int64_t due;
+    int64_t recognized_ms;
     enum tap_phase phase;
     unsigned retries;
     uint32_t seq;
@@ -181,6 +192,30 @@ static bool release_waiting_doubles(void)
             taps[i].due = k_uptime_get();
             taps[i].phase = TAP_READY;
             released = true;
+        }
+    }
+    return released;
+}
+
+/* Under tap_lock: once a newer double queues, an older one waits at most 600 ms (TAP_LATE_FRAME_MS)
+ * from its recognition. One already past that drops its marker and is sent in turn. Returns whether
+ * any double was released. */
+static bool bound_waiting_doubles(void)
+{
+    bool released = false;
+    int64_t now = k_uptime_get();
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        if (taps[i].phase == TAP_WAIT_FRAME) {
+            int64_t late_at = taps[i].recognized_ms + TAP_LATE_FRAME_MS;
+            if (late_at <= now) {
+                atomic_dec(&waiting_frames);
+                taps[i].marker = 0;
+                taps[i].due = now;
+                taps[i].phase = TAP_READY;
+                released = true;
+            } else if (late_at < taps[i].due) {
+                taps[i].due = late_at;
+            }
         }
     }
     return released;
@@ -310,21 +345,23 @@ static void queue_tap(uint8_t code)
     uint32_t frame = streaming ? mic_capture_frame() : 0;
     for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
         if (taps[i].phase == TAP_FREE) {
-            bool released = code == SINGLE_TAP && release_waiting_doubles();
+            bool released = code == SINGLE_TAP ? release_waiting_doubles() : bound_waiting_doubles();
             if (frame) {
                 atomic_inc(&waiting_frames);
             }
+            int64_t now = k_uptime_get();
             taps[i] = (struct pending_tap){
                 .conn = conn,
                 .frame = frame,
-                .due = k_uptime_get() + (frame ? 2000 : 0),
+                .due = now + (frame ? TAP_FRAME_WAIT_MS : 0),
+                .recognized_ms = now,
                 .phase = frame ? TAP_WAIT_FRAME : TAP_READY,
                 .seq = tap_seq++,
                 .code = code,
             };
             k_spin_unlock(&tap_lock, key);
             if (released) {
-                LOG_WRN("Double tap capture released for a single tap");
+                LOG_WRN("Double tap capture released for a %s tap", code == SINGLE_TAP ? "single" : "newer double");
             }
             k_work_reschedule(&tap_work, K_NO_WAIT);
             return;

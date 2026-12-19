@@ -3,10 +3,10 @@
  * A single tap must survive transient bt_gatt_notify() failures the way a
  * double tap does, keep its own payload and connection, and be submitted in
  * gesture order. A double tap waiting for its audio frame must keep its marker
- * when it can and must not hold later single taps. Production button.c is
- * compiled verbatim against the doubles below, which mirror
- * test_button_boot_held.c with a scripted bt_gatt_notify() and a recorded
- * LOG_WRN and LOG_ERR.
+ * when it can, must not hold later single taps, and must not go out together
+ * with a newer double. Production button.c is compiled verbatim against the
+ * doubles below, which mirror test_button_boot_held.c with a scripted
+ * bt_gatt_notify() and a recorded LOG_WRN and LOG_ERR.
  */
 #include <errno.h>
 #include <stdarg.h>
@@ -250,7 +250,7 @@ struct attempt {
     uint16_t len;
     int err;
 };
-static struct attempt attempts[128];
+static struct attempt attempts[192];
 static unsigned attempt_count;
 
 static void script_notify(int err, unsigned times)
@@ -637,27 +637,64 @@ static void test_single_releases_waiting_double(void)
     CHECK(taps_idle());
 }
 
-/* Behind another double, a double keeps its own capture frame and its own 2 s deadline. */
-static void test_doubles_keep_their_own_deadlines(void)
+/* Behind another double, a double keeps its own capture frame and deadline. Once the newer double
+ * queues, the older one waits at most 600 ms from recognition: its frame is already later than that,
+ * so it goes at once with marker 0, and the newer one keeps its own 2 s deadline. */
+static void test_doubles_keep_their_own_capture_deadlines(void)
 {
     sim_streaming = true;
     sim_frame = 7;
     notify_double_tap(); /* 0 ms, frame 7; the sender has stalled */
     run_for(1000);
-    sim_frame = 8;
-    notify_double_tap(); /* 1000 ms, frame 8 */
-    CHECK(atomic_get(&waiting_frames) == 2);
-    run_for(999);
     CHECK(attempt_count == 0);
-    run_for(1);
-    CHECK(attempt_count == 1 && attempts[0].at_ms == 2000);
-    run_for(999);
+    sim_frame = 8;
+    notify_double_tap(); /* 1000 ms, frame 8: frame 7 is already 1000 ms late */
+    CHECK(atomic_get(&waiting_frames) == 1);
+    run_for(0);
+    CHECK(attempt_count == 1 && attempts[0].at_ms == 1000);
+    CHECK(warn_count == 1 && strcmp(last_warn, "Double tap capture released for a newer double tap") == 0);
+    run_for(1999);
     CHECK(attempt_count == 1);
     run_for(1);
     CHECK(attempt_count == 2 && attempts[1].at_ms == 3000);
     CHECK(sent_bytes(delivered(0), double_tap_no_marker, sizeof(double_tap_no_marker)));
     CHECK(sent_bytes(delivered(1), double_tap_no_marker, sizeof(double_tap_no_marker)));
     CHECK(warn_count == 2 && strcmp(last_warn, "Double tap capture deadline expired") == 0);
+    CHECK(atomic_get(&waiting_frames) == 0);
+    CHECK(test_conn.refs == 0);
+    CHECK(taps_idle());
+}
+
+/* kodjima33's mixed sequence from the button FSM at 40 ms samples: doubles at 120 and 1120 ms with
+ * both frames withheld, then a single at 1880 ms. The app ignores a double tap while a mute toggle is
+ * still in progress, so the two doubles must not go out together: the older goes when the newer
+ * queues, the newer when the single does. The late frames send nothing more. */
+static void test_two_doubles_and_single_stay_apart(void)
+{
+    sim_streaming = true;
+    sim_frame = 7;
+    run_for(120);
+    notify_double_tap(); /* 120 ms, frame 7, withheld */
+    run_for(1000);
+    CHECK(attempt_count == 0);
+    sim_frame = 8;
+    notify_double_tap(); /* 1120 ms, frame 8, withheld */
+    run_for(0);
+    CHECK(delivered_count() == 1 && delivered(0)->at_ms == 1120);
+    CHECK(sent_bytes(delivered(0), double_tap_no_marker, sizeof(double_tap_no_marker)));
+    CHECK(atomic_get(&waiting_frames) == 1);
+    run_for(760);
+    CHECK(attempt_count == 1);
+    notify_tap(); /* 1880 ms */
+    run_for(0);
+    CHECK(delivered_count() == 3);
+    CHECK(sent_bytes(delivered(1), double_tap_no_marker, sizeof(double_tap_no_marker)));
+    CHECK(sent_bytes(delivered(2), single_tap_bytes, sizeof(single_tap_bytes)));
+    CHECK(delivered(1)->at_ms == 1880 && delivered(2)->at_ms == 1880);
+    button_audio_frame(&test_conn, 7, true, 33); /* the withheld frames finally go out */
+    button_audio_frame(&test_conn, 8, true, 34);
+    run_for(3000);
+    CHECK(attempt_count == 3);
     CHECK(atomic_get(&waiting_frames) == 0);
     CHECK(test_conn.refs == 0);
     CHECK(taps_idle());
@@ -694,21 +731,35 @@ static void test_order_follows_arrival_not_slot_index(void)
     CHECK(taps_idle());
 }
 
-/* kodjima33's stress test: 24 double taps at the 160 ms minimum spacing while audio streams, no frame
- * ever sent and every notify failing. Only the first tap in line is retried, so after the 2 s frame
- * wait the queue drains one tap per 300 ms, and three taps find every slot taken. */
-static void test_queue_saturation_and_recovery(void)
+/* kodjima33's stress test: n double taps at the 160 ms minimum spacing while audio streams, no frame
+ * ever sent and every notify failing, then time to drain. Only the first tap in line is retried, so
+ * the queue drains one tap per 300 ms. */
+static void saturate(int n)
 {
     sim_streaming = true;
     sim_frame = 7;
     notify_default = -ENOMEM;
-    for (int i = 0; i < 24; i++) {
+    for (int i = 0; i < n; i++) {
         notify_double_tap();
+        REQUIRE(test_conn.refs <= 16); /* at most one reference per slot */
         run_for(160);
     }
     run_for(10000);
-    CHECK(err_count == 3 && strcmp(last_err, "Double tap queue full") == 0);
-    CHECK(attempt_count == 84); /* 21 queued taps, four attempts each */
+}
+
+/* Each newer double bounds the older one's frame wait, so 24 taps fit in the sixteen slots. At 40,
+ * six find every slot taken. */
+static void test_queue_saturation_and_recovery(void)
+{
+    saturate(24);
+    CHECK(err_count == 0);
+    CHECK(attempt_count == 96); /* 24 taps, four attempts each */
+    CHECK(test_conn.refs == 0);
+
+    reset_env();
+    saturate(40);
+    CHECK(err_count == 6 && strcmp(last_err, "Double tap queue full") == 0);
+    CHECK(attempt_count == 136); /* 34 queued taps, four attempts each */
     CHECK(delivered_count() == 0);
     CHECK(test_conn.refs == 0); /* refused taps release their reference at once, queued ones when dropped */
     CHECK(taps_idle());
@@ -718,7 +769,7 @@ static void test_queue_saturation_and_recovery(void)
     notify_default = 0;
     notify_tap();
     run_for(0);
-    CHECK(attempt_count == 85);
+    CHECK(attempt_count == 137);
     CHECK(sent_bytes(delivered(0), single_tap_bytes, sizeof(single_tap_bytes)));
     CHECK(test_conn.refs == 0);
     CHECK(taps_idle());
@@ -761,7 +812,8 @@ static const struct {
     {"double tap behind a single keeps its marker", test_double_behind_single_keeps_marker},
     {"double tap behind a single falls back to marker 0", test_double_behind_single_falls_back},
     {"single tap releases a waiting double tap", test_single_releases_waiting_double},
-    {"double taps keep their own deadlines", test_doubles_keep_their_own_deadlines},
+    {"double taps keep their own capture deadlines", test_doubles_keep_their_own_capture_deadlines},
+    {"two doubles and a single stay apart", test_two_doubles_and_single_stay_apart},
     {"order follows arrival, not slot index", test_order_follows_arrival_not_slot_index},
     {"queue saturation and recovery", test_queue_saturation_and_recovery},
     {"double tap payloads unchanged", test_double_tap_payloads_unchanged},

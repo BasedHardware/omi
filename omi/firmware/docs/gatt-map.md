@@ -261,5 +261,8 @@ a zero marker. A double tap recognized behind an unsent tap keeps its target
 frame: it carries the marker if the taps ahead of it have left the queue when
 that frame goes out, and zero otherwise. A single tap releases a double tap
 still waiting for its frame, which is then sent ahead of it with a zero marker.
-Under persistent failure the queue drains one tap per 300 ms; a tap that finds
-no free slot is logged and dropped.
+Once a newer double tap queues, an older one waits at most 600 ms from
+recognition before it falls back to a zero marker, so two doubles are released
+together only while both wait behind an unsent tap. Under persistent failure the
+queue drains one tap per 300 ms; a tap that finds no free slot is logged and
+dropped.
