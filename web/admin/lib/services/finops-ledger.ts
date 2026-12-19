@@ -3,8 +3,9 @@ import { getGcpBillingClient } from "@/lib/services/gcp-billing";
 import { bigQueryFailure, WallSourceError } from "@/lib/wall-source-error";
 
 /**
- * Reader for the one margin ledger (SCA-5490, basis 2026-11-28.1): the TV's
- * cost chart and Variable margin tile read `omi_finops.spend_daily` and the
+ * Reader for the one margin ledger (SCA-5490, line membership basis 2026-11-28.1):
+ * the TV's cost chart and Software profit tile (headline profit basis 2026-12-18.1
+ * from 2026-12-19, David Zhang) read `omi_finops.spend_daily` and the
  * `omi_finops.margin_daily` view the finops job's loader creates, instead of
  * re-deriving cost from the billing export, vendor APIs and dated constants.
  *
@@ -201,7 +202,8 @@ export interface LedgerMarginDay {
   /** 7-day monthly software profit and gross margin on basis 2026-12-18.1, computed by the view. */
   prepaidBasisMonthlySoftwareProfitUsd7d?: number | null;
   prepaidBasisGrossMarginPct7d?: number | null;
-  /** The view's headline profit basis today ("2026-11-28.1" until 2026-12-25). */
+  /** The view's headline profit basis today: "2026-12-18.1" from 2026-12-19 on a row whose 7-day
+   * new-basis figures exist, else "2026-11-28.1" (the old basis). */
   profitHeadlineBasisVersion?: string | null;
 }
 
