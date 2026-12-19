@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -23,8 +22,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import routers.payment as payment  # noqa: E402
 from config import prepaid_year  # noqa: E402
-
-PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / 'routers' / 'payment.py'
 
 DAY = 86400
 NOW = int(time.time())
@@ -169,6 +166,7 @@ def test_active_subscriber_in_app_cancel_never_blocked_with_4xx(
     body = response.json()
     assert body['status'] == 'ok'
     assert 'contact support' not in body['message'].lower()
+    assert 'Cancelling would remove your upcoming discount' not in body['message']
     cancel_world.modify.assert_called_once()
     if sub.get('schedule'):
         cancel_world.schedule_release.assert_called_once_with('sub_sched_1')
@@ -195,6 +193,8 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
 
     assert response.status_code == 200
     assert 'forfeited' not in response.json()['message']
+    assert 'contact support' not in response.json()['message'].lower()
+    assert 'Cancelling would remove your upcoming discount' not in response.json()['message']
     assert 'X-Omi-Cancel-Warning' not in response.headers
     cancel_world.schedule_modify.assert_called_once_with('sub_sched_1', end_behavior='cancel')
     cancel_world.schedule_release.assert_not_called()
@@ -227,13 +227,3 @@ def test_cancel_connection_failure_restores_schedule_only_if_still_renewing(canc
         cancel_world.schedule_create.assert_called_once_with(from_subscription='sub_active_1')
         assert cancel_world.schedule_modify.call_args.args == ('sched_restored',)
         assert cancel_world.schedule_modify.call_args.kwargs['phases'][1]['discounts'] == [promo]
-
-
-def test_cancel_subscription_endpoint_never_blocks_cancel_with_support_contact_message():
-    source = PAYMENT_SOURCE.read_text(encoding='utf-8')
-    start = source.index('def cancel_subscription_endpoint(')
-    end = source.index('\nasync def ', start + 1)
-    func_source = source[start:end]
-
-    assert 'contact support' not in func_source.lower()
-    assert 'Cancelling would remove your upcoming discount' not in func_source
