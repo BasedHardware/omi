@@ -24,6 +24,7 @@ from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
 from config.record_wal_storage import canonical_regional_bucket
+from config.go_batch import external_native_record_candidate, protected_native_record_enabled
 from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
 from utils.other.raw_audio import WAL_FORMAT
@@ -92,6 +93,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, start_b
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
 from utils.observability.reasons import ReasonFamily, reason_label
+from utils.rollout.runtime_percent import warm_ramp
 from utils.sync.stage import current_stage
 from config.server_batch import owned as server_batch_owned, has_audio as server_batch_has_audio
 
@@ -785,6 +787,18 @@ async def _manual_finish_admitted(
             pass
 
 
+async def _native_record_cohort_contains(uid: str) -> bool:
+    # A cold or expired synchronous check on the event loop schedules the read
+    # and immediately denies. Join that bounded refresh, then check the grant.
+    if (
+        default_on('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED')
+        and not protected_native_record_enabled(uid)
+        and external_native_record_candidate(uid)
+    ):
+        await warm_ramp()
+    return go_native_record.native_record_cohort_contains(uid)
+
+
 async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
     """``python_admission=False`` (serving off): only Go settles or takes the recording; the row stays pending."""
     from config.batch_pipeline import require_record_protocol_ready
@@ -831,7 +845,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     if not python_admission:
         if current.get('record_audio_partial'):
             raise ValueError(PYTHON_SERVING_OFF)
-        if not go_native_record.native_record_cohort_contains(uid):
+        if not await _native_record_cohort_contains(uid):
             go_native_record.observe_caller_skip()
             raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
@@ -910,7 +924,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     _admission_stage.set('tail')
     validate_record_tail(units, row.get('finished_at'))
     validate_record_tail(units, current.get('finished_at'))
-    if go_native_record.native_record_cohort_contains(uid):
+    if await _native_record_cohort_contains(uid):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
