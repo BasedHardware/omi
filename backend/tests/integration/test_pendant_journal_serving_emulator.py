@@ -480,9 +480,12 @@ async def test_terminal_hold_releases_once_after_rollback(serving, monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('seconds, already_debited', [(0.25, False), (3.25, False), (3.25, True)])
-async def test_projected_hold_replays_committed_speech_before_erase(
-    serving, monkeypatch, seconds: float, already_debited: bool
+@pytest.mark.parametrize(
+    'seconds, already_debited, projected',
+    [(0.25, False, True), (3.25, False, True), (3.25, True, True), (3.25, False, False)],
+)
+async def test_hold_replays_committed_speech_before_erase_or_retention(
+    serving, monkeypatch, seconds: float, already_debited: bool, projected: bool
 ):
     uid, _, client, _ = serving
     monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
@@ -499,7 +502,9 @@ async def test_projected_hold_replays_committed_speech_before_erase(
     else:
         reservations.reserve(uid, ref.id, units=4, period='2025-10', batch_job_id=handle)
     content = cap_hold_admission.held_content_id(uid, ref.id)
-    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=seconds)
+    receipt = dict(
+        content_id=content, job_id=handle, found=True, terminal=True, failed=False, projected=projected, seconds=seconds
+    )
     monkeypatch.setattr(go_session, 'backfill_receipt', lambda *args: receipt.copy())
     events = []
 
@@ -528,11 +533,19 @@ async def test_projected_hold_replays_committed_speech_before_erase(
     saved = ref.get().to_dict()
     assert saved['go_usage_job'] == handle and saved['go_usage_seconds'] == seconds
     receipt['seconds'] = 9  # A retry must use the original committed step.
-    with pytest.raises(TimeoutError, match='interrupted erase'):
-        await cap_hold_recovery.finish_handoff(uid, ref.get())
-    assert ref.get().get('go_usage_at') == saved['go_usage_at']
-    assert await cap_hold_recovery.finish_handoff(uid, ref.get())
-    assert events == ['speech', 'speech', 'erase', 'speech', 'erase']
-    assert not ref.get().exists
+    if not projected:
+        assert saved['state'] == 'batch_admitted'
+        receipt.clear()
+        for _ in range(2):
+            assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
+        assert ref.get().get('state') == 'retained'
+        assert events == ['speech', 'speech']
+    else:
+        with pytest.raises(TimeoutError, match='interrupted erase'):
+            await cap_hold_recovery.finish_handoff(uid, ref.get())
+        assert ref.get().get('go_usage_at') == saved['go_usage_at']
+        assert await cap_hold_recovery.finish_handoff(uid, ref.get())
+        assert events == ['speech', 'speech', 'erase', 'speech', 'erase']
+        assert not ref.get().exists
     for key, field in [('hourly_usage', 'speech_seconds'), ('monthly_usage_totals', 'totals.speech_seconds')]:
         assert sum(row.get(field) for row in owner.collection(key).stream()) == (0 if already_debited else int(seconds))

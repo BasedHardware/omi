@@ -532,8 +532,12 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
         return False
     try:
         if job_id.startswith('bp_go_'):
-            content = cap_hold_admission.held_content_id(uid, snapshot.id)
-            receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
+            if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
+                # Delivery survives expiry of the original terminal receipt.
+                receipt = {'seconds': current['go_usage_seconds'], 'projected': False}
+            else:
+                content = cap_hold_admission.held_content_id(uid, snapshot.id)
+                receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
             if not receipt:
                 return False
             if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):

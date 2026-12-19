@@ -294,16 +294,19 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
     now = datetime.now(timezone.utc)
     step = {'go_usage_seconds': speech, 'go_usage_at': now.timestamp()}
 
-    def commit(tx: Any) -> tuple[float, float] | None:
+    retain = receipt.get('failed') is True or receipt.get('projected') is False
+    retained = {'state': 'retained', 'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT}
+
+    def commit(tx: Any) -> tuple[float, float, bool] | None:
         row = snapshot.reference.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
             return None
         if row.get('go_usage_job') == handle:
             if 'go_usage_seconds' in row:
-                return row['go_usage_seconds'], row['go_usage_at']
+                return row['go_usage_seconds'], row['go_usage_at'], row.get('go_retain_audio', False)
             # An older worker debited this handle without publishing speech.
-            tx.update(snapshot.reference, step)
-            return speech, now.timestamp()
+            tx.update(snapshot.reference, {**step, 'go_retain_audio': retain})
+            return speech, now.timestamp(), retain
         entries = _entries(ref.get(transaction=tx).to_dict())
         entry = entries.get(snapshot.id) or {}
         if entry.get('batch_job_id') != handle:
@@ -316,17 +319,31 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
         del entries[snapshot.id]
         tx.set(ref, {'entries': entries})
         update: dict[str, Any] = {'go_usage_job': handle, **step}
-        if receipt.get('failed') is True or receipt.get('projected') is False:
-            update.update(state='retained', next_attempt_at=RETAINED_NEXT_ATTEMPT_AT)
+        if retain:
+            # Keep the handoff discoverable until fair-use delivery succeeds.
+            update.update({'go_retain_audio': True} if speech else retained)
         tx.update(snapshot.reference, update)
-        return speech, now.timestamp()
+        return speech, now.timestamp(), retain
 
     committed = backfill_usage.publish(client, uid, commit)
     if committed is None:
         return False
-    amount, at = committed
+    amount, at, keep_audio = committed
     if amount > 0:
         content = held_content_id(uid, snapshot.id)
         binding = ProjectionBinding(uid, handle, content, (content,))
         speech_steps.record_speech_steps(binding, 'sync_backfill', [0.0, amount], [at], time.time())
+        if keep_audio:
+
+            def finish(tx: Any) -> None:
+                row = snapshot.reference.get(transaction=tx).to_dict() or {}
+                if (
+                    row.get('state') == 'batch_admitted'
+                    and row.get('batch_job_id') == row.get('go_usage_job') == handle
+                    and row.get('go_retain_audio') is True
+                ):
+                    tx.update(snapshot.reference, retained)
+
+            backfill_usage.publish(client, uid, finish)
+            return False  # A later receipt cannot authorize erasing a mixed hold.
     return True
