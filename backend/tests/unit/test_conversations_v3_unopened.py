@@ -44,11 +44,13 @@ def candidate(**extra):
     }
 
 
-@pytest.mark.parametrize('switch', ['off', 'on', 'rollback'])
+@pytest.mark.parametrize(
+    'switch', ['off', 'on', 'rollback', 'rollback_unlocked', 'rollback_custom', 'rollback_no_cohesion']
+)
 @pytest.mark.asyncio
 async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, account, strict, monkeypatch, switch):
     committed, outlines = builder
-    monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'on' if switch == 'rollback' else switch)
+    monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'off' if switch == 'off' else 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://example.invalid')
     recording = source(
         started_at=NOW - timedelta(minutes=20),
@@ -75,8 +77,17 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     assert encoded['v3_process_pending'] is False and not encoded.get('v3_process_retry_after')
 
     # Rebuild this published card with late speech large enough to count as a rewrite.
-    if switch == 'rollback':
+    if switch.startswith('rollback'):
         monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'off')
+    if switch == 'rollback_unlocked':
+        row['title_locked'] = False
+    if switch == 'rollback_custom':
+        monkeypatch.setattr(service, 'boundary_seconds', lambda **kw: (240, 240))
+    if switch == 'rollback_no_cohesion':
+        monkeypatch.setattr(service, 'stretch_cohesion_enabled', lambda: False)
+    sections = [{'heading': 'Next steps', 'body_markdown': ''}]
+    participants = [{'name': 'Sam', 'source': 'transcript'}]
+    row['structured'].update(sections=sections, participants=participants)
     outlines.clear()
     existing[row['id']] = row
     cache[:] = committed[-1][5]
@@ -90,6 +101,8 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     queue.assert_not_called()
 
     assert not outlines
+    assert rebuilt['structured']['sections'] == sections
+    assert rebuilt['structured']['participants'] == participants
     assert rebuilt['structured']['title'] == row['structured']['title']
     client = service.store.get_firestore_client()
     client.collection.return_value.document.return_value.collection.return_value = PendingScan([rebuilt])

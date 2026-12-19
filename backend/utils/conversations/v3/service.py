@@ -2065,12 +2065,10 @@ async def reconcile(
             else None
         )
         ownership = None
-        # Custom timing can refine multiple published cards from the model's partitions.
-        # Without cohesion a model entry can resume the preceding stretch.
-        if (
-            cohesion
-            and not (derive or on_open or custom_timing)
-            and any(row.get('title_locked') for row in existing.values())
+        # Deferred cards need line ownership even without a locked title or with custom timing.
+        reuse_locked = cohesion and not custom_timing
+        if not (derive or on_open) and any(
+            row.get('v3_unopened') or (reuse_locked and row.get('title_locked')) for row in existing.values()
         ):
             ownership = planner.Ownership(
                 {

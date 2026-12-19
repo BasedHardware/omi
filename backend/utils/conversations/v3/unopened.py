@@ -66,6 +66,7 @@ def stored_outline(group, ownership):
         return None
     structured = owner.get('structured') or {}
     return {
+        '_deferred_outline_owner': owner['id'],
         'first_line': 1,
         'title': structured.get('title') or '',
         'line': structured.get('overview') or '',
