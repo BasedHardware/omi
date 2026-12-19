@@ -37,12 +37,19 @@ from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_stream_iter
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 import logging
 from ._client import db, get_firestore_client
 from . import redis_db
 
 DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
 DESKTOP_DAILY_USAGE_COLLECTION = 'desktop_daily_usage'
+
+
+def _is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
+    return is_pre_pairing_quarantined(row) or row.get('hidden') is True
+
+
 DESKTOP_DAILY_USAGE_COUNTER_FIELDS = (
     'watching_seconds',
     'listening_seconds',
@@ -147,7 +154,8 @@ def get_daily_summary(uid: str, summary_id: str) -> Optional[Dict[str, Any]]:
 
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
-        return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
+        if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+            return cast(Dict[str, Any], raw)
     return None
 
 
@@ -163,12 +171,12 @@ def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
         Summary data dict or None if not found
     """
     user_ref = db.collection('users').document(uid)
-    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(1)
+    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
 
-    docs = list(query.stream())
-    if docs:
-        raw: object = docs[0].to_dict()
-        return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
+    for doc in query.stream():
+        raw: object = doc.to_dict()
+        if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+            return cast(Dict[str, Any], raw)
     return None
 
 
@@ -218,6 +226,8 @@ def get_daily_summaries(
             if not isinstance(raw, dict):
                 continue
             row = cast(Dict[str, Any], raw)
+            if _is_hidden_daily_summary(row):
+                continue
             if record_filter is not None:
                 if not record_filter(row):
                     continue
