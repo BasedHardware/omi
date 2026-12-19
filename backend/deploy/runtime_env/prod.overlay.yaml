@@ -2663,8 +2663,9 @@ overlay:
           BATCH_PIPELINE_ENABLED:
             value: 'true'
             category: rollout
+          # CR-2 (David 2026-12-18): Python supervise() off once Python intake is ~0 for 30 min. Rollback: 'true'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED:
             value: 'true'

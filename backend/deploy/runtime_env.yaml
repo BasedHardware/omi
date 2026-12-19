@@ -6652,7 +6652,7 @@ environments:
             BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
-            BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
+            BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
             BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF:
               value: 'true'
               category: ops_kill
