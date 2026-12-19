@@ -176,21 +176,34 @@ def _annual_switch(discount):
     }
 
 
-@pytest.mark.parametrize('discount', [{'coupon': {'id': COUPON}}, {'promotion_code': 'promo_1'}])
-def test_cancel_preserves_future_annual_discount(monkeypatch, cancellation, discount):
+@pytest.mark.parametrize(
+    'discount',
+    [{'coupon': {'id': COUPON}}, {'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_1'}],
+)
+def test_cancel_releases_future_discounted_schedule_with_warning(monkeypatch, cancellation, discount):
     cancellation.retrieve.return_value = _sub(
         coupon=None, status='active', schedule='sched_1', items={'data': [{'price': {'id': 'price_pro_month'}}]}
     )
+    cancellation.modify.return_value = _sub(coupon=None, status='active', cancel_at_period_end=True)
     schedule = Mock(return_value=_annual_switch(discount))
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
 
     response = cancellation.client.delete('/v1/payments/subscription')
 
-    assert response.status_code == 409
-    schedule.assert_called_once_with('sched_1', expand=['phases.discounts.coupon'])
-    payment.stripe.SubscriptionSchedule.release.assert_not_called()
-    cancellation.modify.assert_not_called()
-    cancellation.update.assert_not_called()
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'message': 'Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited.',
+    }
+    assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
+    schedule.assert_called_once_with(
+        'sched_1', expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+    )
+    payment.stripe.SubscriptionSchedule.release.assert_called_once_with('sched_1')
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
 
 
 def test_prepaid_year_cancel_in_trial_keeps_pro_to_the_year_end(cancellation):
@@ -276,12 +289,16 @@ async def test_portal_cancel_of_a_prepaid_year_is_moved_to_the_year_end(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_portal_cancel_keeps_discounted_schedule_until_its_end(monkeypatch):
+@pytest.mark.parametrize(
+    'discount',
+    [{'coupon': {'id': COUPON}}, {'promotion_code': {'id': 'promo_1', 'coupon': {'id': COUPON}}}],
+)
+async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypatch, discount):
     cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
     kept = _sub(coupon=None, schedule='sched_1')
     modify = Mock()
     build, _ = _webhook(monkeypatch, Mock(side_effect=[cancelled, kept]), modify)
-    schedule = Mock(return_value=_annual_switch({'promotion_code': 'promo_1'}))
+    schedule = Mock(return_value=_annual_switch(discount))
     update = Mock()
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
@@ -291,6 +308,27 @@ async def test_portal_cancel_keeps_discounted_schedule_until_its_end(monkeypatch
     update.assert_called_once_with('sched_1', end_behavior='cancel')
     modify.assert_not_called()
     assert build.call_args.args[0] == kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'discount',
+    [{'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_unexpanded'}],
+)
+async def test_portal_cancel_does_not_keep_non_prepaid_promo_schedule(monkeypatch, discount):
+    cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
+    modify = Mock()
+    build, _ = _webhook(monkeypatch, Mock(return_value=cancelled), modify)
+    schedule = Mock(return_value=_annual_switch(discount))
+    update = Mock()
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
+
+    await payment._handle_stripe_event(_updated(cancelled, {'cancel_at_period_end': False}))
+
+    update.assert_not_called()
+    modify.assert_not_called()
+    assert build.call_args.args[0] == cancelled
 
 
 @pytest.mark.asyncio

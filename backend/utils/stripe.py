@@ -378,31 +378,111 @@ def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) 
     return subscription
 
 
-def discounted_schedule(schedule, now: int) -> Optional[str]:
-    """Return the attached schedule ID if releasing it would discard an upcoming coupon or promotion."""
-    schedule_id = schedule if isinstance(schedule, str) else schedule['id']
-    attached = stripe.SubscriptionSchedule.retrieve(schedule_id, expand=['phases.discounts.coupon'])
-    for phase in attached['phases']:
-        if phase['start_date'] <= now:
-            continue
-        if phase.get('coupon') or any(
-            discount.get('coupon') or discount.get('promotion_code') for discount in phase.get('discounts') or []
+def _schedule_id(schedule) -> str:
+    return schedule if isinstance(schedule, str) else schedule['id']
+
+
+def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
+    source = discount.get('source')
+    promo = discount.get('promotion_code')
+    for candidate in (
+        discount.get('coupon'),
+        source.get('coupon') if isinstance(source, Mapping) else None,
+        promo.get('coupon') if isinstance(promo, Mapping) else None,
+    ):
+        if isinstance(candidate, Mapping):
+            cid = candidate.get('id')
+            if isinstance(cid, str) and cid:
+                return cid
+        elif isinstance(candidate, str) and candidate:
+            return candidate
+    return None
+
+
+def _phase_has_discount(phase: Mapping) -> bool:
+    if phase.get('coupon'):
+        return True
+    for discount in phase.get('discounts') or []:
+        if isinstance(discount, Mapping) and (
+            discount.get('coupon')
+            or discount.get('promotion_code')
+            or (isinstance(discount.get('source'), Mapping) and discount['source'].get('coupon'))
         ):
+            return True
+    for item in phase.get('items') or []:
+        if isinstance(item, Mapping) and (item.get('discounts') or []):
+            return True
+    return False
+
+
+def _phase_has_prepaid_year_coupon(phase: Mapping) -> bool:
+    phase_coupon = phase.get('coupon')
+    phase_coupon_id = phase_coupon.get('id') if isinstance(phase_coupon, Mapping) else phase_coupon
+    if phase_coupon_id in prepaid_year.COUPON_IDS:
+        return True
+    for discount in phase.get('discounts') or []:
+        if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
+            return True
+    return False
+
+
+def discounted_schedule(schedule, now: int) -> Optional[str]:
+    """Return the attached schedule ID if releasing it would forfeit an upcoming coupon or promotion."""
+    schedule_id = _schedule_id(schedule)
+    attached = stripe.SubscriptionSchedule.retrieve(
+        schedule_id, expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+    )
+    for phase in attached.get('phases') or []:
+        if (phase.get('start_date') or 0) <= now:
+            continue
+        if _phase_has_discount(phase):
+            return schedule_id
+    return None
+
+
+def inspect_forfeited_schedule_discount(schedule, now: int) -> Optional[str]:
+    """Fail-open wrapper around ``discounted_schedule`` so metadata read errors never block self-serve cancel."""
+    schedule_id = _schedule_id(schedule)
+    try:
+        return discounted_schedule(schedule, now)
+    except Exception as error:
+        logger.warning(
+            'Failed to inspect schedule for upcoming discounts during cancel: schedule_id=%s error=%s',
+            schedule_id,
+            type(error).__name__,
+        )
+        return None
+
+
+def prepaid_year_schedule(schedule, now: int) -> Optional[str]:
+    """Return the attached schedule ID only if an unstarted phase carries a 100%-off prepaid year coupon.
+
+    Never returns True for partial promo discounts, because preserving a partially discounted schedule
+    after an external cancellation would still bill the customer when that phase begins.
+    """
+    schedule_id = _schedule_id(schedule)
+    attached = stripe.SubscriptionSchedule.retrieve(
+        schedule_id, expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+    )
+    for phase in attached.get('phases') or []:
+        if (phase.get('start_date') or 0) <= now:
+            continue
+        if _phase_has_prepaid_year_coupon(phase):
             return schedule_id
     return None
 
 
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
-    """Recheck external period-end cancellations before preserving a discounted schedule or prepaid year."""
+    """Recheck external period-end cancellations before preserving a 100%-off prepaid year schedule or year."""
     live = stripe.Subscription.retrieve(subscription_id)
     now = int(time.time()) if now is None else now
     if live.get('schedule'):
         if not prepaid_year.scheduled_cancel(live):
             return None
-        schedule_id = discounted_schedule(live['schedule'], now)
+        schedule_id = prepaid_year_schedule(live['schedule'], now)
         if not schedule_id:
             return None
-        # Stripe manages cancel_at for scheduled subscriptions. Leave the phases and their discounts intact.
+        # Stripe manages cancel_at for scheduled subscriptions. Keep only 100%-off prepaid year phases.
         stripe.SubscriptionSchedule.modify(schedule_id, end_behavior='cancel')
         return stripe.Subscription.retrieve(subscription_id)
     if not prepaid_year.cut_short(live, now):

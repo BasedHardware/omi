@@ -22,7 +22,7 @@ import functools
 import os
 from datetime import datetime, timezone
 
-from fastapi import BackgroundTasks, Request, Header, HTTPException, APIRouter, Depends, Query
+from fastapi import BackgroundTasks, Request, Response, Header, HTTPException, APIRouter, Depends, Query
 from google.api_core.exceptions import NotFound as FirestoreNotFound
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -1552,6 +1552,7 @@ class CancelSubscriptionRequest(BaseModel):
 @fresh_reader
 def cancel_subscription_endpoint(
     request: CancelSubscriptionRequest = CancelSubscriptionRequest(),
+    response: Response = None,
     uid: str = Depends(auth.get_current_user_uid),
 ):
     subscription = users_db.get_user_subscription(uid, read_only=True)
@@ -1561,6 +1562,7 @@ def cancel_subscription_endpoint(
         raise HTTPException(status_code=400, detail="No active Stripe subscription found.")
 
     stripe_status = 'unknown'
+    forfeited_discount_schedule: Optional[str] = None
     try:
         renewal_state = users_db.stripe_renewal_state(uid)
         renewal_revision = renewal_state.get('revision')
@@ -1586,13 +1588,12 @@ def cancel_subscription_endpoint(
 
             schedule = stripe_sub.get('schedule')
             if schedule:
-                if stripe_utils.discounted_schedule(schedule, int(time.time())):
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Cancelling would remove your upcoming discount. Contact Support to cancel.",
-                    )
-                # Stripe identifies the schedule attached to this exact subscription.
-                stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
+                schedule_id = schedule if isinstance(schedule, str) else schedule['id']
+                forfeited_discount_schedule = stripe_utils.inspect_forfeited_schedule_discount(
+                    schedule, int(time.time())
+                )
+                # Always release the attached schedule so self-serve cancel succeeds cleanly.
+                stripe.SubscriptionSchedule.release(schedule_id)
 
             stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id, keep_until=keep_until)
             stripe_status = stripe_sub.get('status') or 'unknown'
@@ -1610,11 +1611,18 @@ def cancel_subscription_endpoint(
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
         logger.info('Subscription cancellation recorded: stripe_status=%s', stripe_status)
-        message = (
-            "Subscription already canceled."
-            if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
-            else "Subscription scheduled for cancellation."
-        )
+        if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            message = "Subscription already canceled."
+        elif forfeited_discount_schedule:
+            logger.info(
+                'Subscription cancellation forfeited upcoming schedule discount: schedule_id=%s',
+                forfeited_discount_schedule,
+            )
+            if response is not None:
+                response.headers['X-Omi-Cancel-Warning'] = 'upcoming_discount_forfeited'
+            message = "Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited."
+        else:
+            message = "Subscription scheduled for cancellation."
         return {"status": "ok", "message": message}
     except HTTPException:
         raise
