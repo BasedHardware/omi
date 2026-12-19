@@ -8,10 +8,9 @@ Readers: the scheduled finops run pulls the settlement frontier plus at most 14 
 
 `database/llm_gateway_accounting.record_llm_gateway_attempt` stamps every new row with `ledger_expires_at = write time + 30 days`. The rollup document never gets the field.
 
-- **Forward only.** Rows written before this change have no `ledger_expires_at`, and Firestore TTL never deletes a document without the field. No backfill.
+- **Forward + bounded legacy back-stamp.** Forward writes in both Python (`database/llm_gateway_accounting.record_llm_gateway_attempt`) and Go (`backend-go/internal/adapters/gatewaystore`) stamp `ledger_expires_at = write time + 30 days`. Pre-#28798 legacy rows can be back-stamped in bounded batches via `backend/scripts/stamp_internal_bookkeeping_ttl.py --collection llm_gateway_attempts` (dry-run default, skips `notes_v2_*` claim docs, refuses every user-data collection).
 - The field is deliberately not `expires_at`: notes v2 claim documents in the same collection (`llm_gateway_attempts/notes_v2_*`, `llm_gateway/gateway/notes_operation_store.py`) already store their claim deadline in `expires_at`. A policy on `expires_at` would delete them and let a late retry dispatch again. Never enable TTL on `llm_gateway_attempts.expires_at`.
-- The Go gateway port (`backend-go/internal/adapters/gatewaystore`) does not stamp the field yet; its rows are kept.
-- Kill switch: `LLM_GATEWAY_ATTEMPTS_TTL=off` (also `false`, `0`, `no`, `disabled`) stops stamping new rows. Rows already stamped stay stamped. To stop deletion itself, disable the policy (below).
+- Kill switch: `LLM_GATEWAY_ATTEMPTS_TTL=off` (also `false`, `0`, `no`, `disabled`) stops stamping new rows in both Python and Go. Rows already stamped stay stamped. To stop deletion itself, disable the policy (below).
 
 ## Enabling the policy (release owner, once, after the code is serving)
 

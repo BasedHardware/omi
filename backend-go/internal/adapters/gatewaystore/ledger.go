@@ -3,12 +3,30 @@ package gatewaystore
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
+
+const (
+	attemptsTTLEnv   = "LLM_GATEWAY_ATTEMPTS_TTL"
+	attemptsTTLField = "ledger_expires_at"
+	attemptsTTL      = 30 * 24 * time.Hour
+)
+
+func attemptsTTLEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(attemptsTTLEnv))) {
+	case "off", "false", "0", "no", "disabled":
+		return false
+	default:
+		return true
+	}
+}
 
 // Record writes one request's attempts and their per-user-day rollup in one transaction,
 // fenced by the owner's deletion marker. Nothing is written for an account being deleted.
@@ -109,5 +127,10 @@ func (s *Store) createAttempt(create func(docstore.Ref, any) error, entry gatewa
 	if err != nil {
 		return err
 	}
-	return create(ref, rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans))
+	doc := rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans)
+	if attemptsTTLEnabled() {
+		// Internal finance ledger TTL only; never uses expires_at (reserved for notes_v2_* claim docs).
+		doc[attemptsTTLField] = s.clock.Now().UTC().Add(attemptsTTL)
+	}
+	return create(ref, doc)
 }

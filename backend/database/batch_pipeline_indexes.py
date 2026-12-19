@@ -482,3 +482,42 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         for stage in ('prod', 'dev')
     ),
 )
+
+# SCA-6847 (David approval 2026-12-19): single-field index exemptions for never-queried
+# payload/metadata fields on batch_pipeline_*_jobs (>=25.6 GiB/d index weight). Exempting
+# single-field indexes never affects any composite index declared above.
+BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    # Lease observations are projected from an existing owner index.
+    ('batch_pipeline_prod_jobs', 'packing_observation'),
+    ('batch_pipeline_dev_jobs', 'packing_observation'),
+    # Read by document ID or projection only. Keep projection_binding indexed for
+    # enrichment redrive's equality filter on projection_binding.target_conversation_id.
+    ('batch_pipeline_prod_jobs', 'policy'),
+    ('batch_pipeline_prod_jobs', 'policy_parts'),
+    *(
+        (collection_group, field_path)
+        for collection_group in ('batch_pipeline_prod_jobs', 'batch_pipeline_dev_jobs')
+        for field_path in (
+            'audio_uri',
+            'audio_lid',
+            'capture_coverage_runs',
+            'capture_source_conversation_id',
+            'claim_token',
+            'journal_generation',
+            'language_receipt_enabled',
+            'lease_token',
+            'live_receipt_overlap_samples',
+            'live_receipt_proof',
+            'receipt_clock_group',
+            'repair_lineage',
+            'silence_disposition',
+            'source_alias_of',
+            'source_conversation_ids',
+            'source_reuse_key',
+            'terminal_disposition',
+            'timing_store',
+            'transcription_preferences',
+            'unit_kind',
+        )
+    ),
+)
