@@ -172,7 +172,13 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     previous = int(row.get('generation') or 0)
     if previous and _task_pending(job, previous, erasure, counts):
         # That task will run this generation; a new one would only queue behind it.
-        purge_jobs.defer(job, purge_jobs.REDRIVE_SECONDS, collection=collection, generation=previous)
+        purge_jobs.defer(
+            job,
+            purge_jobs.REDRIVE_SECONDS,
+            collection=collection,
+            generation=previous,
+            observed=None if erasure else row,
+        )
         counts['queued'] += 1
         return False
     claim = purge_jobs.claim_dispatch(job, collection=collection)
@@ -193,7 +199,10 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     except Exception as error:
         counts['enqueue_failed'] += 1
         logger.warning('conversation batch purge enqueue failed job=%s exception_type=%s', job, type(error).__name__)
-        purge_jobs.defer(job, ENQUEUE_RETRY_SECONDS, collection=collection)
+        if erasure:
+            purge_jobs.defer(job, ENQUEUE_RETRY_SECONDS, collection=collection)
+        else:
+            purge_jobs.defer(job, ENQUEUE_RETRY_SECONDS, generation=generation, observed=row)
         return False
     counts['dispatched'] += 1
     return True
