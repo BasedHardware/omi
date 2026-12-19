@@ -45,7 +45,8 @@ def candidate(**extra):
 
 
 @pytest.mark.parametrize(
-    'switch', ['off', 'on', 'rollback', 'rollback_unlocked', 'rollback_custom', 'rollback_no_cohesion']
+    'switch',
+    ['off', 'on', 'rollback', 'rollback_unlocked', 'rollback_custom', 'rollback_custom_stale', 'rollback_no_cohesion'],
 )
 @pytest.mark.asyncio
 async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, account, strict, monkeypatch, switch):
@@ -81,8 +82,11 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
         monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'off')
     if switch == 'rollback_unlocked':
         row['title_locked'] = False
-    if switch == 'rollback_custom':
-        monkeypatch.setattr(service, 'boundary_seconds', lambda **kw: (240, 240))
+    if switch in ('rollback_custom', 'rollback_custom_stale'):
+        monkeypatch.setenv('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', '240')
+        monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '240')
+    if switch == 'rollback_custom_stale':
+        row['structured']['title'] = 'Unclear speech'
     if switch == 'rollback_no_cohesion':
         monkeypatch.setattr(service, 'stretch_cohesion_enabled', lambda: False)
     sections = [{'heading': 'Next steps', 'body_markdown': ''}]
@@ -91,10 +95,12 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     outlines.clear()
     existing[row['id']] = row
     cache[:] = committed[-1][5]
-    recording['transcript_segments'].append({'text': 'late detail ' * 80, 'start': 4, 'end': 8})
+    # Custom timing skips late_absorb, but tripling the speech still triggers a stale-title rewrite.
+    repeats = 280 if switch == 'rollback_custom_stale' else 80
+    recording['transcript_segments'].append({'text': 'late detail ' * repeats, 'start': 4, 'end': 8})
     await service.reconcile('u')
     rebuilt = committed[-1][4][0]
-    assert rebuilt['v3_rewrites'] == 1
+    assert rebuilt['v3_rewrites'] == (0 if switch == 'rollback_custom' else 1)
     assert any('late detail' in segment['text'] for segment in rebuilt['transcript_segments'])
     assert rebuilt['status'] == 'completed' and rebuilt['tile_state'] == 'done'
     assert rebuilt['v3_unopened'] and not rebuilt['v3_process_pending']
