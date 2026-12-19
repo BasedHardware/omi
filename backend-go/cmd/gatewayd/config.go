@@ -50,7 +50,7 @@ func envKeys() []string {
 		"OMI_LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_ALLOWED_CALLERS",
 		"LLM_GATEWAY_IDEMPOTENCY_ENABLED", "LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT", "LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT",
 		"LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET", "ENCRYPTION_SECRET", "LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET",
-		"LLM_GATEWAY_ACCOUNTING_ENABLED", "FIRESTORE_DATABASE_ID", "FIRESTORE_EMULATOR_HOST",
+		"LLM_GATEWAY_ACCOUNTING_ENABLED", "LLM_GATEWAY_ATTEMPTS_TTL", "FIRESTORE_DATABASE_ID", "FIRESTORE_EMULATOR_HOST",
 		"DREAM_ON_DEMAND_ENABLED", "LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE", "LLM_GATEWAY_FLEX_FIRST_LANES", "LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS",
 		"LLM_GATEWAY_BACKGROUND_FLEX_RETRY", "LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX", "LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX", "OMI_VERTEX_PT_MODEL", "OMI_VERTEX_RESERVATION_STATES",
 		"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MAX_RESPONSE_BYTES",
@@ -91,11 +91,15 @@ func readConfig(env lookupEnv) (config, error) {
 	}
 	keyed := strings.ToLower(get("LLM_GATEWAY_IDEMPOTENCY_ENABLED"))
 	accounting := strings.ToLower(get("LLM_GATEWAY_ACCOUNTING_ENABLED"))
+	attemptsTTL := strings.ToLower(get("LLM_GATEWAY_ATTEMPTS_TTL"))
 	if !oneOf(keyed, "", "1", "true", "yes", "on", "0", "false", "no", "off") {
 		return config{}, errors.New("invalid LLM_GATEWAY_IDEMPOTENCY_ENABLED")
 	}
 	if !oneOf(accounting, "", "1", "true", "yes", "0", "false", "no", "off") {
 		return config{}, errors.New("invalid LLM_GATEWAY_ACCOUNTING_ENABLED")
+	}
+	if !oneOf(attemptsTTL, "", "1", "true", "yes", "on", "0", "false", "no", "off", "disabled") {
+		return config{}, errors.New("invalid LLM_GATEWAY_ATTEMPTS_TTL")
 	}
 	cfg.unit = gateway.Config{
 		// The OMI_ prefixed token wins; the bare name is the legacy fallback.
@@ -108,8 +112,10 @@ func readConfig(env lookupEnv) (config, error) {
 		Lanes:             desktopLanes(), ClientPlatforms: clientPlatforms(), BYOKProviders: byokProviders(), RejectForwardedKeys: true,
 	}
 	cfg.store = gatewaystore.Config{
-		Secret:    orDefault(get("LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET"), get("ENCRYPTION_SECRET")),
-		Secondary: get("LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET"), Plans: plans(),
+		Secret:             orDefault(get("LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET"), get("ENCRYPTION_SECRET")),
+		Secondary:          get("LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET"),
+		Plans:              plans(),
+		DisableAttemptsTTL: oneOf(attemptsTTL, "0", "false", "no", "off", "disabled"),
 	}
 	maxBytes, err := positive("OPENAI_MAX_RESPONSE_BYTES", get("OPENAI_MAX_RESPONSE_BYTES"), gatewayproviders.DefaultMaxResponseBytes)
 	if err != nil {

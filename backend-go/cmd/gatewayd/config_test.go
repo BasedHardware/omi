@@ -44,15 +44,19 @@ func TestConfigFollowsPythonsPrecedenceAndDefaults(t *testing.T) {
 	if cfg.store.Secret != "synthetic-fallback-secret-0123456789abcdef" {
 		t.Error("ENCRYPTION_SECRET is the fallback for the idempotency secret")
 	}
+	if cfg.store.DisableAttemptsTTL {
+		t.Error("attempts TTL must be on by default")
+	}
 	if cfg.providers.Endpoints["openai"].BaseURL != validEnv()["OPENAI_BASE_URL"] {
 		t.Errorf("provider base: %+v", cfg.providers.Endpoints)
 	}
 	values := validEnv()
 	values["LLM_GATEWAY_IDEMPOTENCY_ENABLED"], values["LLM_GATEWAY_ACCOUNTING_ENABLED"] = "false", "yes"
+	values["LLM_GATEWAY_ATTEMPTS_TTL"] = "disabled"
 	delete(values, "OMI_LLM_GATEWAY_SERVICE_TOKEN")
 	cfg, err = readConfig(env(values))
-	if err != nil || cfg.unit.KeyedEnabled || !cfg.unit.AccountingEnabled || cfg.unit.ServiceToken != "legacy-token" {
-		t.Fatalf("switches and the legacy token: %+v %v", cfg.unit, err)
+	if err != nil || cfg.unit.KeyedEnabled || !cfg.unit.AccountingEnabled || !cfg.store.DisableAttemptsTTL || cfg.unit.ServiceToken != "legacy-token" {
+		t.Fatalf("switches and the legacy token: %+v %+v %v", cfg.unit, cfg.store, err)
 	}
 }
 
@@ -142,7 +146,7 @@ func TestCopiedVocabulariesMatchTheGeneratedPythonFiles(t *testing.T) {
 }
 
 func TestConfigRejectsMalformedSwitchesAndBounds(t *testing.T) {
-	for key, value := range map[string]string{"LLM_GATEWAY_ACCOUNTING_ENABLED": "ture", "LLM_GATEWAY_IDEMPOTENCY_ENABLED": "flase", "GATEWAYD_OPS_ADDR": "localhost:65536", "OPENAI_MAX_RESPONSE_BYTES": "9223372036854775807"} {
+	for key, value := range map[string]string{"LLM_GATEWAY_ACCOUNTING_ENABLED": "ture", "LLM_GATEWAY_IDEMPOTENCY_ENABLED": "flase", "LLM_GATEWAY_ATTEMPTS_TTL": "flase", "GATEWAYD_OPS_ADDR": "localhost:65536", "OPENAI_MAX_RESPONSE_BYTES": "9223372036854775807"} {
 		values := validEnv()
 		values[key] = value
 		if _, err := readConfig(env(values)); err == nil {

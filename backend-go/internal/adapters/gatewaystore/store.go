@@ -31,15 +31,19 @@ type Config struct {
 	Secret, Secondary string
 	// Plans is the plan catalog the ledger attributes cost to.
 	Plans rules.Plans
+	// DisableAttemptsTTL stops stamping the 30-day ledger_expires_at TTL on new attempt rows.
+	// Zero value (false) keeps the TTL enabled by default.
+	DisableAttemptsTTL bool
 }
 
 // Store implements the gateway's Operations and Ledger ports.
 type Store struct {
-	db    *docstore.Store
-	keys  keyRing
-	plans rules.Plans
-	clock clock.Clock
-	rand  io.Reader
+	db                 *docstore.Store
+	keys               keyRing
+	plans              rules.Plans
+	clock              clock.Clock
+	rand               io.Reader
+	disableAttemptsTTL bool
 }
 
 var (
@@ -53,7 +57,10 @@ func New(db *docstore.Store, cfg Config, clk clock.Clock, random io.Reader) (*St
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, keys: keys, plans: cfg.Plans, clock: clk, rand: random}, nil
+	return &Store{
+		db: db, keys: keys, plans: cfg.Plans, clock: clk, rand: random,
+		disableAttemptsTTL: cfg.DisableAttemptsTTL,
+	}, nil
 }
 
 type claimDoc struct {

@@ -1,7 +1,3 @@
-// Package queue: PruneCompleted deletes terminal completed queue_jobs rows older than a
-// retention cutoff (default 30d in prod-jobs Postgres). Only internal queue bookkeeping rows
-// with state='completed' and a non-null outcome are eligible; active, leased, waiting, blocked,
-// parked, tenant, and erasure-barrier rows are never touched.
 package queue
 
 import (
