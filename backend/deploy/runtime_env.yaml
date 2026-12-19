@@ -4792,6 +4792,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
+            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
