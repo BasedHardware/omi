@@ -233,6 +233,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Timer? _flushingTimer;
   Timer? _pendantTimer;
   DateTime? _protectedSince;
+  late final void Function() _tailFlagListener = _syncTailSchedule;
   late final void Function(String) _tailCustodyListener = _tailCustodyChanged;
 
   /// The pendant/phone-mic drain timer's period.
@@ -1164,6 +1165,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       },
     );
     _custody.addLiveListener(_tailCustodyListener);
+    AnalyticsManager().featureFlagRefreshes.addListener(_tailFlagListener);
     _syncTailSchedule();
     try {
       WidgetsBinding.instance.addObserver(this);
@@ -1484,6 +1486,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
     _custody.removeLiveListener(_tailCustodyListener);
+    AnalyticsManager().featureFlagRefreshes.removeListener(_tailFlagListener);
     _pendantTimer?.cancel();
     _pendantTimer = null;
     _protectedSince = null;

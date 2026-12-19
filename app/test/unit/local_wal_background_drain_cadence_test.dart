@@ -12,13 +12,16 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../support/capture/virtual_capture_time.dart';
+import '../support/refactor_flag_adapter.dart';
 
 /// SCA-7171: in the background, the pendant tail drains every 30 s instead of 10 s, but only while
 /// the pendant's firmware ring holds every live frame until ADVANCE.
@@ -203,6 +206,36 @@ void main() {
       await scheduler.waitForCallbackIo();
       expect(sync.testFrames, isEmpty);
       expect(scheduler.hasPendingTimers, isFalse);
+    });
+
+    test('battery-RC4 a locked flag refresh switches tail timers without a custody event', () async {
+      final adapter = await setRefactorFlags({});
+      addTearDown(AnalyticsManager.resetForTesting);
+      final scheduler = ManualScheduler(clock: VirtualClock(DateTime.now()));
+      await startSync(await custodyWithLivePersist(), scheduler: scheduler);
+      sync.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await settle();
+      emit(5);
+      expect(scheduler.pendingTimers, hasLength(1));
+
+      adapter.flags[LockedParkV2.killSwitchFlag] = true;
+      await MobileBatchUploadHoldGate.refresh();
+      expect(scheduler.hasPendingTimers, isFalse);
+      await tick();
+      await MobileBatchUploadHoldGate.refresh();
+      await tick();
+      expect(sync.testFrames, hasLength(5));
+      await tick();
+      expect(sync.testFrames, isEmpty);
+
+      emit(3);
+      adapter.flags[LockedParkV2.killSwitchFlag] = false;
+      await MobileBatchUploadHoldGate.refresh();
+      expect(timers.where((t) => t.period == LocalWalSyncImpl.pendantDrainInterval && t.timer.isActive), isEmpty);
+      expect(scheduler.pendingTimers, hasLength(1));
+      scheduler.elapse(const Duration(seconds: 30));
+      await scheduler.waitForCallbackIo();
+      expect(sync.testFrames, isEmpty);
     });
 
     test('battery-RC4 rollback drains every third tick (30 s)', () async {
