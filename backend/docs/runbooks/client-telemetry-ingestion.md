@@ -86,8 +86,10 @@ These settings are part of the Release handoff and must be verified there.
    desktop shadow from `omi_client_device_signal_hourly_owners{signal="desktop_health_event"}`
    against PostHog `desktop_health_event` distinct owners for the same cohort.
 3. Apply the eight `Device Signals Prometheus` rules via the approved Grafana
-   provisioning path. Their UIDs end in `-prom` and use the existing
-   `omi-tier-silent` mute. Keep the original eight active. Record the UTC hour
+   provisioning path. During the [GMP cutover](cloud-run-metrics-ingestion.md#dec-19-release-hold),
+   keep `omi-device-wedge-count-cap-prom` and `omi-device-wal-backlog-over-cap-prom`
+   active as unmuted human pages. Keep the other six `-prom` rules on
+   `omi-tier-silent`. Keep the original eight active. Record the UTC hour
    from `omi_client_device_signal_hour_start_seconds`, intake from
    `omi_client_device_signal_reporting_owners`, and history from
    `omi_client_device_signal_baseline_hours`. Confirm that no heartbeat or an
@@ -111,8 +113,9 @@ These settings are part of the Release handoff and must be verified there.
    zero **new** accepted volume for each retired event over a post-cutover
    window alongside the corresponding PostHog billing readback.
 
-Before retirement, rollback pauses the Prometheus shadow group and restores
-the exporter and client settings while the original alerts keep evaluating.
+Before retirement, pause only the six muted shadows on rollback. Preserve
+the two human pages and verify their data coverage before restoring exporter
+and client settings. Keep the original alerts evaluating.
 After retirement, restore the saved PostHog routing and original alert
 configuration before rolling back the collector. Escalate before the bridge
 waiver expires on 2026-12-07 if the live checks or reader dependencies are

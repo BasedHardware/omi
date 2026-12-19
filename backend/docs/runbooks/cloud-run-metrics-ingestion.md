@@ -97,7 +97,15 @@ in place with unchanged UIDs, 10m holds, thresholds and routes. Compare each
 live definition with the reviewed preimage from `e94f1d96ee20` before applying.
 The 31 source definitions absent from that live export need separate approval
 before any full import. Refresh the live inventory and include independent
-changes on main, especially the two SCA-3922 device routes.
+changes on main.
+
+On Dec 19 the live `omi-device-wedge-count-cap-prom` and
+`omi-device-wal-backlog-over-cap-prom` rules were configured to page humans.
+SCA-3922 on main mutes both. For this cutover, verify both use `gmp-cloud-run` with
+`tier=page`, `audience=human`, `severity=warning` and no mute intervals.
+Keep `Omi - Services Alerting (Telegram)`, grouped by alert name with a 5m
+wait, 1h group interval and 24h repeat. Leave the other six shadows muted.
+If either live route changes, stop and reconcile with SCA-3922 before applying.
 
 Owners replayed the original 63 readers on `45a985b6fd18` with 26 and 11
 firing differences by reader in the two windows. These are simulations, not
