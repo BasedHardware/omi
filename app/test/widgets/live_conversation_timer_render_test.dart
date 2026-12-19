@@ -14,6 +14,7 @@ import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart'
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -23,7 +24,6 @@ import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/enums.dart';
 
 import '../helpers/home_fixture_env.dart';
 import '../support/surface_render.dart';
@@ -43,17 +43,18 @@ class _LocalCapture extends CaptureProvider {
           localSegmentStore: LocalSegmentStore.disabled(),
         );
 
-  bool _paused = false;
+  // Listen rotates its ID while the client capture continues. Pausing retires the socket.
+  @override
+  String? activeRecordingId = 'initial-client-recording';
 
-  void setPaused(bool value) {
-    _paused = value;
+  bool closed = false;
+  @override
+  bool hasClosedServerRecording(String id) => closed && id == recordingId;
+
+  Future<void> setPaused(bool value) async {
+    await applyReconnectMute(deviceMuted: value);
     notifyListeners();
   }
-
-  @override
-  bool get isPaused => _paused;
-  @override
-  RecordingState get recordingState => _paused ? RecordingState.pause : RecordingState.deviceRecord;
 
   final DateTime start;
   final DateTime? windowStart;
@@ -66,7 +67,7 @@ class _LocalCapture extends CaptureProvider {
   @override
   DateTime? get liveWindowStartedAt => windowStart ?? start;
   @override
-  String? get verifiedLiveServerRecordingId => recordingId;
+  String? get verifiedLiveServerRecordingId => isPaused ? null : recordingId;
 }
 
 ServerConversation _conversation(DateTime start,
@@ -194,7 +195,7 @@ void main() {
       }
     }
 
-    await show([row, chip]);
+    await show([row, chip, if (checkPause) LiveConversationPauseButton(conversation: details)]);
     if (live) {
       void expectBoth(String value) {
         expect(tester.widget<Text>(find.byKey(_row)).data, 'Live · $value');
@@ -205,12 +206,15 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expectBoth(silentAfterRoll ? '13s' : (rolled ? '6s' : (local ? '2m 40s' : (startKnown ? '13s' : '2m 39s'))));
       if (checkPause) {
-        capture.setPaused(true);
+        expect(capture.activeRecordingId, isNot(capture.verifiedLiveServerRecordingId));
+        await tester.runAsync(() => capture.setPaused(true));
+        expect(capture.verifiedLiveServerRecordingId, isNull);
         await tester.pump();
         void expectPaused() {
           expect(tester.widget<Text>(find.byKey(_row)).data, 'Paused');
           expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Paused');
           expect(find.text('Listening'), findsNothing);
+          expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
           expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
         }
 
@@ -219,12 +223,13 @@ void main() {
           expectPaused();
           await tester.pump(const Duration(seconds: 9));
           expectPaused();
-          capture.setPaused(false);
+          await tester.runAsync(() => capture.setPaused(false));
           await tester.pump();
           expectBoth('2m 49s');
           await tester.pump(const Duration(seconds: 1));
           expectBoth('2m 50s');
         } else {
+          expect(find.byKey(const Key('live_conversation_pause')), findsNothing);
           expectBoth('13s');
           await tester.pump(const Duration(seconds: 1));
           expectBoth('14s');
@@ -264,6 +269,23 @@ void main() {
 
   testWidgets('after a close and a silent gap the server\'s later start wins over the stale close',
       (tester) => exercise(tester, local: true, live: true, rolled: true, silentAfterRoll: true));
+
+  test('pause proof is scoped to the account, capture and open server recording', () async {
+    final capture = _LocalCapture(DateTime.utc(2026), 'rotated');
+    addTearDown(capture.dispose);
+    await capture.setPaused(true);
+    expect(capture.pausedServerRecordingId, 'rotated');
+    SharedPreferencesUtil().uid = 'another-owner';
+    expect(capture.pausedServerRecordingId, isNull);
+    SharedPreferencesUtil().uid = 'fixture-only';
+    final client = capture.activeRecordingId;
+    capture.activeRecordingId = 'next-client';
+    expect(capture.pausedServerRecordingId, isNull);
+    capture.activeRecordingId = client;
+    expect(capture.pausedServerRecordingId, 'rotated');
+    capture.closed = true;
+    expect(capture.pausedServerRecordingId, isNull);
+  });
 
   testWidgets('pause replaces both local clocks until resume',
       (tester) => exercise(tester, local: true, live: true, checkPause: true));
