@@ -278,3 +278,38 @@ bringing the prior already-serving estimate of about 200,000 to about
 so measure the Free reservation query size during qualification. The separate
 since-date listen and pusher caller pool contributes according to its own
 enrollment.
+
+## SCA-3891 funded and since-date qualification
+
+This stage changes no serving decision. Preserve each service's existing
+`usage_month_total` setting in `FIRESTORE_READ_LEVERS`. The Listen production
+chart declares zero. Keep Redis settings unchanged during this comparison.
+
+On services with the observer installed and a non-default qualified epoch,
+the existing shadow sampler (1% by default) now also covers cold funded reads
+and since-date hourly fallbacks. At most two comparisons per process run at
+once. Each admitted comparison reads one candidate and, if comparable, up
+to 745 hourly rows at that candidate's Firestore read time. A 745th row means
+the comparison is incomplete. The comparison uses the original UTC day cutoff
+and all five fields. It never seeds an unready total. Set
+`OMI_USAGE_MONTH_TOTAL_SHADOW_ENABLED=false` to stop all monthly comparisons.
+
+Read the following by service and epoch for the new artifact, excluding old
+revisions. Never infer coverage from `free_allowance`, cache hits or other paths.
+
+```promql
+sum by (service_name, epoch, path, outcome) (
+  increase(omi_usage_month_total_shadow_total{path=~"funded_cold|stats_since_fallback"}[24h])
+)
+```
+
+Drift is mismatches divided by matches plus mismatches per path. Above 1%
+falsifies the proposal. No completed comparisons means no evidence. Report
+skips, races and errors separately. Missing or inconsistent totals can limit
+savings even when every completed comparison matches. Keep the stricter
+writer and zero-mismatch qualification requirements above before expanding.
+
+Compare matched 24-hour windows at similar traffic and month depth. Count net
+reads across both original callers, replacement document reads, rebuilds and
+shadow traffic, without double-counting origin and caller counters. Restore
+the previous settings if savings fall below 25M reads/day or drift exceeds 1%.

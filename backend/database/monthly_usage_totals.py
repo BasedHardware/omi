@@ -217,6 +217,39 @@ def _rebuild(
         return data, read_time
 
 
+def _stats_since(data: dict, date: datetime, start_date: datetime | None) -> dict:
+    if start_date is None or (start_date.year, start_date.month) < (date.year, date.month):
+        stats = {key: data['totals'].get(key, 0) for key in FIELDS}
+    else:
+        stats = dict.fromkeys(FIELDS, 0)
+        if (start_date.year, start_date.month) == (date.year, date.month):
+            for day, values in data['days'].items():
+                if int(day) >= start_date.day:
+                    for key in FIELDS:
+                        stats[key] += values.get(key, 0)
+    return stats
+
+
+def ready_candidate(uid, date, start_date, client, epoch):
+    """Point read only. Never initialize a baseline from a shadow or allowance check."""
+    if not epoch or epoch == 'v1' or epoch != usage_month_epoch():
+        return None
+    ref = month_ref(client.collection('users').document(uid), date)
+    snapshot = ref.get(timeout=1, retry=None)
+    data = snapshot.to_dict() or {}
+    if not _ready(data, epoch, date):
+        return None
+    # A partial projection must never silently grant additional processing.
+    for key in FIELDS:
+        total = data['totals'].get(key)
+        parts = [day.get(key, 0) for day in data['days'].values()]
+        if total is None or total < 0 or any(value < 0 for value in parts):
+            return None
+        if not math.isclose(total, sum(parts), rel_tol=1e-12, abs_tol=1e-6):
+            return None
+    return _stats_since(data, date, start_date), getattr(snapshot, 'read_time', None)
+
+
 def _observe_total(uid, date, start_date, stats, client, read_time, epoch, metadata):
     if metadata is not None and isinstance(read_time, datetime):
         metadata.update(read_time=read_time, epoch=epoch)
@@ -256,15 +289,7 @@ def read_monthly_totals(
                 firestore_client.transaction(), user_ref, date, epoch, firestore_client=firestore_client
             ) or (None, None)
         if data is not None:
-            if start_date is None or (start_date.year, start_date.month) < (date.year, date.month):
-                stats = {key: data['totals'].get(key, 0) for key in FIELDS}
-            else:
-                stats = dict.fromkeys(FIELDS, 0)
-                if (start_date.year, start_date.month) == (date.year, date.month):
-                    for day, values in data['days'].items():
-                        if int(day) >= start_date.day:
-                            for key in FIELDS:
-                                stats[key] += values.get(key, 0)
+            stats = _stats_since(data, date, start_date)
             _observe_total(uid, date, start_date, stats, firestore_client, read_time, epoch, shadow_metadata)
             return stats
     except Exception:

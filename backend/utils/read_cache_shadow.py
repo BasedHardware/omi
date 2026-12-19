@@ -93,7 +93,9 @@ def _submit(compare, skipped):
         skipped()
 
 
-def compare_month(path, uid, date, start_date, served, client, read_time, epoch, *, fetch, service_name):
+def compare_month(
+    path, uid, date, start_date, served, client, read_time, epoch, *, fetch, service_name, candidate=None
+):
     """Sample the exact value and cutoff served, without a fresh read on the caller."""
 
     def record(outcome: MonthlyUsageShadowOutcome, bucket='none'):
@@ -122,7 +124,8 @@ def compare_month(path, uid, date, start_date, served, client, read_time, epoch,
 
         # Only admit a timestamp we can actually use. Report unversioned cache
         # entries under the configured epoch, without crediting them as coverage.
-        if not isinstance(read_time, datetime) or epoch is None:
+        probing = path in ('funded_cold', 'stats_since_fallback')
+        if not probing and (not isinstance(read_time, datetime) or epoch is None):
             epoch = usage_month_epoch()
             record(MonthlyUsageShadowOutcome.SKIPPED)
             return
@@ -133,12 +136,19 @@ def compare_month(path, uid, date, start_date, served, client, read_time, epoch,
             record(MonthlyUsageShadowOutcome.RACE)
             return
         # Both the caller and Redis may return mutable dictionaries.
-        expected = tuple(served.get(field, 0) for field in USAGE_FIELDS)
+        frozen = tuple(served.get(field, 0) for field in USAGE_FIELDS)
 
         def compare():
             try:
+                expected, snapshot_time = frozen, read_time
+                if probing:
+                    result = candidate(uid, date, start_date, client, epoch)
+                    if result is None or not isinstance(result[1], datetime):
+                        record(MonthlyUsageShadowOutcome.SKIPPED)
+                        return
+                    expected, snapshot_time = _canonical('usage_month', result[0]), result[1]
                 hourly = fetch(
-                    uid, date, start_date, READ_TIMEOUT_SECONDS, firestore_client=client, read_time=read_time
+                    uid, date, start_date, READ_TIMEOUT_SECONDS, firestore_client=client, read_time=snapshot_time
                 )
                 if hourly is None:
                     record(MonthlyUsageShadowOutcome.SKIPPED)

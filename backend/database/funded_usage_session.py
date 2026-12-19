@@ -10,6 +10,7 @@ import time
 
 from google.cloud.firestore_v1 import FieldFilter
 from database._client import get_customer_firestore_client
+from database.monthly_usage_observation import observe_hourly_fallback
 from database.usage_units_session import UsageUnitsSession
 
 
@@ -31,6 +32,7 @@ class LegacyUsageSession:
         if state.get('key') != key or time.monotonic() - state.get('full_at', 0) >= 900:
             kwargs = {'firestore_client': firestore_client} if firestore_client is not None else {}
             rows = read_month(uid, now, launch, **kwargs)
+            observe_hourly_fallback('funded_cold', uid, now, launch, client)
             closed = {name: sum(row.get(name, 0) for identity, row in rows if identity != hour) for name in names}
             current = next((row for identity, row in rows if identity == hour), {})
             full_at = time.monotonic()

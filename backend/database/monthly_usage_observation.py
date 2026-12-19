@@ -36,3 +36,14 @@ def observe_cached_month(uid, date, start_date, served, client, metadata):
     observe_monthly_usage(
         'cache_hit', uid, date, start_date, served, client, source.get('read_time'), source.get('epoch')
     )
+
+
+def observe_hourly_fallback(path, uid, date, start_date, client):
+    """Sample a ready monthly candidate off-thread while hourly reads remain authoritative."""
+    if _observer is None:
+        return
+    from config.monthly_usage import usage_month_epoch
+
+    epoch = usage_month_epoch()
+    if epoch and epoch != 'v1':
+        observe_monthly_usage(path, uid, date, start_date, {}, client, None, epoch)
