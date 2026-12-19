@@ -26,6 +26,7 @@ import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
@@ -431,7 +432,11 @@ def get_shared_conversation_screenshots(conversation_id: str):
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if conversation is None or conversations_db.is_soft_deleted(conversation):
+    if (
+        conversation is None
+        or conversations_db.is_soft_deleted(conversation)
+        or is_pre_pairing_quarantined(conversation)
+    ):
         return EMPTY_FRAME_SET
 
     visibility = conversation.get('visibility', ConversationVisibility.private)

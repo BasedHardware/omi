@@ -129,26 +129,6 @@ SCHEMA_GROUPS = {
             'EntitiesResponse',
         ),
     },
-    'frame_requests': {
-        'output': DEFAULT_OUTPUT_DIR / 'frame_requests_wire.g.dart',
-        'schemas': (
-            'FrameRequest',
-            'CreateFrameRequest',
-            'FrameRequestStateUpdate',
-            'FrameRequestPromotion',
-            'FrameRequestEnvelope',
-            'FrameRequestBatch',
-        ),
-    },
-    'screen_activity': {
-        'output': DEFAULT_OUTPUT_DIR / 'screen_activity_wire.g.dart',
-        'schemas': (
-            'ScreenActivityRow',
-            'FrameRequestDelivery',
-            'ScreenActivitySyncRequest',
-            'ScreenActivitySyncResponse',
-        ),
-    },
     'screen_frames': {
         'output': DEFAULT_OUTPUT_DIR / 'screen_frames_wire.g.dart',
         'schemas': (

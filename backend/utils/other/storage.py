@@ -279,7 +279,10 @@ def owner_storage_targets(uid: str) -> list[tuple[Optional[str], tuple[str, ...]
             canonical_regional_bucket(),
             tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
         ),
-        (syncing_local_bucket, (f'syncing/{uid}/', f'_incident-hold-1022/syncing/{uid}/', f'/tmp/{uid}_')),
+        (
+            syncing_local_bucket,
+            (f'syncing/{uid}/', f'_incident-hold-1022/syncing/{uid}/', f'imports/{uid}/', f'/tmp/{uid}_'),
+        ),
         (
             os.getenv('BUCKET_AUDIO_DERIVED'),
             (f'merged/{uid}/', f'playback/{uid}/', f'syncing/{uid}/', f'/tmp/{uid}_', f'chunks/{uid}/'),
@@ -735,6 +738,56 @@ def schedule_syncing_temporal_file_deletion(
     time.sleep(480) that parked a storage_executor thread per blob (#7531).
     """
     _syncing_temporal_deleter.schedule(file, delay_seconds)
+
+
+def _resolve_import_staging_bucket() -> Optional[str]:
+    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
+    provider_mode = os.getenv('PROVIDER_MODE', '').strip().lower()
+    if stage in {'local', 'offline'} or provider_mode == 'offline':
+        return None
+    return (syncing_local_bucket or os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL') or '').strip() or None
+
+
+def upload_import_archive(uid: str, job_id: str, local_path: str) -> Optional[Tuple[str, str]]:
+    """Stage an import archive in GCS with a 24h custom_time TTL; returns (bucket, blob) or None."""
+    bucket_name = _resolve_import_staging_bucket()
+    if not bucket_name:
+        return None
+    blob_name = f'imports/{uid}/{job_id}.zip'
+    bucket = _get_storage_client().bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    blob.custom_time = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)
+    with owner_storage_write_gate(uid, bucket):
+        blob.upload_from_filename(local_path)
+    return bucket_name, blob_name
+
+
+def download_import_archive(bucket_name: str, blob_name: str, local_path: str) -> None:
+    """Download a staged import archive from GCS to ``local_path``."""
+    directory = os.path.dirname(local_path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    bucket = _get_storage_client().bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    blob.download_to_filename(local_path)
+
+
+def delete_import_archive(bucket_name: str, blob_name: str) -> None:
+    """Best-effort delete of a staged import archive from GCS; ignores NotFound."""
+    if not bucket_name or not blob_name:
+        return
+    try:
+        bucket = _get_storage_client().bucket(bucket_name)
+        bucket.blob(blob_name).delete()
+    except BlobNotFound:
+        pass
+    except Exception as exc:
+        logger.warning(
+            'import archive cleanup failed bucket=%s blob=%s error_class=%s',
+            bucket_name,
+            blob_name,
+            type(exc).__name__,
+        )
 
 
 @sync_phase('gcs')

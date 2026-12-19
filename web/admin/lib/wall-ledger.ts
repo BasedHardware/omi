@@ -1,10 +1,11 @@
 /**
  * Omi TV cost and margin frames from the one margin ledger (SCA-5490): the
- * `cost` frame (Cost vs revenue) and the `variableMargin` series (Variable
- * margin tile) read `omi_finops.spend_daily` and `omi_finops.margin_daily`
- * only (`lib/services/finops-ledger.ts`). No billing-export sum, vendor API,
- * dated constant or one-time-spike rule is applied here: the ledger owns the
- * method (basis 2026-11-28.1, David's rulings 2026-11-28).
+ * `cost` frame (Cost vs revenue) and the `variableMargin` series (the Software
+ * profit tile; the series keeps its name) read `omi_finops.spend_daily` and
+ * `omi_finops.margin_daily` only (`lib/services/finops-ledger.ts`). No
+ * billing-export sum, vendor API, dated constant or one-time-spike rule is
+ * applied here: the ledger owns the method (line membership basis 2026-11-28.1,
+ * David's rulings 2026-11-28; headline profit basis 2026-12-18.1 from 2026-12-19).
  *
  * Kill switch `OMI_TV_COST_SOURCE`: `ledger` (default) or `legacy`, which keeps
  * the previous all-in model (`lib/wall-cost.ts`) byte for byte.
@@ -468,7 +469,8 @@ export function ledgerSoftwareProfitByDay(ledger: LedgerHistory | undefined) {
   const out = new Map<string, number>();
   for (const m of ledger?.margin ?? []) {
     if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
-    const value = metrics.get(m.day)?.monthlySoftwareProfitUsd7d;
+    // The headline basis the view names (2026-12-18.1 from 2026-12-19), as on the Software profit tile.
+    const value = profitBases(m, metrics.get(m.day)).headline.profit;
     if (value == null) continue;
     out.set(m.day, value);
   }
@@ -548,10 +550,12 @@ const shortDay = (day: string) =>
   });
 
 /**
- * The Variable margin tile (ruling, review r2): the headline is ALWAYS the
- * latest usable day's margin_daily `variable_margin_pct_7d` (reported, cash
- * MRR), beside that day's `trial_adjusted_variable_margin_pct_7d` (a labelled
- * forecast; null while margin_daily has no trial credit for the window),
+ * The Software profit tile (Margin 50, David Zhang 2026-12-19): the headline is
+ * ALWAYS the latest usable day's 7-day monthly software profit and trial-adjusted
+ * gross margin on the basis the view names (`profit_headline_basis_version`:
+ * 2026-12-18.1 from 2026-12-19, target ≥ 50%), with the old basis 2026-11-28.1
+ * beside it as a labelled side figure. `variable_margin_pct_7d` (cash MRR) and
+ * `trial_adjusted_variable_margin_pct_7d` ride in the API as diagnostics. A day is
  * usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
  * meter never supplies it and never adds a point. The series ends at that
  * day; its source line names the date, and a newer day that is not usable is
@@ -590,6 +594,31 @@ export function profitBases(
     : { headline: previous, side: prepaid };
 }
 
+/** Status clause: the headline basis's 7-day profit and margin first, then the other basis, labelled. */
+function headlineBasisText(bases: {
+  headline: BasisFigures;
+  side: BasisFigures;
+}): string {
+  const usd = (v: number | null | undefined) =>
+    v == null ? "—" : `$${Math.round(v)}/mo`;
+  const pct = (v: number | null | undefined) =>
+    v == null ? "—" : `${v.toFixed(1)}%`;
+  const { headline, side } = bases;
+  const sideLabel =
+    side.version === LEDGER_BASIS
+      ? `old basis ${side.version}`
+      : `profit basis ${side.version} (prepaid terms, organic conversion)`;
+  return (
+    `software profit ${usd(headline.profit)}, gross margin ${pct(
+      headline.margin
+    )} ` +
+    `(headline profit basis ${headline.version}); ${sideLabel} ${usd(
+      side.profit
+    )}, ` +
+    `gross margin ${pct(side.margin)}`
+  );
+}
+
 function shortUsd(v: number): string {
   const sign = v < 0 ? "-" : "";
   const a = Math.abs(v);
@@ -626,17 +655,21 @@ export function ledgerVariableMargin(
               ? round(m.trialAdjustedVariableMarginPct7d, 1)
               : null,
             profitPerMonth: ok ? round(bases.headline.profit, 0) : null,
-            profitMedianPerMonth: ok
-              ? round(sw?.monthlySoftwareProfitMedianUsd7d, 0)
-              : null,
+            // The 7-day medians exist only on the old basis: a row headlined by 2026-12-18.1
+            // carries null rather than old-basis medians beside new-basis headlines.
+            profitMedianPerMonth:
+              ok && bases.headline.version === LEDGER_BASIS
+                ? round(sw?.monthlySoftwareProfitMedianUsd7d, 0)
+                : null,
             grossMarginPct: ok ? round(bases.headline.margin, 1) : null,
-            grossMarginMedianPct: ok
-              ? round(sw?.trialAdjustedGrossMarginMedianPct7d, 1)
-              : null,
+            grossMarginMedianPct:
+              ok && bases.headline.version === LEDGER_BASIS
+                ? round(sw?.trialAdjustedGrossMarginMedianPct7d, 1)
+                : null,
             // Profit basis 2026-12-18.1 (David Zhang 2026-12-18): the view's own 7-day figures, never
             // re-derived here, null until the view carries them. The tile shows the headline basis
-            // (2026-11-28.1 until the view's profit_headline_basis_version turns on 2026-12-25); the
-            // other basis rides beside it in the API and on the line under the tile.
+            // the view names (2026-12-18.1 from 2026-12-19); the other basis rides beside it in the
+            // API and, labelled "old basis", on the line under the tile.
             profitPerMonthPrepaidBasis: ok
               ? round(m.prepaidBasisMonthlySoftwareProfitUsd7d, 0)
               : null,
@@ -678,9 +711,11 @@ export function ledgerVariableMargin(
     : null;
   const sideText =
     sideBasis && sideBasis.profit != null && sideBasis.margin != null
-      ? ` · ${sideBasis.version.slice(5)} basis ${shortUsd(
-          sideBasis.profit
-        )}/mo ${sideBasis.margin.toFixed(1)}%`
+      ? ` · ${
+          sideBasis.version === LEDGER_BASIS
+            ? "old basis"
+            : `${sideBasis.version.slice(5)} basis`
+        } ${shortUsd(sideBasis.profit)}/mo ${sideBasis.margin.toFixed(1)}%`
       : "";
   const source = !ledger
     ? "Ledger unavailable"
@@ -696,27 +731,19 @@ export function ledgerVariableMargin(
     ? "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"
     : [
         `Ledger basis ${LEDGER_BASIS}: omi_finops.spend_daily via margin_daily`,
-        "reported variable margin on cash MRR, 7-day",
+        `Margin 50: trial-adjusted gross margin, 7-day, headline profit basis ${
+          headline
+            ? profitBases(headline, profit.get(headline.day)).headline.version
+            : PROFIT_BASIS
+        }, target ≥ 50%; variable and all-in margins are diagnostics`,
         headline
           ? `headline ${headline.day}: variable ${pct(
               headline.variableMarginPct7d
             )}, trial-adjusted ${pct(
               headline.trialAdjustedVariableMarginPct7d
-            )}, all-in ${pct(headline.allInMarginPct7d)}, software profit ${
-              profit.get(headline.day)?.monthlySoftwareProfitUsd7d == null
-                ? "—"
-                : `$${Math.round(
-                    profit.get(headline.day)!.monthlySoftwareProfitUsd7d!
-                  )}/mo`
-            }, gross margin ${pct(
-              profit.get(headline.day)?.trialAdjustedGrossMarginPct7d
-            )}; profit basis 2026-12-18.1 (prepaid terms, organic conversion) ${
-              headline.prepaidBasisMonthlySoftwareProfitUsd7d == null
-                ? "—"
-                : `$${Math.round(
-                    headline.prepaidBasisMonthlySoftwareProfitUsd7d
-                  )}/mo`
-            }, gross margin ${pct(headline.prepaidBasisGrossMarginPct7d)}${
+            )}, all-in ${pct(headline.allInMarginPct7d)}, ${headlineBasisText(
+              profitBases(headline, profit.get(headline.day))
+            )}${
               headline.profitHeadlineBasisVersion
                 ? `, headline basis ${headline.profitHeadlineBasisVersion}`
                 : ""

@@ -123,3 +123,7 @@ autoscaling:
 backendConfig:
   name: prod-omi-diarizer-batch-backend-config
   timeoutSeconds: 900
+# The batch release stacks on prod_omi_diarizer_values.yaml: it never takes the
+# live /v2/embedding switch, so its Service keeps selecting its own pods.
+liveEmbeddingL4:
+  percent: 0
