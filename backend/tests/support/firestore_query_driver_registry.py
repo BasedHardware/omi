@@ -317,7 +317,6 @@ BODY_DIGEST = {
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
-    'database.client_telemetry_ops.purge_expired_observations': '8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
     # Open-loop store: whole-subcollection stream by document id, filtered in Python.
     'database.open_loops.get_loops': 'f4d9bd449d4e45fbe81ce42d21c7f80d026dcb56369cf95cded23374b6828e2e',
     'database.memory_ledger._append_commit_transaction': 'a30c4549844f8f10865249fc2c4444476c92a4d901191c69d2bac89a657ee7a8',
@@ -1667,14 +1666,6 @@ _add(DriverEntry('database.conversations.count_conversations_with_geolocation', 
 _add(DriverEntry('database.conversations.delete_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
 _add(
     DriverEntry(
-        'database.conversations.get_action_items',
-        base={'uid': UID},
-        domains={'include_completed': [True, False], 'start_date': [None, T0], 'end_date': [None, T1]},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
-    )
-)
-_add(
-    DriverEntry(
         'database.conversations.get_closest_conversation_to_timestamps',
         base={'uid': UID, 'start_timestamp': 1767225600, 'end_timestamp': 1767312000},
         neutrals={
@@ -2736,7 +2727,6 @@ _add(
 )
 _add(DriverEntry('database.memories.delete_all_memories', base={'uid': UID}))
 _add(DriverEntry('database.memories.delete_memories', base={'uid': UID}))
-_add(DriverEntry('database.memories.delete_memories_for_conversation', base={'uid': UID, 'memory_id': 'mem-1'}))
 _add(
     DriverEntry(
         'database.memories.get_memories',
@@ -2850,7 +2840,6 @@ _add(
     )
 )
 _add(DriverEntry('database.memories.recent_search_memories', base={'uid': UID}, neutrals={'budget': _BUDGET}))
-_add(DriverEntry('database.memories.ripple_source_deletion', base={'uid': UID, 'source_id': 'src-1'}))
 _add(
     DriverEntry(
         'database.memories.scan_memories_created_at_page',
@@ -4246,12 +4235,15 @@ _add(
 )
 
 _add(
-    SkipEntry(
+    DriverEntry(
+        'database.client_telemetry_ops.channel_roster',
+        domains={'owners': [set(), {UID}]},
+    )
+)
+_add(
+    DriverEntry(
         'database.client_telemetry_ops.purge_expired_observations',
-        reason='Ops retention cleanup streams whole collections and deletes by '
-        'reference (expires_at checked in Python, not as a Firestore filter); '
-        'cron-invoked via the admin purge endpoint, not a serving query path.',
-        body_digest='8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
+        neutrals={'now': _NOW, 'batch_limit': _PAGE},
     )
 )
 

@@ -644,8 +644,6 @@
       ],
       "tests": [
         "tests/unit/test_listen_pipeline.py",
-        "tests/unit/test_pusher_heartbeat.py",
-        "tests/unit/test_pusher_conversation_retry.py",
         "tests/unit/test_pusher_static_capability_admission.py",
         "tests/unit/test_conversation_finalizer_failure_logging.py",
         "tests/unit/test_finalization_failure_observability.py",
@@ -1244,6 +1242,24 @@
       "checks": [],
       "invariants": [
         "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "deploy_workflow_input_hardening",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_pusher.yml",
+        ".github/workflows/gcp_x_connector_sync_job.yml",
+        ".github/workflows/gcp_notifications_job.yml",
+        ".github/workflows/gcp_finops_unit_cost_job.yml"
+      ],
+      "tests": [
+        "tests/unit/test_deploy_workflow_input_hardening.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "production deploy jobs check out only the dispatching main workflow commit or an exact SHA proven to be an ancestor of main",
+        "free-form dispatch inputs reach privileged deploy run blocks only as quoted environment variables"
       ]
     },
     {

@@ -1,0 +1,3 @@
+{
+  "change": "Custom streaming transcription no longer gets stuck on a dead connection after a network drop or a failed setup, which had silently stopped transcripts for the rest of the recording."
+}
