@@ -173,7 +173,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+		LogSalt: salt, QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +189,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		}
 	}
 	return server, nil
+}
+
+// quietSuccess drops the request line for successful requests (SCA-3664): they were
+// about 7 GiB/day of Cloud Logging, and the request counter and latency histogram already
+// carry them. 4xx, 5xx, panics and undeclared reasons still log.
+// APID_LOG_SUCCESS_REQUESTS=on restores every line.
+func quietSuccess(getenv func(string) string) bool {
+	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
 
 // writeEffects lists what each listed route writes, primary effect first. Every route

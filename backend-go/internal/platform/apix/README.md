@@ -30,7 +30,8 @@ Every request runs the same steps, in this order, and a route cannot rearrange t
 6. The account-deletion gate, for a request with a tenant on a `GateEnforced` route.
 7. The rate limit, `Policy.RateLimit`.
 8. The handler, with a `Call`.
-9. Error mapping, one counter increment and one log line.
+9. Error mapping, one counter increment and one log line. With `Config.QuietSuccess` the line
+   is written only for a status of 400 or above, a panic or an undeclared reason.
 
 ## What a unit writes
 
@@ -102,6 +103,7 @@ real Python functions by `testdata/python_vectors.py`.
 | A stream writes after the headers, is counted once, keeps its status on failure and is bounded by `StreamMax` | `TestStreamWritesAfterTheHeadersAndIsCountedOnce`, `TestPlainStreamRunsWithoutACall`, `TestStreamFailureKeepsTheStatusAndRecordsTheReason`, `TestStreamPanicIsRecordedOnce`, `TestStreamIsBoundedByStreamMax` |
 | CORS is Starlette's for every recorded case; with no configured origin no browser origin is allowed | `TestCORSMatchesStarletteThroughTheShell`, `TestCORSMatchesStarletteForEveryRecordedCase`, `TestNoConfiguredOriginAllowsNoBrowserOrigin` |
 | D6: the one request line has fixed keys and a salted tenant hash; no uid, path, query, body, header or error text | `TestD6LogLineCarriesNoUID`, `TestLogFieldsAreAFixedSetOfKeys` |
+| `QuietSuccess` drops only the success lines; every request is still counted | `TestQuietSuccessLogsOnlyFailures` |
 | Metric labels are bounded: the method and the status class come from closed sets | `TestMethodLabelIsBounded`, `TestStatusClassIsBounded` |
 | D10: the shell reads no environment | `TestD10ShellReadsNoEnvironment` |
 | `Serve` listens on two ports and keeps health, readiness and metrics off the API port; `/readyz` asks every probe and hides its error | `TestServeListensOnTwoPortsAndKeepsMetricsOffTheAPIPort`, `TestReadyzAsksEveryProbeAndHidesItsError`, `TestServeRefusesAMissingAddressOrGrace` |
