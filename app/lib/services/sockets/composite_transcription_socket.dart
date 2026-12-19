@@ -360,8 +360,29 @@ class CompositeTranscriptionSocket implements IPureSocket {
     }
   }
 
+  /// Receives the provider's segments as they arrive so the live screen can show them before Omi's
+  /// echo. Display only: what is sent to Omi does not depend on it.
+  void Function(List<Map<String, dynamic>> segments)? onProviderSegments;
+
   void _onPrimaryMessage(dynamic message) {
+    _forwardToDisplay(message);
     _forwardAsSuggestedTranscript(message);
+  }
+
+  void _forwardToDisplay(dynamic message) {
+    final show = onProviderSegments;
+    if (show == null) return;
+    try {
+      final decoded = message is String ? jsonDecode(message) : message;
+      if (decoded is! List) return;
+      final segments = [
+        for (final segment in _dropSecretSegments(decoded).segments)
+          if (segment is Map) Map<String, dynamic>.from(segment),
+      ];
+      if (segments.isNotEmpty) show(segments);
+    } catch (error) {
+      Logger.debug('Provider segment display failed: ${error.runtimeType}');
+    }
   }
 
   void _forwardAsSuggestedTranscript(dynamic message) {

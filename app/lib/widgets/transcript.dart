@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:collection/collection.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -78,6 +79,10 @@ class TranscriptWidget extends StatefulWidget {
   final Widget? trailingItem;
   final TranscriptSegmentBuilder? segmentBuilder;
 
+  /// Lines shown before the server has them (custom STT provider text): drawn faded and inert,
+  /// since they carry no server id for speaker or playback actions.
+  final bool Function(TranscriptSegment segment)? isProvisional;
+
   /// Counts render objects inspected by scroll geometry reporting in tests.
   @visibleForTesting
   final VoidCallback? onScrollGeometryProbe;
@@ -149,6 +154,7 @@ class TranscriptWidget extends StatefulWidget {
     this.leadingItemIds = const [],
     this.trailingItem,
     this.segmentBuilder,
+    this.isProvisional,
     this.onScrollGeometryProbe,
     this.onScrollRevealProbe,
     this.onConfirmSpeakerLabel,
@@ -202,6 +208,12 @@ class TranscriptWidget extends StatefulWidget {
 
   /// The clear space every transcript keeps under its last row, on top of [bottomMargin].
   static const double footerHeight = 120;
+  static const double provisionalOpacity = 0.6;
+
+  /// A provisional line's look: faded, and inert since it has no server id to act on.
+  static Widget provisional(Widget line) =>
+      // omi-perf-allow: list-item-layer -- only unechoed provider lines get the layer, a few at a time
+      IgnorePointer(child: Opacity(opacity: provisionalOpacity, child: line));
 
   @override
   State<TranscriptWidget> createState() => _TranscriptWidgetState();
@@ -303,6 +315,11 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   bool get _endAnchored => widget.followLatest && !widget.isConversationDetail;
 
+  bool _isProvisional(TranscriptSegment segment) => widget.isProvisional?.call(segment) ?? false;
+
+  // A provisional line retires when its echo arrives, so it cannot anchor the live boundary.
+  String? _lastSettledSegmentId() => widget.segments.lastWhereOrNull((segment) => !_isProvisional(segment))?.id;
+
   // Keep the origin before the initially newest segment. Older rows grow upward;
   // appends grow downward without moving a reader's existing scroll coordinates.
   int get _liveBoundary {
@@ -351,7 +368,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   @override
   void initState() {
     super.initState();
-    _liveBoundaryId = widget.scrollState?.liveBoundarySegmentId ?? widget.segments.lastOrNull?.id;
+    _liveBoundaryId = widget.scrollState?.liveBoundarySegmentId ?? _lastSettledSegmentId();
     widget.scrollState?.liveBoundarySegmentId = _liveBoundaryId;
     final savedState = widget.scrollState;
     final shouldRestorePosition = savedState?.hasPosition == true && !savedState!.isAtBottom;
@@ -473,7 +490,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   @override
   void didUpdateWidget(TranscriptWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _liveBoundaryId ??= widget.segments.lastOrNull?.id;
+    _liveBoundaryId ??= _lastSettledSegmentId();
     widget.scrollState?.liveBoundarySegmentId = _liveBoundaryId;
 
     final contentChanged = widget.contentVersion != oldWidget.contentVersion ||
@@ -1007,7 +1024,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         ? firstAutoLabelSegmentIds(widget.segments)
         : const <String>{};
     final names = SpeakerNames.forSegments(
-      widget.segments,
+      widget.isProvisional == null ? widget.segments : widget.segments.whereNot(_isProvisional).toList(),
       people: people,
       l10n: context.l10n,
       unresolved: widget.unresolvedSpeakers,
@@ -1051,6 +1068,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       // Padding, not a Column: a Column centers by default and hands its child loose
       // width, so a line narrower than the list (a short reply without a name row)
       // rendered centered instead of at the start like every other line.
+      // A custom builder fades its own line, so dividers and cards around it stay tappable.
+      if (customSegment == null && _isProvisional(segment)) child = TranscriptWidget.provisional(child);
       if (widget.separator && segmentIndex > 0) {
         child = Padding(padding: const EdgeInsets.only(top: 4), child: child);
       }

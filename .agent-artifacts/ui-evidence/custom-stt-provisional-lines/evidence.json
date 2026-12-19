@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-live-provisional-line.png",
+      "platform": "mobile-ios",
+      "description": "Live screen with custom STT: the server's line at full strength and below it a provider final Omi has not echoed yet, drawn at reduced opacity and inert. Flutter widget render of the real LiveTranscriptView (test/widgets/live_provisional_line_test.dart), iPhone 390x844, dark; the headless test font draws the bubble's body text as blocks, so compare the strength of the two lines rather than the words.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-live-provisional-retired.png",
+      "platform": "mobile-ios",
+      "description": "The same screen after Omi's echo arrives: the provisional line is retired and the echoed server line shows once at full strength. Flutter widget render, iPhone 390x844, dark; body text drawn as blocks by the headless test font.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
