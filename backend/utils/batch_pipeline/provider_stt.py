@@ -34,6 +34,7 @@ from typing import Any, Awaitable, Callable, ClassVar, Literal
 from uuid import uuid4
 import wave
 
+from utils.batch_pipeline import vendor_admission as admission
 from config.batch_conversation_speakers import vendor_turns_enabled
 from config.batch_language_recovery import enabled as independent_recovery_enabled, language_guarded
 from config.batch_pipeline import provider_merge_membership_enabled
@@ -1045,7 +1046,7 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            with permit:
+            with permit, admission.attempt(plan.token):
                 return self.stt(plan.item, plan.route.language, plan.vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1087,7 +1088,7 @@ class ProviderSttStage:
         try:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
-            with permit:
+            with permit, admission.attempt(plan.token):
                 return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1162,6 +1163,7 @@ class ProviderSttStage:
                 segment_id,
                 slots,
                 idle_only=ambient.late(job),
+                rank=admission.rank(job),
                 adopt=bool(job.get('vendor_overflow')) and service == route.provider_service and not attempts,
             )
             for service in open_services
@@ -1204,22 +1206,24 @@ class ProviderSttStage:
             if inspected is not None and not skip_vendor
             else (None, None)
         )
-        if failure is not None or inspected is None or skip_vendor or not self._armed():
+        token = uuid4().hex
+        if failure is not None or inspected is None or skip_vendor or (not admission.epoch() and not self._armed()):
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
-            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
+            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job), rank=admission.rank(job)):
                 return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
             last = attempts[-1] if attempts else None
             refused = last if last and last.outcome in contracts.UNBILLED_OUTCOMES and not redriven else None
-            service = self._healthy(segment_id, job, open_services, slots, refused, sliced=candidate_sliced)
+            service = self._healthy(
+                segment_id, job, open_services, slots, refused, sliced=candidate_sliced, token=token
+            )
             if isinstance(service, UnitOutcome):
                 return service
         measurement, sliced = vendor_vad.apply_service(service, measurement, candidate_sliced)
-        token = uuid4().hex
         try:
             started = self.protocol.start(
                 segment_id,
@@ -1370,6 +1374,7 @@ class ProviderSttStage:
         slots: dict[str, float],
         just_refused: VendorAttempt | None = None,
         *,
+        token: str | None = None,
         sliced: vendor_vad.VendorSlice | None = None,
     ) -> str | UnitOutcome:
         """The first healthy service with a free in-flight slot; else wait for a slot, or park the
@@ -1383,7 +1388,9 @@ class ProviderSttStage:
                 try:
                     # The slot first: a full vendor is not unhealthy (try the next one, else wait for
                     # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
-                    if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
+                    if not self._take_slot(
+                        service, segment_id, slots, idle_only=ambient.late(job), rank=admission.rank(job)
+                    ):
                         full.append(service)
                         continue
                     allowed, reason = self.health.allows(service)
@@ -1393,7 +1400,11 @@ class ProviderSttStage:
                         # before the mint (never inside a retried transaction body). A cap is
                         # unhealthy, not an error: try the next vendor, else hold. The slot is
                         # taken first, so a unit waiting for a slot never spends the cap.
-                        allowed, reason = reserve(service, vendor_vad.reserve_seconds(service, sliced, job))
+                        allowed, reason = reserve(
+                            service,
+                            vendor_vad.reserve_seconds(service, sliced, job),
+                            **({'token': token} if admission.epoch() else {}),
+                        )
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:
@@ -1476,7 +1487,14 @@ class ProviderSttStage:
             return False
 
     def _take_slot(
-        self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False, idle_only: bool = False
+        self,
+        service: str,
+        segment_id: str,
+        slots: dict[str, float],
+        *,
+        adopt: bool = False,
+        idle_only: bool = False,
+        rank: int = 2,
     ) -> bool:
         acquire = getattr(self.health, 'acquire_slot', None)
         if acquire is None:
@@ -1486,6 +1504,7 @@ class ProviderSttStage:
             segment_id,
             adopt=adopt,
             expected_lease=slots.get(service),
+            **({'rank': rank} if admission.epoch() else {}),
             **({'idle_only': True} if idle_only else {}),
         )
         if lease:

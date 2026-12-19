@@ -259,7 +259,9 @@ class ScenarioOps(ProductV3Ops):
         original_read = live.read_reference
         chunk_starts: dict[int, int] = {}  # id(chunk audio) -> its first frame in the unit
 
-        def transcribe(pcm: bytes, language: Optional[str]) -> list[dict[str, Any]]:
+        def transcribe(
+            pcm: bytes, language: Optional[str], *, language_hint: Optional[str] = None
+        ) -> list[dict[str, Any]]:
             # STT replaced by the script (serial kill-switch path): the unit is the whole recording,
             # so seconds are from its audio start.
             rec = self._transcribing
@@ -273,7 +275,12 @@ class ScenarioOps(ProductV3Ops):
             return pcm
 
         def transcribe_words(
-            pcm: bytes, language: Optional[str], *, route: Any = None, deadline: Optional[float] = None
+            pcm: bytes,
+            language: Optional[str],
+            *,
+            route: Any = None,
+            deadline: Optional[float] = None,
+            language_hint: Optional[str] = None,
         ) -> list[dict[str, Any]]:
             # STT replaced by the script on the chunked path that ships (CONVERSATIONS_V3_FAST_FINISH_CHUNKED
             # on): one provider request per chunk, answered with the scripted lines inside that chunk's

@@ -127,6 +127,12 @@ async def modulate_batch_async(
     from utils.stt.allowance_watch import observe_async
     from utils.byok import get_byok_uid
 
+    from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post_async
+
+    try:
+        await before_post_async('modulate', burn_seconds)
+    except AdmissionRefused:
+        raise ModulateBatchError('breaker_open') from None
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
     hint = modulate_language_hint(language_hint)
