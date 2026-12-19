@@ -231,3 +231,44 @@ def test_late_write_failure_is_isolated_and_kill_prevents_retry(local, monkeypat
     monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', '0')
     custody._expose(UID, CID)  # queued before rollback
     assert len(local.transactions) == before
+
+
+@pytest.mark.parametrize('case', ['before', 'equal', 'after', 'absent', 'missing', 'naive', 'invalid', 'error', 'off'])
+def test_release_veto_reads_one_aggregate_and_fails_closed(case, monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+    from scripts import check_listen_pause_custody as gate
+
+    baseline = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    if case == 'off':
+        monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', 'false')
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(gate.firestore, 'Client', factory)
+    ref = client.collection.return_value.document.return_value
+    if case == 'error':
+        ref.get.side_effect = TimeoutError('private-resource')
+    else:
+        ref.get.return_value.to_dict.return_value = {
+            'before': {'last_late_at': baseline - timedelta(seconds=1)},
+            'equal': {'last_late_at': baseline},
+            'after': {'last_late_at': baseline + timedelta(seconds=1)},
+            'absent': None,
+            'missing': {},
+            'naive': {'last_late_at': datetime(2025, 1, 1)},
+            'invalid': {'last_late_at': 'private-resource'},
+            'off': {},
+        }[case]
+    assert gate.main(['--baseline', baseline.isoformat()]) == (0 if case == 'before' else 1)
+    assert capsys.readouterr().out == (
+        'late-exposure check: PASS\n' if case == 'before' else 'late-exposure check: HOLD\n'
+    )
+    if case == 'off':
+        factory.assert_not_called()
+    else:
+        client.collection.assert_called_once_with('listen_measurements')
+        client.collection.return_value.document.assert_called_once_with('background_stt_custody')
+        ref.get.assert_called_once_with(timeout=5, retry=None)
+        ref.set.assert_not_called()
+        ref.update.assert_not_called()
