@@ -58,6 +58,12 @@ enum BeeEncryptionStatus {
 
   /// A key was just fetched or saved; it is used on the next connection.
   keySaved,
+
+  /// Connected and the encrypted handshake is running; no key, nonce or decoded
+  /// audio is confirmed yet, so capture is warming up and must not read as
+  /// listening. Set before the secure-id round trips so no surface goes live
+  /// during the handshake window.
+  connecting,
 }
 
 class BeeDeviceConnection extends CustomDeviceConnection {
@@ -86,7 +92,8 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       status != null &&
       status != BeeEncryptionStatus.ready &&
       status != BeeEncryptionStatus.awaitingAudio &&
-      status != BeeEncryptionStatus.keySaved;
+      status != BeeEncryptionStatus.keySaved &&
+      status != BeeEncryptionStatus.connecting;
 
   /// Each bracelet's secure-id device id (hex) from its last handshake, keyed by
   /// the Omi device id. Needed as the `deviceId` in Bee's /ble/secure-key request
@@ -150,9 +157,26 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// One step of connection setup, written to the debug log file when the
   /// user has turned file logging on. Holds only the step, timing and
   /// command/status codes: no device ids, keys, nonces, tokens or audio.
+  /// A small in-memory ring of the most recent encrypted-audio trace events, so
+  /// one diagnostics export carries the whole timeline: discovery and control
+  /// subscriptions are in the native ble_log; this adds the key handshake, the
+  /// live key install and the first decoded audio frame, each with its
+  /// milliseconds-since-connect. Redacted by construction: steps carry only
+  /// names, counts and flags, never keys, tokens, device serials or audio.
+  static final List<Map<String, Object?>> _setupTrace = <Map<String, Object?>>[];
+  static const int _setupTraceMax = 500;
+
+  /// An unmodifiable copy of the recent encrypted-audio trace, for the export.
+  static List<Map<String, Object?>> get recentSetupTrace => List<Map<String, Object?>>.unmodifiable(_setupTrace);
+
   void _trace(String step, [Map<String, Object?> fields = const {}]) {
     final ms = _sinceConnect.isRunning ? _sinceConnect.elapsedMilliseconds : null;
     Logger.debug('[Bee] $step${fields.isEmpty ? '' : ' $fields'}${ms == null ? '' : ' at ${ms}ms'}');
+    final event = <String, Object?>{'t': DateTime.now().toUtc().toIso8601String(), 'step': step, if (ms != null) 'ms': ms, ...fields};
+    _setupTrace.add(event);
+    if (_setupTrace.length > _setupTraceMax) {
+      _setupTrace.removeRange(0, _setupTrace.length - _setupTraceMax);
+    }
     unawaited(DebugLogManager.logEvent('bee_setup', {'step': step, if (ms != null) 'ms': ms, ...fields})
         .catchError((Object _) {}));
   }
@@ -564,11 +588,20 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// link after a native auto-reconnect. Epoch-guarded, so a link that drops
   /// mid-rerun bails without stranding the band.
   Future<void> installKeyOnLiveLink() async {
-    if (_inConnect || status != DeviceConnectionState.connected) return;
+    if (_inConnect || status != DeviceConnectionState.connected) {
+      // Log why it did nothing, so a diagnostics export shows whether the live
+      // install ran at all.
+      _trace('live_install_skipped', {'in_connect': _inConnect, 'link': status.name});
+      return;
+    }
     final epoch = connectionEpoch;
+    _trace('live_install_begin', {'epoch': epoch});
     _resetSession();
-    await _finishSetup(epoch);
+    final subscribed = await _finishSetup(epoch);
+    _trace('live_install_done', {'audio_subscribed': subscribed, 'status': _beeStatusName});
   }
+
+  String get _beeStatusName => (encryptionStatus.value[device.id])?.name ?? 'none';
 
   /// The encrypted-audio handshake: GetSecureIds, then either reuse the
   /// key a sealed bracelet already has, or install the Bee-signed token on an
@@ -582,6 +615,12 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       return;
     }
     if (!_setupLive(epoch, run)) return;
+
+    // Encrypted firmware (or not yet known): until a frame actually decrypts,
+    // capture is warming up and must never read as listening. Set this before
+    // the secure-id round trips (up to ~12 s), the window that showed
+    // "Listening" at zero audio.
+    _status(BeeEncryptionStatus.connecting);
 
     // Ask again every 3 s, up to four asks in all, if the secure IDs don't come back (a bracelet
     // that just woke can miss the first request).

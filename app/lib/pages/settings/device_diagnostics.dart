@@ -22,6 +22,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/wals/ring_custody_export.dart';
@@ -211,6 +212,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
+      // The commit the build was made from, injected at build time
+      // (--dart-define=GIT_COMMIT); empty for a build with no define.
+      'git_commit': const String.fromEnvironment('GIT_COMMIT'),
       'platform': Platform.operatingSystem,
       'os_version': Platform.operatingSystemVersion,
       'phone_model': phoneModel,
@@ -247,6 +251,10 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'firmware_diagnostics_latest': (extended['firmware_diagnostics'] as List?)?.lastOrNull,
       'lifecycle_events': extended['lifecycle_events'] ?? [],
       'ble_log': extended['ble_log'] ?? [],
+      // The encrypted-audio timeline (key handshake, live key install, first
+      // decoded frame) beside ble_log's discovery and control steps, so one
+      // export is the full hardware log. Redacted by construction.
+      'bee_setup_log': BeeDeviceConnection.recentSetupTrace,
       'connect_pending_since_ms': extended['connect_pending_since_ms'],
       'saved_reconnect_enabled': extended['saved_reconnect_enabled'],
       'reconnect_suppressed': extended['reconnect_suppressed'],

@@ -1636,6 +1636,54 @@ void main() {
 
       provider.dispose();
     });
+
+    test('the handshake window (connected, no frames yet) is a wait, never listening', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      // Connected, the encrypted handshake running (no key, nonce or decoded
+      // audio yet): the window that used to read as live at zero audio. It must
+      // not read as verified, and it is a wait, not a user action.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.connecting};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isFalse);
+
+      provider.dispose();
+    });
+
+    test('connected with no usable key (and a wrong key) is action-required, never listening', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      for (final status in [
+        BeeEncryptionStatus.sealedNoKey,
+        BeeEncryptionStatus.needsFullToken,
+        BeeEncryptionStatus.wrongDevice,
+        BeeEncryptionStatus.keyDoesNotDecrypt,
+        BeeEncryptionStatus.installRejected,
+        BeeEncryptionStatus.noSecureIds,
+      ]) {
+        BeeDeviceConnection.encryptionStatus.value = {beeId: status};
+        expect(provider.pendantCaptureVerified, isFalse, reason: '$status must not read as listening');
+        expect(provider.pendantCaptureActionRequired, isTrue, reason: '$status needs the user');
+      }
+
+      provider.dispose();
+    });
+
+    test('only a decrypting key reads as listening (recovery)', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.keyDoesNotDecrypt};
+      expect(provider.pendantCaptureVerified, isFalse);
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.ready};
+      expect(provider.pendantCaptureVerified, isTrue);
+      expect(provider.pendantCaptureActionRequired, isFalse);
+
+      provider.dispose();
+    });
   });
 
   group('setBackgroundModeEnabled', () {
