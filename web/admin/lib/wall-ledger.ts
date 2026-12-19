@@ -557,6 +557,47 @@ const shortDay = (day: string) =>
  * day; its source line names the date, and a newer day that is not usable is
  * named as a gap. No usable day, or no readable ledger, is no headline.
  */
+export const PROFIT_BASIS = "2026-12-18.1";
+
+interface BasisFigures {
+  version: string;
+  profit: number | null | undefined;
+  margin: number | null | undefined;
+}
+
+/** The two profit bases for one margin_daily row: the headline the view names and the other one. */
+export function profitBases(
+  m: LedgerMarginDay,
+  sw: SoftwareProfitNumbers | undefined
+): { headline: BasisFigures; side: BasisFigures } {
+  const previous: BasisFigures = {
+    version: LEDGER_BASIS,
+    profit: sw?.monthlySoftwareProfitUsd7d,
+    margin: sw?.trialAdjustedGrossMarginPct7d,
+  };
+  const prepaid: BasisFigures = {
+    version: PROFIT_BASIS,
+    profit: m.prepaidBasisMonthlySoftwareProfitUsd7d,
+    margin: m.prepaidBasisGrossMarginPct7d,
+  };
+  // The new basis heads only when the view names it and its 7-day figures are present.
+  const switched =
+    m.profitHeadlineBasisVersion === PROFIT_BASIS &&
+    prepaid.profit != null &&
+    prepaid.margin != null;
+  return switched
+    ? { headline: prepaid, side: previous }
+    : { headline: previous, side: prepaid };
+}
+
+function shortUsd(v: number): string {
+  const sign = v < 0 ? "-" : "";
+  const a = Math.abs(v);
+  return a >= 1000
+    ? `${sign}$${(a / 1000).toFixed(1)}K`
+    : `${sign}$${Math.round(a)}`;
+}
+
 export function ledgerVariableMargin(
   ledger: LedgerHistory | undefined,
   opts: { days: number; targetPct: number }
@@ -577,24 +618,35 @@ export function ledgerVariableMargin(
           const ok = gap == null;
           const mrr = m.mrrUsd;
           const sw = profit.get(m.day);
+          const bases = profitBases(m, sw);
           return {
             date: ts(m.day),
             marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
             trialAdjustedMarginPct: ok
               ? round(m.trialAdjustedVariableMarginPct7d, 1)
               : null,
-            profitPerMonth: ok
-              ? round(sw?.monthlySoftwareProfitUsd7d, 0)
-              : null,
+            profitPerMonth: ok ? round(bases.headline.profit, 0) : null,
             profitMedianPerMonth: ok
               ? round(sw?.monthlySoftwareProfitMedianUsd7d, 0)
               : null,
-            grossMarginPct: ok
-              ? round(sw?.trialAdjustedGrossMarginPct7d, 1)
-              : null,
+            grossMarginPct: ok ? round(bases.headline.margin, 1) : null,
             grossMarginMedianPct: ok
               ? round(sw?.trialAdjustedGrossMarginMedianPct7d, 1)
               : null,
+            // Profit basis 2026-12-18.1 (David Zhang 2026-12-18): the view's own 7-day figures, never
+            // re-derived here, null until the view carries them. The tile shows the headline basis
+            // (2026-11-28.1 until the view's profit_headline_basis_version turns on 2026-12-25); the
+            // other basis rides beside it in the API and on the line under the tile.
+            profitPerMonthPrepaidBasis: ok
+              ? round(m.prepaidBasisMonthlySoftwareProfitUsd7d, 0)
+              : null,
+            grossMarginPctPrepaidBasis: ok
+              ? round(m.prepaidBasisGrossMarginPct7d, 1)
+              : null,
+            profitPerMonthSide: ok ? round(bases.side.profit, 0) : null,
+            grossMarginPctSide: ok ? round(bases.side.margin, 1) : null,
+            profitHeadlineBasis: bases.headline.version,
+            profitSideBasis: bases.side.version,
             allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
             dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
             dayTrialAdjustedMarginPct: ok
@@ -621,13 +673,22 @@ export function ledgerVariableMargin(
     : [];
   const newerGap =
     headline && newest && newest.m.day > headline.day ? newest : null;
+  const sideBasis = headline
+    ? profitBases(headline, profit.get(headline.day)).side
+    : null;
+  const sideText =
+    sideBasis && sideBasis.profit != null && sideBasis.margin != null
+      ? ` · ${sideBasis.version.slice(5)} basis ${shortUsd(
+          sideBasis.profit
+        )}/mo ${sideBasis.margin.toFixed(1)}%`
+      : "";
   const source = !ledger
     ? "Ledger unavailable"
     : !headline
     ? "No usable ledger day"
     : `7d settled · ${shortDay(headline.day)}${
         newerGap ? ` · ${shortDay(newerGap.m.day)} gap` : ""
-      }`;
+      }${sideText}`;
   const pct = (v: number | null | undefined) =>
     v == null ? "—" : `${v.toFixed(1)}%`;
   const unusable = margin.filter((d) => d.gap != null).length;
@@ -649,7 +710,17 @@ export function ledgerVariableMargin(
                   )}/mo`
             }, gross margin ${pct(
               profit.get(headline.day)?.trialAdjustedGrossMarginPct7d
-            )}`
+            )}; profit basis 2026-12-18.1 (prepaid terms, organic conversion) ${
+              headline.prepaidBasisMonthlySoftwareProfitUsd7d == null
+                ? "—"
+                : `$${Math.round(
+                    headline.prepaidBasisMonthlySoftwareProfitUsd7d
+                  )}/mo`
+            }, gross margin ${pct(headline.prepaidBasisGrossMarginPct7d)}${
+              headline.profitHeadlineBasisVersion
+                ? `, headline basis ${headline.profitHeadlineBasisVersion}`
+                : ""
+            }`
           : "no usable day",
         newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,
         `${unusable} of ${margin.length} ledger days not usable (gaps)`,

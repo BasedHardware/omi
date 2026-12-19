@@ -75,7 +75,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
-        'upsert_memory_vector',
         'delete_memory_vector',
         'upsert_vector2',
         'update_vector_metadata',
@@ -104,7 +103,6 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add('database.memories', AutoMockModule('database.memories'))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={'vector_delete_ids': []})
     memories.get_memories = MagicMock(return_value=[])
 
     for name in (
@@ -842,6 +840,7 @@ def test_legacy_deferral_records_lazy_store_lifecycle(monkeypatch, pc, persisted
         'funded_processing',
         'completed_replay',
         'terminal_replay',
+        'historical_replay',
         'budget_waiting_replay',
         'discarded_replay',
         'deleted_replay',
@@ -862,7 +861,12 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
     if mode == 'funded_processing':
         conversation.status = ConversationStatus.processing
     row = {'id': conversation.id, 'status': conversation.status.value, 'source': 'omi'}
-    if mode == 'terminal_replay':
+    if mode == 'historical_replay':
+        monkeypatch.setattr(finalizer, 'register_recording', MagicMock(return_value=True))
+        row.update(processing_tier='historical', record_lane_owner='batch_live_v1')
+        conversation.processing_tier = 'historical'
+        conversation.structured.title_provenance = 'historical_minimum'
+    if mode in {'terminal_replay', 'historical_replay'}:
         row[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
     if mode == 'discarded_replay':
         conversation.discarded = True
@@ -874,7 +878,13 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
         conversation.processing_deferred = True
         row['processing_deferred'] = True
         row[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
-    vector_eligible = mode not in {'discarded_replay', 'deleted_replay', 'unstructured_replay', 'budget_waiting_replay'}
+    vector_eligible = mode not in {
+        'historical_replay',
+        'discarded_replay',
+        'deleted_replay',
+        'unstructured_replay',
+        'budget_waiting_replay',
+    }
     events = []
 
     async def inline(_executor, func, *args, **kwargs):
@@ -947,7 +957,7 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
         apps.assert_not_called()
         folders.assert_not_called()
     assert all(call.args[1] is not pc.save_structured_vector for call in submit.call_args_list)
-    if mode in {'terminal_replay', 'budget_waiting_replay'}:
+    if mode in {'terminal_replay', 'budget_waiting_replay', 'historical_replay'}:
         finalizer.extract_memories.assert_not_called()
         finalizer.trigger_external_integrations.assert_not_called()
 

@@ -14028,16 +14028,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว การบันทึกของคุณถูกเก็บไว้และจะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'การบันทึกใหม่จะถูกถอดความเป็นข้อความบนโทรศัพท์นี้ การบันทึกที่รออยู่จะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'การบันทึก, $time';
   }
@@ -14059,18 +14049,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration กำลังรอ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
   }
 
   @override
@@ -15641,19 +15621,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'จะประมวลผลในวันที่ $date เมื่อจำนวนนาทีของคุณต่ออายุ';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'หรืออัปเกรดแพ็กเกจเพื่อประมวลผลทันที';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'ประมวลผลในวันที่ $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
 
   @override
@@ -16431,21 +16398,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ประมวลผลฟรีหลัง $date หรืออัปเกรดเพื่อประมวลผลตอนนี้';
-  }
 
   @override
   String get onDeviceChargingOnly => 'ดาวน์โหลดเฉพาะขณะชาร์จ';
@@ -17496,4 +17448,31 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'ประวัติการเชื่อมต่อไม่พร้อมใช้งาน';
+
+  @override
+  String get restoreNoPlanHint =>
+      'ไม่พบแผนที่ใช้งานอยู่ การซื้อของคุณมี Pro รวมอยู่หรือไม่ กรุณาตรวจสอบลิงก์หรือโค้ดในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get restoreEnterCode => 'ป้อนโค้ด';
+
+  @override
+  String get shopifyClaimUsed => 'ข้อเสนอนี้ถูกใช้สิทธิ์ไปแล้ว';
+
+  @override
+  String get shopifyClaimHasPlan => 'คุณมีแผนที่ใช้งานอยู่แล้ว';
+
+  @override
+  String get shopifyClaimRevoked => 'ข้อเสนอนี้ไม่พร้อมใช้งานอีกต่อไปแล้ว';
+
+  @override
+  String get shopifyClaimInvalid => 'ลิงก์นี้ไม่ถูกต้อง กรุณาตรวจสอบลิงก์ต้นฉบับในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get shopifyClaimFailed => 'ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ใช้งานได้ถึง $date';
+  }
 }

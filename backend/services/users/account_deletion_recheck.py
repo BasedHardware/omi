@@ -12,6 +12,7 @@ import os
 import time
 from typing import Any, Callable
 
+from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
 from database import vector_db
 from database._client import get_data_plane_firestore_client
@@ -103,7 +104,8 @@ def _check_storage(uid: str, *, include_expiring: bool) -> tuple[list[str], list
 
 def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """Namespaces that still answer for this owner, in the shared and the partitioned copy of each family."""
-    if _offline():
+    # Pinecone Exit: with the switch off nothing reads the index, so it is not probed.
+    if _offline() or not pinecone_enabled():
         return []
     index, index_name = vector_db.index, os.getenv('PINECONE_INDEX_NAME')
     if index is None or not index_name:

@@ -274,9 +274,14 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='pending',reservation=NULL,reserved_at=NULL,
-		lease_until=NULL,ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NULL`,
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
+		state=CASE WHEN s.deleted_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
+		reservation=NULL,reserved_at=NULL,lease_until=NULL,
+		settled_at=CASE WHEN s.deleted_at IS NOT NULL THEN statement_timestamp() ELSE c.settled_at END,
+		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		FROM sessions s
+		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.authorized_at IS NULL
+		  AND s.uid=c.uid AND s.session_id=c.session_id`,
 		a.Tenant(), key, token, after.Microseconds())
 	return tag.RowsAffected() == 1, err
 }

@@ -9,6 +9,7 @@ import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/services/wals/wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
@@ -124,7 +125,12 @@ Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   };
 }
 
+/// [captureEvidenceWalClaimable] calls so far, for tests.
+@visibleForTesting
+int captureEvidenceClaimChecksForTesting = 0;
+
 bool captureEvidenceWalClaimable(Wal wal) {
+  captureEvidenceClaimChecksForTesting++;
   if (!_legacyCaptureClaimableMeta(wal)) return false;
   final filePath = wal.filePath;
   if (filePath != null && filePath.isNotEmpty) {
@@ -517,33 +523,346 @@ bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
 /// time left; oldest-first makes every interruption cost the newest audio,
 /// which has the most slack, instead.
 int _compareSyncPriority(
-  Wal a,
+  int aStart,
   WalCaptureTimeClass aClass,
   int aIndex,
-  Wal b,
+  int bStart,
   WalCaptureTimeClass bClass,
   int bIndex,
 ) {
   if (aClass != bClass) return aClass.index.compareTo(bClass.index);
-  final byStart =
-      aClass == WalCaptureTimeClass.live ? b.timerStart.compareTo(a.timerStart) : a.timerStart.compareTo(b.timerStart);
+  final byStart = aClass == WalCaptureTimeClass.live ? bStart.compareTo(aStart) : aStart.compareTo(bStart);
   return byStart != 0 ? byStart : aIndex.compareTo(bIndex);
+}
+
+typedef _BatchKey = (String?, String?, bool);
+
+_BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
+
+class _DrainRow {
+  _DrainRow(this.wal, this.index, int now)
+      : key = _batchKey(wal),
+        start = wal.timerStart,
+        device = wal.device,
+        seconds = wal.seconds,
+        clock = walCaptureTimeClass(wal, now);
+
+  final Wal wal;
+  final int index;
+  final _BatchKey key;
+  final int start;
+  final String device;
+  final int seconds;
+  final WalCaptureTimeClass clock;
+
+  bool retired = false;
+
+  int compareTo(_DrainRow other) => _compareSyncPriority(start, clock, index, other.start, other.clock, other.index);
+}
+
+/// The sorted scan and the small set of arrivals since it are merged lazily.
+/// Only retire an ineligible prefix. A refusal can requeue the entire selected
+/// batch and coverage recovery can take just one member from its middle.
+class _DrainQueue {
+  final _ordered = <_DrainRow>[];
+  final _arrivals = <_DrainRow>[];
+  int _head = 0;
+
+  void add(_DrainRow row, bool arrival) {
+    if (!arrival) {
+      _ordered.add(row);
+      return;
+    }
+    // Keep the highest priority arrival at the tail, so it can be popped.
+    var i = _arrivals.length;
+    while (i > 0 && _arrivals[i - 1].compareTo(row) < 0) {
+      i--;
+    }
+    _arrivals.insert(i, row);
+  }
+
+  void sort() {
+    if (_ordered.length > 1) _ordered.sort((a, b) => a.compareTo(b));
+  }
+
+  Iterable<Wal> pending(bool Function(Wal) eligible) sync* {
+    while (_head < _ordered.length && _ordered[_head].retired) {
+      _head++;
+    }
+    while (_arrivals.isNotEmpty && _arrivals.last.retired) {
+      _arrivals.removeLast();
+    }
+    var i = _head;
+    var j = _arrivals.length - 1;
+    while (i < _ordered.length || j >= 0) {
+      final next =
+          j < 0 || (i < _ordered.length && _ordered[i].compareTo(_arrivals[j]) < 0) ? _ordered[i++] : _arrivals[j--];
+      if (!next.retired && eligible(next.wal)) yield next.wal;
+    }
+  }
+}
+
+/// A drain owns these listeners only until it returns. A WAL's id can collide
+/// or change, so both membership and progress belong to object identities.
+class SyncUploadDrain {
+  final initial = Set<Wal>.identity();
+  final _done = Set<Wal>.identity();
+  int get doneCount => _done.length;
+  final _observed = Set<Wal>.identity();
+  final _changed = Set<Wal>.identity();
+  final _rows = Map<Wal, _DrainRow>.identity();
+  final _byBatchKey = <_BatchKey, _DrainQueue>{};
+  final _byConversation = <String, List<Wal>>{};
+  final _unknown = Set<Wal>.identity();
+  final _excludedByConversation = <String, Set<Wal>>{};
+  final _excluded = Set<Wal>.identity();
+  final _admitted = Set<Wal>.identity();
+  var _ordered = _DrainQueue();
+  WalTrackedList? _source;
+  int _revision = -1;
+  int _length = 0;
+  int? _lastRefreshNow;
+  int? _nextClockChange;
+  Map<Wal, String>? _deviceGroups;
+
+  // Candidate inspections, including queue skips and sibling lookups. Sorting
+  // compares cached priorities, not admission predicates or ledger rows.
+  static int candidateVisits = 0;
+
+  void _observe(Wal wal) {
+    _changed.add(wal);
+    _updateProgress(wal);
+  }
+
+  void _updateProgress(Wal wal) {
+    if (!initial.contains(wal)) return;
+    if (wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) {
+      _done.add(wal);
+    } else {
+      _done.remove(wal);
+    }
+  }
+
+  void dispose() {
+    for (final wal in _observed) {
+      wal.removeChangeListener(_observe);
+    }
+  }
+
+  // A structural change or a changed clock during file preparation also
+  // requires the existing durable reservation path to inspect current rows.
+  bool needsClockCheck(WalTrackedList active) =>
+      _unknown.isNotEmpty || _changed.isNotEmpty || !identical(active, _source) || active.revision != _revision;
+
+  void _trackClock(_DrainRow row) {
+    final wal = row.wal;
+    if (row.clock == WalCaptureTimeClass.unknown &&
+        wal.storage == WalStorage.disk &&
+        !wal.onDeviceOnly &&
+        !wal.holdForUser &&
+        (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected)) {
+      _unknown.add(wal);
+    } else {
+      _unknown.remove(wal);
+    }
+  }
+
+  // Every insertion, removal or replacement bumps revision. Only pure
+  // insertions can increase revision and length by the same amount, and
+  // only a suffix leaves the old last row in its original position.
+  bool _needsReindex(WalTrackedList active, int now) {
+    if (!identical(active, _source) ||
+        (_lastRefreshNow != null && now < _lastRefreshNow!) ||
+        (_nextClockChange != null && now >= _nextClockChange!)) {
+      return true;
+    }
+    if (active.revision != _revision &&
+        (active.length <= _length ||
+            active.revision - _revision != active.length - _length ||
+            (_length > 0 && _rows[active[_length - 1]]?.index != _length - 1))) {
+      return true;
+    }
+    for (final wal in _changed) {
+      candidateVisits++;
+      final row = _rows[wal];
+      if (row == null) continue;
+      _trackClock(row);
+      if (row.device != wal.device || row.seconds != wal.seconds) _deviceGroups = null;
+      if (row.key != _batchKey(wal) ||
+          row.start != wal.timerStart ||
+          row.clock != walCaptureTimeClass(wal, now) ||
+          (!_excluded.contains(wal) && (!_admitted.contains(wal) || row.retired) && wal.canAttemptCloudUpload)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Reindexing preserves the scan's wait decisions. Only a full scan, a
+  /// newly eligible row or a lapsed conversation sibling consults waits again.
+  void refresh(WalTrackedList active, int now, bool Function(Wal) admits, {required bool fullScan}) {
+    final rebuild = fullScan || _needsReindex(active, now);
+    if (fullScan) {
+      _excluded.clear();
+      _admitted.clear();
+    }
+    if (rebuild) {
+      _ordered = _DrainQueue();
+      _rows.clear();
+      _byBatchKey.clear();
+      _byConversation.clear();
+      _excludedByConversation.clear();
+      _unknown.clear();
+      _nextClockChange = null;
+      _length = 0;
+    }
+    if (rebuild || _length != active.length) _deviceGroups = null;
+    _source = active;
+    _revision = active.revision;
+    for (var i = _length; i < active.length; i++) {
+      final wal = active[i];
+      candidateVisits++;
+      if (_observed.add(wal)) {
+        wal.addChangeListener(_observe);
+        _updateProgress(wal);
+      }
+      final row = _rows[wal] = _DrainRow(wal, i, now);
+      final conversation = wal.conversationId;
+      if (conversation != null) (_byConversation[conversation] ??= []).add(wal);
+      _trackClock(row);
+      final transition = row.clock == WalCaptureTimeClass.live ? row.start + liveCaptureMaxAgeSeconds + 1 : row.start;
+      if (transition > now && (_nextClockChange == null || transition < _nextClockChange!)) {
+        _nextClockChange = transition;
+      }
+      if (!wal.canAttemptCloudUpload ||
+          (wal.status != WalStatus.uploadRejected && wal.retryCount >= walMaxAutoRetries)) {
+        // If this row becomes a candidate again, it needs a fresh admission and queue position.
+        _admitted.remove(wal);
+        _excluded.remove(wal);
+        continue;
+      }
+      if (_excluded.contains(wal) || (!_admitted.contains(wal) && !admits(wal))) {
+        _exclude(wal);
+        continue;
+      }
+      _admitted.add(wal);
+      _enqueue(row, !rebuild);
+    }
+    _length = active.length;
+    _lastRefreshNow = now;
+    _changed.clear();
+    if (rebuild) {
+      _ordered.sort();
+      for (final queue in _byBatchKey.values) {
+        queue.sort();
+      }
+    }
+  }
+
+  void _enqueue(_DrainRow row, bool arrival) {
+    _ordered.add(row, arrival);
+    (_byBatchKey[row.key] ??= _DrainQueue()).add(row, arrival);
+  }
+
+  void retire(Wal wal) => _rows[wal]!.retired = true;
+
+  void _exclude(Wal wal) {
+    retire(wal);
+    _admitted.remove(wal);
+    _excluded.add(wal);
+    final id = wal.conversationId;
+    if (id != null) (_excludedByConversation[id] ??= Set<Wal>.identity()).add(wal);
+  }
+
+  void exclude(List<Wal> stale) {
+    for (final wal in stale) {
+      _exclude(wal);
+    }
+  }
+
+  Iterable<Wal> conversation(String id) sync* {
+    for (final wal in _byConversation[id] ?? const <Wal>[]) {
+      candidateVisits++;
+      yield wal;
+    }
+  }
+
+  bool rejoinSiblings(String id, int now, bool Function(Wal) admits) {
+    final siblings = _excludedByConversation[id];
+    if (siblings == null || siblings.isEmpty) return false;
+    final before = siblings.length;
+    siblings.removeWhere((wal) {
+      candidateVisits++;
+      if (!admits(wal)) return false;
+      _excluded.remove(wal);
+      _admitted.add(wal);
+      // The old position may still be in either queue behind a ready WAL.
+      // Leave that entry retired and enqueue exactly one fresh position.
+      final row = _rows[wal] = _DrainRow(wal, _rows[wal]!.index, now);
+      _enqueue(row, true);
+      return true;
+    });
+    return siblings.length != before;
+  }
+
+  bool recoveryDue(bool Function(Wal) eligible) => _unknown.any((wal) {
+        candidateVisits++;
+        return wal.clockRecoveryValidBatches >= maxValidBatchesBeforeClockRecovery && eligible(wal);
+      });
+
+  String group(Wal wal) {
+    if (wal.conversationId != null || wal.recordingSessionId != null) return recordingGroupKey(wal);
+    if (_deviceGroups == null) {
+      candidateVisits += _source!.length;
+      _deviceGroups = recordingGroupKeys(_source!);
+    }
+    return _deviceGroups![wal]!;
+  }
+
+  bool admitted(Wal wal) {
+    candidateVisits++;
+    return _admitted.contains(wal) && _source!.containsIdentity(wal);
+  }
+
+  Iterable<Wal> pending(bool Function(Wal) eligible) => _ordered.pending(eligible);
+
+  List<Wal> batch(
+      Wal first, int now, bool Function(Wal) eligible, bool Function(Wal) selected, String Function(Wal)? holdLabel) {
+    final siblings = _byBatchKey[_batchKey(first)]!.pending(eligible).where(selected);
+    return _takeBatch(first, siblings, holdLabel, now);
+  }
 }
 
 List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Function(Wal)? holdLabel}) {
   if (pending.isEmpty) return const [];
+  SyncUploadDrain.candidateVisits += pending.length;
   var first = pending[0];
   var firstClass = walCaptureTimeClass(first, nowSeconds);
   var firstIndex = 0;
   for (var i = 1; i < pending.length; i++) {
     final wal = pending[i];
     final walClass = walCaptureTimeClass(wal, nowSeconds);
-    if (_compareSyncPriority(wal, walClass, i, first, firstClass, firstIndex) < 0) {
+    if (_compareSyncPriority(wal.timerStart, walClass, i, first.timerStart, firstClass, firstIndex) < 0) {
       first = wal;
       firstClass = walClass;
       firstIndex = i;
     }
   }
+  SyncUploadDrain.candidateVisits += pending.length;
+  final key = _batchKey(first);
+  final group = <_DrainRow>[];
+  for (var i = 0; i < pending.length; i++) {
+    final wal = pending[i];
+    if (_batchKey(wal) == key) group.add(_DrainRow(wal, i, nowSeconds));
+  }
+  group.sort((a, b) => a.compareTo(b));
+  return _takeBatch(first, group.map((row) => row.wal), holdLabel, nowSeconds);
+}
+
+// Both the standalone selector and the drain supply priority-ordered siblings.
+// Keep the wire compatibility, evidence and size rules in one place. The
+// indexed iterator stops as soon as the batch fills, even on a long recording.
+List<Wal> _takeBatch(Wal first, Iterable<Wal> siblings, String Function(Wal)? holdLabel, int nowSeconds) {
   final hasEndFiles = EndCheckpointUploads.hasTaggedFiles;
   bool isEndFile(Wal wal) => hasEndFiles && EndCheckpointUploads.endIdForPath(wal.filePath) != null;
   // The backend admission key covers the entire bundle. Keep each positioned
@@ -552,46 +871,27 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   bool singleJob(Wal wal) =>
       isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
   if (singleJob(first)) return [first];
-  final conversationId = first.conversationId;
-  final recordingSessionId = first.recordingSessionId;
+  final firstClass = walCaptureTimeClass(first, nowSeconds);
   final phone = _isPhoneMicrophoneUpload(first);
   final mobileBatch = isMobileStandardBatchWal(first);
   final hold = holdLabel?.call(first);
   final arm = mobileBatch ? SilenceArm.read(first.filePath) : null;
-  final recovered = first.recoveredMobileBatchHold;
-  final groupIndexed = <(Wal, WalCaptureTimeClass, int)>[];
-  for (var i = 0; i < pending.length; i++) {
-    final wal = pending[i];
-    if (i == firstIndex) {
-      groupIndexed.add((wal, firstClass, i));
-      continue;
-    }
-    if (wal.conversationId != conversationId ||
-        wal.recordingSessionId != recordingSessionId ||
-        wal.recoveredMobileBatchHold != recovered) {
-      continue;
-    }
-    final walClass = walCaptureTimeClass(wal, nowSeconds);
-    if (!walClockPriorityOff && walClass != firstClass) continue;
-    if (!_sameWalLocation(wal, first) ||
-        isMobileStandardBatchWal(wal) != mobileBatch ||
-        _isPhoneMicrophoneUpload(wal) != phone ||
-        holdLabel?.call(wal) != hold ||
-        (mobileBatch && SilenceArm.read(wal.filePath) != arm) ||
-        singleJob(wal)) {
-      continue;
-    }
-    groupIndexed.add((wal, walClass, i));
-  }
-  if (groupIndexed.length > 1) {
-    groupIndexed.sort((a, b) => _compareSyncPriority(a.$1, a.$2, a.$3, b.$1, b.$2, b.$3));
-  }
+  bool compatible(Wal wal) =>
+      identical(wal, first) ||
+      ((walClockPriorityOff || walCaptureTimeClass(wal, nowSeconds) == firstClass) &&
+          _sameWalLocation(wal, first) &&
+          isMobileStandardBatchWal(wal) == mobileBatch &&
+          _isPhoneMicrophoneUpload(wal) == phone &&
+          holdLabel?.call(wal) == hold &&
+          (!mobileBatch || SilenceArm.read(wal.filePath) == arm) &&
+          !singleJob(wal));
+
+  final group = siblings.where(compatible);
   final firstClaim = _captureEvidenceClaim(first, _walUploadFileName(first));
   if (firstClaim == null) {
     final batch = <Wal>[];
     var seconds = 0;
-    for (final entry in groupIndexed) {
-      final wal = entry.$1;
+    for (final wal in group) {
       if (!identical(wal, first) && _captureEvidenceClaim(wal, _walUploadFileName(wal)) != null) continue;
       if (!_batchHasRoom(batch.length, seconds, wal)) break;
       batch.add(wal);
@@ -603,8 +903,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final claims = <Map<String, dynamic>>[];
   final names = <String>{};
   var batchSeconds = 0;
-  for (final entry in groupIndexed) {
-    final wal = entry.$1;
+  for (final wal in group) {
     if (!_batchHasRoom(batch.length, batchSeconds, wal)) break;
     final name = _walUploadFileName(wal);
     final claim = identical(wal, first) ? firstClaim : _captureEvidenceClaim(wal, name);

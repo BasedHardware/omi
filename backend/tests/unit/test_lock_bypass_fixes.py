@@ -410,6 +410,13 @@ class TestSyncAudioLockEnforcement:
 class TestFolderConversationRedaction:
     """H1: Folder listing must redact locked conversation content via the real endpoint."""
 
+    @pytest.fixture(autouse=True)
+    def prepared_folder_rows(self, monkeypatch):
+        import database.conversations as conversations_db
+
+        # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
+        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
+
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""
         import database.folders as folders_db
@@ -1145,7 +1152,10 @@ class TestScheduledDailySummaryLockFilter:
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
         conversations_db.get_conversations = MagicMock(return_value=[locked_conv, unlocked_conv])
 
-        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True):
+        # The account-deletion fences read Firestore; this test owns only the lock filter.
+        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
+            'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
+        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},

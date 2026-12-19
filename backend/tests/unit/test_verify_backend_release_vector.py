@@ -673,6 +673,39 @@ def test_slot_a_preflight_reads_only_the_live_route(monkeypatch, capsys, slot_b_
     assert ('slot B is serving' in capsys.readouterr().err) == slot_b_serving
 
 
+@pytest.mark.parametrize('slot_b_serving', [False, True])
+def test_slot_a_preflight_allows_independent_listend_on_v4_listen(monkeypatch, capsys, slot_b_serving):
+    from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, RULE_PATHS, SECOND_SLOT, URL_MAP
+
+    listend = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
+    active_slot = SECOND_SLOT if slot_b_serving else INCUMBENT
+    route = {
+        'name': URL_MAP,
+        'fingerprint': 'live',
+        'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+        'pathMatchers': [
+            {
+                'name': 'api',
+                'routeRules': [
+                    {
+                        'priority': idx,
+                        'matchRules': [{'fullPathMatch': path}],
+                        'service': listend if path == '/v4/listen' else active_slot,
+                    }
+                    for idx, path in enumerate(sorted(RULE_PATHS), start=10)
+                ],
+            }
+        ],
+    }
+
+    monkeypatch.setattr(sys, 'argv', ['verify_backend_release_vector.py', '--preflight-listen-slot-a'])
+    monkeypatch.setattr(
+        verifier.subprocess, 'run', lambda command, **kwargs: SimpleNamespace(returncode=0, stdout=json.dumps(route))
+    )
+    assert verifier.main() == int(slot_b_serving)
+    assert ('slot B is serving' in capsys.readouterr().err) == slot_b_serving
+
+
 def test_expectation_binds_commit_to_deploy_run_revision_and_image() -> None:
     expectation = _expectation()
 

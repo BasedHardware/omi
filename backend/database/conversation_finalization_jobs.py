@@ -108,6 +108,7 @@ FinalizationJobStatus = Literal['queued', 'leased', 'completed', 'dead_letter', 
 TERMINAL_JOB_STATUSES = frozenset({'completed', 'dead_letter'})
 DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
+BATCH_PRIVACY_BLOCKED = 'batch_privacy_blocked'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
 LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
 LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
@@ -410,6 +411,30 @@ def _conversation_has_finalization_content(
 
 
 SERVER_BATCH_ARCHIVE_UNREADY = 'server_batch_archive_unready'
+CLOSED_BATCH_EMPTY = 'closed_batch_empty'
+
+
+def closed_batch_recovery(row: Mapping[str, Any]) -> bool:
+    # The native archive seal is durable even when the listen process died
+    # before publishing its separate close marker.
+    return (
+        server_batch.owned(row)
+        and row.get('record_audio_closed') is True
+        and row.get('recording') is True
+        and row.get('private_cloud_sync_enabled') is True
+        and row.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}
+        and not any(
+            row.get(key)
+            for key in (
+                'uses_custom_stt',
+                'record_upload_sessions',
+                'record_upload_failed',
+                'record_audio_partial',
+                'record_projection_revision',
+                'sync_merged_into',
+            )
+        )
+    )
 
 
 def recovery_admission_refusal(
@@ -446,14 +471,16 @@ def recovery_admission_refusal(
     processing_state = getattr(conversation.get('processing_state'), 'value', conversation.get('processing_state'))
     if processing_state == 'local_pending':
         return 'local_pending'
-    if conversation.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD):
+    closed_batch = closed_batch_recovery(conversation)
+    if conversation.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) and not closed_batch:
         return 'terminal_no_derived'
     source = getattr(conversation.get('source'), 'value', conversation.get('source'))
-    if source != 'omi' and not (source == 'phone' and quiet_finalization_enabled()):
+    if source != 'omi' and not (source == 'phone' and (closed_batch or quiet_finalization_enabled())):
         return 'source'
-    if structured_has_protected_content(
-        conversation.get('structured'), conversation.get('user_title')
-    ) and not listen_reconnect.end_due(conversation, recovery_cutoff):
+    if structured_has_protected_content(conversation.get('structured'), conversation.get('user_title')) and not (
+        (closed_batch and server_batch.has_audio(conversation))
+        or (not closed_batch and listen_reconnect.end_due(conversation, recovery_cutoff))
+    ):
         # A drained explicit capture end still owes normal processing when the
         # user edited its title during the grace. This is not orphan inference.
         return 'protected_content'
@@ -465,6 +492,18 @@ def recovery_admission_refusal(
     cut = recovery_cutoff if recovery_cutoff.tzinfo else recovery_cutoff.replace(tzinfo=timezone.utc)
     if (finished_at if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)) > cut:
         return 'not_stale'
+    if closed_batch and not server_batch.has_audio(conversation):
+        # Only the quiet worker may delete, after proving the archive and raw
+        # storage empty. Missing bounds or a received marker alone are ambiguous.
+        if (
+            server_batch.proven_empty({**conversation, 'server_batch_audio_closed': True})
+            and not conversation.get('audio_files')
+            and conversation.get('server_batch_audio_start') is None
+            and conversation.get('server_batch_audio_end') is None
+            and not conversations_db.raw_conversation_has_content(uid, dict(conversation))
+        ):
+            return CLOSED_BATCH_EMPTY
+        return SERVER_BATCH_ARCHIVE_UNREADY
     if conversation.get('audio_files'):
         if (
             server_batch.owned(conversation)
@@ -730,12 +769,15 @@ def _create_or_get_finalization_intent_txn(
                 loaded,
                 now,
             )
-            if require_expired_recording_lease and lease_expiry is None:
+            closed_batch = closed_batch_recovery(loaded)
+            if (require_expired_recording_lease or closed_batch) and lease_expiry is None:
                 intent = _no_finalization_intent('refused_recording_lease_unknown')
                 return intent
             if lease_expiry is not None and lease_expiry > now:
                 intent = _no_finalization_intent('refused_active_recording_session')
                 return intent
+            if closed_batch:
+                lifecycle_updates['server_batch_audio_closed'] = True
         if loaded.get('deferred'):
             intent = _no_finalization_intent('deferred')
             return intent
@@ -1484,8 +1526,10 @@ def _mark_finalization_fenced_txn(
     lease_epoch: int,
     now: datetime,
     projection_collection: Any | None = None,
+    *,
+    privacy_blocked: bool = False,
 ) -> bool:
-    """Terminally complete a current lease that was fenced before fanout.
+    """Terminally complete a current lease fenced by lifecycle or privacy.
 
     A discard or newer lifecycle generation can win after the job lease was
     acquired. That is a successful no-fanout terminal outcome, not a retryable
@@ -1500,15 +1544,28 @@ def _mark_finalization_fenced_txn(
         return job.get('finalization_outcome') == 'fenced' and int(job.get('lease_epoch') or 0) == lease_epoch
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return False
-    if job.get('fanout_status') not in (None, 'pending'):
+    fanout_status = job.get('fanout_status')
+    if not privacy_blocked and fanout_status not in (None, 'pending'):
         return False
-    transaction.update(job_ref, _fenced_finalization_update(now))
+    update = _fenced_finalization_update(now)
+    if privacy_blocked:
+        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
+        # A replay can discover a privacy refusal after an earlier delivery
+        # committed fanout. Preserve that receipt while closing the job.
+        if fanout_status == 'completed':
+            del update['fanout_status'], update['fanout_fenced_at']
+    transaction.update(job_ref, update)
     _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
     return True
 
 
 def mark_finalization_fenced(
-    job_id: str, dispatch_generation: int, lease_epoch: int, *, firestore_client: Any = None
+    job_id: str,
+    dispatch_generation: int,
+    lease_epoch: int,
+    *,
+    privacy_blocked: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
     client = _client(firestore_client)
     transaction = client.transaction()
@@ -1520,6 +1577,7 @@ def mark_finalization_fenced(
         lease_epoch,
         _now(),
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
+        privacy_blocked=privacy_blocked,
     )
 
 

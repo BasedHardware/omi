@@ -35397,6 +35397,49 @@
         "title": "SharedTranscriptSegment",
         "type": "object"
       },
+      "ShopifyGrantClaimRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShopifyGrantClaimRequest",
+        "type": "object"
+      },
+      "ShopifyGrantClaimResponse": {
+        "properties": {
+          "ends_at": {
+            "title": "Ends At",
+            "type": "integer"
+          },
+          "months": {
+            "title": "Months",
+            "type": "integer"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "plan",
+          "ends_at",
+          "months"
+        ],
+        "title": "ShopifyGrantClaimResponse",
+        "type": "object"
+      },
       "ShortlistEligibility": {
         "additionalProperties": false,
         "properties": {
@@ -45759,7 +45802,7 @@
     },
     "/v1/action-items/search": {
       "get": {
-        "description": "Semantic search across action items using vector similarity.",
+        "description": "Search action items: vector similarity, or term overlap when Pinecone is off.",
         "operationId": "search_action_items_v1_action_items_search_get",
         "parameters": [
           {
@@ -62602,6 +62645,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "No correction writer is available (detail: entity_correction_writer_unavailable)."
           }
         },
         "security": [
@@ -74511,6 +74557,91 @@
           }
         ],
         "summary": "Accept Retention Offer Endpoint"
+      }
+    },
+    "/v1/payments/shopify-grant/claim": {
+      "post": {
+        "description": "Claim a Shopify prepaid month of Omi Pro from its emailed link. Errors carry a reason code as ``detail``.",
+        "operationId": "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShopifyGrantClaimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopifyGrantClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Claim Shopify Grant Endpoint"
       }
     },
     "/v1/payments/subscription": {

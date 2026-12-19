@@ -204,6 +204,17 @@ func TestSummaryShortQueueRetry(t *testing.T) {
 	}
 }
 
+func TestSessionOutboxStoresBareDefaultQueue(t *testing.T) {
+	dispatch := batchfollow.Dispatch{Queue: "projects/demo/locations/us-central1/queues/enrichment-fresh"}
+	out, err := openSessionOutbox(t.Context(), dispatch, batchconv.SessionWriter{}, option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Policy.Default.Queue != "enrichment-fresh" || out.Tasks.Project != "demo" || out.Tasks.Location != "us-central1" {
+		t.Fatalf("queue=%q project=%q location=%q", out.Policy.Default.Queue, out.Tasks.Project, out.Tasks.Location)
+	}
+}
+
 func TestSessionOutboxRejectsMalformedQueue(t *testing.T) {
 	for _, name := range []string{
 		"enrichment",

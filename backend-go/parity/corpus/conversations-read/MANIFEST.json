@@ -37,6 +37,46 @@
       "sha256": "5706d87f80ba8e8277ca642097c38a7f56941e485121047ccbc2fbbbb340c58f"
     },
     {
+      "id": "conversations-read-capture-compact-certified-empty",
+      "sha256": "12f314738f28db209989ab7f3e3bfabb75e170fb44299da3320d4e4bcba9f6ba"
+    },
+    {
+      "id": "conversations-read-capture-compact-certified-locked",
+      "sha256": "5fb410a8868576e3cdb09bb422e66f1d0a76b95e899d13083f3d4121219dca68"
+    },
+    {
+      "id": "conversations-read-capture-compact-certified-none",
+      "sha256": "ca328b38ed2eb2da01bfeaa41a909bd22892bc421fbdb393bda57d75c7459ae6"
+    },
+    {
+      "id": "conversations-read-capture-compact-certified-one",
+      "sha256": "483ed8640d6e295c67733f3934ab8dea3b4acac31f82b3c2aa8d80ee4e339ba0"
+    },
+    {
+      "id": "conversations-read-capture-compact-certified-unloaded",
+      "sha256": "cb161aac75c02f6939210aa4e51c29f4d0b8a2c0a870e739613635c0522fadc3"
+    },
+    {
+      "id": "conversations-read-capture-compact-empty",
+      "sha256": "93a347dcc91a1fcf3e52c92f58b435f3dec1417c1416353fe6f3523c788da5db"
+    },
+    {
+      "id": "conversations-read-capture-compact-locked",
+      "sha256": "683eaeae547fbb31db89af21dbcfaac16f8da542352ee6ec52edf834e7dddc11"
+    },
+    {
+      "id": "conversations-read-capture-compact-none",
+      "sha256": "ca9dcd1701f71aed70ae47823452eadcc74ad8a01b1dc59b71175434965d18f0"
+    },
+    {
+      "id": "conversations-read-capture-compact-one",
+      "sha256": "dcfc1d2a4e9938e8f7982cfc8492d98d3b95c98550e01cd0dbbb4655f5bf88f9"
+    },
+    {
+      "id": "conversations-read-capture-compact-unloaded",
+      "sha256": "90a63680b85b1fed6f124d6098258fdce939f969a57c2d23ed7822b7438b6461"
+    },
+    {
       "id": "conversations-read-capture-deleted",
       "sha256": "1c89b36b18a37ce961c7fcd46c29d8bd4d4225d586910cb8351f3dc1cf255eb8"
     },
@@ -587,11 +627,11 @@
   },
   "python_sources": {
     "backend/database/conversation_scan.py": "64cda8593512fda18c20292eaa620a9b19c39778c7d67c91da36cc0d82fc6333",
-    "backend/database/conversations.py": "c400977d55d89b13c8d9cdcca5b1943344e0d835672a7bd12a89578c00cdb4ec",
+    "backend/database/conversations.py": "95e6027a599cb3278533e301e5c28643045eedefe84d804ab4018766d0440327",
     "backend/database/transcript_multipart.py": "e4169c8f133c747d6f39256867b1064c471713158e53e3b92000898bbd5677a0",
     "backend/database/transcript_pointer.py": "a9c625b94539d14474beaf3ef706257df6ecd99247551da41ba44ec480270224",
-    "backend/models/conversation.py": "7658ccae57e31702cd197ecee49cbd6a8818fd14b22c236b717cf89fc494cb19",
-    "backend/routers/conversations.py": "af79570a146f9470bdc20e63c950305f021fe9decefc9a4100b79ea649b51ee5",
+    "backend/models/conversation.py": "eece47abacaa49bc7de340b16617f892b568f4022080e358ef1f29c18eacd617",
+    "backend/routers/conversations.py": "93e0b24caf8984119f2c8903e0a38765dbcadd24e88a1007403512a7c74ea882",
     "backend/routers/recording_speakers.py": "d819a8e945da4630e6b7b3e1ace644e64b5914ab6a1b041917d4a903405e922c",
     "backend/utils/conversations/list_filters.py": "de5b45b895c7b18abc855c31f6a6c3f9b678aada869fabdaf2bfc8725461565e",
     "backend/utils/conversations/projection_payload.py": "89368a01be35b05faa4f44cc3d19bbf8f2f9d19bbe40e0f97ecb43757b94bcdd",

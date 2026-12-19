@@ -186,13 +186,13 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
     assert [document.id for document in batch_collection.stream()] == [segment]
 
 
-def native(lane, *, status='completed', private=True, custom=False):
+def native(lane, *, capture_at=1750000100, status='completed', private=True, custom=False):
     lane.payload['speech_spans'] = [{'start': 0.0, 'end': 4.0}]
     content, segment = record_identity(lane.uid, 'live-record')
     item = WorkItem(
         segment,
         lane.uid,
-        1750000100,
+        capture_at,
         'gs://synthetic/audio#1',
         30,
         Priority.FRESH,
@@ -366,7 +366,8 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     from utils.conversations import transcribing_hold
 
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
-    item, binding, live = native(lane)
+    # Past the 24-hour queue wait, still inside the 72-hour historical boundary.
+    item, binding, live = native(lane, capture_at=int(time.time()) - 48 * 3600)
     segment = item.segment_id
     captured = datetime.fromtimestamp(item.capture_at, timezone.utc)
     live.update(

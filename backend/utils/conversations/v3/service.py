@@ -9,6 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_outline_compact_reuse_enabled,
     v3_summary_first_open_gating_enabled,
+    v3_unopened_delay_enabled,
 )
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
@@ -30,8 +31,10 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.conversations.v3 import unopened
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
-from config import reliability_experiments
+from config import historical_tier, reliability_experiments
+from utils.conversations.historical_batch import stamp_batch
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -340,6 +343,7 @@ async def _derive_outline(
     save_extra=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
+    source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
     background_attempt = False
 
     def record_attempt(route):
@@ -355,7 +359,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, preemptible=True
+            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
         )
         if not background_attempt:
             return 0
@@ -395,7 +399,7 @@ async def _derive_outline(
                 route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
+            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
@@ -826,7 +830,9 @@ async def _outlines_by_lines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
-        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
@@ -992,7 +998,9 @@ async def _reconcile_outlines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
-        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
@@ -1609,6 +1617,8 @@ async def _plan_projection(
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 row['v3_process_pending'] = True
+                if row.get('v3_unopened'):
+                    row['v3_unopened'] = False
                 if tail_rewrite:
                     row['end_tail_rewrite'] = True
                     row['v3_process_retry_after'] = now + timedelta(seconds=10)
@@ -1648,6 +1658,18 @@ async def _plan_projection(
                 # queue never pick up historical notes.
                 row['v3_process_pending'] = False
                 row['v3_backfill_process_pending'] = True
+            if historical_tier.is_historical(prior) or any(
+                historical_tier.is_historical(recordings.get(rid)) for rid in row['v3_recording_ids']
+            ):
+                stamp_batch(row)
+                row.update(
+                    v3_process_pending=False,
+                    v3_memory_pending=False,
+                    v3_created_pending=False,
+                    v3_backfill_process_pending=False,
+                )
+                if ended and not waiting and not transcription_failed:
+                    row.update(status='completed', tile_state='done')
             if quarantined_row:
                 pre_pairing_quarantine.stamp_quarantine(row, now=now, existing=prior)
                 for key_name in (
@@ -1687,6 +1709,8 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
+        if not (derive or on_open) and v3_unopened_delay_enabled():
+            await run_blocking(db_executor, unopened.mark, uid, rows, existing, now)
         check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
         over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
         if hard & chose and not last:
@@ -2043,6 +2067,10 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
+        # Both outline policies must skip paid work before building prompts or consulting a paid cache.
+        for group in groups:
+            if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
+                group['_v3_historical'] = True
         outlines, cache = await _reconcile_outlines(
             uid,
             key,

@@ -291,7 +291,10 @@ class Wal implements CustodyIndexRow {
     if (_status == value) return;
     _changing();
     _status = value;
-    if (value != WalStatus.uploaded) _serverHeld = false;
+    if (value != WalStatus.uploaded) {
+      _serverHeld = false;
+      _allowanceHeld = false;
+    }
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
@@ -851,9 +854,9 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Unix seconds by which the server will process this uploaded recording at the latest: its job
-  /// is parked behind the monthly transcription allowance (status reason `allowance_held`). 0 when
-  /// not held. Display only; custody and retries never read it.
+  /// Unix seconds of the `retry_after` an older server sent with an `allowance_held` job status;
+  /// 0 when not held or when the server sent none. It is a hint, not a promise to process: a held
+  /// job waits for minutes or a plan in any month. Phone-first reclaim reads it.
   int _allowanceHeldUntil;
   int get allowanceHeldUntil => _allowanceHeldUntil;
   set allowanceHeldUntil(int value) {
@@ -862,6 +865,21 @@ class Wal implements CustodyIndexRow {
     _allowanceHeldUntil = value;
     _changed();
   }
+
+  /// The latest job status for this uploaded recording said `allowance_held`, with or without a
+  /// `retry_after`. Only a poll that no longer reports the hold clears it. Display only.
+  bool _allowanceHeld;
+  bool get allowanceHeld => _allowanceHeld;
+  set allowanceHeld(bool value) {
+    if (_allowanceHeld == value) return;
+    _changing();
+    _allowanceHeld = value;
+    _changed();
+  }
+
+  /// Whether the server holds this upload for the monthly allowance, as last polled. A hold
+  /// persisted before the server stopped sending `retry_after` still counts until a poll clears it.
+  bool get allowanceHeldByServer => _allowanceHeld || _allowanceHeldUntil > 0;
 
   /// The server answered `kept_on_device` for this recording (phone-first free tier, SCA-6157):
   /// it was over this month's cloud minutes, so the server kept nothing and the phone transcribes
@@ -1101,10 +1119,10 @@ class Wal implements CustodyIndexRow {
   bool refusalReported(int nowSeconds) =>
       status == WalStatus.uploadRejected && uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
 
-  /// Display-only expiry: an old uploaded handle needs a recent server wait.
-  /// Never retires the WAL or authorizes deleting any audio.
+  /// Display-only expiry: an old uploaded handle needs a recent server wait, 15 min for an allowance hold
+  /// (the server re-asks every 5). Never retires the WAL or authorizes deleting any audio.
   int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
-      ? max(uploadedAt + 86401, jobPendingConfirmedAt + 301)
+      ? max(uploadedAt + 86401, jobPendingConfirmedAt + (allowanceHeldByServer ? 901 : 301))
       : null;
 
   bool countsAsPendingWork({int? nowSeconds}) {
@@ -1278,6 +1296,7 @@ class Wal implements CustodyIndexRow {
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
+    bool allowanceHeld = false,
     bool keptForAllowance = false,
     String? reclaimedServerJobId,
     bool serverHeld = false,
@@ -1346,6 +1365,7 @@ class Wal implements CustodyIndexRow {
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
+        _allowanceHeld = allowanceHeld,
         _keptForAllowance = keptForAllowance,
         _reclaimedServerJobId = reclaimedServerJobId,
         _serverHeld = serverHeld && status == WalStatus.uploaded,
@@ -1436,6 +1456,7 @@ class Wal implements CustodyIndexRow {
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
+      allowanceHeld: json['allowance_held'] == true,
       keptForAllowance: json['kept_for_allowance'] == true,
       reclaimedServerJobId: json['reclaimed_server_job_id'] as String?,
       serverHeld: json['server_held'] == true,
@@ -1521,6 +1542,7 @@ class Wal implements CustodyIndexRow {
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
+      if (allowanceHeld) 'allowance_held': true,
       if (keptForAllowance) 'kept_for_allowance': true,
       if (reclaimedServerJobId != null) 'reclaimed_server_job_id': reclaimedServerJobId,
       if (serverHeld) 'server_held': true,
@@ -1609,6 +1631,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, syncedAt);
     if (speechDetectedNoText) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, allowanceHeldUntil);
+    h = _mixFingerprint(h, allowanceHeld ? 1 : 0);
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, reclaimedServerJobId?.hashCode ?? 0);
     h = _mixFingerprint(h, serverHeld ? 1 : 0);

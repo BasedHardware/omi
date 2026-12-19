@@ -254,12 +254,13 @@ def test_partition_ranges_are_disjoint_and_cover_document_id_order():
 
 
 @pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
-def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
+def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog):
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
     client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
 
-    sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
 
     assert sample.units == 17
     counts = [call for call in client.calls if call[0] == 'count']
@@ -277,15 +278,34 @@ def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
     assert all(
         call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
     )
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert [f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1)] == [
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert all(
+        'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
+    )
+    assert all('elapsed_ms=' in message for message in range_messages)
 
 
-def test_partition_failure_discards_partial_total_and_does_not_retry():
+def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagnostics(caplog):
     from database.batch_census_export import CensusOperationError
 
-    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, RuntimeError('private detail')]})
+    class DeadlineError(RuntimeError):
+        def grpc_status_code(self):
+            return SimpleNamespace(name='DEADLINE_EXCEEDED')
 
-    with pytest.raises(CensusOperationError) as caught:
-        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, DeadlineError('private detail')]})
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        with pytest.raises(CensusOperationError) as caught:
+            sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
 
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     counts = [call for call in client.calls if call[0] == 'count']
@@ -293,6 +313,25 @@ def test_partition_failure_discards_partial_total_and_does_not_retry():
     assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
     assert client.transaction_events == ['begin', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert 'range_ordinal=1' in range_messages[0] and 'outcome=ok' in range_messages[0]
+    assert 'range_ordinal=2' in range_messages[1] and 'outcome=ok' in range_messages[1]
+    assert (
+        'range_ordinal=3' in range_messages[2]
+        and 'outcome=error' in range_messages[2]
+        and 'attempted=true' in range_messages[2]
+        and 'status=DEADLINE_EXCEEDED' in range_messages[2]
+    )
+    assert (
+        'range_ordinal=4' in range_messages[3]
+        and 'outcome=skipped' in range_messages[3]
+        and 'attempted=false' in range_messages[3]
+        and 'status=NOT_ATTEMPTED' in range_messages[3]
+    )
+    assert all('private detail' not in message for message in range_messages)
 
 
 def test_commit_failure_rolls_back_after_all_four_ranges():
@@ -679,6 +718,16 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
         '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
+    assert rule['for'] == '0s' and rule['isPaused'] is False
+    assert rule['labels']['severity'] == 'warning'
+    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+    assert rule['labels']['owner'] == 'goal-pipeline'
+    assert rule['notification_settings']['receiver'] == module.CENSUS_INFO_RECEIVER
+    assert rule['notification_settings']['group_wait'] == '30s'
+    assert rule['notification_settings']['group_interval'] == '1h'
+    assert rule['notification_settings']['repeat_interval'] == '24h'
+    assert rule['notification_settings']['mute_time_intervals'] == []
+    assert 'paging_target' not in rule['labels']
 
 
 def test_queue_rules_retire_the_blanket_age_alarms():
@@ -691,15 +740,93 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['labels']['component'] == 'queue-flow':
+        if rule['uid'] == module.SNAPSHOT_BLIND_UID:
+            receiver = module.CENSUS_INFO_RECEIVER
+        elif rule['labels']['component'] == 'queue-flow':
             receiver = (
-                'Omi - Queue flow phone wake'
-                if rule['labels']['severity'] == 'critical'
-                else 'Omi - Goal Pipeline (Telegram)'
+                'Omi - Goal Pipeline (Telegram)'
+                if rule['uid'] in module.QUEUE_SILENT_UIDS
+                else (
+                    'Omi - Queue flow phone wake'
+                    if rule['labels']['severity'] == 'critical'
+                    else 'Omi - Goal Pipeline (Telegram)'
+                )
             )
         else:
             receiver = 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['receiver'] == receiver
+
+
+def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
+    from datetime import datetime, timezone
+
+    from paging.publisher import QUEUE_ROUTES, QUEUE_PUBLISHER, parse_events
+    from paging.queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PAGE_RECEIVER, QUEUE_SILENT_UIDS
+
+    module = _rendered_rules()
+    by_uid = {rule['uid']: rule for rule in module.rules()}
+    expected = {
+        'omi-flow-no-drain-1-page',
+        'omi-flow-no-drain-6-page',
+        'omi-erasure-account-deadline',
+        'omi-staged-transcript-deadline',
+        'omi-flow-cap-paid-hold-age',
+    }
+    assert QUEUE_SILENT_UIDS == expected
+    assert set(QUEUE_PAGE_INSTANCES) == expected
+    now = datetime.now(timezone.utc)
+
+    for uid in expected:
+        rule = by_uid[uid]
+        labels = rule['labels']
+        settings = rule['notification_settings']
+        assert rule['isPaused'] is False
+        assert labels['owner'] == 'goal-pipeline'
+        assert labels['tier'] == labels['audience'] == 'agent'
+        assert labels['severity'] == 'warning'
+        assert 'paging_target' not in labels
+        assert settings['receiver'] == 'Omi - Goal Pipeline (Telegram)'
+        assert settings['mute_time_intervals'] == ['omi-tier-silent']
+        assert rule['annotations']['owner'] == 'Pipeline'
+        assert rule['annotations']['review_by'] == module.QUEUE_SILENT_REVIEW_BY
+        assert rule['uid'] not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+        assert settings['receiver'] != QUEUE_PAGE_RECEIVER
+        for queue in QUEUE_PAGE_INSTANCES[uid]:
+            payload = {
+                'alerts': [
+                    {
+                        'labels': {'alert_identity': uid, 'paging_target': 'prod-queue-flow', 'queue': queue},
+                        'status': 'firing',
+                        'startsAt': now.isoformat(),
+                        'fingerprint': '0123456789abcdef',
+                    }
+                ],
+                'truncatedAlerts': 0,
+            }
+            with pytest.raises(KeyError):
+                parse_events(payload, now, publisher=QUEUE_PUBLISHER)
+
+    blind = by_uid[module.SNAPSHOT_BLIND_UID]
+    assert blind['notification_settings']['receiver'] != QUEUE_PAGE_RECEIVER
+    assert 'paging_target' not in blind['labels']
+    assert module.SNAPSHOT_BLIND_UID not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+    blind_payload = {
+        'alerts': [
+            {
+                'labels': {
+                    'alert_identity': module.SNAPSHOT_BLIND_UID,
+                    'paging_target': 'prod-queue-flow',
+                    'queue': 'batch_backlog_release',
+                },
+                'status': 'firing',
+                'startsAt': now.isoformat(),
+                'fingerprint': '0123456789abcdef',
+            }
+        ],
+        'truncatedAlerts': 0,
+    }
+    with pytest.raises(KeyError):
+        parse_events(blind_payload, now, publisher=QUEUE_PUBLISHER)
 
 
 def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
