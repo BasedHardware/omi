@@ -475,8 +475,6 @@ class AuthService {
               refreshToken: tokens.refreshToken,
               expiresIn: tokens.expiresIn,
               userId: tokens.localId)
-            // Bind before publishing the session, including its first backend request.
-            APIKeyService.bindBYOKOwner(tokens.localId)
             let defaults = UserDefaults.standard
             defaults.set(true, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)

@@ -200,9 +200,6 @@ final class APIKeyService: ObservableObject {
 
   /// Clear all keys (e.g. on sign-out)
   func clear() {
-    // Invalidate any pending validation before dropping its enrollment.
-    _ = Self.nextReconciliationGeneration()
-    Self.clearPersistedBYOKKeys()
     geminiApiKey = nil
     firebaseApiKey = nil
     googleCalendarApiKey = nil
@@ -276,7 +273,7 @@ final class APIKeyService: ObservableObject {
     selectedBYOKLLMProvider != nil && activeBYOKSnapshot[.deepgram] != nil
   }
 
-  /// Remove saved provider keys, selection, and enrollment together.
+  /// Persist fingerprints that passed BYOKValidator and were sent to activateBYOK.
   nonisolated static func clearPersistedBYOKKeys() {
     let defaults = UserDefaults.standard
     for provider in BYOKProvider.allCases {
