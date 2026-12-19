@@ -78,7 +78,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
-        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
+        "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
         "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         # The maintenance_notice overlay reads the flag store; without it the body loses parity.
@@ -130,7 +130,7 @@ def test_refuses_malformed_redis_wiring(option):
 def test_dark_chart_can_use_the_shared_redis_without_the_canary():
     env = env_of(render("--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
                         "--set", "redisPort=13151"))
-    assert env == {"OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
+    assert env == {"GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
 
 
 def test_enabled_canary_requires_a_pinned_digest():
@@ -177,7 +177,7 @@ def test_prod_values_render_the_weight_zero_release():
     # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
     assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
-        "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
+        "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
         # Keep the secret references fixed and match all literals through status-poll.

@@ -72,7 +72,7 @@ service:
   port: 8080
   # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
   # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
-  trafficDistribution: ""
+  trafficDistribution: PreferClose
   annotations:
     cloud.google.com/neg: '{"exposed_ports": {"8080":{"name": "prod-backend-listen-neg"}}}'
 
@@ -119,6 +119,10 @@ env:
     value: "1"
   - name: LISTEN_EDGE_TRUSTED_CIDRS
     value: "10.28.0.0/14"
+  # SCA-8046 listend promotion gate: compare edge VAD with local Silero on LEP1
+  # sessions only. No edge sessions (edgePercent=0) means no extra VAD work.
+  - name: LISTEN_EDGE_SHADOW_VAD
+    value: "1"
   # Keep pushd shadow traffic off until the endpoint and cohort are configured.
   - name: LISTEN_PUSHD_ROUTE_MODE
     value: "shadow"
@@ -329,7 +333,7 @@ env:
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: 'false'
+    value: "true"
   - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
@@ -809,6 +813,8 @@ env:
     value: "true"
   - name: STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT
     value: "0"
+  - name: SONIOX_IDLE_CLOSE_SECONDS
+    value: "20"
   - name: PARAKEET_WINDOW_ALLOCATION_PERCENT
     value: "100"
   - name: PARAKEET_WINDOW_MAX_SESSIONS

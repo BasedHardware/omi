@@ -127,8 +127,53 @@ for _outcome in OUTCOMES:
     ROUTES.labels(_outcome)
 
 
+# Keep the existing outcome series stable. Only fixed ineligibility reasons enter this counter.
+_INELIGIBLE = Counter(
+    'omi_batch_pipeline_go_native_record_ineligible_total', 'Native Record declines by first gate', ['reason']
+)
+_DECLINES = {
+    reason: _INELIGIBLE.labels(reason)
+    for reason in (
+        'not_native',
+        'partial',
+        'discarded',
+        'byok',
+        'wal_present',
+        'revision',
+        'profile_distrust',
+        'server_batch_only_declared',
+        'server_batch_only_auto',
+        'language',
+        'units',
+        'too_long',
+        'external_route',
+        'recording_policy',
+        'claim_changed',
+        'other',
+    )
+}
+_SKIPPED = Counter(
+    'omi_batch_pipeline_go_native_record_skipped_total', 'Sealed Record attempts outside the native cohort', ['stage']
+)
+_CALLER_SKIP = _SKIPPED.labels('caller')
+_RECHECK_SKIP = _SKIPPED.labels('recheck')
+
+
+def _count(counter):
+    try:
+        counter.inc()
+    except Exception:
+        pass  # Attribution cannot change custody or prevent admission.
+
+
+def observe_caller_skip():
+    _count(_CALLER_SKIP)
+
+
 def _observe(outcome, content, reason='-'):
     ROUTES.labels(outcome).inc()
+    if outcome == 'ineligible':
+        _count(_DECLINES.get(reason, _DECLINES['other']))
     # A one-way record prefix only: never an owner, conversation or payload.
     logger.info('event=go_native_record outcome=%s reason=%s record=%s', outcome, reason, str(content or '-')[:16])
 
@@ -201,7 +246,7 @@ def finish_evidence(current, revision):
 
 def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
-    from config.server_batch import UNSUPPORTED
+    from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
 
     revision = current.get('record_upload_revision')
@@ -222,9 +267,15 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
         return 'wal_present'
     if type(revision) is not int or revision < 1:
         return 'revision'
-    # Python proves these whole-unit (multi + language classification); Go does not yet.
-    if untrusted_pin or current.get('server_batch_only') is True:
-        return 'untrusted_language'
+    # Profile distrust forces multi. Otherwise Python proves the snapshot's auto language only.
+    if untrusted_pin:
+        return 'profile_distrust'
+    snapshot = pending.get('record_snapshot') or {}
+    if snapshot.get('server_batch_only') is True or current.get('server_batch_only') is True:
+        language = snapshot.get('language') if snapshot else current.get('language')
+        if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
+            return 'server_batch_only_auto'
+        return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
     if not units:
@@ -617,6 +668,7 @@ async def route(
     """
     uid = pending['owner_id']
     if not native_record_cohort_contains(uid):
+        _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
     content, segment = pending['record_content_id'], pending['segment_id']

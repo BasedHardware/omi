@@ -81,6 +81,17 @@ def _active_producers(_repository: str, _workflow_file: str):
     return "active", None
 
 
+NOW = 2_000_000_000.0
+
+
+def _iso_at(epoch_seconds: float) -> str:
+    return datetime.fromtimestamp(epoch_seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _codemagic_check_pages(**fields: object) -> list[dict[str, object]]:
+    return [{"check_runs": [{"id": 142211900526, "name": planner.CODEMAGIC_CHECK_NAME, **fields}]}]
+
+
 class DesktopCandidateSourceCheckTests(unittest.TestCase):
     def test_github_check_status_reads_all_exact_sha_runs_and_chooses_the_newest_match(self) -> None:
         response = [
@@ -894,6 +905,187 @@ class DesktopCandidateSourceCheckTests(unittest.TestCase):
 
         self.assertIn("should_release=false", outputs)
         self.assertIn("source gate blocked", outputs)
+
+
+class DesktopActiveReleaseStaleCheckTests(unittest.TestCase):
+    def test_stale_non_completed_codemagic_check_does_not_block_release(self) -> None:
+        started_at = _iso_at(NOW - 7 * 60 * 60)
+        completed = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(_codemagic_check_pages(status="in_progress", started_at=started_at)),
+            stderr="",
+        )
+        stdout = io.StringIO()
+        with (
+            patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+            patch.object(planner.subprocess, "run", return_value=completed),
+            patch.object(planner.time, "time", return_value=NOW),
+            redirect_stdout(stdout),
+        ):
+            reason = planner.active_release_reason(REPOSITORY, LATEST_TAG, stale_check_seconds=6 * 60 * 60)
+
+        self.assertIsNone(reason)
+        self.assertEqual(planner.STALE_CODEMAGIC_CHECK_SECONDS, 6 * 60 * 60)
+        warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("::warning::")]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(LATEST_TAG, warnings[0])
+        self.assertIn("in_progress", warnings[0])
+        self.assertIn(f"{7 * 60 * 60}s", warnings[0])
+        self.assertIn(f"{6 * 60 * 60}s", warnings[0])
+
+    def test_young_non_completed_codemagic_check_is_still_an_active_release(self) -> None:
+        started_at = _iso_at(NOW - 60 * 60)
+        completed = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(_codemagic_check_pages(status="in_progress", started_at=started_at)),
+            stderr="",
+        )
+        stdout = io.StringIO()
+        with (
+            patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+            patch.object(planner.subprocess, "run", return_value=completed),
+            patch.object(planner.time, "time", return_value=NOW),
+            redirect_stdout(stdout),
+        ):
+            reason = planner.active_release_reason(REPOSITORY, LATEST_TAG, stale_check_seconds=6 * 60 * 60)
+
+        self.assertEqual(reason, f"{planner.CODEMAGIC_CHECK_NAME} for {LATEST_TAG} is in_progress")
+        self.assertNotIn("::warning::", stdout.getvalue())
+
+    def test_missing_check_started_at_falls_back_to_tag_age(self) -> None:
+        completed = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(_codemagic_check_pages(status="in_progress")),
+            stderr="",
+        )
+        for tag_age, expect_stale in ((7 * 60 * 60, True), (60 * 60, False)):
+            with self.subTest(tag_age=tag_age):
+                stdout = io.StringIO()
+                with (
+                    patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+                    patch.object(planner.subprocess, "run", return_value=completed),
+                    patch.object(planner.time, "time", return_value=NOW),
+                    patch.object(planner, "tag_creation_age_seconds", return_value=tag_age) as tag_creation_age,
+                    redirect_stdout(stdout),
+                ):
+                    reason = planner.active_release_reason(
+                        REPOSITORY, LATEST_TAG, stale_check_seconds=6 * 60 * 60
+                    )
+
+                tag_creation_age.assert_called_once_with(LATEST_TAG)
+                if expect_stale:
+                    self.assertIsNone(reason)
+                    warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("::warning::")]
+                    self.assertEqual(len(warnings), 1)
+                    self.assertIn(LATEST_TAG, warnings[0])
+                    self.assertIn("in_progress", warnings[0])
+                    self.assertIn(f"{tag_age}s", warnings[0])
+                    self.assertIn(f"{6 * 60 * 60}s", warnings[0])
+                else:
+                    self.assertEqual(reason, f"{planner.CODEMAGIC_CHECK_NAME} for {LATEST_TAG} is in_progress")
+                    self.assertNotIn("::warning::", stdout.getvalue())
+
+    def test_completed_codemagic_check_keeps_existing_behaviour(self) -> None:
+        completed_payload = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(
+                _codemagic_check_pages(
+                    status="completed",
+                    conclusion="success",
+                    started_at=_iso_at(NOW - 7 * 60 * 60),
+                    completed_at=_iso_at(NOW - 6 * 60 * 60),
+                )
+            ),
+            stderr="",
+        )
+        stdout = io.StringIO()
+        with (
+            patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+            patch.object(planner.subprocess, "run", return_value=completed_payload),
+            patch.object(planner.time, "time", return_value=NOW),
+            patch.object(planner, "tag_creation_age_seconds") as tag_creation_age,
+            patch.object(planner, "tag_age_seconds") as tag_age,
+            redirect_stdout(stdout),
+        ):
+            reason = planner.active_release_reason(REPOSITORY, LATEST_TAG, stale_check_seconds=6 * 60 * 60)
+
+        self.assertIsNone(reason)
+        tag_creation_age.assert_not_called()
+        tag_age.assert_not_called()
+        self.assertNotIn("::warning::", stdout.getvalue())
+        self.assertIn(f"Latest Codemagic release check: {LATEST_TAG} completed (success).", stdout.getvalue())
+
+    def test_newer_queued_codemagic_run_without_started_at_is_not_hidden_by_an_older_completed_run(self) -> None:
+        pages = [
+            {
+                "check_runs": [
+                    {
+                        "id": 100,
+                        "name": planner.CODEMAGIC_CHECK_NAME,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": _iso_at(NOW - 10 * 60 * 60),
+                        "completed_at": _iso_at(NOW - 9 * 60 * 60),
+                    },
+                    {
+                        "id": 200,
+                        "name": planner.CODEMAGIC_CHECK_NAME,
+                        "status": "queued",
+                        "conclusion": None,
+                    },
+                ]
+            }
+        ]
+        completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(pages), stderr="")
+        for tag_age, expect_stale in ((60 * 60, False), (7 * 60 * 60, True)):
+            with self.subTest(tag_age=tag_age):
+                stdout = io.StringIO()
+                with (
+                    patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+                    patch.object(planner.subprocess, "run", return_value=completed),
+                    patch.object(planner.time, "time", return_value=NOW),
+                    patch.object(planner, "tag_creation_age_seconds", return_value=tag_age) as tag_creation_age,
+                    redirect_stdout(stdout),
+                ):
+                    reason = planner.active_release_reason(
+                        REPOSITORY, LATEST_TAG, stale_check_seconds=6 * 60 * 60
+                    )
+
+                tag_creation_age.assert_called_once_with(LATEST_TAG)
+                if expect_stale:
+                    self.assertIsNone(reason)
+                    warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("::warning::")]
+                    self.assertEqual(len(warnings), 1)
+                    self.assertIn(LATEST_TAG, warnings[0])
+                    self.assertIn("queued", warnings[0])
+                    self.assertIn(f"{tag_age}s", warnings[0])
+                else:
+                    self.assertEqual(reason, f"{planner.CODEMAGIC_CHECK_NAME} for {LATEST_TAG} is queued")
+                    self.assertNotIn("::warning::", stdout.getvalue())
+
+    def test_zero_stale_check_threshold_disables_the_age_limit(self) -> None:
+        started_at = _iso_at(NOW - 7 * 60 * 60)
+        completed = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(_codemagic_check_pages(status="in_progress", started_at=started_at)),
+            stderr="",
+        )
+        stdout = io.StringIO()
+        with (
+            patch.object(planner, "tag_sha", return_value=SOURCE_SHA),
+            patch.object(planner.subprocess, "run", return_value=completed),
+            patch.object(planner.time, "time", return_value=NOW),
+            redirect_stdout(stdout),
+        ):
+            reason = planner.active_release_reason(REPOSITORY, LATEST_TAG, stale_check_seconds=0)
+
+        self.assertEqual(reason, f"{planner.CODEMAGIC_CHECK_NAME} for {LATEST_TAG} is in_progress")
+        self.assertNotIn("::warning::", stdout.getvalue())
 
 
 if __name__ == "__main__":

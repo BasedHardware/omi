@@ -73,7 +73,6 @@
   "backend/database/users.py:remove_person_speech_sample": "9a964840f9c275d18fe9a42010dcf54fed27b587f43da19bd833967b7180f656",
   "backend/database/users.py:replace_person_speech_profile": "27c9f8ae4e0ba710780acf9119c550d6dabb5e933aeee0219343243bebb3aa37",
   "backend/database/users.py:set_person_speaker_embedding": "7095bb8ca82985a6d77c3618c2f06dcbefaf73084e7f7d010a037e11f95e4a32",
-  "backend/database/users.py:set_person_speech_sample_transcript": "42ebafa1755c4acce36f90e83b24d04fe698f60f3340a5ea17685d4118d3f8cb",
   "backend/database/users.py:update_person_speech_samples_after_migration": "5e0c50209ace9c358758127776d1948677e225fd05e978f1316cba57cb1750e2",
   "backend/database/users.py:update_person_speech_samples_version": "cf86e380f76aeb6da619b9805e5a717ea7ab35620c54bfc0aa48fd3f8e656ca6",
   "backend/utils/conversations/meeting_context_pack.py:load_people_documents": "b47c34d777398cbf2e60965588eb4eae5a08547cdf729866eee87f1eecf61b37",
