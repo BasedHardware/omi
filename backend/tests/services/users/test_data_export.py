@@ -254,7 +254,96 @@ def test_retained_image_read_failure_aborts_portability_export(monkeypatch):
                 "storage_id": "storage-1",
                 "content_type": "image/jpeg",
             },
+            allow_missing_object=True,
         )
+
+
+def test_missing_terminal_temporary_frame_is_exported_as_unavailable(monkeypatch):
+    class NotFound(Exception):
+        pass
+
+    def missing_object(*_args):
+        raise NotFound("object was removed by bucket lifecycle")
+
+    monkeypatch.setattr(data_export, "download_frame_request_pixels", missing_object)
+
+    manifest = data_export._export_photo_manifest(
+        "uid1",
+        "",
+        {"id": "frame-1", "storage_id": "temporary-1", "content_type": "image/jpeg"},
+        allow_missing_object=True,
+    )
+
+    assert manifest["storage_id"] == "temporary-1"
+    assert manifest["bytes_available"] is False
+    assert manifest["bytes_unavailable_reason"] == "object_not_found"
+
+
+def test_missing_frame_object_still_aborts_when_unavailable_bytes_are_not_allowed(monkeypatch):
+    class NotFound(Exception):
+        pass
+
+    monkeypatch.setattr(
+        data_export,
+        "download_frame_request_pixels",
+        MagicMock(side_effect=NotFound("missing")),
+    )
+
+    with pytest.raises(NotFound):
+        data_export._export_photo_manifest(
+            "uid1",
+            "",
+            {"id": "frame-1", "storage_id": "permanent-1", "content_type": "image/jpeg"},
+        )
+
+
+def test_pruned_frame_request_exports_metadata_after_temporary_object_expires(monkeypatch):
+    class NotFound(Exception):
+        pass
+
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export.conversations_db, "iter_all_conversations", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(
+        data_export,
+        "_iter_user_subcollection",
+        lambda _uid, name: iter(
+            [
+                {
+                    "request_id": "frame-1",
+                    "state": "pruned",
+                    "storage_id": "temporary-1",
+                    "cleanup_state": "pending",
+                }
+            ]
+            if name == "frame_requests"
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        data_export,
+        "download_frame_request_pixels",
+        MagicMock(side_effect=NotFound("temporary object expired")),
+    )
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    assert payload["frame_requests"][0]["image_manifest"] == {
+        "conversation_id": "",
+        "photo_id": "frame-1",
+        "content_type": None,
+        "created_at": None,
+        "storage_id": "temporary-1",
+        "bytes_available": False,
+        "bytes_unavailable_reason": "object_not_found",
+    }
 
 
 @pytest.mark.parametrize("inline", ["not-base64!", 123])

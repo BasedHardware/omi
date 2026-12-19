@@ -8,7 +8,6 @@ pixel bytes.  The pure policy module owns lifecycle and quota rules.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -20,11 +19,6 @@ from database.conversations import (
     conversations_collection,
     is_soft_deleted,
     prepare_photo_for_write,
-)
-from database.durable_queue import ProcessOutcome, drain_isolated
-from database.firestore_index_registry import (
-    FRAME_REQUEST_METADATA_EXPIRY_QUERY,
-    FRAME_VISION_OUTPUT_EXPIRY_QUERY,
 )
 from database.read_boundary import parse_payload_strict, parse_snapshot_strict
 from models.frame_request import (
@@ -51,17 +45,10 @@ USERS_COLLECTION = "users"
 FRAME_REQUESTS_COLLECTION = "frame_requests"
 FRAME_UPLOAD_ORPHANS_COLLECTION = "frame_upload_orphans"
 FRAME_DELETION_OUTBOX_COLLECTION = "frame_deletion_outbox"
-FRAME_VISION_RECEIPTS_COLLECTION = "frame_vision_receipts"
 
 
 class FrameRequestQuotaExceeded(ValueError):
     """Enqueue refused because the device's pending work is at quota."""
-
-
-@dataclass(frozen=True)
-class FrameCleanupPage:
-    processed: int
-    cleaned: int
 
 
 def _get_client(firestore_client: Any | None) -> Any:
@@ -153,57 +140,6 @@ def acknowledge_conversation_frame_deletion(
         _deletion_receipt_id(conversation_id, storage_id)
     )
     _delete_frame_debt(ref)
-
-
-def cleanup_conversation_frame_deletion_outbox(
-    uid: str,
-    *,
-    delete_storage: Callable[[str], None],
-    now: datetime | None = None,
-    limit: int = FRAME_REQUEST_MAX_BATCH,
-    firestore_client: Any | None = None,
-    report_page: bool = False,
-) -> int | FrameCleanupPage:
-    """Retry conversation-owned object deletion after the conversation is gone."""
-
-    current = _utc(now or datetime.now(timezone.utc))
-    query = (
-        _deletion_outbox_collection(uid, firestore_client=firestore_client)
-        .where(filter=firestore.FieldFilter("cleanup_next_attempt_at", "<=", current))
-        .order_by("cleanup_next_attempt_at", direction=firestore.Query.ASCENDING)
-        .limit(limit)
-    )
-    snapshots = list(query.stream())
-    processed = cleaned = 0
-
-    def process_one(snapshot: Any) -> ProcessOutcome:
-        nonlocal processed, cleaned
-        row = snapshot.to_dict() or {}
-        storage_id = row.get("storage_id")
-        attempts = max(0, int(row.get("cleanup_attempts") or 0))
-        processed += 1
-        if not isinstance(storage_id, str) or not storage_id or "/" in storage_id or "\\" in storage_id:
-            _delete_frame_debt(snapshot.reference)
-            return ProcessOutcome.reject("invalid frame storage id", reason="malformed")
-        try:
-            delete_storage(storage_id)
-        except Exception as exc:
-            snapshot.reference.update(
-                {
-                    "cleanup_attempts": attempts + 1,
-                    "cleanup_next_attempt_at": current + timedelta(seconds=min(86400, 2 ** min(attempts, 16))),
-                    "last_error_text": str(exc)[:2000],
-                }
-            )
-            record_queue_rows('frame_deletion_outbox', 'noop')
-            return ProcessOutcome.retry(str(exc), reason="storage_delete_failed")
-        _delete_frame_debt(snapshot.reference)
-        cleaned += 1
-        return ProcessOutcome.ack()
-
-    drain_isolated(snapshots, process_one)
-    page = FrameCleanupPage(processed=processed, cleaned=cleaned)
-    return page if report_page else page.cleaned
 
 
 def _request_from_snapshot(snapshot: Any) -> FrameRequest:
@@ -877,67 +813,6 @@ def reconcile_ambiguous_frame_upload(
     return _request_from_payload(result, document_path=_request_path(uid, request_id)) if result else None
 
 
-def cleanup_ambiguous_frame_upload_pixels(
-    uid: str,
-    *,
-    delete_storage: Callable[[str], None],
-    now: datetime | None = None,
-    limit: int = FRAME_REQUEST_MAX_BATCH,
-    firestore_client: Any | None = None,
-    report_page: bool = False,
-) -> int | FrameCleanupPage:
-    """Converge durable ambiguous-upload receipts independently of request rows."""
-
-    if not 1 <= limit <= FRAME_REQUEST_MAX_BATCH:
-        raise ValueError("limit is outside the bounded frame-request window")
-    current = _utc(now or datetime.now(timezone.utc))
-    query = (
-        _orphan_collection(uid, firestore_client=firestore_client)
-        .where(filter=firestore.FieldFilter("cleanup_next_attempt_at", "<=", current))
-        .order_by("cleanup_next_attempt_at", direction=firestore.Query.ASCENDING)
-        .limit(limit)
-    )
-    processed = cleaned = 0
-    for snapshot in query.stream():
-        row = snapshot.to_dict() or {}
-        storage_id = row.get("storage_id")
-        cleanup_state = row.get("cleanup_state")
-        if (
-            not isinstance(storage_id, str)
-            or not storage_id.strip()
-            or "/" in storage_id
-            or "\\" in storage_id
-            or cleanup_state not in {FrameRequestCleanupState.pending.value, FrameRequestCleanupState.failed.value}
-        ):
-            snapshot.reference.delete()
-            processed += 1
-            continue
-        processed += 1
-        attempts = max(0, int(row.get("cleanup_attempts") or 0))
-        try:
-            delete_storage(storage_id)
-        except Exception:
-            retry_at = current + timedelta(seconds=min(24 * 60 * 60, 2 ** min(attempts, 16)))
-            snapshot.reference.update(
-                {
-                    "cleanup_state": FrameRequestCleanupState.failed.value,
-                    "cleanup_attempts": attempts + 1,
-                    "cleanup_next_attempt_at": retry_at,
-                }
-            )
-            continue
-        snapshot.reference.update(
-            {
-                "cleanup_state": FrameRequestCleanupState.deleted.value,
-                "cleanup_attempts": attempts + 1,
-                "cleanup_next_attempt_at": None,
-            }
-        )
-        cleaned += 1
-    page = FrameCleanupPage(processed=processed, cleaned=cleaned)
-    return page if report_page else page.cleaned
-
-
 def prune_expired_frame_requests(
     uid: str,
     *,
@@ -998,186 +873,6 @@ def prune_expired_frame_requests(
     return changed
 
 
-def cleanup_frame_request_pixels(
-    uid: str,
-    *,
-    delete_storage: Callable[[str], None],
-    now: datetime | None = None,
-    limit: int = FRAME_REQUEST_MAX_BATCH,
-    firestore_client: Any | None = None,
-    report_page: bool = False,
-) -> int | FrameCleanupPage:
-    """Retry external deletion independently of queue delivery or lifecycle state.
-
-    A failed GCS delete never reopens or hides the terminal Firestore row. The
-    retry state is deliberately content-free and bounded, so a scheduled job
-    can converge even when no device calls the pending endpoint.
-    """
-
-    if not 1 <= limit <= FRAME_REQUEST_MAX_BATCH:
-        raise ValueError("limit is outside the bounded frame-request window")
-    current = _utc(now or datetime.now(timezone.utc))
-    client = _get_client(firestore_client)
-    query = (
-        _collection(uid, firestore_client=client)
-        .where(
-            filter=firestore.FieldFilter(
-                "state",
-                "in",
-                [state.value for state in TERMINAL_FRAME_REQUEST_STATES if state != FrameRequestState.attached],
-            )
-        )
-        .where(filter=firestore.FieldFilter("cleanup_state", "in", ["pending", "failed"]))
-        .where(filter=firestore.FieldFilter("cleanup_next_attempt_at", "<=", current))
-        .order_by("cleanup_next_attempt_at", direction=firestore.Query.ASCENDING)
-        .limit(limit)
-    )
-    processed = cleaned = 0
-    for snapshot in query.stream():
-        request = _request_from_snapshot(snapshot)
-        if not request.storage_id or request.cleanup_state not in {
-            FrameRequestCleanupState.pending,
-            FrameRequestCleanupState.failed,
-        }:
-            continue
-        processed += 1
-        try:
-            delete_storage(request.storage_id)
-        except Exception:
-            # Do not persist exception text or pixels in telemetry/metadata.
-            retry_at = current + timedelta(seconds=min(24 * 60 * 60, 2 ** min(request.cleanup_attempts, 16)))
-            ref = snapshot.reference
-            ref.update(
-                {
-                    "cleanup_state": FrameRequestCleanupState.failed.value,
-                    "cleanup_attempts": request.cleanup_attempts + 1,
-                    "cleanup_next_attempt_at": retry_at,
-                }
-            )
-            continue
-        snapshot.reference.update(
-            {
-                "cleanup_state": FrameRequestCleanupState.deleted.value,
-                "cleanup_attempts": request.cleanup_attempts + 1,
-                "cleanup_next_attempt_at": None,
-            }
-        )
-        cleaned += 1
-    page = FrameCleanupPage(processed=processed, cleaned=cleaned)
-    return page if report_page else page.cleaned
-
-
-def cleanup_expired_frame_vision_outputs(
-    uid: str,
-    *,
-    now: datetime | None = None,
-    limit: int = FRAME_REQUEST_MAX_BATCH,
-    firestore_client: Any | None = None,
-    report_page: bool = False,
-) -> int | FrameCleanupPage:
-    """Strip expired derived descriptions while preserving at-most-once authority.
-
-    The surviving receipt is deliberately content-free and non-expiring. A
-    crash after provider egress must never turn retention cleanup into
-    permission to invoke the provider again.
-    """
-
-    if not 1 <= limit <= FRAME_REQUEST_MAX_BATCH:
-        raise ValueError("limit is outside the bounded frame-request window")
-    current = _utc(now or datetime.now(timezone.utc))
-    client = _get_client(firestore_client)
-    query = FRAME_VISION_OUTPUT_EXPIRY_QUERY.build(
-        client.collection(USERS_COLLECTION).document(uid).collection(FRAME_VISION_RECEIPTS_COLLECTION),
-        {"now": current},
-        field_filter_factory=firestore.FieldFilter,
-    ).order_by("output_expires_at", direction=firestore.Query.ASCENDING)
-    processed = stripped = 0
-    for snapshot in query.limit(limit).stream():
-        processed += 1
-        transaction = client.transaction()
-
-        @firestore.transactional
-        def _strip_one(transaction: Any) -> bool:
-            fresh = snapshot.reference.get(transaction=transaction)
-            if not fresh.exists:
-                return False
-            row = fresh.to_dict() or {}
-            expires_at = row.get("output_expires_at")
-            if not isinstance(expires_at, datetime) or _utc(expires_at) > current:
-                return False
-            transaction.update(
-                snapshot.reference,
-                {
-                    "state": "payload_expired",
-                    "description": firestore.DELETE_FIELD,
-                    "completed_at": firestore.DELETE_FIELD,
-                    "output_expires_at": firestore.DELETE_FIELD,
-                },
-            )
-            return True
-
-        if _strip_one(transaction):
-            stripped += 1
-    page = FrameCleanupPage(processed=processed, cleaned=stripped)
-    return page if report_page else page.cleaned
-
-
-def delete_expired_frame_request_metadata(
-    uid: str,
-    *,
-    now: datetime | None = None,
-    limit: int = FRAME_REQUEST_MAX_BATCH,
-    firestore_client: Any | None = None,
-    report_page: bool = False,
-) -> int | FrameCleanupPage:
-    """Delete expired unattached metadata only after pixel cleanup converges."""
-
-    if not 1 <= limit <= FRAME_REQUEST_MAX_BATCH:
-        raise ValueError("limit is outside the bounded frame-request window")
-    current = _utc(now or datetime.now(timezone.utc))
-    client = _get_client(firestore_client)
-    terminal_states = [state.value for state in TERMINAL_FRAME_REQUEST_STATES if state != FrameRequestState.attached]
-    safe_cleanup_states = [
-        FrameRequestCleanupState.not_required.value,
-        FrameRequestCleanupState.deleted.value,
-    ]
-    query = FRAME_REQUEST_METADATA_EXPIRY_QUERY.build(
-        _collection(uid, firestore_client=client),
-        {
-            "terminal_states": terminal_states,
-            "cleanup_states": safe_cleanup_states,
-            "now": current,
-        },
-        field_filter_factory=firestore.FieldFilter,
-    ).order_by("expires_at", direction=firestore.Query.ASCENDING)
-    processed = deleted = 0
-    for snapshot in query.limit(limit).stream():
-        processed += 1
-        transaction = client.transaction()
-
-        @firestore.transactional
-        def _delete_one(transaction: Any) -> bool:
-            fresh = snapshot.reference.get(transaction=transaction)
-            if not fresh.exists:
-                return False
-            row = fresh.to_dict() or {}
-            expires_at = row.get("expires_at")
-            if (
-                row.get("state") not in terminal_states
-                or row.get("cleanup_state") not in safe_cleanup_states
-                or not isinstance(expires_at, datetime)
-                or _utc(expires_at) > current
-            ):
-                return False
-            transaction.delete(snapshot.reference)
-            return True
-
-        if _delete_one(transaction):
-            deleted += 1
-    page = FrameCleanupPage(processed=processed, cleaned=deleted)
-    return page if report_page else page.cleaned
-
-
 def delete_frame_requests_for_conversation(
     uid: str,
     conversation_id: str,
@@ -1217,34 +912,6 @@ def delete_frame_requests_for_conversation(
             deleted += 1
         batch.commit()
     raise RuntimeError("frame request conversation cleanup exceeded page bound")
-
-
-def list_frame_request_storage_ids(
-    uid: str,
-    *,
-    conversation_id: str | None = None,
-    firestore_client: Any | None = None,
-    limit: int = 5000,
-) -> list[str]:
-    """Return only opaque object references for an owner-scoped cleanup."""
-
-    if not 1 <= limit <= 10000:
-        raise ValueError("limit is outside the bounded cleanup window")
-    query = _collection(uid, firestore_client=firestore_client)
-    if conversation_id is not None:
-        if not conversation_id.strip():
-            raise ValueError("conversation_id is required")
-        query = query.where(filter=firestore.FieldFilter("conversation_id", "==", conversation_id))
-    result: list[str] = []
-    seen = 0
-    for snapshot in query.limit(limit + 1).stream():
-        seen += 1
-        if seen > limit:
-            raise RuntimeError("frame request storage cleanup was truncated")
-        value = (snapshot.to_dict() or {}).get("storage_id")
-        if isinstance(value, str) and value.strip() and "/" not in value and "\\" not in value:
-            result.append(value.strip())
-    return result
 
 
 def list_all_frame_request_storage_ids(
