@@ -35,13 +35,20 @@ abstract class IPureSocket {
   void onError(Object err, StackTrace trace);
 }
 
+/// Frames the server sent on the current connection, Listen's text heartbeat
+/// included, though the heartbeat never reaches listeners.
+abstract interface class ServerFrameCounts {
+  int get serverFrames;
+  int get serverHeartbeats;
+}
+
 class PureSocketMessage {
   String? raw;
 }
 
 typedef SocketHeadersProvider = Future<Map<String, String>> Function();
 
-class PureSocket implements IPureSocket {
+class PureSocket implements IPureSocket, ServerFrameCounts {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   int _connectionGeneration = 0;
@@ -55,6 +62,13 @@ class PureSocket implements IPureSocket {
   PureSocketStatus _status = PureSocketStatus.notConnected;
   @override
   PureSocketStatus get status => _status;
+
+  int _serverFrames = 0;
+  int _serverHeartbeats = 0;
+  @override
+  int get serverFrames => _serverFrames;
+  @override
+  int get serverHeartbeats => _serverHeartbeats;
 
   IPureSocketListener? _listener;
 
@@ -82,6 +96,8 @@ class PureSocket implements IPureSocket {
     // auth and transport readiness, so neither can revive a retired session.
     final generation = ++_connectionGeneration;
     _status = PureSocketStatus.connecting;
+    _serverFrames = 0;
+    _serverHeartbeats = 0;
     Logger.debug("request wss $url");
     final Map<String, String> headers;
     try {
@@ -107,7 +123,9 @@ class PureSocket implements IPureSocket {
     _subscription = channel.stream.listen(
       (message) {
         if (generation != _connectionGeneration) return;
+        _serverFrames++;
         if (message == "ping") {
+          _serverHeartbeats++;
           // Listen's text heartbeat is an application message, not a WebSocket
           // control ping. Control ping/pong is handled by dart:io; sending
           // these bytes through the data sink would inject fake audio.

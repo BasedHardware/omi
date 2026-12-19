@@ -297,6 +297,12 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
   int _binaryAudioBytesSent = 0;
   int get binaryAudioBytesSent => _binaryAudioBytesSent;
 
+  /// Null for transports that do not count server frames (polling, on-device, custom STT composites).
+  ServerFrameCounts? get serverFrameCounts => switch (_socket) {
+        final ServerFrameCounts counts => counts,
+        _ => null,
+      };
+
   bool _stoppedIntentionally = false;
   bool get stoppedIntentionally => _stoppedIntentionally;
 

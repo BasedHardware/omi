@@ -148,6 +148,27 @@ class ScriptedPureSocket implements IPureSocket {
   void emitServerMessage(String json) => _listener?.onMessage(json);
 }
 
+/// A scripted transport that counts server frames as [PureSocket] does, so
+/// the transcript stall watchdog watches it.
+class HeartbeatScriptedPureSocket extends ScriptedPureSocket implements ServerFrameCounts {
+  @override
+  int serverFrames = 0;
+  @override
+  int serverHeartbeats = 0;
+
+  /// Listen's 10 s text heartbeat: counted, never handed to listeners.
+  void emitHeartbeat() {
+    serverFrames++;
+    serverHeartbeats++;
+  }
+
+  @override
+  void emitServerMessage(String json) {
+    serverFrames++;
+    super.emitServerMessage(json);
+  }
+}
+
 /// One recorded upload attempt against the upload boundary.
 class UploadAttempt {
   final DateTime at;
@@ -282,6 +303,9 @@ class CaptureReplayWorld {
   /// socket: the controller then ends that socket's capture-wedge session. Set
   /// by lanes that put the production `CaptureWedgeMonitor` in the loop.
   bool socketStopReportsClose = false;
+
+  /// New transports count server frames ([HeartbeatScriptedPureSocket]).
+  bool serverHeartbeats = false;
 
   /// The local_preview declaration of each socket the controller opened.
   final List<bool> localPreviewRequests = [];
@@ -720,7 +744,8 @@ class _ReplayCaptureController extends CaptureController {
     bool localPreview = false,
   }) async {
     await world.beforeSocketConnect?.call();
-    final transport = ScriptedPureSocket()..reportCloseOnStop = world.socketStopReportsClose;
+    final transport = (world.serverHeartbeats ? HeartbeatScriptedPureSocket() : ScriptedPureSocket())
+      ..reportCloseOnStop = world.socketStopReportsClose;
     world.localPreviewRequests.add(localPreview);
     world.socketRecordingIds.add(clientConversationId);
     transport.connectAllowed = () => world.connected;
