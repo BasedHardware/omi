@@ -157,3 +157,12 @@ def test_mixed_case_handle_resolves_canonical_owner_check(flow, monkeypatch):
     cached_username.assert_not_called()
     flow.memories.assert_not_called()
     flow.invalidate.assert_not_called()
+
+
+def test_omi_personas_skip_null_connected_accounts(monkeypatch):
+    rows = [{'id': 'a', 'connected_accounts': None}, {'id': 'b'}, {'id': 'c', 'connected_accounts': ['omi']}]
+    docs = [SimpleNamespace(to_dict=lambda row=row: row) for row in rows]
+    query = SimpleNamespace(get=lambda: docs)
+    collection = SimpleNamespace(where=lambda **_: query)
+    monkeypatch.setattr(apps_db, 'db', SimpleNamespace(collection=lambda _name: collection))
+    assert [row['id'] for row in apps_db.get_omi_personas_by_uid_db('owner')] == ['c']
