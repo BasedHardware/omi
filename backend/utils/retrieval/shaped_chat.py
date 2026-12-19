@@ -8,12 +8,17 @@ from typing import Any, Optional
 
 from prometheus_client import Counter
 
+from utils.chat_followup import split_followup_tail
 from utils.messaging.projection import surface_runtime
 from utils.llm.shaped_agent import Turn
 from utils.llm.prompt_cache import chat_cache_options, model_supports_explicit_cache
 from utils.retrieval.chat_mount import chat_request_messages
 from utils.retrieval.turn_refs import initialize_turn_refs
-from utils.retrieval.transcript_recall import UNVERIFIED_TRANSCRIPT_ANSWER, transcript_recall_unverified
+from utils.retrieval.transcript_recall import (
+    UNVERIFIED_TRANSCRIPT_ANSWER,
+    begin_transcript_recall,
+    transcript_recall_unverified,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,9 +105,10 @@ async def run_shaped_chat_stream(
             params['extra_body'] = {'prompt_cache_options': options}
         model = base_model.bind(**params)
         last_history: list[Any] = []
+        last_pending_calls: tuple[Any, ...] = ()
 
         async def model_turn(shape, history):
-            nonlocal last_history
+            nonlocal last_history, last_pending_calls
             last_history = list(history)
             chunks, text_parts = [], []
             hold_unverified_recall = transcript_recall_unverified(configurable)
@@ -118,6 +124,7 @@ async def run_shaped_chat_stream(
                     text_parts.append(text)
                     await a.put_answer_text(callback, full_response, text)
             calls = a.openai_tool_calls(chunks)
+            last_pending_calls = tuple(calls)
             if not calls and hold_unverified_recall:
                 text_parts = [UNVERIFIED_TRANSCRIPT_ANSWER]
                 prefix = '\n\n' if full_response else ''
@@ -169,6 +176,17 @@ async def run_shaped_chat_stream(
             if timeout < 1.0 or not last_history:
                 SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='deadline').inc()
                 return False
+            # Arm the transcript-recall guard for any unexecuted transcript search
+            # requested on the budget-exhausting turn (mirroring agentic.py).
+            for call in last_pending_calls:
+                call_input = call.get('input') if isinstance(call, dict) else None
+                if (
+                    isinstance(call, dict)
+                    and call.get('name') == 'search_conversations_tool'
+                    and isinstance(call_input, dict)
+                    and call_input.get('transcript_query') is not None
+                ):
+                    begin_transcript_recall(configurable)
             synth_params: dict[str, Any] = {'max_completion_tokens': BUDGET_SYNTHESIS_MAX_COMPLETION_TOKENS}
             if mount.tools:
                 synth_params['tools'] = list(mount.tools)
@@ -184,13 +202,7 @@ async def run_shaped_chat_stream(
                     async for chunk in synth_model.astream(synthesis_history):
                         text = a.openai_content_text(getattr(chunk, 'content', ''))
                         if text:
-                            if hold_unverified_recall:
-                                synth_parts.append(text)
-                                continue
-                            if not synth_parts and full_response:
-                                await a.put_answer_text(callback, full_response, '\n\n')
                             synth_parts.append(text)
-                            await a.put_answer_text(callback, full_response, text)
             except TimeoutError:
                 logger.warning('Chat agent budget synthesis timed out reason=%s turns=%d', reason, turns)
                 SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='timeout').inc()
@@ -203,12 +215,18 @@ async def run_shaped_chat_stream(
                 )
                 SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='error').inc()
                 return False
-            if hold_unverified_recall and ''.join(synth_parts).strip():
-                prefix = '\n\n' if full_response else ''
-                await a.put_answer_text(callback, full_response, prefix + UNVERIFIED_TRANSCRIPT_ANSWER)
-            if not ''.join(synth_parts).strip():
+            synthesized = ''.join(synth_parts)
+            if not synthesized.strip():
                 SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='empty').inc()
                 return False
+            # Strip any prior follow-up marker tail so appended synthesis is not swallowed.
+            if full_response:
+                prior_answer, prior_followup = split_followup_tail(''.join(full_response))
+                if prior_followup is not None:
+                    full_response[:] = [prior_answer] if prior_answer else []
+            final_text = UNVERIFIED_TRANSCRIPT_ANSWER if hold_unverified_recall else synthesized
+            prefix = '\n\n' if full_response else ''
+            await a.put_answer_text(callback, full_response, prefix + final_text)
             SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(reason=reason, outcome='synthesized').inc()
             logger.warning(
                 'Chat agent reached %s; synthesized bounded final answer turns=%d tool_calls=%d',

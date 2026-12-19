@@ -209,6 +209,93 @@ async def test_turn_budget_synthesis_preserves_unverified_transcript_recall_guar
     assert ''.join(output) == UNVERIFIED_TRANSCRIPT_ANSWER
 
 
+async def test_turn_budget_synthesis_arms_recall_guard_for_unexecuted_final_transcript_call(monkeypatch):
+    final_transcript_call = SimpleNamespace(
+        content='',
+        tool_call_chunks=[
+            {
+                'index': 0,
+                'id': 'c2',
+                'name': 'search_conversations_tool',
+                'args': '{"query":"invoice","transcript_query":"exact quote"}',
+            }
+        ],
+    )
+    model = _FakeModel(
+        loop_turns=[_tool_call_chunk('c1', 'overview'), final_transcript_call],
+        synth_response='Unverified quote from summary only.',
+    )
+
+    async def execute(_name, _tool_input, _registry, _configurable):
+        # Turn 1 did NOT request transcript_query, so begin_transcript_recall was not called yet.
+        return 'Summary without transcript excerpts.'
+
+    _setup_shaped_env(
+        monkeypatch,
+        budget=Budget(turns=2, tool_calls=10, deadline_seconds=60.0),
+        model=model,
+        execute_fn=execute,
+    )
+
+    output: list[str] = []
+    callback = agentic.AsyncStreamingCallback()
+    result = await shaped_chat.run_shaped_chat_stream(
+        'sys',
+        [{'role': 'user', 'content': 'Quote the exact words from the invoice call.'}],
+        _TOOL_SCHEMA,
+        {'search_conversations_tool': object()},
+        callback,
+        output,
+        agentic.AgentSafetyGuard(),
+        {'user_id': 'u-unexec-recall', 'chat_session_id': 's-unexec-recall'},
+    )
+
+    assert result is None
+    assert ''.join(output) == UNVERIFIED_TRANSCRIPT_ANSWER
+
+
+async def test_turn_budget_synthesis_midstream_error_does_not_leak_partial_answer(monkeypatch):
+    class _PartialCrashModel(_FakeModel):
+        def bind(self, **kwargs):
+            if kwargs.get('tool_choice') != 'none':
+                return super().bind(**kwargs)
+
+            class _Bound:
+                async def astream(self, _history):
+                    yield SimpleNamespace(content='Half-written ', tool_call_chunks=[])
+                    raise RuntimeError('stream dropped mid-synthesis')
+
+            return _Bound()
+
+    model = _PartialCrashModel(loop_turns=[_tool_call_chunk('c1'), _tool_call_chunk('c2')])
+
+    async def execute(_name, _tool_input, _registry, _configurable):
+        return 'Evidence.'
+
+    _setup_shaped_env(
+        monkeypatch,
+        budget=Budget(turns=2, tool_calls=10, deadline_seconds=60.0),
+        model=model,
+        execute_fn=execute,
+    )
+
+    output: list[str] = []
+    callback = agentic.AsyncStreamingCallback()
+    result = await shaped_chat.run_shaped_chat_stream(
+        'sys',
+        [{'role': 'user', 'content': 'Summarize'}],
+        _TOOL_SCHEMA,
+        {'search_conversations_tool': object()},
+        callback,
+        output,
+        agentic.AgentSafetyGuard(),
+        {'user_id': 'u-partial', 'chat_session_id': 's-partial'},
+    )
+
+    assert result == 'turn_budget'
+    assert ''.join(output) == agentic.AGENT_EMPTY_ANSWER_MESSAGE
+
+
 @pytest.mark.parametrize(
     ('synth_response', 'synth_error', 'expected_outcome'),
     [
