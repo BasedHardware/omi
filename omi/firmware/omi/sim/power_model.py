@@ -34,6 +34,7 @@ RESET_BITS = {
 }
 
 EV_BUTTON, EV_CHARGER, EV_BATTERY, EV_PANIC, EV_CONNECTED, EV_SD, EV_APP_MUTE, EV_DFU, EV_VIN = 1, 2, 3, 4, 5, 6, 7, 8, 9
+EV_APP_POWER_OFF_HOLD = 10
 # Image-management events an SMP client can cause (sim_plan.h enum omi_sim_dfu_op).
 DFU_OPS = {"chunk": 1, "chunk-image1": 2, "chunk-net": 3, "stopped": 4, "pending": 5}
 SD_STATES = {"ok": 0, "absent": 1, "slow": 2, "dead": 3}
@@ -95,6 +96,8 @@ def normalize_timeline(raw):
             events.append((t, key, value, index))
         elif key == "app_mute":
             events.append((t, key, _bool(value, key), index))
+        elif key == "app_power_off_hold_ms":
+            events.append((t, key, int(value), index))
         elif key == "panic":
             events.append((t, "panic", True, index))
         elif key == "dfu":
@@ -174,7 +177,7 @@ def boot_config(scenario, start, stop_ms, reset, boot_index, wake_ctx=None):
              f"sd {SD_STATES[level_at(events, initial, 'sd', start)]} {int(initial.get('sd_ready_ms', 0))}"]
     codes = {"button": EV_BUTTON, "charger": EV_CHARGER, "vin": EV_VIN, "battery_mv": EV_BATTERY,
              "connected": EV_CONNECTED, "sd": EV_SD, "panic": EV_PANIC,
-             "app_mute": EV_APP_MUTE, "dfu": EV_DFU}
+             "app_mute": EV_APP_MUTE, "dfu": EV_DFU, "app_power_off_hold_ms": EV_APP_POWER_OFF_HOLD}
     for t, kind, value in events:
         if kind == "power" or not start <= t < start + stop_ms:
             continue
