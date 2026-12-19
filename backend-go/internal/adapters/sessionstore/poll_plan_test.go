@@ -79,7 +79,7 @@ func TestSessionPollPlans(t *testing.T) {
 	// Session 63 has an authorized Soniox reservation for owner 64.
 	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false)
 	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL)
-	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
+	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32, time.Time{}, "", "")
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
 }

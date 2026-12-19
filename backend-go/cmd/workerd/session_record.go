@@ -110,7 +110,8 @@ func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, un
 // promote records the promotion of every finished recording whose latest
 // revision is published, so it summarizes without the idle wait.
 func (s *sessionRuntime) promote(ctx context.Context) error {
-	targets, err := s.store.PromotionTargets(ctx, 32)
+	const page = 32
+	targets, err := s.store.PromotionTargets(ctx, page, s.promotionAfter)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,14 @@ func (s *sessionRuntime) promote(ctx context.Context) error {
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			_, err := s.store.PromoteFinished(work, scope.Admitting(), target.ID, target.Finish)
+			promoted, err := s.store.PromoteFinished(work, scope.Admitting(), target.ID, target.Finish)
+			if err == nil && !promoted {
+				// Leave the Finish intact. Seek past refused rows even if a whole page is marked.
+				s.promotionAfter = target.PromotionCursor
+				if s.promotionRetry.IsZero() {
+					s.promotionRetry = time.Now().Add(time.Minute)
+				}
+			}
 			return err
 		})
 		cancel()
@@ -126,6 +134,12 @@ func (s *sessionRuntime) promote(ctx context.Context) error {
 			s.observeStep("promote", err)
 			passErr = errors.Join(passErr, err)
 		}
+	}
+	// Never wrap mid-page traversal. Revisit skipped rows after the cooldown
+	// with the same live marker, deletion and Finish checks.
+	if len(targets) < page && !s.promotionRetry.IsZero() && !time.Now().Before(s.promotionRetry) {
+		s.promotionAfter = sessionstore.PromotionCursor{}
+		s.promotionRetry = time.Time{}
 	}
 	return passErr
 }

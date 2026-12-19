@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -102,7 +104,70 @@ func TestRetainedNativePublicationAndPromotion(t *testing.T) {
 		return err
 	})
 	f.setRetention(false, nil)
+	f.runtime.promotionRetry = time.Now().Add(-time.Second)
+	if err := f.runtime.promote(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.runtime.promote(ctx); err != nil || !f.state().finished || f.ops["record/write"] != 1 {
 		t.Fatalf("rollback: %v", err)
+	}
+}
+
+func TestFinishPromotionSkipsRetainedPageAndRetries(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", f.uid); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(f.finish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 33 {
+		id := fmt.Sprintf("r%02d", i)
+		fields := map[string]any{"record_lane_owner": "batch_live_v1"}
+		if i < 32 {
+			fields["retained_without_transcription_at"] = nil
+		}
+		if _, err := f.db.Raw.Doc("users/"+f.uid+"/conversations/"+id).Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.pool.Exec(ctx, `INSERT INTO sessions
+            (uid,session_id,conversation_id,target_conversation_id,kind,finish,revision,flushed,
+             capture_start_s,capture_end_s,last_chunk_at)
+            VALUES ($1,$2,$2,$2,'native_record',$3,1,1,1,2,to_timestamp($4))`, f.uid, id, raw, float64(100+i))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 5; i++ {
+		err := f.runtime.promote(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i >= 2 && f.count("SELECT count(*) FROM sessions WHERE finished_at IS NOT NULL AND session_id='r32'") != 1 {
+			t.Fatal("eligible row starved")
+		}
+		if f.count("SELECT count(*) FROM sessions WHERE finished_at IS NOT NULL AND session_id!='r32'") != 0 {
+			t.Fatal("promoted a marked row")
+		}
+	}
+	for _, id := range []string{"r00", "r01"} {
+		if _, err := f.db.Raw.Doc("users/"+f.uid+"/conversations/"+id).Set(ctx, map[string]any{"record_lane_owner": "batch_live_v1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE session_id='r01'"); err != nil {
+		t.Fatal(err)
+	}
+	f.runtime.promotionRetry = time.Now().Add(-time.Second)
+	for range 2 {
+		if err := f.runtime.promote(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions WHERE finished_at IS NOT NULL AND session_id IN ('r00','r32')") != 2 ||
+		f.count("SELECT count(*) FROM sessions WHERE finished_at IS NOT NULL") != 2 {
+		t.Fatal("incorrect rollback or deletion")
 	}
 }

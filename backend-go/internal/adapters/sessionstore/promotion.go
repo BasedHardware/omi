@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,24 +20,31 @@ const promotionDue = `s.kind='native_record' AND s.finish IS NOT NULL AND s.fini
 // PromotionTarget is a finished recording due for promotion, with the Finish
 // it was listed under.
 type PromotionTarget struct {
-	UID, ID string
-	Finish  session.Finish
+	PromotionCursor
+	Finish session.Finish
 }
 
-const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + `
+// PromotionCursor follows the promotion index, including ties across tenants.
+type PromotionCursor struct {
+	LastChunk time.Time
+	UID, ID   string
+}
+
+const promotionTargetsSQL = `SELECT uid,session_id,finish,last_chunk_at FROM sessions s WHERE ` + promotionDue + `
+ AND (last_chunk_at,uid,session_id) > ($2,$3,$4)
 		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
 
 // PromotionTargets lists finished, drained and published native recordings
 // whose Finish has not been promoted.
-func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTarget, error) {
-	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit)
+func (s *Store) PromotionTargets(ctx context.Context, limit int, after PromotionCursor) ([]PromotionTarget, error) {
+	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit, after.LastChunk, after.UID, after.ID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PromotionTarget, error) {
 		var out PromotionTarget
 		var raw []byte
-		if err := row.Scan(&out.UID, &out.ID, &raw); err != nil {
+		if err := row.Scan(&out.UID, &out.ID, &raw, &out.LastChunk); err != nil {
 			return out, err
 		}
 		if json.Unmarshal(raw, &out.Finish) != nil {

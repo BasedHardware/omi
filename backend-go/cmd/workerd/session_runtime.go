@@ -39,7 +39,10 @@ type sessionRuntime struct {
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
-	nativeRecord      bool
+	nativeRecord bool
+	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
+	promotionAfter    sessionstore.PromotionCursor
+	promotionRetry    time.Time
 	outbox            batchfollow.SessionOutbox
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
