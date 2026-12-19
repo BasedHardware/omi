@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
@@ -82,15 +83,22 @@ def wake_coalesce_enabled() -> bool:
     settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
     follow-up. Read per call, so a change applies at the next wake without a restart. C1 and C4 (writes to owed
     work, the probed follow-up) need ``on``; ``passes`` turns on only C2 and C3 (``pass_wakes_coalesced``)."""
-    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+    if _wake_coalesce_passes():
         return False
     return default_off(WAKE_COALESCE_ENV)
+
+
+def _wake_coalesce_passes() -> bool:
+    passes = os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES
+    if passes:
+        record_evaluation(WAKE_COALESCE_ENV, True)  # default_off never sees this value
+    return passes
 
 
 def pass_wakes_coalesced() -> bool:
     """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
     leaves C1 and C4 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
-    return os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES or wake_coalesce_enabled()
+    return _wake_coalesce_passes() or wake_coalesce_enabled()
 
 
 def commit_lease_renewal_enabled() -> bool:

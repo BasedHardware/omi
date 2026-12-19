@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from google.api_core.exceptions import NotFound, PermissionDenied
 
-from config import reliability_experiments
+from config import conversations_v3, reliability_experiments
 from config.conversations_v3 import WAKE_COALESCE_ENV, pass_wakes_coalesced, wake_coalesce_enabled
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
@@ -642,7 +642,10 @@ def test_the_builders_own_wakes_never_probe(tasks, late):
 def test_passes_coalesces_only_the_builders_own_wakes(tasks, marks, late, monkeypatch):
     """``passes`` (the reconcile runtime's first stage): C2 and C3 on; C1 and C4 stay with the writers' own ``on``."""
     monkeypatch.setenv(WAKE_COALESCE_ENV, 'passes')
+    evaluations = []
+    monkeypatch.setattr(conversations_v3, 'record_evaluation', lambda name, on: evaluations.append((name, on)))
     assert pass_wakes_coalesced() and not wake_coalesce_enabled()
+    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2  # the canary is visible in omi_flag_evaluations_total
     assert wake_coalesce.OrdinaryWakes(derive=False).coalesce  # C2
     assert wake_coalesce.continuation_name('unvisited', 'token') == {'continuation': 'unvisited'}  # C3
     marks.owed_since = NOW - timedelta(minutes=5)
