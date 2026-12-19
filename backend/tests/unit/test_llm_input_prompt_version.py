@@ -121,10 +121,11 @@ PINNED: dict[str, dict[str, str]] = {
     # Refreshed in place (CONVERSATIONS_V3_QUALITY_GUARDS): the guarded prompt is read only by
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
-    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed), and
-    # when extract_memories_from_text extended its gateway request_timeout inside background Flex scopes
-    # (client transport deadline only; prompt text and output are unchanged).
-    'l1': {'l1-1': '613927ec85253b7f7915633074edf6afd95fce7f0b1c9ba804a1f63f3cb7612e'},
+    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
+    # Removed unused model classes only. L1 prompt inputs and output schema are unchanged.
+    # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
+    # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {'l1-1': '200d08de1761e19c8748ee474394b58677bf2af83aeb3edf93e90ddcccb5cb2a'},
 }
 
 

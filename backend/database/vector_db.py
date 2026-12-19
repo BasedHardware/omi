@@ -528,50 +528,6 @@ class VectorCandidateQueryResult:
     rejected_count: int = 0
 
 
-@_off_when_pinecone_disabled(_none)
-@_account_external_data_write
-def upsert_memory_vector(
-    uid: str,
-    memory_id: str,
-    content: str,
-    category: str,
-    subject_entity_id: str | None = None,
-    projection_metadata: Dict[str, Any] | None = None,
-) -> List[float] | None:
-    """
-    Upsert a memory embedding to Pinecone.
-    """
-    if index is None:
-        logger.warning('Pinecone index not initialized, skipping memory vector upsert')
-        return None
-
-    vector = embeddings.embed_query(content)
-    metadata: Dict[str, Any] = {
-        "uid": uid,
-        "memory_id": memory_id,
-        "category": category,
-        "created_at": int(datetime.now(timezone.utc).timestamp()),
-    }
-    metadata.update(
-        strip_null_metadata_values(
-            projection_metadata
-            or projection_repair.projection_metadata_for_fact(
-                {'id': memory_id, 'category': category, 'subject_entity_id': subject_entity_id, 'status': 'accepted'}
-            )
-        )
-    )
-    if subject_entity_id:
-        metadata["subject_entity_id"] = subject_entity_id
-    data: VectorRecordDoc = {
-        "id": f'{uid}-{memory_id}',
-        "values": vector,
-        "metadata": metadata,
-    }
-    res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(vectors=[data], namespace=MEMORIES_NAMESPACE)
-    logger.info(f'upsert_memory_vector {memory_id} {res}')
-    return vector
-
-
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_memory_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:

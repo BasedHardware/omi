@@ -28,7 +28,7 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
                                .listend_receiver_image, .listend_install_run)) ==
        ($defaults | del(.mode, .helm_revision, .listend_source_sha, .listend_image,
                          .listend_receiver_image, .listend_install_run)))
-  and (if $i.mode == "listend-edge-one" or $i.mode == "listend-edge-zero" then
+  and (if $i.mode == "listend-edge-one" or $i.mode == "listend-edge-zero" or $i.mode == "listend-image" then
          ($i.helm_revision | test("^[1-9][0-9]{0,8}\\z"))
          and ($i.listend_source_sha | test("^[0-9a-f]{40}\\z"))
          and ($i.listend_image | test("^gcr[.]io/based-hardware/listend@sha256:[0-9a-f]{64}\\z"))
