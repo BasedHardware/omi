@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +63,79 @@ func TestRetainedNativeAdmissionAndGrant(t *testing.T) {
 			t.Fatal("authorized retained recording")
 		}
 		return err
+	})
+}
+
+func TestRetainedWhileGrantWaitsForChunk(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
+		t.Fatal("admit")
+	}
+	leases, err := f.store.Claim(ctx, session.GPU, 1, 400, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim: %v", err)
+	}
+	h := leases[0]
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			if rollbackErr := tx.Rollback(t.Context()); rollbackErr != nil {
+				t.Error(rollbackErr)
+			}
+		}
+	}()
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM session_chunks WHERE uid=$1 FOR UPDATE", f.uid); err != nil {
+		t.Fatal(err)
+	}
+	f.scope(func(a queue.Admitting) error {
+		result := make(chan error, 1)
+		go func() {
+			ok, grantErr := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation())
+			if ok {
+				grantErr = errors.New("granted after retention")
+			}
+			result <- grantErr
+		}()
+		for {
+			var blocked bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
+				WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+				return err
+			}
+			if blocked {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		f.setRetention(true, nil)
+		released = true
+		if err := tx.Rollback(ctx); err != nil {
+			return err
+		}
+		return <-result
+	})
+	if f.count("SELECT count(*) FROM session_chunks WHERE authorized_at IS NOT NULL") != 0 {
+		t.Fatal("refused grant left a paid reservation")
+	}
+	// An unmarked retry can still win exactly once. A later marker vetoes dispatch.
+	f.setRetention(false, nil)
+	f.scope(func(a queue.Admitting) error {
+		for _, want := range []bool{true, false} {
+			if ok, err := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation()); err != nil || ok != want {
+				t.Fatalf("retry: %t %v", ok, err)
+			}
+		}
+		f.setRetention(true, false)
+		if ok, err := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation()); err != nil || ok {
+			t.Fatalf("dispatch: %t %v", ok, err)
+		}
+		return nil
 	})
 }
 

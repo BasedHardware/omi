@@ -226,11 +226,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	if allowed, err := s.computeAllowed(ctx, a, key, token); err != nil || !allowed {
-		return false, err
+	query := authorizeSQL
+	if s.NativeDocs != nil {
+		query += " AND s.kind <> 'native_record'"
 	}
-	tag, err := s.pool.Exec(ctx, authorizeSQL, a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	tag, err := s.pool.Exec(ctx, query, a.Tenant(), key, token)
+	if err != nil || tag.RowsAffected() != 0 || s.NativeDocs == nil {
+		return tag.RowsAffected() == 1, err
+	}
+	return s.authorizeNative(ctx, a, key, token)
 }
 
 const recheckGPUSQL = `SELECT EXISTS (

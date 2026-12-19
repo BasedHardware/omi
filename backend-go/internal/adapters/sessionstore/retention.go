@@ -47,8 +47,40 @@ func (s *Store) checkTargets(ctx context.Context, a queue.Admitting, targets []s
 	})
 }
 
-// Do not grant a new paid call on a recording marked after admission.
-// Settlement of existing receipts deliberately never enters this path.
+// Wait for the reservation lock before taking the Firestore snapshot. The
+// final update checks the lease, policy and same target again after that I/O.
+// A marker after the snapshot can still race SQL commit, so dispatch rechecks.
+func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (granted bool, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	const lock = `SELECT s.target_conversation_id FROM session_chunks c, sessions s
+		WHERE s.kind='native_record' AND c.authorized_at IS NULL AND ` + activeComputeReservation + ` FOR UPDATE OF c`
+	var target string
+	err = tx.QueryRow(ctx, lock, a.Tenant(), key, token).Scan(&target)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = s.checkTargets(ctx, a, []string{target}); errors.Is(err, session.ErrRetained) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	const grant = authorizeSQL + ` AND s.kind='native_record' AND s.target_conversation_id=$4`
+	tag, err := tx.Exec(ctx, grant, a.Tenant(), key, token, target)
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, err
+	}
+	err = tx.Commit(ctx)
+	return err == nil, err
+}
+
 func (s *Store) computeAllowed(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
 	if s.NativeDocs == nil {
 		return true, nil
