@@ -1376,7 +1376,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
       return
     }
 
-    NSLog("OMI AppDelegate: Received URL event: %@", urlString)
+    NSLog("OMI AppDelegate: Received URL event: %@", AuthService.callbackRouteForLog(url))
 
     Task { @MainActor in
       if ItemLinkPresenter.shared.receive(url) { return }  // only items/conversation/task/memory hosts
