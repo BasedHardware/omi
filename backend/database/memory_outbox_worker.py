@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1 import transactional as _firestore_transactional  # type: ignore[reportAssignmentType,reportUnknownMemberType]
 
+from database.account_deletion_policy import account_deletion_restorable
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.durable_queue import (
     ProcessOutcome,
@@ -157,6 +158,14 @@ class _ProcessingFailure(Exception):
         self.code = code
 
 
+class _DeletionGrace(Exception):
+    """Owner deletion can still be cancelled, so park the projection work."""
+
+    def __init__(self, *, provider_may_have_changed: bool = False):
+        super().__init__("account_deletion_grace")
+        self.provider_may_have_changed = provider_may_have_changed
+
+
 def run_canonical_memory_outbox_worker_tick(
     *,
     db_client: Any,
@@ -178,6 +187,10 @@ def run_canonical_memory_outbox_worker_tick(
     summary = _empty_summary(uid=uid, config=config)
 
     try:
+        deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+        if account_deletion_restorable(deletion.status):
+            summary["skipped_reason"] = "account_deletion_grace"
+            return summary
         leases = lease_canonical_memory_outbox_events(
             db_client=db_client,
             uid=uid,
@@ -205,6 +218,27 @@ def run_canonical_memory_outbox_worker_tick(
                 lease=lease,
                 side_effects=side_effects,
             )
+        except _DeletionGrace as grace:
+            prior = _enum_value(lease.raw_event.get("status"))
+            grace_patch: Dict[str, Any] = {
+                "status": prior if prior in _DUE_STATUSES else MemoryOutboxStatus.pending.value,
+                "available_at": observed_now + timedelta(seconds=config.base_backoff_seconds),
+                "updated_at": observed_now,
+                "lease_owner": None,
+                "lease_expires_at": None,
+            }
+            if grace.provider_may_have_changed or prior == MemoryOutboxStatus.processing.value:
+                grace_patch["last_error_code"] = _PROVIDER_STATE_RACE_ERROR
+            deferred = _ack_leased_event(
+                db_client=db_client,
+                lease=lease,
+                patch=grace_patch,
+            )
+            if deferred:
+                summary["deferred_for_deletion_grace_count"] += 1
+                return ProcessOutcome.retry("account_deletion_grace", reason="account_deletion_grace")
+            summary["ack_failed_count"] += 1
+            return ProcessOutcome.retry("lease_ownership_lost", reason="lease_ownership_lost")
         except _ProcessingFailure as exc:
             _settle_failure(
                 db_client=db_client,
@@ -471,6 +505,7 @@ def _process_leased_event(
         db_client=db_client,
         uid=requested_uid,
         memory_id=memory_id,
+        event_account_generation=event.account_generation,
     )
     reclaimed_processing_lease = _enum_value(lease.raw_event.get("status")) == MemoryOutboxStatus.processing.value
     repair_authoritative_state = (
@@ -539,20 +574,51 @@ def _deliver_authoritative_projection_state(
 
     state = initial_state
     for attempt in range(_PROVIDER_CONVERGENCE_ATTEMPTS):
-        side_effect_action = _perform_authoritative_side_effect(
-            event=event,
-            side_effects=side_effects,
-            uid=uid,
-            memory_id=memory_id,
-            state=state,
-            use_event_commit_id=use_event_commit_id_on_first_write and attempt == 0,
-        )
+        try:
+            side_effect_action = _perform_authoritative_side_effect(
+                event=event,
+                side_effects=side_effects,
+                uid=uid,
+                memory_id=memory_id,
+                state=state,
+                use_event_commit_id=use_event_commit_id_on_first_write and attempt == 0,
+            )
+        except _ProcessingFailure as failure:
+            # Grace can start between the authority check and the provider adapter.
+            # Its write fence can refuse the operation without a provider attempt.
+            try:
+                deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+            except Exception:
+                raise failure from None
+            if account_deletion_restorable(deletion.status):
+                raise _DeletionGrace(provider_may_have_changed=True) from None
+            if deletion.provider_cleanup_authorized:
+                # A failed response does not prove that the provider rejected
+                # the write. The wipe may already have erased this event, so
+                # compensate here instead of relying on an outbox retry.
+                side_effect_action = _perform_authoritative_side_effect(
+                    event=event,
+                    side_effects=side_effects,
+                    uid=uid,
+                    memory_id=memory_id,
+                    state=_AuthoritativeProjectionState(
+                        account_generation=event.account_generation,
+                        item=None,
+                        projection_writes_blocked=True,
+                    ),
+                    use_event_commit_id=False,
+                )
+                return _ProcessOutcome(settled_reason="account_erasure_cleanup", side_effect_action=side_effect_action)
+            raise
         try:
             observed_state = _load_authoritative_projection_state(
                 db_client=db_client,
                 uid=uid,
                 memory_id=memory_id,
+                event_account_generation=event.account_generation,
             )
+        except _DeletionGrace:
+            raise _DeletionGrace(provider_may_have_changed=True) from None
         except _ProcessingFailure:
             # The provider may already have accepted the write.  A retry must
             # therefore reconcile current state instead of stale-settling the
@@ -669,8 +735,20 @@ def _load_authoritative_projection_state(
     db_client: Any,
     uid: str,
     memory_id: str,
+    event_account_generation: int,
 ) -> _AuthoritativeProjectionState:
     deletion_fence = read_account_deletion_projection_fence(uid, db_client=db_client)
+    if account_deletion_restorable(deletion_fence.status):
+        raise _DeletionGrace()
+    if deletion_fence.provider_cleanup_authorized:
+        # The top-level marker survives erasure of the canonical control and
+        # event. A still-running writer can use the leased identity to remove
+        # its projection without reading or recreating the erased documents.
+        return _AuthoritativeProjectionState(
+            account_generation=event_account_generation,
+            item=None,
+            projection_writes_blocked=True,
+        )
     control = _load_control_state(db_client=db_client, uid=uid)
     item = _load_memory_item(db_client=db_client, uid=uid, memory_id=memory_id)
     if item is not None and item.uid != uid:
@@ -847,6 +925,7 @@ def _empty_summary(*, uid: str, config: CanonicalMemoryOutboxWorkerConfig) -> Di
         "retryable_failure_count": 0,
         "dead_letter_count": 0,
         "ack_failed_count": 0,
+        "deferred_for_deletion_grace_count": 0,
         "actions": [],
         "errors": [],
     }
