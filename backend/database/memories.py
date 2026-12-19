@@ -28,7 +28,6 @@ from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknow
 from utils.memory.index_window_cursor import BookmarkDict, decode_cursor, query_scope
 from utils.observability.fallback import record_fallback
 
-from config.memory_confidence import SOURCE_SIGNAL_CAPTURE_PRIORS
 from config import firestore_read_levers
 from database import memory_ledger, memory_source_index
 from database.released_memory_projection import projected_stream_list
@@ -1479,56 +1478,6 @@ def active_evidence_items(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]
         for item in evidence or []
         if isinstance(item, dict)  # type: ignore[reportUnnecessaryIsInstance]  # defensive: legacy evidence rows may not be dicts
         and item.get('redaction_status', 'active') != 'tombstoned'
-    ]
-
-
-def _source_survival_update(
-    memory: Dict[str, Any],
-    tombstoned_evidence: List[Dict[str, Any]],
-    active_evidence: List[Dict[str, Any]],
-    updated_at: datetime,
-) -> Dict[str, Any]:
-    update_payload: Dict[str, Any] = {
-        'evidence': tombstoned_evidence,
-        'updated_at': updated_at,
-        'redaction_status': 'active',
-    }
-    update_payload.update(
-        confidence_fields_for_evidence(
-            active_evidence,
-            memory.get('subject_attribution', 'unknown'),
-            existing_capture_confidence=memory.get('capture_confidence'),
-        )
-    )
-    return update_payload
-
-
-def _payload_tombstone_update(tombstoned_evidence: List[Dict[str, Any]], updated_at: datetime) -> Dict[str, Any]:
-    return {
-        'content': None,
-        'headline': None,
-        'arguments': {},
-        'evidence': tombstoned_evidence,
-        'invalid_at': updated_at,
-        'redaction_status': 'payload_tombstoned',
-        'updated_at': updated_at,
-    }
-
-
-def _evidence_for_source_ripple(memory: Dict[str, Any], source_id: str, memory_id: str) -> List[Dict[str, Any]]:
-    evidence: List[Any] = memory.get('evidence') or []
-    if evidence or memory.get('memory_id') != source_id:
-        return evidence
-    return [
-        {
-            'evidence_id': f'legacy:{source_id}:{memory_id}',
-            'source_id': source_id,
-            'source_type': 'conversation',
-            'source_signal': 'legacy',
-            'independence_group': source_id,
-            'capture_confidence': SOURCE_SIGNAL_CAPTURE_PRIORS['legacy'],
-            'redaction_status': 'active',
-        }
     ]
 
 
