@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"math/big"
+	"slices"
 	"time"
 )
 
@@ -211,4 +212,47 @@ func sealLabel(o sealOutcome) string {
 		return string(o)
 	}
 	return "other"
+}
+
+// hold is hold_recording: the token is kept and the conversation is never cleared by this
+// socket; repair releases it on proof.
+func (c *custodySession) hold(cid string) {
+	if len(c.failed) < maxSocketRecordings {
+		c.failed[cid] = true
+	} else {
+		c.uploadFailed = true
+	}
+}
+
+// fail is fail_recording: hold, forget the lease, and record the sticky failure marker.
+func (c *custodySession) fail(ctx context.Context, cid string) {
+	c.hold(cid)
+	c.forgetLease(cid)
+	if c.latched() {
+		return
+	}
+	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
+	defer cancel()
+	if err := c.tokens.MarkFailed(call, c.uid, cid); err != nil {
+		c.stopRetained(cid, err)
+		c.m.custodyTokens.WithLabelValues("mark_failed", "error").Inc()
+		return
+	}
+	c.m.custodyTokens.WithLabelValues("mark_failed", "ok").Inc()
+}
+
+func (c *custodySession) forgetLease(cid string) {
+	delete(c.registered, cid)
+	delete(c.renewFailed, cid)
+	delete(c.lateAppends, cid)
+	delete(c.renewedAt, cid)
+}
+
+func (c *custodySession) requestClose(cid string) {
+	if slices.Contains(c.closeRequests, cid) {
+		return
+	}
+	if len(c.closeRequests) < maxSocketRecordings {
+		c.closeRequests = append(c.closeRequests, cid)
+	}
 }

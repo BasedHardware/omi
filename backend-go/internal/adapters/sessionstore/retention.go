@@ -89,3 +89,25 @@ func (s *Store) finishAllowed(ctx context.Context, a queue.Admitting, id, finish
 	}
 	return err == nil, err
 }
+
+func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (out admittedUpload, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	out, err = s.recordUpload(ctx, tx, a.Tenant(), handle, chunks, details, plan)
+	if err != nil {
+		return out, err
+	}
+	if details.Kind == session.NativeRecord {
+		// A replay can name an existing chunk. Check its persisted binding.
+		if err = s.CheckNative(ctx, a, out.chunks); err != nil {
+			return admittedUpload{}, err
+		}
+	}
+	if err = s.fence(ctx, tx, handle, details.AcceptBy); err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
+}

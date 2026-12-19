@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -50,33 +51,33 @@ type sessionRecordWire struct {
 // returns the admitted kind, or the refusal status. Malformed evidence is
 // 422 whether or not record kinds are enabled; well-formed record evidence
 // is 403 while they are off.
-func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int) {
+func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire) (session.Kind, int, string) {
 	kind, known := w.Kind.Normalize()
 	if !known {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_kind"
 	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
-			return "", http.StatusUnprocessableEntity
+			return "", http.StatusUnprocessableEntity, "record_external_evidence"
 		}
-		return kind, 0
+		return kind, 0, ""
 	}
 	if _, ok := rules.MergeRanges(nil, w.RecordRanges); !ok || len(w.RecordRanges) == 0 {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_invalid_ranges"
 	}
 	if f := w.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
 		!slices.ContainsFunc(w.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_invalid_finish"
 	}
 	if kind == session.NativeRecord && slices.ContainsFunc(chunks, func(c sessionAudioWire) bool {
 		return c.Meta.ConversationID == "" || c.Meta.UntrustedCapture
 	}) {
-		return "", http.StatusUnprocessableEntity
+		return "", http.StatusUnprocessableEntity, "record_target"
 	}
 	if !enabled {
-		return "", http.StatusForbidden
+		return "", http.StatusForbidden, ""
 	}
-	return kind, 0
+	return kind, 0, ""
 }
 
 // recordPublisher publishes sessions by kind and promotes finished
@@ -137,4 +138,24 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int, string) {
+	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
+		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
+		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
+	if !details.ValidManifest() {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_evidence"
+	}
+	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_content"
+	}
+	for _, key := range wire.Keys {
+		if !sessionstore.ValidKey(key) {
+			return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_key"
+		}
+	}
+	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
+	details.Kind = kind
+	return details, refusal, detail
 }
