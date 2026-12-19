@@ -212,8 +212,8 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
     """Count the approved large stocks in fixed, exhaustive ID ranges.
 
     One read-only transaction pins every range to the same Firestore snapshot.
-    Each aggregation disables retries, so one stock can issue at most the six
-    declared count requests, including transport failures.
+    Each aggregation disables retries, so one stock can issue at most the
+    number of count requests declared for its ranges, including transport failures.
     """
 
     ranges = COUNT_PARTITION_RANGES_BY_KEY[key]
