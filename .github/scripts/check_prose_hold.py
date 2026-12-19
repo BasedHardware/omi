@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-_FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 
 _HOLD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -21,8 +21,29 @@ _HOLD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _HOLD_LIFTED_RE = re.compile(r"(?im)^[ \t]*HOLD_LIFTED:[ \t]*\S+")
 
 
+def _strip_fenced_blocks(text: str) -> str:
+    kept: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for line in text.splitlines(keepends=True):
+        if fence_char is None:
+            match = _FENCE_OPEN_RE.match(line)
+            if match:
+                marker = match.group(1)
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+            kept.append(line)
+        else:
+            stripped = line.strip()
+            if len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                fence_char = None
+                fence_len = 0
+    return "".join(kept)
+
+
 def _strip_code(text: str) -> str:
-    without_fences = _FENCED_CODE_RE.sub("", text)
+    without_fences = _strip_fenced_blocks(text)
     return _INLINE_CODE_RE.sub("", without_fences)
 
 

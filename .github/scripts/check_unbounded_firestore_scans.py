@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _GUARDED_COLLECTIONS = frozenset({"users", "conversations"})
+_COLLECTION_METHODS = frozenset({"collection", "collection_group"})
 _BOUNDING_METHODS = frozenset({"where", "limit", "limit_to_last"})
 _ALLOW_MARKER_RE = re.compile(r"#\s*allow-full-scan:\s*\S+")
 
@@ -34,32 +35,53 @@ def _literal_collection_name(node: ast.Call) -> str | None:
     return None
 
 
-def _unbounded_collection_for_stream(call: ast.Call) -> str | None:
+def _resolve_collection_chain(expr: ast.expr, bindings: dict[str, tuple[str, bool]]) -> tuple[str, bool] | None:
+    """Return `(collection_name, is_bounded)` if *expr* originates from a guarded collection/collection_group."""
+    has_bound = False
+    cur: ast.expr = expr
+    while True:
+        if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):
+            method = cur.func.attr
+            if method in _BOUNDING_METHODS:
+                has_bound = True
+            elif method in _COLLECTION_METHODS:
+                name = _literal_collection_name(cur)
+                if name in _GUARDED_COLLECTIONS:
+                    return (name, has_bound)
+                return None
+            elif method == "document":
+                return None
+            cur = cur.func.value
+        elif isinstance(cur, ast.Name):
+            bound = bindings.get(cur.id)
+            if bound is None:
+                return None
+            col_name, var_bounded = bound
+            return (col_name, has_bound or var_bounded)
+        else:
+            return None
+
+
+def _unbounded_collection_for_stream(call: ast.Call, bindings: dict[str, tuple[str, bool]]) -> str | None:
     """Return the guarded collection name if *call* is an unbounded `.stream()` chain."""
     if not isinstance(call.func, ast.Attribute) or call.func.attr != "stream":
         return None
-    cur: ast.expr = call.func.value
-    has_bound = False
-    while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):
-        method = cur.func.attr
-        if method in _BOUNDING_METHODS:
-            has_bound = True
-        elif method == "collection":
-            name = _literal_collection_name(cur)
-            if name in _GUARDED_COLLECTIONS and not has_bound:
-                return name
-            return None
-        elif method == "document":
-            # Stop at a parent document hop only after checking inner collection.
-            return None
-        cur = cur.func.value
-    return None
+    resolved = _resolve_collection_chain(call.func.value, bindings)
+    if resolved is None:
+        return None
+    col_name, is_bounded = resolved
+    return None if is_bounded else col_name
 
 
 def _has_allow_comment(lines: list[str], start_line: int, end_line: int) -> bool:
-    lo = max(1, start_line - 1)
+    # Accept a preceding-line directive only when that line is comment-only so an
+    # inline comment on an earlier statement cannot silently exempt the next line.
+    if start_line >= 2:
+        prev = lines[start_line - 2]
+        if prev.lstrip().startswith("#") and _ALLOW_MARKER_RE.search(prev):
+            return True
     hi = min(len(lines), end_line)
-    for lineno in range(lo, hi + 1):
+    for lineno in range(max(1, start_line), hi + 1):
         if _ALLOW_MARKER_RE.search(lines[lineno - 1]):
             return True
     return False
@@ -77,19 +99,43 @@ def scan_source(path: str, source: str) -> list[ScanFinding]:
     class _Visitor(ast.NodeVisitor):
         def __init__(self) -> None:
             self._fn_stack: list[str] = ["<module>"]
+            self._bindings_stack: list[dict[str, tuple[str, bool]]] = [{}]
+
+        def _visit_fn(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+            self._fn_stack.append(node.name)
+            self._bindings_stack.append({})
+            self.generic_visit(node)
+            self._bindings_stack.pop()
+            self._fn_stack.pop()
 
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            self._fn_stack.append(node.name)
-            self.generic_visit(node)
-            self._fn_stack.pop()
+            self._visit_fn(node)
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            self._fn_stack.append(node.name)
-            self.generic_visit(node)
-            self._fn_stack.pop()
+            self._visit_fn(node)
+
+        def _record_binding(self, target: ast.expr, value: ast.expr | None) -> None:
+            if not isinstance(target, ast.Name):
+                return
+            bindings = self._bindings_stack[-1]
+            resolved = _resolve_collection_chain(value, bindings) if value is not None else None
+            if resolved is not None:
+                bindings[target.id] = resolved
+            else:
+                bindings.pop(target.id, None)
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            self.visit(node.value)
+            for target in node.targets:
+                self._record_binding(target, node.value)
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            if node.value is not None:
+                self.visit(node.value)
+            self._record_binding(node.target, node.value)
 
         def visit_Call(self, node: ast.Call) -> None:
-            col = _unbounded_collection_for_stream(node)
+            col = _unbounded_collection_for_stream(node, self._bindings_stack[-1])
             if col is not None:
                 start = getattr(node, "lineno", 1)
                 end = getattr(node, "end_lineno", start)

@@ -37,7 +37,7 @@ class ProseHoldGuardTest(unittest.TestCase):
     def test_code_spans_and_fences_do_not_false_positive(self) -> None:
         body = (
             "Adds guard for `DO NOT MERGE`, `HOLD FOR DAVID`, and `## Release hold`.\n\n"
-            "```markdown\n## Release hold\nDO NOT MERGE\n```\n"
+            "```markdown\n## Release hold\nDO NOT MERGE\n````\n"
         )
         self.assertEqual(check_prose_hold.find_prose_holds("ci: add prose-hold lint", body), [])
 
