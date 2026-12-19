@@ -118,32 +118,48 @@ static inline void notify_unpress()
     }
 }
 
+static void queue_tap(uint8_t code);
+
 static inline void notify_tap()
 {
-    final_button_state[0] = SINGLE_TAP;
     LOG_INF("Button single tap");
-    struct bt_conn *conn = get_current_connection_ref();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
-        bt_conn_unref(conn);
-    }
+    queue_tap(SINGLE_TAP);
 }
 
-/* A double tap takes at least four 40-ms button samples. Sixteen slots
- * cover the 2 s capture deadline and the three 100-ms retries even when
- * the sender stalls. Each slot holds its original connection until done. */
+/* A double tap waits up to TAP_FRAME_WAIT_MS for its audio frame. Once a newer double queues, an
+ * older one waits at most TAP_LATE_FRAME_MS from recognition. 600 ms is twice the app's 300 ms
+ * at-rest send lag (fallbackPackets in end_checkpoint.dart), and below the 840 ms minimum between a
+ * double, the next double and a single, so a single never meets two waiting doubles unless both
+ * are still behind an unsent tap. */
+#define TAP_FRAME_WAIT_MS 2000
+#define TAP_LATE_FRAME_MS 600
+
+/* Single and double taps share sixteen slots and are submitted in arrival
+ * order (seq), not slot order: a freed low slot can hold a newer tap. Only
+ * the first tap in line is sent or retried, and each slot holds its original
+ * connection until done. A double tap waits at most 2 s for its audio frame,
+ * or 600 ms from recognition once a newer double queues, and a single queued
+ * behind it releases it at once, so two doubles are released together only
+ * while both wait behind an unsent tap. Under persistent failure the queue
+ * drains one tap per 300 ms after any frame wait, so sustained tapping can
+ * fill every slot: such a tap is logged as queue full and its connection
+ * reference released. */
 enum tap_phase { TAP_FREE, TAP_WAIT_FRAME, TAP_READY, TAP_SENDING };
 struct pending_tap {
     struct bt_conn *conn;
     uint32_t frame;
     uint32_t marker;
     int64_t due;
+    int64_t recognized_ms;
     enum tap_phase phase;
     unsigned retries;
+    uint32_t seq;
+    uint8_t code;
 };
 static struct pending_tap taps[16];
 static struct k_spinlock tap_lock;
 static atomic_t waiting_frames;
+static uint32_t tap_seq;
 static void service_taps(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(tap_work, service_taps);
 
@@ -152,20 +168,79 @@ static bool notify_can_retry(int error)
     return error == -ENOMEM || error == -EAGAIN || error == -ENOBUFS || error == -EBUSY;
 }
 
+/* Under tap_lock: true when no pending tap arrived before seq. */
+static bool tap_is_first(uint32_t seq)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        if (taps[i].phase != TAP_FREE && (int32_t) (taps[i].seq - seq) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Under tap_lock: a single tap must not wait behind a double tap's audio frame. A single comes
+ * at least 680 ms after a double, so that frame is already very late: each waiting double drops
+ * its marker and is sent in turn, ahead of the single. Returns whether any double was released. */
+static bool release_waiting_doubles(void)
+{
+    bool released = false;
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        if (taps[i].phase == TAP_WAIT_FRAME) {
+            atomic_dec(&waiting_frames);
+            taps[i].marker = 0;
+            taps[i].due = k_uptime_get();
+            taps[i].phase = TAP_READY;
+            released = true;
+        }
+    }
+    return released;
+}
+
+/* Under tap_lock: once a newer double queues, an older one waits at most 600 ms (TAP_LATE_FRAME_MS)
+ * from its recognition. One already past that drops its marker and is sent in turn. Returns whether
+ * any double was released. */
+static bool bound_waiting_doubles(void)
+{
+    bool released = false;
+    int64_t now = k_uptime_get();
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        if (taps[i].phase == TAP_WAIT_FRAME) {
+            int64_t late_at = taps[i].recognized_ms + TAP_LATE_FRAME_MS;
+            if (late_at <= now) {
+                atomic_dec(&waiting_frames);
+                taps[i].marker = 0;
+                taps[i].due = now;
+                taps[i].phase = TAP_READY;
+                released = true;
+            } else if (late_at < taps[i].due) {
+                taps[i].due = late_at;
+            }
+        }
+    }
+    return released;
+}
+
 static void send_tap(struct pending_tap *tap, bool ordered)
 {
-    uint8_t payload[12] = {DOUBLE_TAP};
+    /* Built from the slot: press and release rewrite final_button_state, so only its size is used.
+     * A single tap is its code and a zero word; a double tap appends its marker. */
+    uint8_t payload[12] = {tap->code};
     sys_put_le32(tap->marker, payload + 8);
-    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    uint16_t len = tap->code == DOUBLE_TAP ? sizeof(payload) : sizeof(final_button_state);
+    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, len);
     if (ordered && tap->marker) {
         /* Try the same short retries as audio while the pusher still owns the order. */
         for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
             k_sleep(K_MSEC(1));
-            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, len);
         }
     }
     if (err) {
-        LOG_WRN("Double tap notify attempt %u failed: %d", 1 + tap->retries, err);
+        LOG_WRN("%s tap notify attempt %u failed: %d",
+                tap->code == DOUBLE_TAP ? "Double" : "Single",
+                1 + tap->retries,
+                err);
     }
     struct bt_conn *release = NULL;
     k_spinlock_key_t key = k_spin_lock(&tap_lock);
@@ -182,9 +257,9 @@ static void send_tap(struct pending_tap *tap, bool ordered)
     k_spin_unlock(&tap_lock, key);
     if (release) {
         bt_conn_unref(release);
-    } else {
-        k_work_reschedule(&tap_work, K_NO_WAIT);
     }
+    /* Run the retry, or the tap queued behind this one. */
+    k_work_reschedule(&tap_work, K_NO_WAIT);
 }
 
 static void service_taps(struct k_work *work)
@@ -194,7 +269,8 @@ static void service_taps(struct k_work *work)
         struct pending_tap *tap = &taps[i];
         bool send = false, expired = false;
         k_spinlock_key_t key = k_spin_lock(&tap_lock);
-        if (tap->phase == TAP_READY || tap->phase == TAP_WAIT_FRAME) {
+        /* A tap behind an unsent one waits; sending that one reschedules this work. */
+        if ((tap->phase == TAP_READY || tap->phase == TAP_WAIT_FRAME) && tap_is_first(tap->seq)) {
             if (tap->due <= k_uptime_get()) {
                 expired = tap->phase == TAP_WAIT_FRAME;
                 if (expired) {
@@ -220,57 +296,85 @@ static void service_taps(struct k_work *work)
 }
 
 /* Sender owns packet_next_index. Resolve immediately after the matching
- * frame and before dequeuing subsequent audio on the same ATT bearer. */
+ * frame and before dequeuing subsequent audio on the same ATT bearer.
+ * Waiting doubles resolve oldest first. One behind an unsent tap cannot be
+ * ordered against this frame: it drops its marker and waits its turn. */
 void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_t next_packet)
 {
-    if (!atomic_get(&waiting_frames)) {
-        return;
-    }
-    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
-        struct pending_tap *tap = &taps[i];
+    while (atomic_get(&waiting_frames)) {
+        struct pending_tap *tap = NULL;
         k_spinlock_key_t key = k_spin_lock(&tap_lock);
-        bool reached = tap->phase == TAP_WAIT_FRAME && (int32_t) (frame - tap->frame) >= 0;
-        if (reached) {
-            atomic_dec(&waiting_frames);
+        for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+            if (taps[i].phase == TAP_WAIT_FRAME && (int32_t) (frame - taps[i].frame) >= 0 &&
+                (!tap || (int32_t) (taps[i].seq - tap->seq) < 0)) {
+                tap = &taps[i];
+            }
+        }
+        if (!tap) {
+            k_spin_unlock(&tap_lock, key);
+            return;
+        }
+        atomic_dec(&waiting_frames);
+        bool first = tap_is_first(tap->seq);
+        if (first) {
             tap->marker = end_checkpoint_marker(sent && tap->conn == conn && tap->frame == frame, next_packet);
             tap->phase = TAP_SENDING;
+        } else {
+            tap->marker = 0;
+            tap->due = k_uptime_get();
+            tap->phase = TAP_READY;
         }
         k_spin_unlock(&tap_lock, key);
-        if (reached) {
+        if (first) {
             send_tap(tap, true);
         }
     }
 }
 
-static void notify_double_tap(void)
+static void queue_tap(uint8_t code)
 {
-    final_button_state[0] = DOUBLE_TAP;
+    final_button_state[0] = code;
     struct bt_conn *conn = get_current_connection_ref();
     if (!conn) {
         return;
     }
-    bool streaming = transport_audio_streaming(conn);
+    bool streaming = code == DOUBLE_TAP && transport_audio_streaming(conn);
     k_spinlock_key_t key = k_spin_lock(&tap_lock);
+    /* A double tap keeps its frame even behind an unsent tap: button_audio_frame() gives it the
+     * marker only if it is first in line when that frame goes out. */
     uint32_t frame = streaming ? mic_capture_frame() : 0;
     for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
         if (taps[i].phase == TAP_FREE) {
+            bool released = code == SINGLE_TAP ? release_waiting_doubles() : bound_waiting_doubles();
             if (frame) {
                 atomic_inc(&waiting_frames);
             }
+            int64_t now = k_uptime_get();
             taps[i] = (struct pending_tap){
                 .conn = conn,
                 .frame = frame,
-                .due = k_uptime_get() + (frame ? 2000 : 0),
+                .due = now + (frame ? TAP_FRAME_WAIT_MS : 0),
+                .recognized_ms = now,
                 .phase = frame ? TAP_WAIT_FRAME : TAP_READY,
+                .seq = tap_seq++,
+                .code = code,
             };
             k_spin_unlock(&tap_lock, key);
+            if (released) {
+                LOG_WRN("Double tap capture released for a %s tap", code == SINGLE_TAP ? "single" : "newer double");
+            }
             k_work_reschedule(&tap_work, K_NO_WAIT);
             return;
         }
     }
     k_spin_unlock(&tap_lock, key);
-    LOG_ERR("Double tap queue full");
+    LOG_ERR("%s tap queue full", code == DOUBLE_TAP ? "Double" : "Single");
     bt_conn_unref(conn);
+}
+
+static void notify_double_tap(void)
+{
+    queue_tap(DOUBLE_TAP);
 }
 
 static inline void notify_long_tap()
