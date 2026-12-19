@@ -142,6 +142,14 @@ enum DefaultsKey: String {
   /// Silent Type: a dictation still types into the focused app, but the turn is
   /// never written to the chat transcript. Absent means off.
   case shortcutSilentTypeEnabled = "shortcut_silentTypeEnabled"
+  /// Open-on-click notch: hovering the closed notch only peeks it; a click expands it. Absent means off.
+  case shortcutNotchOpensOnClick = "shortcut_notchOpensOnClick"
+  /// The open notch shows the compact panel (listening status and tasks). Absent means off.
+  case shortcutNotchCompactPanel = "shortcut_notchCompactPanel"
+  /// What the compact panel's power button puts back (`NotchPowerControl`), as a string array.
+  case shortcutNotchPowerRestore = "shortcut_notchPowerRestore"
+  /// What the compact panel's custom button does (`NotchCustomButtonAction` raw value).
+  case shortcutNotchCustomButton = "shortcut_notchCustomButton"
   /// Ambient capture mutes its microphone contribution while a dictation app (Wispr Flow,
   /// superwhisper, macOS Dictation) holds the mic. Absent means on.
   case transcriptionIgnoreDictationApps = "transcription_ignoreDictationApps"
@@ -314,6 +322,7 @@ extension UserDefaults {
   func bool(forKey key: DefaultsKey) -> Bool { bool(forKey: key.rawValue) }
   func integer(forKey key: DefaultsKey) -> Int { integer(forKey: key.rawValue) }
   func double(forKey key: DefaultsKey) -> Double { double(forKey: key.rawValue) }
+  func stringArray(forKey key: DefaultsKey) -> [String]? { stringArray(forKey: key.rawValue) }
   func string(forKey key: ScopedDefaultsKey) -> String? { string(forKey: key.rawValue) }
   func data(forKey key: ScopedDefaultsKey) -> Data? { data(forKey: key.rawValue) }
   func bool(forKey key: ScopedDefaultsKey) -> Bool { bool(forKey: key.rawValue) }

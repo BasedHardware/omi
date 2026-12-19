@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-notch-open-before.png",
+      "platform": "desktop-macos",
+      "description": "Open notch with Compact notch panel off (current layout)",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-desktop-macos-notch-compact-panel-wide.png",
+      "platform": "desktop-macos",
+      "description": "Open notch with Compact notch panel on, Omi off and no tasks (left box fills the panel)",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
