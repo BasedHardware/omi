@@ -477,6 +477,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
             },
         )
 
@@ -705,6 +706,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
                 "desktop-changelog-data",
                 "mobile-changelog-data",
                 "deferred-work-markers",
