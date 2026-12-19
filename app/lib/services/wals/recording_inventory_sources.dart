@@ -48,7 +48,7 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
       return decoded is List && !decoded.any(invalid) ? _Decoded([], null) : _Decoded([], 'invalid_schema');
     }
     if (kind == 'ring_custody') {
-      if (name.startsWith('legacy_receipts_') && (name.endsWith('.json') || name.endsWith('.json.tmp'))) {
+      if (name.startsWith('legacy_receipts_') && (name.endsWith('.json') || name.endsWith('.json.tmp') || name.endsWith('.json.recovery.tmp'))) {
         return _decodeLegacyReceipts(decoded);
       }
       return _decodeRingReferences(decoded);

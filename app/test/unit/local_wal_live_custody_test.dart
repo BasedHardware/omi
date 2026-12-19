@@ -151,7 +151,7 @@ void main() {
     final recovered = await PendantCustodyStore(directoryProvider: () async => custodyDir).load('dev');
     expect(recovered?.durableSeq, 0);
     expect(await (await quarantine.list().single as File).readAsString(), torn);
-    expect(await File('${checkpoint.path}.tmp').exists(), isFalse);
+    expect(await File('${checkpoint.path}.recovery.tmp').exists(), isFalse);
   });
 
   for (final nextCodec in [BleAudioCodec.opus, BleAudioCodec.opusFS320]) {

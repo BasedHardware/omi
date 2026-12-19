@@ -1,3 +1,4 @@
+// Recover torn ring custody files without granting permission to skip audio.
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,13 +18,20 @@ Future<Object?> readRingMetadata(File file, Map<String, Object?> Function() empt
     // recover a frontier, receipt or ADVANCE authority from a partial record.
     final quarantine = await Directory('${file.parent.path}.quarantine').create(recursive: true);
     await File('${quarantine.path}/${sha256.convert(bytes)}.bad').writeAsBytes(bytes, flush: true);
+    // A different store may have completed a save while the backup flushed.
+    final current = await file.readAsBytes();
+    if (current.length != bytes.length || sha256.convert(current) != sha256.convert(bytes)) {
+      return jsonDecode(utf8.decode(current));
+    }
     final replacement = empty();
-    final tmp = File('${file.path}.tmp');
+    final tmp = File('${file.path}.recovery.tmp');
     await tmp.writeAsString(jsonEncode(replacement), flush: true);
     await tmp.rename(file.path);
     Logger.debug('Ring metadata: quarantined malformed JSON and reset local proof');
     try {
-      recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.partialDecode, outcome: ApiFallbackOutcome.degraded));
+      recordFallback(
+        const ApiFallbackEvent(reason: ApiFallbackReason.partialDecode, outcome: ApiFallbackOutcome.degraded),
+      );
     } catch (_) {
       // Analytics may be unavailable during startup.
     }
