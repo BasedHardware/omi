@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "यह ऑफ़र अब उपलब्ध नहीं है।",
     "shopifyClaimInvalid": "यह लिंक अमान्य है। मूल लिंक के लिए अपना ऑर्डर ईमेल देखें।",
     "shopifyClaimFailed": "Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।",
-    "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।"
+    "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।",
+    "savedRecordingsToCustomStt": "सहेजी गई रिकॉर्डिंग मेरे STT सर्वर पर भेजें",
+    "savedRecordingsToCustomSttDescription": "फ़ोन से दूर बनी रिकॉर्डिंग अपने आप सिंक होती हैं और Omi के बजाय आपके अपने प्रतिलेखन सर्वर पर जाती हैं। स्वतः सिंक ज़रूरी है।",
+    "savedRecordingsTranscriptsToOmi": "उनके प्रतिलेख Omi को भी भेजें",
+    "savedRecordingsTranscriptsToOmiDescription": "बंद: इन रिकॉर्डिंग की कोई भी जानकारी Omi तक नहीं पहुँचती। चालू: प्रतिलेख (ऑडियो नहीं) आपकी Omi बातचीत में जोड़ा जाता है।"
 }

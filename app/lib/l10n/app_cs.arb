@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Tato nabídka již není dostupná.",
     "shopifyClaimInvalid": "Tento odkaz je neplatný. Původní odkaz najdete v e-mailu s objednávkou.",
     "shopifyClaimFailed": "Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.",
-    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}."
+    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}.",
+    "savedRecordingsToCustomStt": "Posílat uložené nahrávky na můj STT server",
+    "savedRecordingsToCustomSttDescription": "Nahrávky pořízené mimo telefon se synchronizují automaticky a jdou na váš vlastní přepisovací server místo do Omi. Vyžaduje automatickou synchronizaci.",
+    "savedRecordingsTranscriptsToOmi": "Posílat do Omi také jejich přepisy",
+    "savedRecordingsTranscriptsToOmiDescription": "Vypnuto: nic z těchto nahrávek se do Omi nedostane. Zapnuto: přepis (ne zvuk) se přidá do vašich konverzací v Omi."
 }

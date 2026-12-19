@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "Ова понуда више није доступна.",
     "shopifyClaimInvalid": "Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.",
     "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
-    "shopifyClaimSuccess": "Omi Pro је активан до {date}."
+    "shopifyClaimSuccess": "Omi Pro је активан до {date}.",
+    "savedRecordingsToCustomStt": "Шаљи сачуване снимке на мој STT сервер",
+    "savedRecordingsToCustomSttDescription": "Снимци направљени даље од телефона синхронизују се аутоматски и иду на ваш сопствени сервер за препис уместо на Omi. Потребна је аутоматска синхронизација.",
+    "savedRecordingsTranscriptsToOmi": "Шаљи и њихове преписе на Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Искључено: ништа о овим снимцима не стиже до Omi. Укључено: препис (не звук) додаје се вашим Omi разговорима."
 }

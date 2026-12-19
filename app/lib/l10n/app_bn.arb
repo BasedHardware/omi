@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "এই অফারটি আর উপলব্ধ নেই।",
     "shopifyClaimInvalid": "এই লিংকটি অবৈধ। মূল লিংকের জন্য আপনার অর্ডার ইমেল দেখুন।",
     "shopifyClaimFailed": "Omi Pro সক্রিয় করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
-    "shopifyClaimSuccess": "Omi Pro {date} পর্যন্ত সক্রিয়।"
+    "shopifyClaimSuccess": "Omi Pro {date} পর্যন্ত সক্রিয়।",
+    "savedRecordingsToCustomStt": "সংরক্ষিত রেকর্ডিং আমার STT সার্ভারে পাঠান",
+    "savedRecordingsToCustomSttDescription": "ফোন থেকে দূরে থাকা অবস্থায় করা রেকর্ডিং স্বয়ংক্রিয়ভাবে সিঙ্ক হয় এবং Omi-এর বদলে আপনার নিজের ট্রান্সক্রিপশন সার্ভারে যায়। স্বয়ংক্রিয় সিঙ্ক প্রয়োজন।",
+    "savedRecordingsTranscriptsToOmi": "এগুলোর ট্রান্সক্রিপ্টও Omi-তে পাঠান",
+    "savedRecordingsTranscriptsToOmiDescription": "বন্ধ: এই রেকর্ডিংগুলোর কিছুই Omi-তে যায় না। চালু: ট্রান্সক্রিপ্ট (অডিও নয়) আপনার Omi কথোপকথনে যোগ হয়।"
 }

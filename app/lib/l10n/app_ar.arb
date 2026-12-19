@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "لم يعد هذا العرض متاحًا.",
     "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
-    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}."
+    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
+    "savedRecordingsToCustomStt": "إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي",
+    "savedRecordingsToCustomSttDescription": "تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.",
+    "savedRecordingsTranscriptsToOmi": "إرسال نصوصها إلى Omi أيضًا",
+    "savedRecordingsTranscriptsToOmiDescription": "إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi."
 }

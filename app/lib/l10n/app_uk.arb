@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Ця пропозиція більше недоступна.",
     "shopifyClaimInvalid": "Це посилання недійсне. Перевірте лист про замовлення, щоб знайти оригінальне посилання.",
     "shopifyClaimFailed": "Не вдалося активувати Omi Pro. Будь ласка, спробуйте ще раз.",
-    "shopifyClaimSuccess": "Omi Pro активний до {date}."
+    "shopifyClaimSuccess": "Omi Pro активний до {date}.",
+    "savedRecordingsToCustomStt": "Надсилати збережені записи на мій STT-сервер",
+    "savedRecordingsToCustomSttDescription": "Записи, зроблені далеко від телефона, синхронізуються автоматично й надходять на ваш власний сервер транскрипції замість Omi. Потрібна автоматична синхронізація.",
+    "savedRecordingsTranscriptsToOmi": "Також надсилати їхні транскрипти в Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Вимк.: нічого про ці записи не потрапляє в Omi. Увімк.: транскрипт (не аудіо) додається до ваших розмов в Omi."
 }

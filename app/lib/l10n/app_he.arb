@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "ההצעה הזו אינה זמינה עוד.",
     "shopifyClaimInvalid": "הקישור הזה לא תקין. בדוק את הקישור המקורי במייל ההזמנה שלך.",
     "shopifyClaimFailed": "לא הצלחנו לממש את Omi Pro. אנא נסה שוב.",
-    "shopifyClaimSuccess": "Omi Pro פעיל עד {date}."
+    "shopifyClaimSuccess": "Omi Pro פעיל עד {date}.",
+    "savedRecordingsToCustomStt": "שליחת הקלטות שמורות לשרת ה-STT שלי",
+    "savedRecordingsToCustomSttDescription": "הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.",
+    "savedRecordingsTranscriptsToOmi": "לשלוח גם את התמלולים שלהן ל-Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi."
 }

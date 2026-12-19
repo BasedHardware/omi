@@ -17582,4 +17582,18 @@ class AppLocalizationsId extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro aktif hingga $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'Kirim rekaman tersimpan ke server STT saya';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Kirim juga transkripnya ke Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda.';
 }

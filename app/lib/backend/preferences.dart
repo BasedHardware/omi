@@ -763,7 +763,8 @@ class SharedPreferencesUtil {
 
   /// The user chose on-device transcription (not another custom provider). Pendant audio
   /// stored while offline then drains to the phone as phone-only custody and is transcribed
-  /// there; other custom providers keep today's behaviour (no automatic drain or upload).
+  /// there. Of the other custom providers only Custom Live with [savedRecordingsToCustomStt]
+  /// drains automatically (see [customSttBacklogActive]).
   bool get onDeviceSttSelected => useCustomStt && customSttConfig.provider == SttProvider.onDeviceWhisper;
 
   /// sttConfigId of the on-device config the paywall's "switch to free" saved, or ''.
@@ -797,9 +798,12 @@ class SharedPreferencesUtil {
 
   set savedRecordingsTranscriptsToOmi(bool value) => saveBool('savedRecordingsTranscriptsToOmi', value);
 
-  /// The saved-recordings route is on and has somewhere to go: a live (WebSocket) custom provider.
-  bool get customSttBacklogActive =>
-      savedRecordingsToCustomStt && useCustomStt && !onDeviceSttSelected && customSttConfig.isLive;
+  /// A provider that can confirm a saved recording with `Done`: only the user's own Custom Live
+  /// server. Deepgram and Gemini Live are live too but never confirm, so audio would wait forever.
+  bool get customSttBacklogAvailable => useCustomStt && customSttConfig.provider == SttProvider.customLive;
+
+  /// The saved-recordings route is on and has somewhere to go.
+  bool get customSttBacklogActive => savedRecordingsToCustomStt && customSttBacklogAvailable;
 
   // Whether the sync health watchdog may raise stall alerts (#15501).
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.

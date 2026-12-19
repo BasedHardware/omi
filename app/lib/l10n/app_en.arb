@@ -21847,5 +21847,21 @@
                 "type": "String"
             }
         }
+    },
+    "savedRecordingsToCustomStt": "Send saved recordings to my STT server",
+    "@savedRecordingsToCustomStt": {
+        "description": "Device settings toggle: send recordings saved on the pendant to the user's own speech-to-text server"
+    },
+    "savedRecordingsToCustomSttDescription": "Recordings made away from the phone sync automatically and go to your own transcription server instead of Omi. Needs Auto-Sync.",
+    "@savedRecordingsToCustomSttDescription": {
+        "description": "Subtitle for the saved-recordings-to-own-STT-server toggle"
+    },
+    "savedRecordingsTranscriptsToOmi": "Also send their transcripts to Omi",
+    "@savedRecordingsTranscriptsToOmi": {
+        "description": "Device settings toggle: also post transcripts of those saved recordings to Omi"
+    },
+    "savedRecordingsTranscriptsToOmiDescription": "Off: nothing about these recordings reaches Omi. On: the transcript (not the audio) is added to your Omi conversations.",
+    "@savedRecordingsTranscriptsToOmiDescription": {
+        "description": "Subtitle for the transcripts-to-Omi toggle"
     }
 }

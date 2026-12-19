@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "Ta ponudba ni več na voljo.",
     "shopifyClaimInvalid": "Ta povezava ni veljavna. Izvirno povezavo poiščite v e-pošti z naročilom.",
     "shopifyClaimFailed": "Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.",
-    "shopifyClaimSuccess": "Omi Pro je aktiven do {date}."
+    "shopifyClaimSuccess": "Omi Pro je aktiven do {date}.",
+    "savedRecordingsToCustomStt": "Pošlji shranjene posnetke na moj strežnik STT",
+    "savedRecordingsToCustomSttDescription": "Posnetki, narejeni stran od telefona, se samodejno sinhronizirajo in gredo na vaš lastni strežnik za transkripcijo namesto v Omi. Zahteva samodejno sinhronizacijo.",
+    "savedRecordingsTranscriptsToOmi": "Pošlji tudi njihove prepise v Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Izklopljeno: nič o teh posnetkih ne pride do Omija. Vklopljeno: prepis (ne zvok) se doda vašim pogovorom v Omiju."
 }

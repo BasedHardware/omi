@@ -17706,4 +17706,18 @@ class AppLocalizationsTa extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date வரை செயலில் உள்ளது.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்.';
 }

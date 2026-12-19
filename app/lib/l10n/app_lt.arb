@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Šis pasiūlymas nebeprieinamas.",
     "shopifyClaimInvalid": "Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.",
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
-    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}."
+    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
+    "savedRecordingsToCustomStt": "Siųsti išsaugotus įrašus į mano STT serverį",
+    "savedRecordingsToCustomSttDescription": "Įrašai, padaryti toli nuo telefono, sinchronizuojami automatiškai ir siunčiami į jūsų transkripcijos serverį, o ne į Omi. Reikia automatinio sinchronizavimo.",
+    "savedRecordingsTranscriptsToOmi": "Taip pat siųsti jų transkripcijas į Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Išjungta: niekas apie šiuos įrašus nepasiekia Omi. Įjungta: transkripcija (ne garsas) pridedama prie jūsų Omi pokalbių."
 }

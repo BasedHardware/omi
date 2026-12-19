@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "Šis piedāvājums vairs nav pieejams.",
     "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
-    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}."
+    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
+    "savedRecordingsToCustomStt": "Sūtīt saglabātos ierakstus uz manu STT serveri",
+    "savedRecordingsToCustomSttDescription": "Ieraksti, kas veikti prom no tālruņa, tiek sinhronizēti automātiski un nonāk jūsu transkripcijas serverī, nevis Omi. Nepieciešama automātiska sinhronizācija.",
+    "savedRecordingsTranscriptsToOmi": "Sūtīt arī to transkripcijas uz Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Izslēgts: nekas par šiem ierakstiem nenonāk Omi. Ieslēgts: transkripcija (ne audio) tiek pievienota jūsu Omi sarunām."
 }

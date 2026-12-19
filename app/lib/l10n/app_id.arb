@@ -5274,5 +5274,9 @@
     "shopifyClaimRevoked": "Penawaran ini tidak lagi tersedia.",
     "shopifyClaimInvalid": "Tautan ini tidak valid. Periksa tautan asli di email pesanan Anda.",
     "shopifyClaimFailed": "Gagal mengklaim Omi Pro. Silakan coba lagi.",
-    "shopifyClaimSuccess": "Omi Pro aktif hingga {date}."
+    "shopifyClaimSuccess": "Omi Pro aktif hingga {date}.",
+    "savedRecordingsToCustomStt": "Kirim rekaman tersimpan ke server STT saya",
+    "savedRecordingsToCustomSttDescription": "Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.",
+    "savedRecordingsTranscriptsToOmi": "Kirim juga transkripnya ke Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda."
 }

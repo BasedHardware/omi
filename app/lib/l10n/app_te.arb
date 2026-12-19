@@ -12713,5 +12713,9 @@
     "shopifyClaimRevoked": "ఈ ఆఫర్ ఇకపై అందుబాటులో లేదు.",
     "shopifyClaimInvalid": "ఈ లింక్ చెల్లదు. ఒరిజినల్ లింక్ కోసం మీ ఆర్డర్ ఇమెయిల్‌ను చెక్ చేయండి.",
     "shopifyClaimFailed": "Omi Proను క్లెయిమ్ చేయడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి.",
-    "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది."
+    "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది.",
+    "savedRecordingsToCustomStt": "సేవ్ చేసిన రికార్డింగ్‌లను నా STT సర్వర్‌కు పంపు",
+    "savedRecordingsToCustomSttDescription": "ఫోన్‌కు దూరంగా ఉన్నప్పుడు చేసిన రికార్డింగ్‌లు ఆటోమేటిక్‌గా సింక్ అయి Omi బదులు మీ సొంత ట్రాన్‌స్క్రిప్షన్ సర్వర్‌కు వెళ్తాయి. ఆటో సింక్ అవసరం.",
+    "savedRecordingsTranscriptsToOmi": "వాటి ట్రాన్‌స్క్రిప్ట్‌లను Omiకి కూడా పంపు",
+    "savedRecordingsTranscriptsToOmiDescription": "ఆఫ్: ఈ రికార్డింగ్‌ల గురించి ఏదీ Omiకి చేరదు. ఆన్: ట్రాన్‌స్క్రిప్ట్ (ఆడియో కాదు) మీ Omi సంభాషణలకు జోడించబడుతుంది."
 }

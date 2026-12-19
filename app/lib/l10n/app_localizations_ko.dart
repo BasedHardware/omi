@@ -17307,4 +17307,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro는 $date까지 활성 상태입니다.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => '저장된 녹음을 내 STT 서버로 보내기';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      '휴대폰과 떨어져 있을 때 만든 녹음이 자동으로 동기화되어 Omi 대신 내 음성 변환 서버로 전송됩니다. 자동 동기화가 필요합니다.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => '녹취록도 Omi로 보내기';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      '끔: 이 녹음에 관한 어떤 것도 Omi로 전송되지 않습니다. 켬: 녹취록(오디오 제외)이 Omi 대화에 추가됩니다.';
 }

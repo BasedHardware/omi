@@ -5239,5 +5239,9 @@
     "shopifyClaimRevoked": "See pakkumine ei ole enam saadaval.",
     "shopifyClaimInvalid": "See link ei ole kehtiv. Vaadake oma tellimuse e-kirjast algset linki.",
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
-    "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}."
+    "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
+    "savedRecordingsToCustomStt": "Saada salvestatud salvestised minu STT-serverisse",
+    "savedRecordingsToCustomSttDescription": "Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.",
+    "savedRecordingsTranscriptsToOmi": "Saada nende transkriptsioonid ka Omile",
+    "savedRecordingsTranscriptsToOmiDescription": "Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse."
 }

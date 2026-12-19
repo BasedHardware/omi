@@ -17613,4 +17613,18 @@ class AppLocalizationsPl extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro jest aktywny do $date.';
   }
+
+  @override
+  String get savedRecordingsToCustomStt => 'Wysyłaj zapisane nagrania na mój serwer STT';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Nagrania zrobione z dala od telefonu synchronizują się automatycznie i trafiają na Twój własny serwer transkrypcji zamiast do Omi. Wymaga automatycznej synchronizacji.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Wysyłaj też ich transkrypcje do Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Wył.: nic z tych nagrań nie trafia do Omi. Wł.: transkrypcja (nie dźwięk) jest dodawana do Twoich rozmów w Omi.';
 }

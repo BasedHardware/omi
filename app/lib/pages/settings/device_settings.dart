@@ -601,17 +601,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             },
           ),
         // Saved recordings go to the user's own live STT server, never Omi's cloud.
-        // Shown only with a live custom provider selected. Strings are not localized yet.
-        if (paired?.type == DeviceType.omi &&
-            SharedPreferencesUtil().useCustomStt &&
-            !SharedPreferencesUtil().onDeviceSttSelected &&
-            SharedPreferencesUtil().customSttConfig.isLive) ...[
+        // Shown only with Custom Live selected: the one provider that confirms a recording.
+        if (paired?.type == DeviceType.omi && SharedPreferencesUtil().customSttBacklogAvailable) ...[
           OmiSettingsRow.toggle(
             key: const Key('saved_recordings_to_custom_stt_toggle'),
             leading: const FaIcon(FontAwesomeIcons.server),
-            title: 'Send saved recordings to my STT server',
-            subtitle: 'Recordings made away from the phone sync automatically and go to your own '
-                'transcription server instead of Omi. Needs Auto-Sync.',
+            title: l10n.savedRecordingsToCustomStt,
+            subtitle: l10n.savedRecordingsToCustomSttDescription,
             value: _savedToCustomStt,
             onChanged: (value) {
               setState(() => _savedToCustomStt = value);
@@ -622,9 +618,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             OmiSettingsRow.toggle(
               key: const Key('saved_recordings_transcripts_to_omi_toggle'),
               leading: const FaIcon(FontAwesomeIcons.cloudArrowUp),
-              title: 'Also send their transcripts to Omi',
-              subtitle: 'Off: nothing about these recordings reaches Omi. On: the transcript (not the '
-                  'audio) is added to your Omi conversations.',
+              title: l10n.savedRecordingsTranscriptsToOmi,
+              subtitle: l10n.savedRecordingsTranscriptsToOmiDescription,
               value: _savedTranscriptsToOmi,
               onChanged: (value) {
                 setState(() => _savedTranscriptsToOmi = value);

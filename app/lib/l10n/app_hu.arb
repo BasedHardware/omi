@@ -5332,5 +5332,9 @@
     "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
     "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
-    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
+    "savedRecordingsToCustomStt": "Mentett felvételek küldése a saját STT-szerveremre",
+    "savedRecordingsToCustomSttDescription": "A telefontól távol készült felvételek automatikusan szinkronizálódnak, és az Omi helyett a saját átírószerveredre kerülnek. Automatikus szinkronizálás szükséges.",
+    "savedRecordingsTranscriptsToOmi": "Az átiratokat az Omi-nak is küldje el",
+    "savedRecordingsTranscriptsToOmiDescription": "Ki: ezekről a felvételekről semmi sem jut el az Omi-hoz. Be: az átirat (nem a hang) bekerül az Omi-beszélgetéseid közé."
 }

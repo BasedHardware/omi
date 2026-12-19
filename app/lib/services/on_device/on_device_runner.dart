@@ -115,6 +115,19 @@ List<List<Wal>> groupOnDeviceWork(List<Wal> pending) {
 }
 
 /// Owns only finalized phone-only WALs. The WAL generation fences every asynchronous publish.
+/// Deletes a phone-only (`ondevice-`) conversation with its WAL bytes. Shared by every runner that
+/// commits phone-only conversations, so deleting one works whichever of them is running.
+Future<bool> deletePhoneOnlyConversation(LocalWalSyncImpl sync, String id) async {
+  final generation = sync.sessionGeneration;
+  final wals = await sync.getAllWals();
+  final matches = wals.where((w) => w.onDeviceConversation?['id'] == id).toList();
+  for (final wal in matches) {
+    if (generation != sync.sessionGeneration) return false;
+    await sync.deleteWal(wal);
+  }
+  return matches.isNotEmpty;
+}
+
 class OnDeviceRunner with WidgetsBindingObserver {
   OnDeviceRunner({
     required this.sync,
@@ -666,16 +679,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     publish(stored);
   }
 
-  Future<bool> deleteLocal(String id) async {
-    final generation = sync.sessionGeneration;
-    final wals = await sync.getAllWals();
-    final matches = wals.where((w) => w.onDeviceConversation?['id'] == id).toList();
-    for (final wal in matches) {
-      if (generation != sync.sessionGeneration) return false;
-      await sync.deleteWal(wal);
-    }
-    return matches.isNotEmpty;
-  }
+  Future<bool> deleteLocal(String id) => deletePhoneOnlyConversation(sync, id);
 
   Future<void> cancel() async {
     _cancelled = true;
@@ -686,7 +690,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     _cancelled = true;
     _timer?.cancel();
     controller.runPending = null;
-    controller.deleteLocalConversation = null;
+    if (controller.deleteLocalConversation == deleteLocal) controller.deleteLocalConversation = null;
     WidgetsBinding.instance.removeObserver(this);
   }
 }

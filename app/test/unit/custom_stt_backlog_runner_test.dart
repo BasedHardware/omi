@@ -50,9 +50,12 @@ Wal drained(String file, int timerStart, {int seconds = 1}) => Wal(
 /// A synthetic STT server: records what the app sent; on CloseStream it answers with one segment
 /// and `Done` (or whatever [onClose] does instead).
 class FakeServer implements BacklogSocket {
-  FakeServer({this.answerDoneAtOnce = false, this.closeWithoutDone = false});
+  FakeServer({this.answerDoneAtOnce = false, this.closeWithoutDone = false, this.segments});
   final bool answerDoneAtOnce;
   final bool closeWithoutDone;
+
+  /// What the Results message carries; one well-formed segment by default.
+  final List<Object?>? segments;
   final _out = StreamController<String>();
   final bytes = BytesBuilder();
   final texts = <String>[];
@@ -93,9 +96,10 @@ class FakeServer implements BacklogSocket {
     }
     _out.add(jsonEncode({
       'type': 'Results',
-      'segments': [
-        {'text': 'A synthetic sentence.', 'speaker': 'SPEAKER_00', 'start': 0.2, 'end': 0.9}
-      ]
+      'segments': segments ??
+          [
+            {'text': 'A synthetic sentence.', 'speaker': 'SPEAKER_00', 'start': 0.2, 'end': 0.9}
+          ]
     }));
     _done(duplicate: false);
     _out.close();
@@ -184,6 +188,17 @@ void main() {
       expect(SharedPreferencesUtil().customSttBacklogActive, isFalse, reason: 'on-device STT has its own lane');
     });
 
+    test('never for Deepgram or Gemini Live: they are live but never confirm a recording', () async {
+      for (final provider in [SttProvider.deepgramLive, SttProvider.geminiLive]) {
+        await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig(provider: provider, apiKey: 'synthetic-key'));
+        SharedPreferencesUtil().savedRecordingsToCustomStt = true;
+        expect(SharedPreferencesUtil().customSttConfig.isLive, isTrue, reason: provider.name);
+        expect(SharedPreferencesUtil().customSttBacklogAvailable, isFalse, reason: provider.name);
+        expect(SharedPreferencesUtil().customSttBacklogActive, isFalse, reason: provider.name);
+        expect(DrainedAudioCustody.phoneOnlyAtPersist(), isFalse, reason: provider.name);
+      }
+    });
+
     test('drained pendant audio is kept off the cloud only while the route applies', () async {
       await selectOwnServer(route: false);
       expect(DrainedAudioCustody.phoneOnlyAtPersist(), isFalse);
@@ -230,6 +245,70 @@ void main() {
     expect(row.startedAt!.isAtSameMomentAs(DateTime.utc(2025, 12, 6, 5, 46, 40)), isTrue);
     expect(wal.status, WalStatus.miss, reason: 'audio stays on the phone: nothing reached Omi');
     expect(published.single.id, row.id);
+  });
+
+  test('distinct recordings never share an id, even with an unknown device clock', () {
+    final a = backlogRecordingId([drained('a.bin', 0)]);
+    final b = backlogRecordingId([drained('b.bin', 0)]);
+    expect(a, isNot(b));
+    expect(a, matches(RegExp(r'^[A-Za-z0-9_-]{8,128}$')));
+    expect(backlogRecordingId([drained('a.bin', 0), drained('b.bin', 0)]), isNot(a));
+  });
+
+  test('the conversation is phone-only to the app, and deleting it removes its audio', () async {
+    await selectOwnServer();
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    final runner = runnerFor(sync, []);
+    final controller = OnDeviceTranscriptionController.instance;
+    final previous = controller.deleteLocalConversation;
+    controller.deleteLocalConversation = null;
+    addTearDown(() => controller.deleteLocalConversation = previous);
+    await runner.run();
+    final id = wal.onDeviceConversation!['id'] as String;
+    expect(id, startsWith('ondevice-'), reason: 'the prefix every phone-only check in the app uses');
+    // Without the on-device runner, this runner provides the conversation list's delete.
+    expect(controller.deleteLocalConversation, isNotNull);
+    expect(await controller.deleteLocalConversation!(id), isTrue);
+    expect(sync.testWals, isNot(contains(wal)));
+    runner.dispose();
+    expect(controller.deleteLocalConversation, isNull);
+  });
+
+  test('a malformed segment time does not break the run', () async {
+    await selectOwnServer();
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    await runnerFor(sync, [],
+        server: () => FakeServer(segments: [
+              {'text': 'A synthetic sentence.', 'start': 'soon', 'end': null}
+            ])).run();
+    final row = ServerConversation.fromJson(wal.onDeviceConversation!);
+    expect(row.transcriptSegments.single.start, 0);
+  });
+
+  test('a transcript too long for Omi keeps the audio pending when transcripts go to Omi', () async {
+    await selectOwnServer();
+    SharedPreferencesUtil().savedRecordingsTranscriptsToOmi = true;
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    var posts = 0;
+    final runner = runnerFor(sync, [],
+        server: () => FakeServer(segments: [
+              for (var i = 0; i <= maxUploadSegments; i++) {'text': 'Synthetic $i.', 'start': i, 'end': i + 0.5}
+            ]),
+        send: (_) async {
+          posts++;
+          return http.Response('{}', 200);
+        });
+    await runner.run();
+    expect(posts, 0);
+    expect(wal.onDeviceConversation, isNull);
+    expect(wal.processing, WalProcessing.phoneDrain);
+    expect(runner.lastError, 'StateError');
   });
 
   test('contiguous chunks are one stream, with the gap between them kept as silence', () async {
