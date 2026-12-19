@@ -754,6 +754,7 @@ and an explicit empty literal renders as `''`.
 | `OMI_EXTERNAL_LIST_CACHE_ENABLED` | Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_EXTERNAL_LIST_METRICS_ENABLED` | Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` | Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `OMI_FINISH_STREAM` | Default on. Stream deliberate Finish sections over authenticated SSE when requested via X-Omi-Finish-Stream: 1. Set 0 or false to disable. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_GEMINI_OVERFLOW_ENABLED` | Enable overflow routing to Gemini | backend, llm-gateway | env | open | — | — | — | — | keep | keep | — | unowned |
 | `OMI_HOME_VISIBILITY_INDEX_ENABLED` | Default on; kill switch for the hybrid indexed default v3 Home read and its bit audit. false/off/0/no serves every owner from the legacy scan. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_KG_PRUNE_ENABLED` | Default on; prune retracted memory citations from the knowledge graph (attribution task:kg_citation_prune); false pauses the prune and its whole-graph reads | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
@@ -1118,8 +1119,6 @@ and an explicit empty literal renders as `''`.
 | `OMI_BACKGROUND_FLEX_CAPABLE` | Allow background gateway Flex work | backend | env | closed | true | true | true | — | keep | keep | — | unowned |
 | `OMI_CHAT_PROMPT_CACHE_TTL` | Shaped GPT-5.6 explicit cache TTL; default and currently only supported value 30m. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_DESKTOP_OCR_EMBED_ENABLED` | Default off; desktop proxy refuses macOS and Windows company-paid Gemini RETRIEVAL_DOCUMENT embeddings (Rewind screen OCR; Windows task titles too) with a typed non-retryable 402; queries, other platforms, validated BYOK and the release probe pass; true restores | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
-| `OMI_FINISH_SOCKET` | Empty by default. Private apid Unix socket on native Finish intake and finalizers. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
-| `OMI_FINISH_STREAM` | Default off. Set to 1 on the API and summary workers to stream deliberate Finish sections over authenticated SSE. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_GOALS_LLM_ENABLED` | Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `OMI_IMESSAGE_CONTACT_CARD` | Default-off sharing of a preconfigured Linq contact card. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_IMESSAGE_ENABLED` | Default-off registration of the iMessage provider adapter. | backend | env | closed | — | — | on | — | keep | keep | — | auditfix |
@@ -1861,8 +1860,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_EXTERNAL_LIST_CACHE_ENABLED` — Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query (fail: open)
 - `OMI_EXTERNAL_LIST_METRICS_ENABLED` — Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors (fail: open)
 - `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` — Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization (fail: open)
-- `OMI_FINISH_SOCKET` — Empty by default. Private apid Unix socket on native Finish intake and finalizers. (fail: closed)
-- `OMI_FINISH_STREAM` — Default off. Set to 1 on the API and summary workers to stream deliberate Finish sections over authenticated SSE. (fail: closed)
+- `OMI_FINISH_STREAM` — Default on. Stream deliberate Finish sections over authenticated SSE when requested via X-Omi-Finish-Stream: 1. Set 0 or false to disable. (fail: open)
 - `OMI_GEMINI_OVERFLOW_ENABLED` — Enable overflow routing to Gemini (fail: open)
 - `OMI_GOALS_LLM_ENABLED` — Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. (fail: closed)
 - `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` — Default empty. Admit only explicitly certified owner digests to the v1 Home transcript projection. (fail: closed)
@@ -2056,6 +2054,7 @@ reason:
 
 | Key | Reason | owner | decision | review_by | notes |
 | --- | --- | --- | --- | --- | --- |
+| `OMI_FINISH_SOCKET` | SCA-9360 private co-located apid Unix socket path for priority native Finish (not a feature flag; OMI_PRIORITY_FINISH_ENABLED is the ops_kill switch) | — | — | — | — |
 | `RECORD_TOKEN_LEASE_SECONDS` | Lease timing parameter, default 3600 seconds; bounded to 1800-7200; mode owns rollback | — | — | — | — |
 | `RECORD_TOKEN_LEASE_DEPLOYED_AT` | Shared serve-enable epoch for bounded stock-token seed; missing epoch preserves the legacy producer fence | — | — | — | — |
 | `K_REVISION` | Cloud Run revision identity for process-local discovery phase, not a behavior flag | — | — | — | — |

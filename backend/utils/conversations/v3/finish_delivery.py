@@ -1,11 +1,11 @@
 """Small shared transport for Finish route markers. No dependency on notes generation."""
 
 import hashlib
-import os
 from functools import lru_cache
 
 from prometheus_client import Counter
 
+from config.refactor_modes import default_on
 from utils.sync.stage import redis_key
 
 TTL = 3600
@@ -13,7 +13,7 @@ EVENTS = Counter('omi_conversations_v3_finish_stream_events', 'Finish subscripti
 
 
 def enabled():
-    return os.getenv('OMI_FINISH_STREAM') == '1'
+    return default_on('OMI_FINISH_STREAM')
 
 
 @lru_cache(maxsize=1)
