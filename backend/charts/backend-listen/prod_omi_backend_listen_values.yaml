@@ -119,13 +119,14 @@ env:
     value: "1"
   - name: LISTEN_EDGE_TRUSTED_CIDRS
     value: "10.28.0.0/14"
-  # Keep pushd shadow traffic off until the endpoint and cohort are configured.
+  # Release only after verified private-cloud mirror readiness. Python remains primary.
+  # Stop at 0 and clear the URL before removing the Service.
   - name: LISTEN_PUSHD_ROUTE_MODE
     value: "shadow"
   - name: LISTEN_PUSHD_MIRROR_PERCENT
-    value: "0"
+    value: "0.5"
   - name: HOSTED_PUSHD_API_URL
-    value: ""
+    value: "http://prod-omi-pushd.prod-omi-backend.svc.cluster.local:8080"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
