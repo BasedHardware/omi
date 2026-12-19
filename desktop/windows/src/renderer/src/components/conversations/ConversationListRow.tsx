@@ -206,6 +206,7 @@ export function ConversationListRow({
   return (
     <Link
       to={`/conversations/${row.id}`}
+      state={{ userOpen: row.id }}
       onContextMenu={(e) => {
         // Right-click opens our DOM menu at the cursor. preventDefault stops the
         // browser default menu; stopPropagation keeps it off any ancestor. The

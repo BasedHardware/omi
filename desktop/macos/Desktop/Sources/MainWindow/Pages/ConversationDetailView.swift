@@ -87,6 +87,7 @@ struct ConversationDetailView: View {
   /// Optional capture-archive context. The archive owns the list/filter; this
   /// canonical detail owns the source-specific playback affordances so an Omi
   /// capture never gets a second full detail presentation.
+  var userOpen = false
   var initialCaptureMomentTimestamp: TimeInterval? = nil
   var onCaptureFocusResolved: ((Bool) -> Void)? = nil
   var onDiscussInChat: (() -> Void)? = nil
@@ -416,7 +417,9 @@ struct ConversationDetailView: View {
         fetch: { polling in
           guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return nil }
           let readOnly = polling || detailOpenAdmission.isReadOnly(for: requestedConversation.id)
-          let fetched = await appState.loadConversationDetail(requestedConversation, polling: readOnly) { cached in
+          let fetched = await appState.loadConversationDetail(
+            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly
+          ) { cached in
             guard isCurrentDetailRequest(requestGeneration) else { return }
             applyLoadedConversation(cached)
           }
