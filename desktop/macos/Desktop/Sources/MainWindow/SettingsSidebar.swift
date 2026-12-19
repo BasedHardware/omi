@@ -634,49 +634,6 @@ struct SettingsSidebarItem: View {
   }
 }
 
-// MARK: - Settings Subsection Item
-struct SettingsSubsectionItem: View {
-  let subsection: SettingsContentView.AdvancedSubsection
-  let isSelected: Bool
-  let iconWidth: CGFloat
-  let onTap: () -> Void
-
-  @State private var isHovered = false
-
-  var body: some View {
-    Button(action: onTap) {
-      HStack(spacing: OmiSpacing.sm) {
-        // Indentation spacer
-        Spacer()
-          .frame(width: iconWidth + 12)
-
-        Image(systemName: subsection.icon)
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(SettingsSelection.rowIcon(isSelected: isSelected))
-          .frame(width: 16)
-
-        Text(subsection.rawValue)
-          .scaledFont(size: OmiType.body, weight: SettingsSelection.rowWeight(isSelected: isSelected))
-          .foregroundColor(Ink.primary)
-
-        Spacer()
-      }
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.sm)
-      .contentShape(Rectangle())
-      .background(
-        RoundedRectangle(cornerRadius: SettingsGlassMetrics.controlRadius, style: .continuous)
-          .fill(SettingsSelection.rowFill(isSelected: isSelected, isHovering: isHovered))
-      )
-    }
-    .buttonStyle(.plain)
-    .onHover { hovering in
-      isHovered = hovering
-    }
-    .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-  }
-}
-
 // MARK: - Settings Search Result Row
 struct SettingsSearchResultRow: View {
   let item: SettingsSearchItem

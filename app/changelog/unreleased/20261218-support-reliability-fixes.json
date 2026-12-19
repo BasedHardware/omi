@@ -1,0 +1,3 @@
+{
+  "change": "Fixed several reliability issues: Send to support responds right away, audio preparation shows live progress and stops waiting on a stuck file, Unlimited members no longer see an upgrade prompt in chat, deleted conversations stay deleted, failed merges no longer stay stuck, and push notifications recover on their own after sign-in."
+}
