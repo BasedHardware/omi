@@ -27,7 +27,7 @@ const instant = 1800000000
 
 func TestUploadDeclaresDeviceHeaders(t *testing.T) {
 	for _, route := range UploadDeclaration(nil).Routes {
-		if route.Method != "POST" || route.Pattern != local {
+		if route.Method != http.MethodPost || route.Pattern != local {
 			continue
 		}
 		for _, key := range []string{"X-App-Platform", "X-Device-Id-Hash"} {
