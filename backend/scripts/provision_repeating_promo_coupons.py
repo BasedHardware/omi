@@ -16,8 +16,10 @@ Usage (from ``backend/``):
   Dry-run (default, no Stripe key required):
     .venv/bin/python scripts/provision_repeating_promo_coupons.py
 
-  Live creation (requires David's Stripe key with ``coupon_write`` permission):
-    STRIPE_API_KEY=sk_live_... .venv/bin/python scripts/provision_repeating_promo_coupons.py --apply
+  Live creation (requires David's Stripe key with ``coupon_write`` permission AND confirmation
+  that SCA-9635 — gating annual Pro hosted Checkout ``allow_promotion_codes`` — is serving before
+  minting/distributing promotion codes):
+    STRIPE_API_KEY=sk_live_... .venv/bin/python scripts/provision_repeating_promo_coupons.py --apply --confirm-annual-checkout-gated
 """
 
 from __future__ import annotations
@@ -136,10 +138,10 @@ def verify_existing_coupon(existing: Any, spec: CouponSpec) -> None:
         mismatches.append(f'duration={duration!r} (expected "repeating")')
     if duration_in_months != spec.duration_in_months:
         mismatches.append(f'duration_in_months={duration_in_months!r} (expected {spec.duration_in_months})')
-    if valid is False:
-        mismatches.append('valid=False (expected True)')
-    if products is not None and list(products) != [OMI_PRO_PRODUCT_ID]:
-        mismatches.append(f'applies_to.products={list(products)!r} (expected [{OMI_PRO_PRODUCT_ID!r}])')
+    if valid is not True:
+        mismatches.append(f'valid={valid!r} (expected True)')
+    if products is None or list(products) != [OMI_PRO_PRODUCT_ID]:
+        mismatches.append(f'applies_to.products={products!r} (expected [{OMI_PRO_PRODUCT_ID!r}])')
     if mismatches:
         raise ValueError(f'Existing Stripe coupon {spec.id} mismatches contract: ' + '; '.join(mismatches))
 
@@ -153,6 +155,7 @@ def _is_not_found(error: Exception) -> bool:
 def provision_coupons(
     *,
     apply: bool = False,
+    confirm_annual_checkout_gated: bool = False,
     specs: Sequence[CouponSpec] = COUPON_SPECS,
     stripe_module: Any = None,
 ) -> list[dict[str, Any]]:
@@ -163,6 +166,13 @@ def provision_coupons(
         for spec in specs:
             results.append({'id': spec.id, 'action': 'dry_run', 'params': spec.to_stripe_create_params()})
         return results
+
+    if not confirm_annual_checkout_gated:
+        raise ValueError(
+            'Refusing --apply without --confirm-annual-checkout-gated: Omi Pro monthly and annual prices '
+            'share prod_Uu6nrHIKWnnTWL, so SCA-9635 (gating annual hosted Checkout allow_promotion_codes) '
+            'must be verified serving before provisioning and distributing codes on these 100%-off coupons.'
+        )
 
     if stripe_module is None:
         import stripe as _stripe
@@ -197,8 +207,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         action='store_true',
         help='Execute live Stripe Coupon retrieve/create calls using STRIPE_API_KEY (default is dry-run).',
     )
+    parser.add_argument(
+        '--confirm-annual-checkout-gated',
+        action='store_true',
+        help='Required with --apply: confirms SCA-9635 (annual hosted Checkout promo-code gate) is serving.',
+    )
     args = parser.parse_args(argv)
-    results = provision_coupons(apply=args.apply)
+    results = provision_coupons(apply=args.apply, confirm_annual_checkout_gated=args.confirm_annual_checkout_gated)
     print(json.dumps({'mode': 'apply' if args.apply else 'dry_run', 'coupons': results}, indent=2))
     return 0
 

@@ -43,6 +43,14 @@ def test_dry_run_makes_zero_stripe_calls_and_plans_all_three_coupons() -> None:
     fake_stripe.Coupon.create.assert_not_called()
 
 
+def test_apply_requires_annual_checkout_gate_confirmation() -> None:
+    fake_stripe = SimpleNamespace(Coupon=SimpleNamespace(retrieve=Mock(), create=Mock()))
+    with pytest.raises(ValueError, match='SCA-9635'):
+        helper.provision_coupons(apply=True, stripe_module=fake_stripe)
+    fake_stripe.Coupon.retrieve.assert_not_called()
+    fake_stripe.Coupon.create.assert_not_called()
+
+
 def test_apply_creates_missing_coupons_with_idempotency_keys() -> None:
     created: list[dict] = []
 
@@ -54,7 +62,7 @@ def test_apply_creates_missing_coupons_with_idempotency_keys() -> None:
         return kwargs
 
     fake_stripe = SimpleNamespace(Coupon=SimpleNamespace(retrieve=retrieve, create=create))
-    results = helper.provision_coupons(apply=True, stripe_module=fake_stripe)
+    results = helper.provision_coupons(apply=True, confirm_annual_checkout_gated=True, stripe_module=fake_stripe)
 
     assert [row['action'] for row in results] == ['created', 'created', 'created']
     assert len(created) == 3
@@ -82,7 +90,7 @@ def test_apply_is_idempotent_when_matching_coupons_exist() -> None:
     create = Mock()
     fake_stripe = SimpleNamespace(Coupon=SimpleNamespace(retrieve=lambda cid, **_kw: by_id[cid], create=create))
 
-    results = helper.provision_coupons(apply=True, stripe_module=fake_stripe)
+    results = helper.provision_coupons(apply=True, confirm_annual_checkout_gated=True, stripe_module=fake_stripe)
 
     assert [row['action'] for row in results] == ['exists_ok', 'exists_ok', 'exists_ok']
     create.assert_not_called()
@@ -96,6 +104,9 @@ def test_apply_is_idempotent_when_matching_coupons_exist() -> None:
         {'percent_off': 50.0},
         {'amount_off': 2999},
         {'valid': False},
+        {'valid': None},
+        {'applies_to': None},
+        {'applies_to': {}},
         {'applies_to': {'products': ['prod_other']}},
     ],
 )
@@ -115,5 +126,5 @@ def test_apply_fails_closed_when_existing_coupon_mismatches_contract(bad_overrid
     fake_stripe = SimpleNamespace(Coupon=SimpleNamespace(retrieve=lambda cid, **_kw: bad_existing, create=create))
 
     with pytest.raises(ValueError, match='mismatches contract'):
-        helper.provision_coupons(apply=True, stripe_module=fake_stripe)
+        helper.provision_coupons(apply=True, confirm_annual_checkout_gated=True, stripe_module=fake_stripe)
     create.assert_not_called()
