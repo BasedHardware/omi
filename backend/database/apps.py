@@ -840,7 +840,7 @@ def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     if not docs:
         return []
     typed_docs = [_typed_doc(doc) for doc in docs]
-    return [d for d in typed_docs if 'omi' in d.get('connected_accounts', [])]
+    return [d for d in typed_docs if 'omi' in (d.get('connected_accounts') or [])]
 
 
 def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
