@@ -2,6 +2,15 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Empty recording retention log
+
+After the empty conversation transaction commits, photo cleanup still runs.
+The [retention log](changes/2026-12-18-record-read-cost.md) reports
+`retained_raw_objects=unmeasured` without listing object versions.
+`RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
+Neither mode deletes audio.
+
+
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.

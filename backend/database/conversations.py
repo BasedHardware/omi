@@ -3635,12 +3635,15 @@ def update_conversation(
     *,
     record_owner_out: dict | None = None,
     expected_audio_files: list[dict] | None = None,
+    only_if_folder_unassigned: bool = False,
 ) -> bool:
     """Apply ``update_data`` to a conversation.
 
     Returns False when the conversation no longer exists, so callers that keep
     producing work for it (e.g. the pusher's private-cloud audio sync) can stop
     instead of writing into a deleted owner.
+    With only_if_folder_unassigned, an existing assignment or a user's explicit
+    choice also returns False.
     """
     lifecycle_fields = _LIFECYCLE_FIELDS.intersection(update_data)
     if lifecycle_fields:
@@ -3658,6 +3661,7 @@ def update_conversation(
                 update_data,
                 record_owner_out=record_owner_out,
                 expected_audio_files=expected_audio_files,
+                only_if_folder_unassigned=only_if_folder_unassigned,
             )
             break
         except _VisibilityPatchRaced:
@@ -3696,12 +3700,18 @@ class _VisibilityPatchRaced(Exception):
     pass
 
 
-def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files):
+def _update_conversation_once(
+    uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files, only_if_folder_unassigned
+):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    if only_if_folder_unassigned and (
+        current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
+    ):
+        return None
     changes_transcript = 'transcript_segments' in update_data
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
@@ -3757,18 +3767,21 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
         return doc_snapshot
+    requires_precondition = (
+        only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
+    )
     fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
     try:
-        if expected_audio_files is None and not changes_visibility and not changes_transcript:
+        if not requires_precondition:
             home_feed_writer.update_conversation_unfenced(doc_ref, prepared_data, current, fence)
         else:
-            # Fence the source flags and audio inventory against concurrent updates.
+            # Fence folder assignment, source flags and audio inventory against concurrent updates.
             with home_feed_writer.fenced_known_dirty(home_feed_writer.dirty_receipt_path(doc_ref, current)):
                 doc_ref.update(prepared_data, option=fence())
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc
-        if not changes_visibility and not changes_transcript:
+        if not requires_precondition:
             raise
         raise _VisibilityPatchRaced() from exc
     except NotFound:

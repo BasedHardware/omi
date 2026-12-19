@@ -1,10 +1,8 @@
 name: Deploy Backend Pusher to GKE
 
 on:
-  workflow_run:
-    workflows: [Auto Deploy Backend Pusher to GKE (Development)]
-    types: [completed]
-    branches: [main]
+  # Development qualifies the image. The deployer dispatches the qualified
+  # digest and its run ID under the production lock, with a known inverse.
   workflow_dispatch:
     inputs:
       environment:

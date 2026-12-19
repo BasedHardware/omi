@@ -2451,6 +2451,9 @@ environments:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
+            BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -3199,7 +3202,7 @@ environments:
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
           BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
@@ -3454,6 +3457,7 @@ environments:
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT:
@@ -3559,7 +3563,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
@@ -3775,7 +3779,7 @@ environments:
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
           BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
@@ -3826,6 +3830,7 @@ environments:
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery
+          GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3898,7 +3903,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           HOSTED_DIARIZATION_API_URL:
@@ -4166,6 +4171,9 @@ environments:
           value: desktop-backend
         PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
+        OMI_ASYNC_JOB_FLEX:
+          value: 'off'
+          category: ops_kill
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -4670,6 +4678,9 @@ environments:
               category: reliability
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -4696,6 +4707,7 @@ environments:
               category: service_discovery
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -4876,7 +4888,7 @@ environments:
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5406,6 +5418,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -5434,6 +5449,7 @@ environments:
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -5512,7 +5528,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
@@ -5626,7 +5642,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -6117,6 +6133,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
               category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6151,6 +6170,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             PROVIDER_STT_TASKS_QUEUE: {value: provider-stt, category: rollout}
             PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
             PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -6324,7 +6344,7 @@ environments:
               category: service_auth
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -6633,6 +6653,9 @@ environments:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
+            BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6801,6 +6824,10 @@ environments:
             ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+            GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
+            GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6880,6 +6907,9 @@ environments:
             BATCH_PIPELINE_SERVING_PROJECTION_SWEEP:
               value: 'true'
               category: ops_kill
+            BATCH_PIPELINE_SWEEP_LEADER_ONLY:
+              value: 'true'
+              category: ops_kill
             BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6913,7 +6943,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
@@ -7075,7 +7105,7 @@ environments:
               category: ops_kill
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
@@ -7249,6 +7279,9 @@ environments:
             DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS:
               value: '64800'
               category: config
+            OMI_ASYNC_JOB_FLEX:
+              value: 'off'
+              category: ops_kill
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

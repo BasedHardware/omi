@@ -393,7 +393,7 @@ async def test_lock_holder_elsewhere_waiter_polls_until_the_hit_appears(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_lock_wait_timeout_fails_open_to_an_unlocked_render(monkeypatch):
+async def test_lock_wait_timeout_leaves_rendering_to_the_lock_holder(monkeypatch):
     monkeypatch.setattr(static_map_mod, '_RENDER_POLL_INTERVAL_SECONDS', 0.02)
     monkeypatch.setattr(static_map_mod, '_RENDER_WAIT_TIMEOUT_SECONDS', 0.06)
     redis, captured = _patch_environment(monkeypatch)
@@ -403,9 +403,23 @@ async def test_lock_wait_timeout_fails_open_to_an_unlocked_render(monkeypatch):
 
     result = await static_map_mod.fetch_static_map(pins, 300, 150)
 
-    assert result == b'png-bytes'  # fail-open: a lost lock never becomes a 502
-    assert captured['provider_calls'] == 1
+    assert result is None
+    assert captured['provider_calls'] == 0
     assert f'{key}:render-lock' in redis.store  # still not our lock to release
+
+
+@pytest.mark.asyncio
+async def test_unavailable_render_lock_uses_the_client_fallback(monkeypatch):
+    redis, captured = _patch_environment(monkeypatch)
+
+    def unavailable(*args, **kwargs):
+        raise ConnectionError('fixture cache unavailable')
+
+    monkeypatch.setattr(redis, 'get', unavailable)
+    monkeypatch.setattr(redis, 'set', unavailable)
+
+    assert await static_map_mod.fetch_static_map([(37.7749, -122.4194)], 300, 150) is None
+    assert captured['provider_calls'] == 0
 
 
 @pytest.mark.asyncio
@@ -455,7 +469,9 @@ async def test_missing_api_key_returns_none(monkeypatch):
 @pytest.mark.asyncio
 async def test_redis_write_failure_still_returns_the_image(monkeypatch):
     class _BrokenSetRedis(_FakeRedis):
-        def set(self, key, value, ex=None):
+        def set(self, key, value, ex=None, nx=False):
+            if nx:
+                return super().set(key, value, ex=ex, nx=nx)
             raise RuntimeError('redis down')
 
     _patch_environment(monkeypatch, redis=_BrokenSetRedis(), response=_fake_response())
