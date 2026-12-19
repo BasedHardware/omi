@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -96,6 +97,47 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('a WAL named only in a torn checkpoint survives recovery, reclaim and restart', () async {
+    final file = await audio(name(old));
+    final baseline = await census();
+    expect(baseline.complete, isTrue);
+    expect(baseline.orphans.single.reclaimSkipReason(DateTime.fromMillisecondsSinceEpoch(now * 1000)), isNull);
+
+    final ring = await Directory('${dir.path}/pendant_ring_custody').create();
+    final checkpoint = File('${ring.path}/custody_dev.json');
+    final torn = '{"version":1,"device_id":"dev","durable_seq":99,"ring_ranges":['
+        '{"start_seq":98,"end_seq":99,"wals":[{"file":"${name(old)}","bytes":5,"frames":1}]}';
+    await checkpoint.writeAsString(torn);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final recovered = await PendantCustodyStore(directoryProvider: () async => ring).load('dev');
+      expect(recovered?.durableSeq, 0);
+      expect(recovered?.ringRanges, isEmpty);
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(event: events.add);
+      await sync.reclaimOrphanAudio();
+      expect(await file.readAsBytes(), [1, 0, 0, 0, 7]);
+      expect(events.single['result'], 'incomplete_census');
+      final backup = await Directory('${ring.path}.quarantine').list().single as File;
+      expect(await backup.readAsString(), torn);
+      await sync.stop();
+    }
+  });
+
+  test('quarantine additions and in-place changes invalidate the census', () async {
+    final archive = await Directory('${dir.path}/pendant_ring_custody.quarantine').create();
+    final empty = await census();
+    expect(empty.complete, isTrue);
+    expect(empty.sourcesUnchanged(), isTrue);
+    final backup = await File('${archive.path}/receipt.bad').writeAsString('{');
+    expect(empty.sourcesUnchanged(), isFalse);
+    final unresolved = await census();
+    expect(unresolved.complete, isFalse);
+    expect(unresolved.sourcesUnchanged(), isTrue);
+    await backup.writeAsString('{}');
+    expect(unresolved.sourcesUnchanged(), isFalse);
+    expect((await census()).complete, isFalse);
   });
 
   test('SQLite reserves all owners and statuses while unrelated orphans still drain', () async {
