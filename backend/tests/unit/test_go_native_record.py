@@ -167,8 +167,12 @@ def test_route_switch_is_closed_valued_and_never_echoes(monkeypatch, caplog, raw
         monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', raw)
     with caplog.at_level(logging.WARNING):
         assert go_batch.native_record_route_enabled() is enabled
-    if raw:
-        assert raw not in caplog.text.replace('GO_BATCH_NATIVE_RECORD_ROUTE', '').replace('on or off', '')
+    # Compare the message only. A source line number can contain the invalid value "1".
+    warnings = [record.getMessage() for record in caplog.records if record.name == go_batch.__name__]
+    if raw in (None, '', 'off', 'on'):
+        assert warnings == []
+    else:
+        assert warnings == ['GO_BATCH_NATIVE_RECORD_ROUTE must be on or off; the native record route stays off']
 
 
 def test_cohort_needs_the_switch_and_an_explicit_listing(monkeypatch):
@@ -241,7 +245,8 @@ def test_finish_evidence_binds_job_revision_and_seal():
         ({'record_wal_handoff_present': True}, {}, 'wal_present'),
         ({'record_upload_revision': 0}, {}, 'revision'),
         ({'record_lane_owner': 'batch_sync_v1'}, {}, 'not_native'),
-        ({'server_batch_only': True}, {}, 'untrusted_language'),
+        ({'server_batch_only': True}, {}, 'server_batch_only_declared'),
+        ({'server_batch_only': True, 'language': 'multi'}, {}, 'server_batch_only_auto'),
     ],
 )
 def test_ineligible_recordings_stay_on_python(overrides, pending, reason):
@@ -262,7 +267,10 @@ def test_off_does_no_io(monkeypatch):
             raise AssertionError('no store access while off')
 
     assert asyncio.run(go_native_record.resume(NoStore(), pending_row(), conversation(), now=NOW)) is None
+    skipped = go_native_record._SKIPPED.labels('recheck')
+    before = skipped._value.get()
     assert asyncio.run(go_native_record.route(NoStore(), pending_row(), conversation(), units(), None, now=NOW)) is None
+    assert skipped._value.get() == before + 1
 
 
 def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypatch):
@@ -334,8 +342,12 @@ def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkey
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: pytest.fail('no poll')))
     store = store_with()
+    from database import record_pause_custody as custody
+
+    store.rows[TARGET][custody.EXPOSED] = True
     before = routed('fallback_refused')
     outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert store.rows[JOB][custody.EXPOSED] and custody.OUTCOME not in store.rows[JOB]
     assert outcome is None
     assert store.rows[FENCE] == {}
     assert go_native_record.MARKER not in store.rows[JOB]
@@ -545,12 +557,12 @@ def test_admit_recording_settles_a_go_owned_recording_before_any_listing(monkeyp
     assert result is not None and result['outcome'] == ('go_completed' if status == 'completed' else 'go_pending')
 
 
-def _serving_off_admission(monkeypatch, row):
+def _serving_off_admission(monkeypatch, row, store=None):
     from unittest.mock import MagicMock
 
     from utils.batch_pipeline import live
 
-    store = store_with()
+    store = store or store_with()
     store.client = MagicMock()
     snapshot = store.client.collection.return_value.document.return_value.collection.return_value.document
     snapshot.return_value.get.return_value.to_dict.return_value = row
@@ -574,19 +586,18 @@ def test_serving_off_refuses_before_any_audio_io_when_go_cannot_take_it(request,
     row = conversation(status='completed', record_audio_closed=True, record_audio_partial=in_cohort)
     live, store, pending = _serving_off_admission(monkeypatch, row)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
+    skipped = go_native_record._SKIPPED.labels('caller')
+    before = skipped._value.get()
     with pytest.raises(ValueError) as error:
         asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    assert skipped._value.get() == before + int(not in_cohort)  # Partial captures never check the cohort.
     assert str(error.value) == PYTHON_SERVING_OFF and failure_backs_off(error.value)
     assert store.rows[JOB]['state'] == 'record_pending'
 
 
-def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatch):
+def _stub_record_audio(monkeypatch, live):
     from unittest.mock import AsyncMock, MagicMock
 
-    from config.record_drain import PYTHON_SERVING_OFF
-
-    row = conversation(status='completed', record_audio_closed=True)
-    live, store, pending = _serving_off_admission(monkeypatch, row)
     monkeypatch.setattr(live, 'create_storage_client', MagicMock)
     monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
     monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
@@ -597,11 +608,27 @@ def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatc
     monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
     monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
     monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+
+
+@pytest.mark.parametrize('skip', [False, True])
+def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatch, skip):
+    from unittest.mock import AsyncMock
+
+    from config.record_drain import PYTHON_SERVING_OFF
+
+    row = conversation(status='completed', record_audio_closed=True)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    _stub_record_audio(monkeypatch, live)
+    checks = iter([True, not skip])
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid: next(checks))
+    skipped = go_native_record._SKIPPED.labels('caller')
+    before = skipped._value.get()
     route = AsyncMock(return_value=None)
     monkeypatch.setattr(go_native_record, 'route', route)
     with pytest.raises(ValueError, match=PYTHON_SERVING_OFF):
         asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
-    route.assert_awaited_once()
+    assert route.await_count == int(not skip)
+    assert skipped._value.get() == before + int(skip)
     assert store.rows[JOB]['state'] == 'record_pending'
 
 
@@ -612,9 +639,52 @@ def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(coh
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW)) == {'outcome': 'go_held'}
 
 
+@pytest.mark.parametrize(
+    'profile,language,reason',
+    [
+        (True, 'en', 'profile_distrust'),
+        (True, 'multi', 'profile_distrust'),
+        (False, 'en-US', 'server_batch_only_declared'),
+        (False, 'auto', 'server_batch_only_auto'),
+        (False, None, 'server_batch_only_auto'),
+    ],
+)
+def test_language_decline_counts_only_the_first_gate(cohort, profile, language, reason):
+    pending = pending_row(record_snapshot={'server_batch_only': True, 'language': language})
+    store = store_with(pending)
+    before = routed('ineligible')
+    counts = {key: counter._value.get() for key, counter in go_native_record._DECLINES.items()}
+    result = asyncio.run(go_native_record.route(store, pending, conversation(), units(), None, untrusted_pin=profile))
+    assert result is None and not store.rows.get(FENCE)
+    assert routed('ineligible') == before + 1
+    for key, counter in go_native_record._DECLINES.items():
+        assert counter._value.get() == counts[key] + int(key == reason)
+
+
 def test_untrusted_language_pin_stays_on_python():
-    assert (
-        go_native_record.ineligible(pending_row(), conversation(), units(), untrusted_pin=True) == 'untrusted_language'
+    assert go_native_record.ineligible(pending_row(), conversation(), units(), untrusted_pin=True) == 'profile_distrust'
+
+
+def test_attribution_failure_does_not_block_python_fallback(cohort, monkeypatch):
+    def broken():
+        raise RuntimeError('counter unavailable')
+
+    monkeypatch.setattr(go_native_record._DECLINES['profile_distrust'], 'inc', broken)
+    store = store_with()
+    result = asyncio.run(
+        go_native_record.route(store, pending_row(), conversation(), units(), None, untrusted_pin=True)
+    )
+    assert result is None and not store.rows.get(FENCE)
+
+
+def test_native_decline_never_labels_unrecognized_values():
+    before = go_native_record._DECLINES['other']._value.get()
+    go_native_record._observe('ineligible', CONTENT, 'unknown-synthetic-reason')
+    assert go_native_record._DECLINES['other']._value.get() == before + 1
+    assert all(
+        sample.labels['reason'] in go_native_record._DECLINES
+        for metric in go_native_record._INELIGIBLE.collect()
+        for sample in metric.samples
     )
 
 
@@ -1285,6 +1355,82 @@ def external_record(cohort, monkeypatch):
     return store
 
 
+@pytest.fixture
+def record_ramp(external_record, monkeypatch):
+    from database import rollout_cohorts
+    from utils.rollout import runtime_percent as rp
+
+    reads = []
+    control = {'percent': 100}
+
+    def read():
+        reads.append(1)
+        if control['percent'] is None:
+            raise RuntimeError('unavailable')
+        entry = {
+            'percents': {go_batch.GO_BATCH_BUCKET_PERCENT: control['percent']},
+            'legacy_sync': 'dark',
+            'locked_by': None,
+        }
+        return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
+
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
+    monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
+    return rp, reads, control
+
+
+@pytest.mark.parametrize('python_admission', [True, False])
+def test_external_record_caller_awaits_fresh_grant_after_audio(
+    external_record, record_ramp, monkeypatch, python_admission
+):
+    rp, reads, _ = record_ramp
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
+    # Serving off needs a cold grant before I/O. Either way, preparation can outlive the grant.
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *args: rp._cache.invalidate())
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    outcome = asyncio.run(
+        live.admit_recording(store, pending, now=SEALED.timestamp() + 1, python_admission=python_admission)
+    )
+    assert outcome['outcome'] == 'go' and len(posts) == 1
+    assert len(reads) == (1 if python_admission else 2)
+    assert store.rows[FENCE]['submit_state'] == 'submitted'
+
+
+@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
+def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
+    from config.record_drain import PYTHON_SERVING_OFF
+
+    rp, reads, control = record_ramp
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
+    if case == 'off':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
+    elif case == 'step0':
+        monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    elif case == 'route_off':
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
+    elif case == 'timeout':
+        monkeypatch.setattr(rp, '_background_submitter', lambda fn: None)
+        monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.001)
+    else:
+        asyncio.run(rp.warm_ramp())
+        rp._cache.invalidate()
+        control['percent'] = None if case == 'error' else 0
+    with pytest.raises(ValueError, match=PYTHON_SERVING_OFF):
+        asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'
+    if case in ('route_off', 'step0'):
+        assert not reads
+    if case == 'timeout':
+        assert rp._cache.inflight is not None and not rp._cache.inflight.cancelled()
+
+
 def external_submit(store):
     return asyncio.run(
         go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=SEALED.timestamp() + 1)
@@ -1528,3 +1674,30 @@ def test_record_custody_marker_merges_without_replacing_revocation_state():
     view.put('go_custody', PIN[1], {'go_batch_custody': True})
     view.flush()
     assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}
+
+
+@pytest.mark.parametrize('source', ['claim', 'conversation', 'off', 'broken_metric'])
+def test_paused_resume_commits_once_after_ambiguous_submit(monkeypatch, source):
+    from database import record_pause_custody as custody
+
+    store, marker = go_owned_store(state='ambiguous')
+    current = conversation(record_audio_closed=True)
+    if source == 'claim':
+        store.rows[JOB][custody.EXPOSED] = True
+    else:
+        current[custody.EXPOSED] = True
+    if source == 'off':
+        monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', 'off')
+    counter = custody.FINALIZED.labels(outcome='go_claimed')
+    before = counter._value.get()
+    if source == 'broken_metric':
+        monkeypatch.setattr(counter, 'inc', lambda: 1 / 0)
+    status = {'job_id': marker['handle'], 'status': 'completed', 'failed_segments': 0}
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: status))
+    pending = dict(store.rows[JOB])
+    for _ in range(2):
+        result = asyncio.run(go_native_record.resume(store, pending, current, now=NOW + 700))
+        assert result['outcome'] == 'go_completed'
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[JOB].get(custody.OUTCOME) == (None if source == 'off' else 'go_claimed')
+    assert counter._value.get() == before + int(source in ('claim', 'conversation'))

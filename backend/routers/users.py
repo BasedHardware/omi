@@ -2144,7 +2144,9 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2537,7 +2539,9 @@ def regenerate_daily_summary(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
@@ -3109,6 +3113,8 @@ class DevicePairingStateResponse(BaseModel):
     first_paired_at: Optional[str] = None
     first_device_paired_at: Optional[str] = None
     account_created_at: Optional[str] = None
+    is_first_time_buyer: Optional[bool] = None
+    first_pairing_seen_at: Optional[str] = None
 
 
 @router.post(

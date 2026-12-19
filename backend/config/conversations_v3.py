@@ -97,6 +97,10 @@ def multipart_backfill_bound(row: dict) -> bool:
     return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
 
 
+def conversation_headroom_enabled() -> bool:
+    return default_off('CONVERSATION_HEADROOM_WRITES')
+
+
 def multipart_transcript_write_enabled(uid: str) -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
         uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')

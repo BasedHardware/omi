@@ -25,6 +25,11 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def session_receipt_lookup_enabled() -> bool:
+    """Enable only after workerd serves the authenticated receipt endpoint."""
+    return os.getenv('GO_BATCH_SESSION_RECEIPT_LOOKUP') == 'on'
+
+
 def production_session_cohort() -> bool:
     return os.getenv('OMI_ENV_STAGE') == 'prod'
 
@@ -111,12 +116,18 @@ def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
 
 
-def external_native_record_enabled(uid: str) -> bool:
+def external_native_record_candidate(uid: str) -> bool:
+    """Static prerequisites only. A current runtime bucket grant is still required."""
     return (
         os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
         and not step0_session_cohort_contains(uid)
-        and external_session_cohort_contains(uid)
+        and production_session_cohort()
+        and valid_uid(uid)
     )
+
+
+def external_native_record_enabled(uid: str) -> bool:
+    return external_native_record_candidate(uid) and external_session_cohort_contains(uid)
 
 
 def native_record_cohort_contains(uid: str) -> bool:

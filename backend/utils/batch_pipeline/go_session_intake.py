@@ -17,6 +17,7 @@ from config.go_batch import (
     record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
+    session_receipt_lookup_enabled,
     step0_session_cohort_contains,
 )
 from config.policy import BatchUnitPolicy, kill_switch
@@ -253,12 +254,12 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         or step0_session_cohort_contains(uid)
         or not external_session_cohort_contains(uid)
     ):
-        return pin
+        return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id)
-    except GoCohortRefused:
-        # A concurrent admission will be observed by the Python transaction fence.
-        return pin
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+    except GoCohortRefused as error:
+        # Keep attribution local to this attempt. The transaction fence still decides custody.
+        return pin, error.cause
 
 
 def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> str:
@@ -376,6 +377,15 @@ async def admit_session_upload(
         return sync_unavailable_response('go_unsupported_target')
     if not session_log_configured() or not session_cohort_contains(uid):
         return sync_unavailable_response('go_session_closed')
+    if (
+        session_receipt_lookup_enabled()
+        and content_id
+        and not seed.conversation_id
+        and not step0_session_cohort_contains(uid)
+    ):
+        previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        if previous is not None:
+            return start_response(previous)
     route, provider, _ = select_intake_route(
         language,
         uid=uid,
@@ -478,8 +488,8 @@ async def admit_session_upload(
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
-            batch_rollout.go_intake_error.inc()
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:

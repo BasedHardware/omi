@@ -56,6 +56,34 @@ class LiveConversationPauseButton extends StatelessWidget {
     return capture.isPaused;
   }
 
+  /// A pause on this phone says nothing about a different device's live conversation.
+  static bool pausedFor(BuildContext context, ServerConversation conversation) {
+    return _owns(context, conversation, onlyPaused: true);
+  }
+
+  static bool _owns(BuildContext context, ServerConversation conversation, {bool onlyPaused = false}) {
+    final (liveId, device) = context.select<ConversationsV3Provider?, (String?, String?)>(
+      (v3) => (v3?.live?.id, v3?.live?.v3?.captureDeviceId),
+    );
+    return context.select<CaptureProvider?, bool>((capture) {
+      if (capture == null) return false;
+      final paused = readerPaused(capture);
+      if (onlyPaused && !paused) return false;
+      if (paused && capture.verifiedLiveServerRecordingId == null) {
+        final previous = capture.pausedServerRecordingId;
+        final sources = conversation.v3?.recordingIds;
+        if (previous != null && sources != null && sources.isNotEmpty) {
+          // File uploads identify this phone by device. A stale segment alone cannot override a source mismatch.
+          return LiveConversationEndButton.fedByThisDevice(conversation,
+                  currentLiveId: liveId, liveCaptureDeviceId: device) ||
+              sources.contains(previous);
+        }
+      }
+      return LiveConversationEndButton.phoneCaptures(conversation, capture,
+          currentLiveId: liveId, liveCaptureDeviceId: device);
+    });
+  }
+
   static bool _available(CaptureProvider capture) {
     final paused = readerPaused(capture);
     final micTaken = captureInterruption(
@@ -69,15 +97,7 @@ class LiveConversationPauseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentLiveId = context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.id);
-    final liveDevice = context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.v3?.captureDeviceId);
-    final shown = context.select<CaptureProvider?, bool>(
-      (capture) =>
-          capture != null &&
-          LiveConversationEndButton.phoneCaptures(conversation, capture,
-              currentLiveId: currentLiveId, liveCaptureDeviceId: liveDevice) &&
-          _available(capture),
-    );
+    final shown = _owns(context, conversation) && context.select<CaptureProvider, bool>(_available);
     if (!shown) return const SizedBox.shrink();
     final paused = context.select<CaptureProvider, bool>(readerPaused);
     final label = paused ? context.l10n.resume : context.l10n.pause;

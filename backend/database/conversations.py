@@ -36,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 from time import time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
+from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
@@ -101,7 +102,7 @@ from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
-from database import transcript_multipart, transcript_part_retirement, transcript_pointer
+from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
 from database.transcript_pointer import (
@@ -825,7 +826,7 @@ def prepare_conversation_for_read(
     if not conversation_data:
         return None
 
-    data = copy.deepcopy(conversation_data)
+    data = conversation_headroom.restore_metadata(conversation_data)
     data.pop('transcription_admission', None)  # Only the current job lookup can supply this wire field.
     # Separate encrypted card data must not leak into hydrated detail or be
     # replayed as stale projection metadata by a logical-state writer.
@@ -1818,6 +1819,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
+        if conversation_headroom.enabled():
+            conversation_headroom.check_owner(transaction, db, uid)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
@@ -1900,6 +1903,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
             _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
             stamped = home_visibility_index.stamp(write_data, existing)
+            if not multipart:
+                conversation_headroom.make_space(transaction, conversation_ref, uid, existing, stamped)
             if masked_writes_enabled():
                 # The row exists in this transaction's read; a masked update of
                 # unchanged authority fields keeps the privacy token (SCA-3508).
@@ -1924,7 +1929,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             transaction, uid, conversation_data['id'], {}, write_data, firestore_client=db
         )
         terminal_settled.stamp({}, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
-        transaction.set(conversation_ref, home_visibility_index.stamp(with_creation_scope_index(write_data)))
+        stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
+        conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
+        transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
     if ledger_stages:
@@ -2105,12 +2112,13 @@ def persist_processing_result_with_lifecycle(
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
         handback = current_handback()
-        if handback is not None:
+        if handback is not None or (not multipart and conversation_headroom.enabled()):
             marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
             if account_deletion_marker_blocks_access(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
+        if handback is not None:
             if (
                 user_ref.collection('deleted_conversations')
                 .document(conversation_data['id'])
@@ -2373,6 +2381,8 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        if not multipart:
+            conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -2742,6 +2752,8 @@ def get_public_shared_conversation_bounded(
                 'visibility',
                 'deleted',
                 'is_locked',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2767,7 +2779,7 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw):
+    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
         return None
 
     visibility = raw.get('visibility')
@@ -4091,6 +4103,108 @@ def delete_conversation(uid, conversation_id):
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
     _delete_conversation_search_index(uid, conversation_id)
+
+
+def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
+    """True when a conversation may own subcollections, photos, offloaded blobs, or sync lineage."""
+    if (
+        data.get('has_photos')
+        or data.get('has_transcript_corrections')
+        or data.get('sync_batch_session_id')
+        or data.get('sync_merged_from')
+        or data.get('audio_files')
+        or data.get('transcript_parts_present')
+        or data.get('listen_batch_producer')
+        or data.get('status') in ('in_progress', 'processing')
+    ):
+        return True
+    if data.get('screen_frames_revision') is not None or data.get('screen_frames_env_state') is not None:
+        return True
+    if (
+        data.get(transcript_multipart.STAGED_FIELD) is not None
+        or data.get(transcript_multipart.PRIOR_FIELD) is not None
+    ):
+        return True
+    if isinstance(data.get('transcript_segments'), dict):
+        return True
+    return False
+
+
+def delete_imported_limitless_conversations(
+    uid: str,
+    *,
+    firestore_client: Any = None,
+    batch_size: int = 200,
+) -> Dict[str, Any]:
+    """Selectively delete imported Limitless conversations for ``uid`` without touching pendant syncs.
+
+    Queries ``users/{uid}/conversations`` using only the automatic single-field index
+    ``imported == True`` and filters strictly in Python on ``imported is True``,
+    ``source == 'limitless'``, and not ``sync_merged_into``. Does not write
+    ``deleted_conversations`` tombstones so users can cleanly re-import.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    bounded_batch_size = max(1, min(int(batch_size), 500))
+    coll_ref = client.collection('users').document(uid).collection(conversations_collection)
+    query = coll_ref.where(filter=FieldFilter('imported', '==', True))
+
+    full_delete_ids: List[str] = []
+    batch_delete_refs: List[Any] = []
+    batch_delete_ids: List[str] = []
+    touched_folder_ids: set[str] = set()
+
+    for doc in query.stream():
+        raw: object = doc.to_dict()
+        if not isinstance(raw, dict):
+            continue
+        if raw.get('imported') is not True or raw.get('source') != 'limitless' or raw.get('sync_merged_into'):
+            continue
+        cid = doc.id
+        folder_id = raw.get('folder_id')
+        if isinstance(folder_id, str) and folder_id:
+            touched_folder_ids.add(folder_id)
+        if _requires_full_conversation_delete(raw):
+            full_delete_ids.append(cid)
+        else:
+            batch_delete_refs.append(doc.reference)
+            batch_delete_ids.append(cid)
+
+    for cid in full_delete_ids:
+        delete_conversation(uid, cid)
+
+    if batch_delete_refs:
+        batch = client.batch()
+        pending = 0
+        for ref in batch_delete_refs:
+            batch.delete(ref)
+            pending += 1
+            if pending >= bounded_batch_size:
+                batch.commit()
+                batch = client.batch()
+                pending = 0
+        if pending > 0:
+            batch.commit()
+
+    deleted_ids = [*full_delete_ids, *batch_delete_ids]
+    if deleted_ids:
+        for fid in sorted(touched_folder_ids):
+            try:
+                folders_db.update_folder_conversation_count(uid, fid, firestore_client=client)
+            except Exception as exc:
+                logger.warning(
+                    'limitless delete folder count refresh failed uid=%s folder_id=%s error_class=%s',
+                    uid,
+                    fid,
+                    type(exc).__name__,
+                )
+        invalidate_people_stats_cache(uid)
+
+    return {
+        'deleted_count': len(deleted_ids),
+        'deleted_ids': deleted_ids,
+        'batch_deleted_ids': batch_delete_ids,
+        'full_deleted_ids': full_delete_ids,
+    }
 
 
 @transcript_multipart.bounded_read_attempt

@@ -576,6 +576,8 @@ void main() {
       expect(res, isNotNull);
       expect(res!.previouslyPaired, isFalse);
       expect(res.accountCreatedAt, '2026-12-01T00:00:00Z');
+      expect(res.isFirstTimeBuyer, isNull);
+      expect(res.firstPairingSeenAt, isNull);
       expect(requests.single.url, 'https://api.example.test/v1/users/devices/pairing-state');
       expect(requests.single.method, 'POST');
       expect(requests.single.headers['Authorization'], 'Bearer test-jwt');
@@ -638,6 +640,37 @@ void main() {
       expect(calls, 4);
       await tracker.getOrMark(deviceKey: '0011223344556677', markPaired: false);
       expect(calls, 5);
+    });
+
+    test('DevicePairingState.fromJson parses is_first_time_buyer and first_pairing_seen_at backward-compatibly', () {
+      final full = DevicePairingState.fromJson({
+        'previously_paired': false,
+        'first_paired_at': null,
+        'first_device_paired_at': null,
+        'account_created_at': '2026-12-10T00:00:00Z',
+        'is_first_time_buyer': true,
+        'first_pairing_seen_at': '2026-12-18T12:00:00Z',
+      });
+      expect(full.previouslyPaired, isFalse);
+      expect(full.accountCreatedAt, '2026-12-10T00:00:00Z');
+      expect(full.isFirstTimeBuyer, isTrue);
+      expect(full.firstPairingSeenAt, '2026-12-18T12:00:00Z');
+
+      final existingUser = DevicePairingState.fromJson({
+        'previously_paired': false,
+        'is_first_time_buyer': false,
+        'first_pairing_seen_at': null,
+      });
+      expect(existingUser.isFirstTimeBuyer, isFalse);
+      expect(existingUser.firstPairingSeenAt, isNull);
+
+      final legacy = DevicePairingState.fromJson({
+        'previously_paired': true,
+        'first_paired_at': '2026-11-01T00:00:00Z',
+      });
+      expect(legacy.previouslyPaired, isTrue);
+      expect(legacy.isFirstTimeBuyer, isNull);
+      expect(legacy.firstPairingSeenAt, isNull);
     });
   });
 
@@ -1043,7 +1076,7 @@ void main() {
     });
 
     test(
-        'Guard 1: previously_paired==false with first_device_paired_at==null and >24h (or null) account_created_at fails safe (preserves all records, defers mark_paired)',
+        'Guard 1: legacy server (isFirstTimeBuyer==null) with previously_paired==false, first_device_paired_at==null, and >24h (or null) account_created_at preserves all records and marks paired promptly',
         () async {
       const nowMs = 1796100060000;
       final nowUtc = DateTime.fromMillisecondsSinceEpoch(nowMs, isUtc: true);
@@ -1066,7 +1099,7 @@ void main() {
           fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
             calls.add(markPaired);
             return DevicePairingState(
-              previouslyPaired: false,
+              previouslyPaired: markPaired,
               firstDevicePairedAt: null,
               accountCreatedAt: createdAt,
             );
@@ -1091,8 +1124,8 @@ void main() {
         expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
         expect(ring.readSeq, 6);
         expect(ring.advances.any((a) => a.$1 == 6), isTrue);
-        // mark_paired: true is deferred because 0x80000000 records were preserved.
-        expect(calls, [false]);
+        // pairingState was received from server, so mark_paired: true is called promptly after pass completion.
+        expect(calls, [false, true]);
       }
     });
 
@@ -1143,7 +1176,7 @@ void main() {
     });
 
     test(
-        'Guard 3: wasLocallyPairedBeforeConnect==true with previously_paired==false preserves all 0x80000000 records and defers mark_paired until next clean pass',
+        'Guard 3: wasLocallyPairedBeforeConnect==true with previously_paired==false preserves all 0x80000000 records and marks paired promptly when pairingState is known',
         () async {
       const validTsBase = 1796100000;
       final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
@@ -1182,12 +1215,12 @@ void main() {
 
       await sync.syncAll();
 
-      // Zero skip: all 60 frames preserved and mark_paired: true deferred.
+      // Zero skip: all 60 frames preserved, and mark_paired: true is sent promptly because pairingState != null.
       expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
       expect(ring.readSeq, 6);
-      expect(calls, [false]);
+      expect(calls, [false, true]);
 
-      // Subsequent clean valid-UTC pass populates paired_pendants on server.
+      // Subsequent clean valid-UTC pass uses cached previously_paired==true without extra HTTP calls.
       final cleanRing = _PendantRingDevice(
         readSeq: 6,
         writeSeq: 10,
@@ -1368,6 +1401,249 @@ void main() {
 
       await smallSync.refreshWalsFromDevice();
       expect(smallCalls, [false, true]);
+    });
+
+    test(
+        'Guard 7: pre-order first-time buyer (8-day-old account, isFirstTimeBuyer==true) skips leading 0x80000000 prefix, preserves real-RTC records, and marks paired promptly',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 8,
+        rtcValidAtConnectValue: false,
+        recordTimestamp: (seq) =>
+            seq < 4 ? (RingProtocol.recordTimestampUptimeFlag | (seq + 1)) : (validTsBase + (seq - 4) * 10),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: null,
+            accountCreatedAt: nowUtc.subtract(const Duration(days: 8)).toIso8601String(),
+            isFirstTimeBuyer: true,
+            firstPairingSeenAt: nowUtc.toIso8601String(),
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      expect(ring.advances.any((a) => a.$1 == 4 && a.$2 == ring.ringId), isTrue);
+      expect(ring.readSeq, 8);
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 40);
+      expect(local.added.first.downloadSeqStart, 4);
+      expect(local.added.first.downloadSeqEnd, 8);
+      expect(local.added.first.timerStart, validTsBase);
+      expect(calls, [false, true]);
+    });
+
+    test(
+        'Guard 8: existing pre-Dec-16 user (60-day-old account, isFirstTimeBuyer==false) preserves leading 0x80000000 uptime records and calls mark_paired: true without deferring',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        rtcValidAtConnectValue: false,
+        rtcValidNow: false,
+        recordTimestamp: (seq) => RingProtocol.recordTimestampUptimeFlag | (seq + 1),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: null,
+            accountCreatedAt: nowUtc.subtract(const Duration(days: 60)).toIso8601String(),
+            isFirstTimeBuyer: false,
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+      expect(ring.readSeq, 6);
+      expect(calls, [false, true]);
+    });
+
+    test('Guard 9: legacy server compatibility (isFirstTimeBuyer==null) preserves 24h account_created_at fallback',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+
+      // <= 24h skips leading 0x80000000 records and marks paired
+      final recentCalls = <bool>[];
+      final recentRing = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        ringId: 0x3344556677889901,
+        rtcValidAtConnectValue: false,
+        recordTimestamp: (seq) =>
+            seq < 3 ? (RingProtocol.recordTimestampUptimeFlag | (seq + 1)) : (validTsBase + (seq - 3) * 10),
+      );
+      final recentTracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          recentCalls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: null,
+            accountCreatedAt: nowUtc.subtract(const Duration(hours: 23)).toIso8601String(),
+            isFirstTimeBuyer: null,
+          );
+        },
+      );
+      final recentLocal = _TestLocalSync();
+      final recentSync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: recentTracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = recentRing
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      recentSync.setLocalSync(recentLocal);
+      recentSync.setDevice(recentRing.device);
+      recentSync.testWals = [makeRingWal(recentRing)];
+      await recentSync.syncAll();
+
+      expect(recentLocal.added.fold<int>(0, (s, w) => s + w.totalFrames), 30);
+      expect(recentLocal.added.first.downloadSeqStart, 3);
+      expect(recentCalls, [false, true]);
+
+      // > 24h does NOT skip leading 0x80000000 records and marks paired promptly
+      final olderCalls = <bool>[];
+      final olderRing = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        ringId: 0x3344556677889902,
+        rtcValidAtConnectValue: false,
+        recordTimestamp: (seq) =>
+            seq < 3 ? (RingProtocol.recordTimestampUptimeFlag | (seq + 1)) : (validTsBase + (seq - 3) * 10),
+      );
+      final olderTracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          olderCalls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: null,
+            accountCreatedAt: nowUtc.subtract(const Duration(hours: 25)).toIso8601String(),
+            isFirstTimeBuyer: null,
+          );
+        },
+      );
+      final olderLocal = _TestLocalSync();
+      final olderSync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: olderTracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = olderRing
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      olderSync.setLocalSync(olderLocal);
+      olderSync.setDevice(olderRing.device);
+      olderSync.testWals = [makeRingWal(olderRing)];
+      await olderSync.syncAll();
+
+      expect(olderLocal.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+      expect(olderCalls, [false, true]);
+    });
+
+    test(
+        'Guard 10: offline pairing check (pairingState==null) with non-skipped uptime records still defers mark_paired: true',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      var serverOnline = false;
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        rtcValidAtConnectValue: false,
+        rtcValidNow: false,
+        recordTimestamp: (seq) => RingProtocol.recordTimestampUptimeFlag | (seq + 1),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          if (!serverOnline) {
+            // Simulate transient offline outage during initial pairing-state check,
+            // with connectivity restored before the end of the pass.
+            serverOnline = true;
+            return null;
+          }
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: nowUtc.subtract(const Duration(days: 8)).toIso8601String(),
+            isFirstTimeBuyer: true,
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      // Offline pairing check saw non-skipped 0x80000000 records -> preserved all 60 frames and deferred mark_paired.
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+      expect(ring.readSeq, 6);
+      expect(calls, [false]);
+
+      // On the next online pass with no unverified uptime records, mark_paired: true proceeds safely.
+      final cleanRing = _PendantRingDevice(
+        readSeq: 6,
+        writeSeq: 10,
+        rtcValidAtConnectValue: true,
+        recordTimestamp: (seq) => validTsBase + seq * 10,
+      );
+      sync.testConnection = cleanRing;
+      sync.testWals = [makeRingWal(cleanRing)];
+      await sync.syncAll();
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 100);
+      expect(calls, [false, true]);
     });
   });
 }
