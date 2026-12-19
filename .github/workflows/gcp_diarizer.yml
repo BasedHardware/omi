@@ -68,6 +68,7 @@ on:
           - worker-depth-only
           - worker-env-primary
           - worker-t4-repin
+          - record-seal-image-only
           - worker-env-only
           - worker-env-fixture-inverse
           - publish-only
@@ -236,6 +237,7 @@ jobs:
   # this job's digest and source, so the admitted image is exactly the one deployed.
   batch-worker-provenance:
     if: >-
+      inputs.mode != 'record-seal-image-only' &&
       github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
       && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin'
@@ -393,6 +395,7 @@ jobs:
 
   deploy:
     if: >-
+      inputs.mode != 'record-seal-image-only' &&
       !cancelled()
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
       && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')
@@ -1065,3 +1068,24 @@ jobs:
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  record-seal-image-only:
+    if: inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/side-service-image
+        with:
+          enabled: ${{ vars.RECORD_SEAL_IMAGE_ENABLED }}
+          project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
