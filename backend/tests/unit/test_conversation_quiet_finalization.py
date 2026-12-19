@@ -557,7 +557,7 @@ def test_pilot_fallback_clock_is_flagged_and_attributed_in_durable_job(store, mo
     row.pop('finished_at')
     row['updated_at'] = NOW - timedelta(minutes=10)
     store.rows[SESSION]['lease_expires_at'] = NOW - timedelta(seconds=1)
-    monkeypatch.delenv('SELFHEAL_PILOT_ENABLED', raising=False)
+    monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'false')
     assert jobs.recovery_admission_refusal('synthetic', row, NOW - timedelta(minutes=2)) == 'no_finished_at'
 
     monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'true')

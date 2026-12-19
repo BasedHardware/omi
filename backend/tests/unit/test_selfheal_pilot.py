@@ -191,7 +191,24 @@ def test_halted_pilot_finishes_home_readback_without_admitting_more(monkeypatch)
     )
 
 
-def test_pilot_mode_defaults_off_without_its_flag(monkeypatch):
+def test_pilot_kill_switch_defaults_on_only_in_pilot_mode(monkeypatch):
     monkeypatch.setenv('SELFHEAL_MODE', 'pilot')
     monkeypatch.delenv('SELFHEAL_PILOT_ENABLED', raising=False)
+    assert conversation_selfheal.selfheal_mode() == 'pilot'
+    for value in ('false', '0', '', 'invalid'):
+        monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', value)
+        assert conversation_selfheal.selfheal_mode() == 'off'
+    monkeypatch.delenv('SELFHEAL_PILOT_ENABLED')
+    monkeypatch.delenv('SELFHEAL_MODE')
     assert conversation_selfheal.selfheal_mode() == 'off'
+
+
+def test_pilot_ramp_waits_for_verified_recoveries_and_stops_on_failure():
+    for healed, limit in ((0, 1), (1, 5), (4, 5), (5, 10)):
+        state = {'admitted_count': healed + limit - 1, 'healed_count': healed, 'failed_count': 0}
+        assert selfheal_pilot.ramp_stop_reason(state) is None
+        state['admitted_count'] += 1
+        assert selfheal_pilot.ramp_stop_reason(state) == 'awaiting_verification'
+        state['failed_count'] = 1
+        assert selfheal_pilot.ramp_stop_reason(state) == 'pilot_recovery_failed'
+    assert selfheal_pilot.ramp_stop_reason({}) == 'pilot_state_unavailable'

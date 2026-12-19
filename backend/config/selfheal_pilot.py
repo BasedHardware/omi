@@ -12,5 +12,5 @@ PILOT_CONVERSATION_HEADER = 'X-Omi-Selfheal-Conversation'
 
 
 def pilot_enabled() -> bool:
-    """Read the pilot kill switch at the call boundary. Default is off."""
-    return (os.getenv(PILOT_ENABLED_ENV) or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    """Read the pilot kill switch at the call boundary. Only an absent setting defaults on."""
+    return os.getenv(PILOT_ENABLED_ENV, 'true').strip().lower() in {'1', 'true', 'yes', 'on'}

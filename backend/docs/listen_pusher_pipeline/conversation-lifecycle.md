@@ -933,8 +933,10 @@ continues to use its existing precedence, including legacy timestamp fallbacks.
 ### One-time capped stale-orphan pilot
 
 The optional `conversation-selfheal` job has a separate `SELFHEAL_MODE=pilot`
-path. `SELFHEAL_PILOT_ENABLED` defaults off, and both the mode and flag are
-required. `SELFHEAL_DRY_RUN=true` exits before the candidate scan. The pilot
+path. Within this mode `SELFHEAL_PILOT_ENABLED` defaults on. Set it to false
+to stop the pilot. Invalid explicit values also disable it. The transaction
+allows one outstanding admission initially, five after one verified heal and
+ten after five. A verified failure stops new reservations. `SELFHEAL_DRY_RUN=true` exits before the candidate scan. The pilot
 scans the status-only population (at most 1.5 million rows) and persists one
 oldest-first cohort of at most 5,000 eligible rows before admitting any work.
 An incomplete scan fails closed. Its immutable boundary and row manifest live

@@ -1,7 +1,9 @@
 # One-time capped stale-orphan pilot
 
 SCA-6701 adds a separate opt-in `pilot` mode for the existing durable
-`SERVER_RECOVERY` finalizer. The flag defaults off. A complete status-only
+`SERVER_RECOVERY` finalizer. The kill switch defaults on within this mode.
+Outstanding admissions ramp from one to five to ten after one and five
+verified heals. A failed recovery stops new reservations. A complete status-only
 scan stages one globally oldest-first cohort, bounded at 5,000 rows and 1.5
 million scanned rows. The persisted cohort boundary prevents a restart or
 redeploy from selecting a second batch.

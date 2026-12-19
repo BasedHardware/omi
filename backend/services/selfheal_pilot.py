@@ -38,7 +38,7 @@ PILOT_REQUIRED_SWITCHES = {
 
 
 def enabled() -> bool:
-    """The pilot's only arming switch. Unset and unrecognized values are off."""
+    """Allow the pilot unless killed. Invalid explicit values stop admission."""
     return pilot_enabled()
 
 
@@ -305,6 +305,19 @@ def get_candidates(*, firestore_client: Any = None) -> list[dict[str, Any]]:
     )
 
 
+def ramp_stop_reason(state: Mapping[str, Any]) -> str | None:
+    """Increase concurrent reservations only after verified recoveries."""
+    admitted, healed, failed = (state.get(key) for key in ('admitted_count', 'healed_count', 'failed_count'))
+    if any(type(value) is not int or value < 0 for value in (admitted, healed, failed)):
+        return 'pilot_state_unavailable'
+    if failed:
+        return 'pilot_recovery_failed'
+    if healed > admitted:
+        return 'pilot_state_unavailable'
+    limit = 1 if healed == 0 else 5 if healed < 5 else 10
+    return 'awaiting_verification' if admitted - healed >= limit else None
+
+
 def try_reserve_admission(
     path: str,
     ceiling_by_type: Mapping[str, float] | None,
@@ -340,6 +353,9 @@ def try_reserve_admission(
             return False, 'pilot_state_unavailable'
         if row.get('status') != 'selected':
             return False, 'candidate_unavailable'
+        stop = ramp_stop_reason(state)
+        if stop:
+            return False, stop
         transaction.set(
             state_ref,
             {

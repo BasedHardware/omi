@@ -34,7 +34,7 @@ def test_speech_readers_migrate_only_for_the_serve_cohort(monkeypatch):
 
 def test_recovery_clock_fallback_is_pilot_gated_and_uses_updated_then_created(monkeypatch):
     row = {'updated_at': NOW + timedelta(seconds=20), 'created_at': NOW}
-    monkeypatch.delenv('SELFHEAL_PILOT_ENABLED', raising=False)
+    monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'false')
     assert clocks.recovery_clock('test-account', row, allow_pilot_fallback=True) is None
 
     monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'true')

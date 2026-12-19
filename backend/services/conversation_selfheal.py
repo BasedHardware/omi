@@ -583,7 +583,8 @@ def _run_pilot_tick(
         return counters
 
     new_admissions = 0
-    for row in candidates:
+    # Resume reservations before a full ramp window can block new selections.
+    for row in sorted(candidates, key=lambda item: item.get('status') != 'admitting'):
         if row.get('status') not in {'selected', 'admitting'}:
             continue
         if new_admissions >= MAX_HEAL_ADMISSIONS_PER_TICK:
