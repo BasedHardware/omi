@@ -752,3 +752,66 @@ async def test_maintenance_reads_follow_executor_and_reset_after_failure():
             raise RuntimeError('retry')
     trace_request_reads(3)
     assert counter._value.get() - before == 7
+
+
+@pytest.mark.asyncio
+async def test_reduced_maintenance_keeps_lease_and_marker_cadence_and_rolls_back(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    flag = 'BATCH_PIPELINE_PUMP_READ_SAVINGS_ENABLED'
+    monkeypatch.setenv(flag, 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_SHADOW_PERCENT', '0')
+    leader = Mock()
+    leader.acquire.return_value = True
+    shadow = AsyncMock()
+    _, scheduler, pump = setup(leader=leader, shadow=shadow)
+    scheduler.recover = Mock()
+    pump.ready_discovery.page = Mock(return_value=None)
+    scheduler.store.due = Mock(return_value=[])
+    pump.merge.marked_page = Mock(return_value=[])
+    pump.merge.held_owners.add('old')
+    pump.drain_owner = AsyncMock()
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now, time=time.time))
+    for now in (0, 5, 10, 15, 20, 25):
+        if now == 5:
+            pump.merge.held_owners.add('new')
+        await pump._maintain()
+    assert leader.acquire.call_count == pump.merge.marked_page.call_count == 6
+    assert scheduler.recover.call_count == pump.ready_discovery.page.call_count == scheduler.store.due.call_count == 1
+    assert [call.args[0] for call in pump.drain_owner.await_args_list] == ['old', 'new']
+    shadow.maintain.assert_not_awaited()
+
+    now = 30
+    monkeypatch.setenv('BATCH_PIPELINE_SHADOW_PERCENT', '1')
+    await pump._maintain()
+    shadow.maintain.assert_awaited_once()
+    pump.drain_owner.assert_awaited_with('old')
+    assert scheduler.recover.call_count == scheduler.store.due.call_count == 2
+
+    now = 35
+    monkeypatch.setenv(flag, 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_SHADOW_PERCENT', '0')
+    await pump._maintain()
+    assert shadow.maintain.await_count == 2
+    assert scheduler.recover.call_count == scheduler.store.due.call_count == 3
+    assert pump.drain_owner.await_count == 5
+    assert not pump._held_probed_at
+
+
+@pytest.mark.asyncio
+async def test_held_retry_does_not_suppress_errors_or_reappearing_owners():
+    from unittest.mock import AsyncMock
+
+    _, _, pump = setup()
+    pump.merge.held_owners.add('held')
+    pump.drain_owner = AsyncMock(side_effect=[RuntimeError('retry'), None, None])
+    await pump._reoffer_held(0, True)
+    await pump._reoffer_held(5, True)
+    await pump._reoffer_held(10, True)
+    assert pump.drain_owner.await_count == 2
+    pump.merge.held_owners.clear()
+    await pump._reoffer_held(15, True)
+    pump.merge.held_owners.add('held')
+    await pump._reoffer_held(20, True)
+    assert pump.drain_owner.await_count == 3

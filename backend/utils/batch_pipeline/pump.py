@@ -21,7 +21,9 @@ from config.batch_pipeline import (
     dispatch_overlap_enabled,
     dispatch_grant_max_age_seconds,
     idle_poll_max_seconds,
+    pump_read_savings_enabled,
 )
+from config.batch_pipeline_shadow import shadow_percent
 from utils.batch_pipeline.dispatch_receipts import GrantReceipts
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
@@ -71,6 +73,7 @@ _CYCLE_CLAIMED: contextvars.ContextVar[list | None] = contextvars.ContextVar('ba
 # jobs blocked behind an ordered predecessor would otherwise cost one read
 # per sweep. Bounded well above the 100-row sweep page.
 SEGMENT_OWNER_MEMO = 4096
+REDUCED_POLL_SECONDS = 30
 # Bound on one lease-renewal round trip; a timeout marks the lease lost but the
 # blocking DB leaf may still land later, fenced by its token.
 HEARTBEAT_TIMEOUT_SECONDS = 8
@@ -199,6 +202,8 @@ class Pump:
         # gauges stay fresh while this pump awaits a long GPU batch.
         self.inline_metrics = inline_metrics
         self._last_recovery = float('-inf')
+        self._last_sweep = float('-inf')
+        self._held_probed_at: dict[str, float] = {}
         self._last_metrics = float('-inf')
         self.publish_concurrency = publish_concurrency
         self._owner_locks: dict[str, list] = {}
@@ -372,7 +377,8 @@ class Pump:
             return await self._flight(stop_event, borrow_when_fresh_busy=borrow_when_fresh_busy)
 
     async def _maintain(self) -> None:
-        if self.shadow is not None:
+        saving = pump_read_savings_enabled()
+        if self.shadow is not None and (not saving or shadow_percent()):
             with worker_metrics.maintenance_reads('shadow'):
                 try:
                     await self.shadow.maintain()
@@ -387,11 +393,14 @@ class Pump:
                 if leads and self.project_pending:
                     await self._run_blocking('projection', sync_executor, self.project_pending)
             if leads:
-                await self._recover_and_discover()
+                # Renew the 30s advisory lease every five seconds even between scans.
+                if not saving or sampled_at - self._last_sweep >= REDUCED_POLL_SECONDS:
+                    await self._recover_and_discover()
+                    self._last_sweep = sampled_at
                 with worker_metrics.maintenance_reads('markers'):
                     await self._drain_markers()
             with worker_metrics.maintenance_reads('held'):
-                await self._reoffer_held()
+                await self._reoffer_held(sampled_at, saving)
             self._last_recovery = sampled_at
         if self.inline_metrics and self.metrics and sampled_at - self._last_metrics >= 15:
             await self.sample_metrics()
@@ -443,12 +452,24 @@ class Pump:
             except Exception as error:
                 self._log_held_retry('marker', error)
 
-    async def _reoffer_held(self) -> None:
+    async def _reoffer_held(self, now: float, saving: bool) -> None:
         # Every pump re-offers the owners its merge held for projection
         # depth; their rows may never surface in the 100-row page above.
+        # Membership alone cannot reveal projection progress on another replica.
+        # Keep only successful probes of still-held owners and force a periodic retry.
+        if not saving:
+            self._held_probed_at.clear()
+        for owner_id in self._held_probed_at.keys() - self.merge.held_owners:
+            del self._held_probed_at[owner_id]
         for owner_id in list(self.merge.held_owners):
+            last = self._held_probed_at.get(owner_id)
+            if saving and last is not None and now - last < REDUCED_POLL_SECONDS:
+                continue
+            self._held_probed_at.pop(owner_id, None)
             try:
                 await self.drain_owner(owner_id)
+                if saving and owner_id in self.merge.held_owners:
+                    self._held_probed_at[owner_id] = now
             except Exception as error:
                 self._log_held_retry('held', error)
 
@@ -1353,10 +1374,13 @@ class Pump:
                     # Refused only because a ready row is still inside the head wait: try again when
                     # it ends, instead of at this owner's next unit or the next discovery pass.
                     due = self.merge.wait_due(owner_id)
-                    # An owner held at the projection depth is re-offered by every maintenance pass
-                    # (each second) and needs no timer; the pass that finds it no longer held sets one.
-                    if due is not None and owner_id not in self.merge.held_owners:
-                        self._wait_timers.arm(owner_id, due)
+                    # A released owner can re-enter the held set before the next maintenance tick.
+                    if owner_id not in self.merge.held_owners:
+                        self._held_probed_at.pop(owner_id, None)
+                        if due is not None:
+                            self._wait_timers.arm(owner_id, due)
                     return
+                # A publication or marker drain advanced the owner since its last probe.
+                self._held_probed_at.pop(owner_id, None)
                 if self.on_committed:
                     await self._run_blocking('projection', sync_executor, self.on_committed, entry)
