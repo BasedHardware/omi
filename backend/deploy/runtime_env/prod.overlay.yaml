@@ -828,6 +828,9 @@ overlay:
           # alone, owner percent unset; omi-deployer guarded canary, 60-min readback before the 5/25/100 owner ramp.
           # Rollback: delete this line (unset).
           OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
+          # SCA-7207 step 2b (same authority): stable owner percent 5 -> 25 -> 100, 60-min readback each step.
+          # Rollback: delete this line (unset restores digest-only admission).
+          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '5', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
