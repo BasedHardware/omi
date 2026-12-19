@@ -545,6 +545,66 @@ def test_admit_recording_settles_a_go_owned_recording_before_any_listing(monkeyp
     assert result is not None and result['outcome'] == ('go_completed' if status == 'completed' else 'go_pending')
 
 
+def _serving_off_admission(monkeypatch, row):
+    from unittest.mock import MagicMock
+
+    from utils.batch_pipeline import live
+
+    store = store_with()
+    store.client = MagicMock()
+    snapshot = store.client.collection.return_value.document.return_value.collection.return_value.document
+    snapshot.return_value.get.return_value.to_dict.return_value = row
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setattr(live, 'require_record_audio_barrier', lambda current: {})
+    monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
+    monkeypatch.setattr(live, 'drain_partial', lambda *a, **k: pytest.fail('Python partial admission reached'))
+    pending = {**store.rows[JOB], 'record_snapshot': row}
+    return live, store, pending
+
+
+@pytest.mark.parametrize('in_cohort', [False, True])
+def test_serving_off_refuses_before_any_audio_io_when_go_cannot_take_it(request, monkeypatch, in_cohort):
+    """SCA-7495: outside the Go cohort, or a partial capture, the row stays record_pending (backs off)."""
+    from config.record_drain import PYTHON_SERVING_OFF, failure_backs_off
+
+    if in_cohort:
+        request.getfixturevalue('cohort')
+    else:
+        monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
+    row = conversation(status='completed', record_audio_closed=True, record_audio_partial=in_cohort)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
+    with pytest.raises(ValueError) as error:
+        asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    assert str(error.value) == PYTHON_SERVING_OFF and failure_backs_off(error.value)
+    assert store.rows[JOB]['state'] == 'record_pending'
+
+
+def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from config.record_drain import PYTHON_SERVING_OFF
+
+    row = conversation(status='completed', record_audio_closed=True)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    monkeypatch.setattr(live, 'create_storage_client', MagicMock)
+    monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
+    )
+    monkeypatch.setattr(live, 'native_finish_route', lambda *a: None)
+    monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+    route = AsyncMock(return_value=None)
+    monkeypatch.setattr(go_native_record, 'route', route)
+    with pytest.raises(ValueError, match=PYTHON_SERVING_OFF):
+        asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    route.assert_awaited_once()
+    assert store.rows[JOB]['state'] == 'record_pending'
+
+
 def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(cohort, monkeypatch):
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
     store, _ = go_owned_store()
