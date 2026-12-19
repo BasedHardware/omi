@@ -1611,7 +1611,7 @@ async def test_structure_never_uses_legacy_flex_for_zero_budget(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('lane', ['conv-structure', 'memory-l1'])
+@pytest.mark.parametrize('lane', ['conv-structure', 'memory-l1', 'memories', 'memory-l2'])
 async def test_background_flex_429_uses_standard_reserve_and_retries_standard(monkeypatch, lane):
     lane = f'omi:auto:{lane}'
     resolved = resolve_chat_completion_route(
@@ -1646,8 +1646,10 @@ async def test_background_flex_429_uses_standard_reserve_and_retries_standard(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('lane', ['conv-structure', 'memory-l1'])
-@pytest.mark.parametrize('scoped', [True, False])
+# A scoped memory-lane timeout spends the Standard reserve instead (test_memory_flex_timeout_spends_...).
+@pytest.mark.parametrize(
+    ('lane', 'scoped'), [('conv-structure', True), ('conv-structure', False), ('memory-l1', False)]
+)
 async def test_flex_timeout_without_receipt_stops_dispatch(monkeypatch, lane, scoped):
     lane = f'omi:auto:{lane}'
     if not scoped:
@@ -1753,6 +1755,75 @@ async def test_notes_flex_timeout_spends_the_standard_reserve(monkeypatch, recei
     assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
     assert [call.timeout_ms for call in provider.calls] == [flex_ms, budget - flex_ms]
     assert trace.attempts[0].usage_status == UsageStatus.INDETERMINATE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', ['memory-l1', 'memories', 'memory-l2'])
+async def test_memory_lanes_send_flex_on_the_wire_only_with_a_background_budget(monkeypatch, lane):
+    lane = f'omi:auto:{lane}'
+    monkeypatch.delenv(executor.BACKGROUND_FLEX_SWITCH, raising=False)
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, 'omi:auto:memory-l1')  # the prod pin
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    reply = fake_success_response(resolved.active_route.primary)
+    provider = FakeChatCompletionProvider([{**reply, 'service_tier': 'flex'}, reply])
+    registry = ProviderRegistry({'openai': provider})
+    await execute_chat_completion(resolved, omi_credentials(), registry, background_flex_budget_ms=57_000)
+    # A caller without a background budget (foreground) stays on Standard.
+    await execute_chat_completion(resolved, omi_credentials(), registry)
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    reserve = executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS[lane]
+    assert provider.calls[0].timeout_ms == pytest.approx(57_000 - reserve, abs=100)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', ['memories', 'memory-l2'])
+async def test_new_memory_flex_lanes_are_standard_only_with_the_background_switch_off(monkeypatch, lane):
+    """Rollback: LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off leaves these lanes on Standard, with no legacy Flex-first."""
+    lane = f'omi:auto:{lane}'
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'off')
+    monkeypatch.delenv(executor.FLEX_FIRST_LANES_ENV_VAR, raising=False)
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)] * 2)
+    registry = ProviderRegistry({'openai': provider})
+    await execute_chat_completion(resolved, omi_credentials(), registry, background_flex_budget_ms=57_000)
+    await execute_chat_completion(resolved, omi_credentials(), registry)
+    assert [call.request.get('service_tier') for call in provider.calls] == [None, None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', ['memory-l1', 'memories', 'memory-l2'])
+async def test_memory_flex_timeout_spends_the_standard_reserve(monkeypatch, lane):
+    lane = f'omi:auto:{lane}'
+    monkeypatch.delenv(executor.BACKGROUND_FLEX_SWITCH, raising=False)
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, 'omi:auto:memory-l1')
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider(
+        [ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT), fake_success_response(resolved.active_route.primary)]
+    )
+    _install_retry_clock(monkeypatch)
+    trace = AttemptTrace()
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'openai': provider}),
+        attempt_trace=trace,
+        background_flex_budget_ms=57_000,
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    reserve = executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS[lane]
+    assert reserve <= provider.calls[1].timeout_ms <= 57_000
+    assert trace.attempts[0].usage_status == UsageStatus.INDETERMINATE
+
+
+def test_conv_structure_never_takes_the_memory_timeout_fallback():
+    assert 'omi:auto:conv-structure' not in executor.FLEX_TIMEOUT_STANDARD_LANES
+    assert executor.lane_service_tier('omi:auto:conv-structure') == 'flex_first'
 
 
 @pytest.mark.asyncio
