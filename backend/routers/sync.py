@@ -27,6 +27,7 @@ import time
 import uuid as _uuid
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
@@ -111,7 +112,7 @@ from models.sync_contract import SYNC_LOCAL_FILES_V2_RESPONSES
 from models.geolocation import geolocation_from_private_header
 from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
-from config.go_batch import session_log_configured
+from config.go_batch import byok_held_on_python, session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
@@ -1354,7 +1355,7 @@ async def sync_local_files_v2(
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
-        if session_pin is not None and (byok_enabled or not session_log_configured()):
+        if session_pin is not None and (byok_held_on_python(uid, byok_enabled) or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
@@ -1449,21 +1450,40 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
             )
         )
-        if session_pin is not None:
-            # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
-            if record_snapshot.get('record_lane_owner'):
-                return sync_unavailable_response('go_record_snapshot')
+        # Both discovery sites must use the same original files, source evidence and recovery grant.
+        route_record = partial(
+            observe_upload,
+            registered_record_response,
+            x_omi_capture_evidence,
+            filenames,
+            recording_session_id=(
+                None if future_capture or estimated_capture or retained_capture else recording_session_id
+            ),
+            before_coverage=archive_originals,
+            capture_claims=capture_claims,
+            legacy_mode=legacy_mode,
+            **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
+        )
+        owner = record_snapshot.get('record_lane_owner')
+        # Repair was bound to an original Python job before archive. Recheck it in intake.
+        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
+        if (
+            session_pin
+            and owner
+            and not wal_route
+            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
+        ):
+            return go_session_intake.record_refusal(owner, 'go_record_snapshot')
+        if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
             record_response = RecordUploadRoute.BATCH
-        elif repair_identity is not None:
-            # Exact repair ownership is checked by batch admission before it
-            # can accept. Never let a changed repair bundle take a fresh or
-            # synchronous record route, even outside today's admission cohort.
-            record_response = RecordUploadRoute.BATCH
+        elif ledger and ledger.get('engine') == 'go':
+            # An ordinary rollback may have restored this exact upload. Never append it again.
+            try:
+                record_response = await go_session_intake.prior_go_response(uid, ledger, conversation_id)
+            except go_session_intake.GoAdmissionUnavailable:
+                return sync_unavailable_response('go_status_missing')
         else:
-            record_response = await observe_upload(
-                registered_record_response,
-                x_omi_capture_evidence,
-                filenames,
+            record_response = await route_record(
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,
@@ -1471,18 +1491,13 @@ async def sync_local_files_v2(
                 source=source.value,
                 client_device_id=client_device_context.client_device_id,
                 byok_enabled=byok_enabled,
-                recording_session_id=(
-                    None if future_capture or estimated_capture or retained_capture else recording_session_id
-                ),
                 policy=batch_policy,
-                before_coverage=archive_originals,
-                capture_claims=capture_claims,
-                loaded_conversation=record_snapshot if record_snapshot.get('record_lane_owner') else None,
-                # A legacy_final_pass_v1 owner is re-homed once legacy is dark.
-                legacy_mode=legacy_mode,
+                loaded_conversation=record_snapshot if owner else None,
                 evidence=intake_evidence,
-                **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
+                **({'replay_pin': session_pin} if session_pin else {}),
             )
+            if session_pin and not isinstance(record_response, JSONResponse):
+                return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
@@ -1573,6 +1588,7 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
+                    **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {
@@ -1626,7 +1642,7 @@ async def sync_local_files_v2(
                     'raw_capture_paths': archive_paths,
                 },
                 routing_pin=routing_pin,
-                record_router=registered_record_response,
+                record_router=route_record,
                 policy=batch_policy,
                 evidence=intake_evidence,
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',

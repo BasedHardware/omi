@@ -222,5 +222,11 @@ func (s Chunks) pack(ctx context.Context, uid, rid string, o *gcs.Object, r rece
 	if err != nil {
 		return nil, err
 	}
+	// A pause cuts the unframed PCM pack. Its first checkpoint still
+	// marks that pause, but the media counts only gaps inside this pack.
+	// Include the leading marker without excusing any internal mismatch.
+	if !framed && r.Version != "" && gaps == 0 && frames[0].Gap != nil && *frames[0].Gap {
+		gaps++
+	}
 	return frameEntries(c, frames, rate, framed, gaps, r.Samples)
 }

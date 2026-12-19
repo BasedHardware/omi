@@ -289,6 +289,31 @@ def push_condition_narrowed(before: str | None, after: str | None) -> bool:
     return re.sub(r"\s+", "", narrowed) == re.sub(r"\s+", "", after)
 
 
+def pinned_to_other_event(condition: str | None) -> bool:
+    """Return true when a top-level `&&` term pins the job to one non-push event.
+
+    Such a job (`github.event_name == 'pull_request' && ...`) can never run on
+    an added push trigger, so the push adds no runs to it.
+    """
+    text = _normalize_if(condition or "")
+    terms, depth, start = [], 0, 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith("||", idx):
+            return False
+        elif depth == 0 and text.startswith("&&", idx):
+            terms.append(text[start:idx])
+            start = idx + 2
+    terms.append(text[start:])
+    return any(
+        (match := re.fullmatch(r"github\.event_name\s*==\s*'([a-z_]+)'", term.strip())) and match[1] != "push"
+        for term in terms
+    )
+
+
 def dependencies_narrowed(before, after) -> bool:
     """Return true when a job only drops one or more upstream dependencies."""
     before = [before] if isinstance(before, str) else before
@@ -756,6 +781,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         if dispatch_mode_excludes_expansion(previous["triggers"], row["triggers"], before, job, job_source):
                             continue
                         if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
+                            continue
+                        if (
+                            added_events == {"push"}
+                            and _normalize_if(before.get("if") or "") == _normalize_if(job.get("if") or "")
+                            and pinned_to_other_event(job.get("if"))
+                        ):
                             continue
                         if "merge_group" in added_events:
                             before_group_runs = before.get("expected_merge_group_runs_per_day", 0)

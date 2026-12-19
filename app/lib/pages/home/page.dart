@@ -380,7 +380,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    ListenClientState.instance.onLifecycle(state);
     final uid = SharedPreferencesUtil().uid;
     if (uid.isNotEmpty) {
       final setup = HomeSetupReminder(uid);

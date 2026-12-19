@@ -33,19 +33,41 @@ class MemoryDocument:
 
 
 class MemoryCollection:
-    def __init__(self, database: TelemetryMemoryFirestore, name: str):
+    def __init__(
+        self,
+        database: TelemetryMemoryFirestore,
+        name: str,
+        *,
+        limit: int | None = None,
+        expires_before: str | None = None,
+    ):
         self._database = database
         self._name = name
+        self._limit = limit
+        self._expires_before = expires_before
 
     def document(self, name: str) -> MemoryDocument:
         return MemoryDocument(self._database, (self._name, name))
+
+    def limit(self, size: int) -> MemoryCollection:
+        return MemoryCollection(self._database, self._name, limit=size, expires_before=self._expires_before)
+
+    def where(self, *, filter) -> MemoryCollection:
+        assert (filter.field_path, filter.op_string) == ('expires_at', '<')
+        return MemoryCollection(self._database, self._name, limit=self._limit, expires_before=filter.value)
 
     def stream(self) -> list["MemoryStreamSnapshot"]:
         out: list[MemoryStreamSnapshot] = []
         for (collection, document_id), (_, data) in sorted(self._database.items().items()):
             if collection != self._name:
                 continue
+            if self._expires_before is not None:
+                expiry = data.get('expires_at')
+                if not isinstance(expiry, str) or expiry >= self._expires_before:
+                    continue
             out.append(MemoryStreamSnapshot(self._database, (collection, document_id), deepcopy(data)))
+            if self._limit is not None and len(out) >= self._limit:
+                break
         return out
 
 

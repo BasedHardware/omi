@@ -24,7 +24,7 @@ def drained(monkeypatch):
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     monkeypatch.setattr(live.time, 'time', lambda: 100000.0)
 
-    def run(enqueued_at, error, env='on', failure_env='on'):
+    def run(enqueued_at, error, env='on', failure_env='on', stage='start'):
         monkeypatch.setenv('RECORD_DRAIN_BARRIER_BACKOFF', env)
         monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', failure_env)
         store = MemoryStore()
@@ -38,6 +38,7 @@ def drained(monkeypatch):
         }
 
         async def admission(store, pending):
+            live._admission_stage.set(stage)
             raise error
 
         monkeypatch.setattr(live, 'admit_recording', admission)
@@ -61,6 +62,42 @@ def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
 
 
 NOT_READY = 'retained capture tail not durable yet'
+
+
+@pytest.mark.parametrize('reason', ['retained capture not durable yet', NOT_READY])
+@pytest.mark.parametrize('cut', ['on', 'off'])
+async def test_late_audio_without_seal_wake_retries_after_five_minutes(monkeypatch, reason, cut):
+    from utils.batch_pipeline import live
+
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', cut)
+    monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', 'on')
+    now = 1800.0
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    store = MemoryStore()
+    store.rows['jobs', 's'] = {
+        'owner_id': 'synthetic-owner',
+        'segment_id': 's',
+        'state': 'record_pending',
+        'available_at': 0,
+        'enqueued_at': 0,
+    }
+    attempts = []
+
+    async def admission(store, pending):
+        attempts.append(now)
+        if now < 1801:  # Audio arrives one second after the refusal, without updating the job.
+            raise ValueError(reason)
+        store.rows['jobs', 's']['state'] = 'ready'
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    await live.drain_recordings(store)
+    now = 2099.0
+    await live.drain_recordings(store)
+    assert attempts == [1800]
+    now = 2100.0
+    await live.drain_recordings(store)
+    assert attempts == [1800, 2100]
+    assert store.rows['jobs', 's']['state'] == 'ready'
 
 
 @pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
@@ -160,3 +197,33 @@ def test_retry_line_carries_the_record_key_without_owner(drained, caplog):
     # The record content prefix is the same key the sync pending line logs.
     assert line.endswith(' record=' + ('c0ffee' * 4)[:16])
     assert 'synthetic-owner' not in line
+
+
+@pytest.mark.parametrize('stage', ['discovery', 'partial'])
+@pytest.mark.parametrize(
+    'message',
+    [
+        'speaker audio listing budget exhausted',
+        'raw capture manifest index budget exhausted',
+        'raw capture index budget exhausted',
+        'regional raw-live index budget exhausted',
+    ],
+)
+def test_strict_inventory_overflow_stops_minute_rescans(drained, monkeypatch, stage, message):
+    run, _ = drained
+    monkeypatch.delenv('RECORD_DRAIN_INVENTORY_BACKOFF', raising=False)
+    error = TimeoutError(message)
+    assert run(99990, error, stage=stage) == 60
+    assert run(99400, error, stage=stage) == 300
+    assert run(96400, error, stage=stage) == 900
+    assert run(96400, error, stage=stage, failure_env='off') == 60
+    monkeypatch.setenv('RECORD_DRAIN_INVENTORY_BACKOFF', 'off')
+    assert run(96400, error, stage=stage) == 60
+    assert run(96400, ValueError(NOT_READY), stage='tail') == 900
+
+
+def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):
+    run, _ = drained
+    assert run(0, TimeoutError('deadline exceeded'), stage='discovery') == 60
+    assert run(0, TimeoutError('speaker audio listing budget exhausted'), stage='staging') == 60
+    assert run(0, TimeoutError('batch artifact upload deadline exceeded'), stage='partial') == 60

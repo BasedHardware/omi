@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -159,8 +160,10 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		target, err = writer.Initialize(ctx, a, row)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = s.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", a.Tenant(), row.ID)
-		return err
+		uid := a.Tenant()
+		return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			return markSessionDeleted(ctx, tx, uid, row.ID)
+		})
 	}
 	if err != nil {
 		return err
@@ -212,9 +215,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	row.FirstFlush = first && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if err != nil {
+		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -256,8 +257,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 		err = discard.DiscardEmpty(ctx, a, row)
 		if errors.Is(err, session.ErrDeleted) {
-			_, err = tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", row.UID, id)
-			if err != nil {
+			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)
@@ -271,4 +271,20 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2`, uid, id); err != nil {
+		return err
+	}
+	// Compute claims skip deleted sessions, so unclaimable pending chunks and
+	// expired unauthorized reservations must settle here instead of blocking SealEpoch.
+	// Active or authorized reservations stay open until their worker settles or expires.
+	_, err := tx.Exec(ctx, `UPDATE session_chunks
+		SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2
+		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
+		uid, id)
+	return err
 }

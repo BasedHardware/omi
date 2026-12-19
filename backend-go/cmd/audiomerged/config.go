@@ -57,11 +57,15 @@ func readConfig(get func(string) string) (config, error) {
 	}
 	salt := make([]byte, 32)
 	rand.Read(salt)
+	tlsOn, tlsCA, err := redisx.TLSFromEnv(get)
+	if err != nil {
+		return config{}, err
+	}
 	cfg := config{
 		disableGapped: strings.EqualFold(get("RAW_LIVE_GAPPED_PACKS_ENABLED"), "false"),
 		shell:         apix.Config{Addr: ":" + cmp.Or(get("PORT"), "8080"), OpsAddr: ":" + cmp.Or(get("OPS_PORT"), "9090"), MaxSeries: 4096, Timeouts: apix.DefaultTimeouts(), LogSalt: salt, ShutdownTimeout: 25 * time.Second},
 		docs:          docstore.Config{Project: get("GOOGLE_CLOUD_PROJECT"), Database: get("FIRESTORE_DATABASE")},
-		redis:         redisx.Config{Addr: net.JoinHostPort(get("REDIS_DB_HOST"), cmp.Or(get("REDIS_DB_PORT"), "6379")), Password: get("REDIS_DB_PASSWORD")},
+		redis:         redisx.Config{Addr: net.JoinHostPort(get("REDIS_DB_HOST"), cmp.Or(get("REDIS_DB_PORT"), "6379")), Password: get("REDIS_DB_PASSWORD"), TLS: tlsOn, TLSCA: tlsCA},
 		tasks:         cloudtasks.Config{Target: target, Audience: target, ServiceAccount: get("SYNC_TASKS_INVOKER_SA"), Project: get("SYNC_TASKS_PROJECT"), Location: get("SYNC_TASKS_LOCATION"), Queue: get("AUDIO_MERGE_TASKS_QUEUE")},
 		primary:       get("BUCKET_PRIVATE_CLOUD_SYNC"), derived: get("BUCKET_AUDIO_DERIVED"), stage: stage, secret: get("ENCRYPTION_SECRET"),
 		raw: !strings.EqualFold(get("AUDIO_ARCHIVE_READ_ENABLED"), "false"), demand: strings.EqualFold(get("PLAYBACK_ON_DEMAND_ENABLED"), "true"),
