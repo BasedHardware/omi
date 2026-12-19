@@ -8,7 +8,9 @@ and defers the cloud provider stream until audio actually reaches the socket.
 Audio the journal refuses still arrives here and gets today's live transcript.
 
 Realtime apps and webhooks degrade for these sessions by ruling (David,
-2026-10-25): integrations do not keep a cloud stream open.
+2026-10-25): integrations do not keep a cloud stream open. Transcript sinks get
+batch-arrival delivery instead (utils/batch_pipeline/realtime_webhooks.py); raw
+audio has no batch equivalent, so an audio-bytes consumer refuses the grant.
 """
 
 import logging
@@ -37,6 +39,8 @@ from utils.stt.outcomes import bounded_provider
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
 from utils.stt.socket import release_live_stt_socket
+from utils.apps import is_audio_bytes_app_enabled
+from utils.webhooks import get_audio_bytes_webhook_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,10 @@ def local_preview_reason(host) -> str:
     # The batch route archives through private cloud sync; without it there is no record.
     if not getattr(host, 'private_cloud_sync_enabled', False):
         return 'private_sync_off'
+    # The phone journals a granted socket's pendant audio, so the audio-bytes webhook and
+    # audio apps, which only see socket audio, would get nothing (#28788).
+    if getattr(host, 'realtime_audio_consumer', False) is True:
+        return 'realtime_audio_consumer'
     try:
         if not local_preview_batch_owned(request.uid):
             return 'not_batch_lane'
@@ -91,6 +99,31 @@ def local_preview_reason(host) -> str:
         logger.warning('Local preview batch policy failed type=%s', type(error).__name__)
         return 'policy_error'
     return ADMITTED
+
+
+async def load_realtime_audio_consumer(host) -> bool:
+    """Whether raw socket audio has a consumer: the audio-bytes webhook or an audio-bytes app (#28788).
+
+    Read at bootstrap, before admission pins, and only for sockets that could be granted.
+    An unreadable inventory counts as a consumer, so audio stays live.
+    """
+    request = host.request
+    if not getattr(request, 'local_preview', False) or not getattr(host, 'private_cloud_sync_enabled', False):
+        return False
+    try:
+        return bool(await host.persistence.call(get_audio_bytes_webhook_seconds, request.uid)) or bool(
+            await host.persistence.call(is_audio_bytes_app_enabled, request.uid)
+        )
+    except Exception:
+        record_fallback(
+            component='stt_selection',
+            from_mode='local_preview',
+            to_mode='live',
+            reason='other',
+            outcome='recovered',
+            log=logger,
+        )
+        return True
 
 
 def admit_local_preview(host) -> bool:
