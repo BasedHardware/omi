@@ -322,7 +322,7 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('status'), _asc('finished_at'), _asc('__name__')),
     ),
     # Several conversations.py serving reads filter by `status` alone and sort by
-    # `created_at` descending (get_in_progress_conversation, get_action_items,
+    # `created_at` descending (get_in_progress_conversation,
     # get_last_completed_conversation, and explicit `GET /v1/conversations`
     # calls with include_discarded=True). Production has this index only because
     # it was created by hand; a fresh self-host 400s with FailedPrecondition the

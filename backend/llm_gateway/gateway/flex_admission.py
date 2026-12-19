@@ -18,6 +18,8 @@ WINDOW = 900
 BASELINE = frozenset({'omi:auto:memory-l1', 'omi:auto:conversation-v3-outline', 'omi:auto:conversation-v3-summary'})
 DECISIONS = Counter('llm_gateway_flex_expansion_total', 'Incremental Flex admission checks', ['decision'])
 SAMPLES = Gauge('llm_gateway_flex_window', 'Latest shared Flex counts by window in seconds', ['seconds', 'kind'])
+COVERAGE = Counter('llm_gateway_flex_coverage_total', 'Shared Flex sample coverage checks', ['result'])
+EARLY_WAKES = Counter('llm_gateway_flex_early_wakes_total', 'Refresh timers that fired before the tick boundary')
 ERRORS = Counter('llm_gateway_flex_refresh_errors_total', 'Failed Flex window refreshes')
 
 
@@ -64,6 +66,7 @@ def exchange(worker: str, tick: int, attempts: int, fallbacks: int) -> tuple[lis
     # Dev shares Redis with production. Use the stage pinned by the gateway charts.
     stage = os.getenv('LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT', '').strip()
     if stage not in {'dev', 'prod', 'local'}:
+        COVERAGE.labels('invalid_stage').inc()
         return [], []
     prefix = f'gateway:flex:v2:{stage}'
     pipe = create_bounded_redis_client(0.2).pipeline(transaction=True)
@@ -78,10 +81,12 @@ def exchange(worker: str, tick: int, attempts: int, fallbacks: int) -> tuple[lis
     # must still invalidate the oldest tick, even when all peers kept writing.
     workers = reports.pop().keys()
     if worker not in workers and worker.encode() not in workers:
+        COVERAGE.labels('missing_reporter' if workers else 'missing_anchor').inc()
         return [], []
     totals, errors = [], []
     for bucket in reports:
         if bucket.keys() != workers:
+            COVERAGE.labels('membership_change' if bucket else 'missing_tick').inc()
             return [], []
         n = failures = 0
         for report in bucket.values():
@@ -90,15 +95,26 @@ def exchange(worker: str, tick: int, attempts: int, fallbacks: int) -> tuple[lis
             failures += int(rejected)
         totals.append(n)
         errors.append(failures)
+    COVERAGE.labels('complete').inc()
     return totals, errors
 
 
 async def refresh() -> None:
     worker = uuid4().hex
     while True:
-        await asyncio.sleep(INTERVAL - time.time() % INTERVAL)
+        # uvloop can round a sleep down to milliseconds. Publishing early
+        # overwrites the previous report and can leave the intended tick empty
+        # once the Redis round trip carries us past the boundary.
+        now = time.time()
+        boundary = (int(now) // INTERVAL + 1) * INTERVAL
+        await asyncio.sleep(boundary - now)
+        now = time.time()
+        while now < boundary:
+            EARLY_WAKES.inc()
+            await asyncio.sleep(max(0.001, boundary - now))
+            now = time.time()
         # Snapshot on the serving event loop. Never replay an ambiguous write.
-        tick = int(time.time()) // INTERVAL
+        tick = int(now) // INTERVAL
         attempts, fallbacks = gate.attempts, gate.fallbacks
         gate.attempts = gate.fallbacks = 0
         started = time.monotonic()

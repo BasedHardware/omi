@@ -480,6 +480,11 @@
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_SWEEP_LEADER_ONLY": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2027-01-15",
+      "reason": "SCA-7495: ship-on ops kill switch; the serving projection sweep runs on one lease holder instead of every instance"
+    },
     "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-23",
@@ -517,6 +522,11 @@
     },
     "BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-01-18",
+      "reason": "SCA-7495: keeps Python batch artifact cleanup and the Go-only Record drain running on backend-integration after the CR-2 serving-off flip; retire with the Python batch pipeline."
     },
     "BATCH_PIPELINE_SERVING_ENABLED": {
       "seeded": "2026-10-25"
@@ -574,6 +584,11 @@
     },
     "BATCH_PIPELINE_UNIT_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_PYTHON_INTAKE_REFUSE": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2026-12-20",
+      "reason": "Go cutover: stops the Python batch intake paths that have no Go route so BATCH_PIPELINE_SERVING_ENABLED can be turned off; retire with the Python batch pipeline."
     },
     "BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED": {
       "owner": "margin / SCA-1800",

@@ -62,12 +62,16 @@ active holds and skips a held account's objects and receipts (SCA-8001, re-dated
 day at a time, `cleanup_hold=legal_hold`), but the lifecycle rules and other
 deleters do not read Firestore holds. `hold place` therefore also sets `temporary_hold` and
 `legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
-`legal_hold_placed_at`, `legal_hold_prior_temporary_hold` on every live object
-under the account's owner prefixes (`batch-pipeline/<ns>/owners/<sha256(uid)>/`
-and `.../session-staging/owners/<sha256(uid)>/`, both namespaces), at most 50,000
-objects. The account-wipe path already treats those markers as a protected
-legal hold. `hold release` clears only objects carrying this marker for this uid
-and restores an operational temporary hold that was there before.
+`legal_hold_placed_at`, `legal_hold_prior_temporary_hold` via paginated listing
+(no 50,000-object cap) across the account's batch staging prefixes
+(`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/` and
+`batch-pipeline/<ns>/owners/<sha256(uid)>/`, both namespaces) and temporal sync
+prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, and `/tmp/<uid>_`
+in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing objects with
+`custom_time` set before `session-staging/`, then remaining objects). The
+account-wipe path already treats those markers as a protected legal hold.
+`hold release` clears only objects carrying this marker for this uid and restores
+an operational temporary hold that was there before.
 
 - **Backfill existing holds after the first deploy:** run `POST /holds/{uid}/place`
   with `apply: true` for each uid that `GET /holds` lists as active. It is
@@ -95,9 +99,10 @@ operator CLI needs and nothing more:
   uploads the zip there, and the V4 URL it signs can only read what its signer
   can read, so without object read every download link answers 403.
 - Object list, read, and metadata update on
-  `based-hardware-batch-pipeline-staging` (`roles/storage.objectViewer` plus a
-  custom role with only `storage.objects.update`): scanning owner staging
-  prefixes and setting/clearing legal-hold temporary holds. No delete there.
+  `based-hardware-batch-pipeline-staging` and `syncing-local`
+  (`roles/storage.objectViewer` plus a custom role with only
+  `storage.objects.update`): scanning owner staging and temporal sync prefixes
+  and setting/clearing legal-hold temporary holds. No delete there.
 - Object delete (a custom role with only `storage.objects.delete`) on
   `omi-private-cloud-sync`: the held-upload cancel's eraser removes the fenced
   holds' audio under `chunks/{uid}/cap-held/` and the upload's unlinked
@@ -114,6 +119,7 @@ operator CLI needs and nothing more:
 | `FIRESTORE_DATABASE_ID` | `omi-uc1` |
 | `OMI_ENV_STAGE` | `prod` |
 | `BUCKET_BATCH_PIPELINE` | `based-hardware-batch-pipeline-staging` |
+| `BUCKET_TEMPORAL_SYNC_LOCAL` | `syncing-local` |
 | `BUCKET_PRIVATE_CLOUD_SYNC` | `omi-private-cloud-sync` |
 | `BUCKET_MEMORIES_RECORDINGS` | `memories-recordings` |
 | `BUCKET_AUDIO_CANONICAL_REGIONAL` | `omi-audio-canonical-uc1` (no default: unset, the retention check skips this bucket) |
@@ -147,7 +153,7 @@ gcloud run deploy omi-support-api \
   --command python --args=-m,uvicorn,support_api:app,--host,0.0.0.0,--port,8080 \
   --cpu 1 --memory 2Gi --concurrency 4 --timeout 3600 \
   --min-instances 0 --max-instances 2 \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging,BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync,BUCKET_MEMORIES_RECORDINGS=memories-recordings,BUCKET_AUDIO_CANONICAL_REGIONAL=omi-audio-canonical-uc1,BUCKET_AUDIO_DERIVED=omi-audio-derived-uc1,SYNC_JOB_OWNER_CANCEL_ENABLED=$OWNER_CANCEL,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging,BUCKET_TEMPORAL_SYNC_LOCAL=syncing-local,BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync,BUCKET_MEMORIES_RECORDINGS=memories-recordings,BUCKET_AUDIO_CANONICAL_REGIONAL=omi-audio-canonical-uc1,BUCKET_AUDIO_DERIVED=omi-audio-derived-uc1,SYNC_JOB_OWNER_CANCEL_ENABLED=$OWNER_CANCEL,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
   --set-secrets "ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest"
 
 URL=$(gcloud run services describe omi-support-api --region "$REGION" --project based-hardware --format='value(status.url)')

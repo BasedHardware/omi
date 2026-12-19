@@ -4,6 +4,7 @@
 import math
 import os
 from contextvars import ContextVar
+from enum import StrEnum
 from typing import Any, Mapping
 
 from prometheus_client import Counter, Histogram
@@ -13,7 +14,7 @@ _REVISION = os.getenv('K_REVISION', '')
 INTAKE = Counter(
     'omi_batch_rollout_intake_total',
     'Logical Batch upload admission attempts at the shared Python edge',
-    ('engine', 'outcome', 'serving_revision'),
+    ('engine', 'outcome', 'reason', 'serving_revision', 'refusal_cause'),
 )
 FAILURES = Counter(
     'omi_batch_rollout_failures_total',
@@ -54,14 +55,12 @@ BYOK_INTAKE = Counter(
 )
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
-python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
-python_intake_error = INTAKE.labels('python', 'error', _REVISION)
-go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
+go_intake_ok = INTAKE.labels('go', 'ok', '', _REVISION, '')
+go_intake_error = INTAKE.labels('go', 'error', '', _REVISION, '')
 python_byok_intake = BYOK_INTAKE.labels('python', _REVISION)
 go_byok_intake = BYOK_INTAKE.labels('go', _REVISION)
-go_intake_error = INTAKE.labels('go', 'error', _REVISION)
 # Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
-go_intake_deadline = INTAKE.labels('go', 'deadline', _REVISION)
+go_intake_deadline = INTAKE.labels('go', 'deadline', '', _REVISION, '')
 go_external_submit_attempted = EXTERNAL_SUBMIT.labels('attempted', _REVISION)
 go_external_submit_deadline = EXTERNAL_SUBMIT.labels('deadline', _REVISION)
 go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
@@ -75,6 +74,30 @@ for _engine in ('go', 'python'):
         CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
     for _outcome in ('ok', 'error'):
         SESSION.labels(_engine, _outcome, _REVISION)
+
+
+class RefusalCause(StrEnum):
+    READINESS = 'readiness'
+    GRANT_EXPIRED = 'grant_expired'
+    TRANSPORT = 'transport'
+    PRIOR_CUSTODY = 'prior_custody'
+    PIN_STATE = 'pin_state'
+    COALESCING_RECEIPT = 'coalescing_receipt'
+    ACCOUNT_POLICY = 'account_policy'
+    OTHER = 'other'
+
+
+def python_intake(outcome: str, reason: str, refusal_cause: RefusalCause | None = None):
+    """Python admissions by why the upload stayed on Python (``intake.python_intake_reason``)."""
+    cause = ''
+    if outcome == 'ok' and reason == 'other':
+        cause = refusal_cause.value if isinstance(refusal_cause, RefusalCause) else RefusalCause.OTHER.value
+    return INTAKE.labels('python', outcome, reason, _REVISION, cause)
+
+
+# A rare first refusal must be visible as an increase from zero across scrapes.
+for _cause in RefusalCause:
+    python_intake('ok', 'other', _cause)
 
 
 def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:

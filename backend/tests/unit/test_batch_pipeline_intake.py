@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.policy import ProjectionPolicy
-from database.batch_engine_pin import EnginePin
+from database.batch_engine_pin import EnginePin, GoCohortRefused
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_store import FirestoreStore, Store
@@ -40,6 +40,19 @@ from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
+
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
 
 NAMESPACE = 'batch_pipeline_test_intake'
 
@@ -1078,7 +1091,8 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'result', ['complete', 'empty', 'draining', 'pages', 'replay', 'cancelled', 'repinned', 'unavailable']
+    'result',
+    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
 )
 async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
@@ -1090,6 +1104,11 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     handle = 'bp_go_' + 'a' * 64
     calls = []
     monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
+
+    check = Mock(side_effect=go_session_intake.BatchPrivacyBlocked('conversation_deleted'))
+    if result == 'deleted_target':
+        args['conversation_id'] = 'target'
+        monkeypatch.setattr(go_session_intake, 'check_replay_target', check)
 
     def park(store, uid):
         store.rows[owner]['batch_engine'] = 'to_python'
@@ -1103,7 +1122,7 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
         if result == 'unavailable':
             raise go_session.GoAdmissionUnavailable('lost response')
         if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'cancelled'):
+            if result in ('replay', 'deleted_target', 'cancelled'):
                 status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
                 store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
             return EnginePin('to_python', epoch)
@@ -1123,15 +1142,20 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
     monkeypatch.setattr(artifacts, 'stage_audio', stage)
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     response = await intake.accept_upload(**args, decode=decode)
     assert response is not None
-    assert batch_rollout.python_intake_error._value.get() == errors + int(response.status_code == 503)
+    assert python_intake_errors() == errors + int(response.status_code == 503)
     decode.assert_called_once()
     stage.assert_called_once()
     classify.assert_called_once()
     assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
     assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    if result == 'deleted_target':
+        assert response.status_code == 409
+        check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
+        status.assert_not_called()
+        return
     if result in ('complete', 'empty', 'replay', 'cancelled'):
         assert response.status_code == 202
         body = json.loads(bytes(response.body))
@@ -1158,3 +1182,21 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
             '-',
         )
     assert status.call_count == (2 if result == 'replay' else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cause', list(batch_rollout.RefusalCause))
+async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake, monkeypatch, cause):
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    refusal = Mock(side_effect=GoCohortRefused('synthetic-private-detail', cause=cause))
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', refusal)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: one_unit(60))
+    counter = batch_rollout.python_intake('ok', 'other', cause)
+    before = counter._value.get()
+    response = await intake.accept_upload(**upload_arguments(), routing_pin=EnginePin())
+    assert response is not None and response.status_code == 202
+    refusal.assert_called_once()
+    assert counter._value.get() == before + 1

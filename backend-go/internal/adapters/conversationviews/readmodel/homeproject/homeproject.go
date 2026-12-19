@@ -160,9 +160,14 @@ func (p *projector) raise(reason string) {
 	}
 }
 
+// StepEnabled also controls home_step on the unstored pending-audio row.
+func StepEnabled(env readmodel.HomeConfig) bool {
+	return defaultOn(env, "HOME_STEP_PROJECTION")
+}
+
 func parseConfig(env readmodel.HomeConfig) config {
 	return config{
-		stepEnabled:         defaultOn(env, "HOME_STEP_PROJECTION"),
+		stepEnabled:         StepEnabled(env),
 		emptyOutputNoise:    defaultOn(env, "HOME_EMPTY_OUTPUT_NOISE"),
 		settledEmptyWire:    defaultOn(env, "HOME_SETTLED_EMPTY_WIRE_ENABLED"),
 		presentationGate:    defaultOn(env, "HOME_TRANSCRIPTION_PRESENTATION_GATE"),

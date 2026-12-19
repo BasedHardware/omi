@@ -225,6 +225,19 @@ def test_app_detail_cache_is_fenced_by_creator_deletion(monkeypatch):
     assert apps_utils.get_available_app_by_id('creator-app', 'viewer') is None
 
 
+def test_fresh_app_lookup_uses_current_record(monkeypatch):
+    app = _valid_app('app-1')
+    records = {}
+    monkeypatch.setattr(apps_utils, 'get_app_cache_by_id', lambda _app_id: app)
+    monkeypatch.setattr(apps_utils, 'get_app_by_id_db', records.get)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(apps_utils, 'set_app_cache_by_id', lambda *_args: pytest.fail('fresh lookup wrote the cache'))
+
+    assert apps_utils.get_available_app_by_id('app-1', 'viewer', fresh=True) is None
+    records['app-1'] = app
+    assert apps_utils.get_available_app_by_id('app-1', 'viewer', fresh=True) == app
+
+
 def test_public_catalog_does_not_return_a_stale_route_cache_entry(monkeypatch):
     monkeypatch.setattr(apps_router, 'get_generic_cache', lambda _key: pytest.fail('route cache must not bypass fence'))
     monkeypatch.setattr(apps_router, 'get_approved_available_apps', lambda **_kwargs: [])

@@ -211,9 +211,16 @@ def _post(client, **params):
 def test_go_pinned_wal_for_a_record_owned_conversation_is_refused_before_intake(client, monkeypatch, owner):
     calls = _pinned_router(monkeypatch, BatchUnitPolicy(batch_enabled=True), {'record_lane_owner': owner})
     counter = RESPONSES.labels('/v2/sync-local-files', '503', 'sync_batch_unavailable', 'go_record_snapshot', '-')
-    before = counter._value.get()
+    before = next(
+        sample.value for metric in counter.collect() for sample in metric.samples if sample.name.endswith('_total')
+    )
     response = _post(client, conversation_id='conversation')
-    assert counter._value.get() == before + 1
+    assert (
+        next(
+            sample.value for metric in counter.collect() for sample in metric.samples if sample.name.endswith('_total')
+        )
+        == before + 1
+    )
     assert response.headers['Retry-After'] == '30'
     assert response.status_code == 503, response.text
     assert response.json()['code'] == 'sync_batch_unavailable'
@@ -265,9 +272,16 @@ def test_external_record_wait_is_recording_scoped(client, monkeypatch, owner):
     calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': owner})
     monkeypatch.setattr(router, 'observe_upload', observe)
     counter = go_session_intake.RECORD_REFUSALS.labels(owner)
-    before = counter._value.get()
+    before = next(
+        sample.value for metric in counter.collect() for sample in metric.samples if sample.name.endswith('_total')
+    )
     response = _post(client, conversation_id='conversation')
-    assert counter._value.get() == before + 1
+    assert (
+        next(
+            sample.value for metric in counter.collect() for sample in metric.samples if sample.name.endswith('_total')
+        )
+        == before + 1
+    )
     assert response.status_code == 503
     assert response.json()['code'] == 'record_capture_pending'
     assert response.json()['retry_after_seconds'] > 0
@@ -291,7 +305,7 @@ async def test_verified_go_replay_releases_lease_without_append(monkeypatch):
     async def replay():
         await lease.begin_upload(OWNER, 'conversation', 'retry')
         return await go_session_intake.prior_go_response(
-            OWNER, {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}
+            OWNER, {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}, None
         )
 
     assert json.loads(bytes((await replay()).body)) == status
@@ -307,6 +321,7 @@ def test_external_target_uses_record_handler_before_generic_ack_or_go(monkeypatc
     route = AsyncMock(return_value=expected)
     assert _pinned_intake(monkeypatch, target, admitted, [], replay=route, previous=previous) is expected
     assert admitted == []
+    assert route.await_args is not None
     assert route.await_args.kwargs['loaded_conversation'] == target
     assert route.await_args.kwargs['replay_pin'] == EnginePin('go', 1)
 
@@ -333,6 +348,20 @@ def test_external_snapshot_replays_without_archive_or_go(client, monkeypatch):
     response = _post(client, conversation_id='conversation')
     assert response.status_code == 202 and response.json()['job_id'] == 'original'
     assert calls == []
+    assert replay.await_args is not None
     assert replay.await_args.kwargs['replay_pin'] == EnginePin('go', 1)
     assert 'capture_claims' in replay.await_args.kwargs
     assert callable(replay.await_args.kwargs['before_coverage'])
+
+
+@pytest.mark.parametrize('repair', [False, True])
+def test_external_sync_record_reaches_fenced_intake(client, monkeypatch, repair):
+    _enable_external(monkeypatch)
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
+    calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': 'batch_sync_v1'})
+    monkeypatch.setattr(router, 'repair_upload_owner_matches', lambda uid, content, job: job == 'bp_original')
+    response = _post(client, conversation_id='conversation', **({'repair_job_id': 'bp_original'} if repair else {}))
+    assert response.status_code == 202
+    assert len(calls) == 1 and calls[0]['routing_pin'] == EnginePin('go', 1)
+    assert calls[0]['intake_context']['sync_record_snapshot']
+    assert calls[0]['repair_job_id'] == ('bp_original' if repair else None)

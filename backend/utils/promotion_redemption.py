@@ -4,12 +4,14 @@ Stripe checks a promotion code's minimum amount against what is due today, which
 zero during a free trial, so a code with a minimum can never be entered at a trial
 checkout. Stripe also refuses such codes on subscription updates. Omi checks the
 code's restrictions against the plan price itself and attaches the code's coupon to
-the subscription, so the discount lands on the first invoice after the trial.
+the subscription (or to the current phase of its attached one-phase SubscriptionSchedule), so
+the discount lands on the next invoice and the single-use code is deactivated only
+after Stripe confirms the discount is attached.
 """
 
 import logging
 import time
-from typing import Optional
+from typing import Any, Mapping, Optional, cast
 
 import stripe
 
@@ -18,11 +20,17 @@ from database import promotion_redemptions as redemptions_db
 from database import users as users_db
 from utils import local_currency, monthly_coupon, subscription_mutation
 from utils import stripe as stripe_utils
+from utils import subscription_schedule_discounts as schedule_discounts
 from utils.log_sanitizer import sanitize
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
 REDEEMABLE_STATUSES = ('trialing', 'active')
+ACTIVE_SCHEDULE_STATUSES = schedule_discounts.ACTIVE_SCHEDULE_STATUSES
+SCHEDULED_CHANGE_REFUSAL = (
+    'This code cannot be applied while a plan change is scheduled. Use it after your new plan starts.'
+)
 
 
 class RedemptionError(Exception):
@@ -140,6 +148,119 @@ def _check_local_currency_eligible(restrictions: dict, coupon: dict, price: dict
             raise RedemptionError(400, 'This code is for a different plan.')
 
 
+def _load_active_schedule(subscription: Mapping) -> Optional[tuple[str, str, list[dict], int]]:
+    """Return ``(schedule_id, schedule_status, active_phases, target_index)`` for a schedule-managed subscription.
+
+    Only an ``active`` 1-phase schedule is redeemable (target phase 0, the current phase). A schedule
+    with an unstarted phase (``not_started``, or ``active`` with an upcoming phase such as
+    monthly -> annual) fails closed with 409: a coupon on a future phase is invisible to the
+    subscription's own discount, so prepaid-year cancel protection could not see it.
+    """
+    schedule_ref = subscription.get('schedule')
+    schedule_id = schedule_ref.get('id') if isinstance(schedule_ref, Mapping) else schedule_ref
+    if not isinstance(schedule_id, str) or not schedule_id:
+        return None
+    schedule = stripe.SubscriptionSchedule.retrieve(schedule_id).to_dict()
+    status = schedule.get('status')
+    if status not in ACTIVE_SCHEDULE_STATUSES:
+        return None
+    active_phases = schedule_discounts.active_schedule_phases(schedule)
+    if not active_phases:
+        return None
+    if any(schedule_discounts.phase_has_discount(phase) for phase in active_phases):
+        raise RedemptionError(409, 'A discount is already applied to your plan.')
+    if status == 'not_started' or len(active_phases) > 1:
+        raise RedemptionError(409, SCHEDULED_CHANGE_REFUSAL)
+    return schedule_id, status, active_phases, 0
+
+
+def _eligibility_subscription_for_phase(subscription: dict, phase: Mapping) -> dict:
+    """Build the subscription view ``_check_eligible`` validates when targeting a scheduled phase."""
+    phase_items = [item for item in (phase.get('items') or []) if isinstance(item, Mapping)]
+    if len(phase_items) != 1:
+        raise RedemptionError(400, 'This code cannot be applied to your plan.')
+    raw_price = phase_items[0].get('price')
+    if isinstance(raw_price, Mapping) and raw_price.get('product') is not None:
+        price = dict(raw_price)
+    else:
+        price_id = raw_price.get('id') if isinstance(raw_price, Mapping) else raw_price
+        if not isinstance(price_id, str) or not price_id:
+            raise RedemptionError(400, 'This code cannot be applied to your plan.')
+        current_items = (subscription.get('items') or {}).get('data') or []
+        current_price = current_items[0].get('price') if len(current_items) == 1 else None
+        if isinstance(current_price, Mapping) and current_price.get('id') == price_id:
+            price = dict(current_price)
+        else:
+            price = stripe.Price.retrieve(price_id).to_dict()
+    return {
+        **subscription,
+        'currency': phase.get('currency') or subscription.get('currency'),
+        'items': {'data': [{'price': price}]},
+    }
+
+
+def _recheck_coupon_landed(
+    *,
+    subscription_id: str,
+    schedule_target: Optional[tuple[str, str, list[dict], int]],
+    coupon_id: str,
+) -> Optional[tuple[bool, Optional[dict]]]:
+    """Re-read Stripe after an indeterminate write error.
+
+    Returns ``(True, live_sub_or_None)`` if the coupon actually landed in Stripe,
+    ``(False, None)`` if Stripe confirms the coupon did not land, or ``None`` if
+    Stripe could not be read (caller must keep the Firestore claim locked).
+    """
+    try:
+        if schedule_target is not None:
+            schedule_id, schedule_status, _, target_index = schedule_target
+            live_schedule = stripe.SubscriptionSchedule.retrieve(schedule_id).to_dict()
+            live_phases = schedule_discounts.active_schedule_phases(live_schedule)
+            landed = len(live_phases) > target_index and schedule_discounts.phase_contains_coupon(
+                live_phases[target_index],
+                coupon_id,
+                allow_existing_discount=(target_index == 0 and schedule_status == 'active'),
+            )
+            return landed, None
+        live_sub = stripe.Subscription.retrieve(subscription_id).to_dict()
+        return schedule_discounts.subscription_has_coupon(live_sub, coupon_id), live_sub
+    except Exception as err:
+        logger.error(f"Could not verify Stripe state after indeterminate redemption error: {sanitize(str(err))}")
+        return None
+
+
+def _deactivate_promotion_code(promotion_code_id: str, *, uid: str, subscription_id: str) -> None:
+    """Deactivate the promotion code after its coupon is attached. Retries once on transient error."""
+    last_error: Optional[Exception] = None
+    for attempt in range(2):
+        try:
+            stripe.PromotionCode.modify(
+                promotion_code_id,
+                active=False,
+                metadata={'redeemed_by_uid': uid, 'redeemed_subscription_id': subscription_id},
+            )
+            return
+        except Exception as e:
+            last_error = e
+            if attempt == 0:
+                logger.warning(
+                    f"Retrying promotion code deactivation for {promotion_code_id} on {subscription_id}: "
+                    f"{sanitize(str(e))}"
+                )
+    record_fallback(
+        component='other',
+        from_mode='stripe_promo_deactivate',
+        to_mode='keep_attached_discount',
+        reason='unavailable',
+        outcome='degraded',
+        log=logger,
+    )
+    logger.error(
+        f"Failed to deactivate promotion code {promotion_code_id} after attaching coupon to {subscription_id}: "
+        f"{sanitize(str(last_error))}"
+    )
+
+
 def redeem_promotion_code(uid: str, code: str) -> dict:
     code = code.strip()
     if not code:
@@ -169,9 +290,16 @@ def _redeem_on_subscription(uid: str, code: str, subscription_id: str) -> dict:
     if prepaid_code_redeem.is_prepaid_subscription(subscription):
         raise RedemptionError(409, 'Your prepaid plan already covers this period. Use this code after it ends.')
 
+    schedule_target = _load_active_schedule(subscription)
+
     promo = _find_promotion_code(code)
     coupon = stripe.Coupon.retrieve(_coupon_id(promo), expand=['applies_to']).to_dict()
-    _check_eligible(promo, coupon, subscription)
+    if schedule_target is not None:
+        _, _, active_phases, target_index = schedule_target
+        eligibility_sub = _eligibility_subscription_for_phase(subscription, active_phases[target_index])
+        _check_eligible(promo, coupon, eligibility_sub)
+    else:
+        _check_eligible(promo, coupon, subscription)
 
     attribution = stripe_utils.promotion_code_attribution(promo)
     if not redemptions_db.claim(
@@ -183,33 +311,91 @@ def _redeem_on_subscription(uid: str, code: str, subscription_id: str) -> dict:
     ):
         raise RedemptionError(409, 'This code has already been used.')
 
+    # Attach the discount in Stripe BEFORE deactivating the promotion code so a failed Stripe
+    # write can never leave the promotion code deactivated with no discount attached.
+    updated: dict = subscription
     try:
-        stripe.PromotionCode.modify(
-            promo['id'],
-            active=False,
-            metadata={'redeemed_by_uid': uid, 'redeemed_subscription_id': subscription_id},
-        )
-        updated = stripe.Subscription.modify(
-            subscription_id,
-            discounts=[{'coupon': coupon['id']}],
-            metadata={'redeemed_promotion_code_id': promo['id']},
-        ).to_dict()
+        if schedule_target is not None:
+            # Two codes redeemed at the same instant cannot both write a phase snapshot: redeem_promotion_code
+            # holds subscription_mutation.exclusive(subscription_id) around this whole read-modify-write.
+            schedule_id, schedule_status, active_phases, target_index = schedule_target
+            serialized_phases = [
+                schedule_discounts.serialize_schedule_phase(
+                    phase,
+                    is_first=(idx == 0),
+                    coupon_id=coupon['id'] if idx == target_index else None,
+                )
+                for idx, phase in enumerate(active_phases)
+            ]
+            updated_schedule = stripe.SubscriptionSchedule.modify(
+                schedule_id,
+                phases=cast(Any, serialized_phases),
+            ).to_dict()
+            updated_phases = schedule_discounts.active_schedule_phases(updated_schedule)
+            if len(updated_phases) <= target_index or not schedule_discounts.phase_contains_coupon(
+                updated_phases[target_index],
+                coupon['id'],
+                allow_existing_discount=(target_index == 0 and schedule_status == 'active'),
+            ):
+                raise RedemptionError(502, 'Could not apply this code. Please try again.')
+        else:
+            updated = stripe.Subscription.modify(
+                subscription_id,
+                discounts=[{'coupon': coupon['id']}],
+                metadata={'redeemed_promotion_code_id': promo['id']},
+            ).to_dict()
+            if not schedule_discounts.subscription_has_coupon(updated, coupon['id']):
+                raise RedemptionError(502, 'Could not apply this code. Please try again.')
     except Exception as e:
         logger.error(f"Promotion code redemption failed for {uid}: {sanitize(str(e))}")
-        _undo_claim(promo['id'])
-        if isinstance(e, stripe.StripeError):
+        if isinstance(e, stripe.InvalidRequestError):
+            # Definitive Stripe rejection: no mutation occurred, safe to release the claim.
+            redemptions_db.release(promo['id'])
             raise RedemptionError(400, 'Could not apply this code. Please try again.') from e
-        raise
 
-    if attribution:
+        # Indeterminate error (network/timeout/5xx/missing readback): confirm with Stripe before
+        # releasing the claim so an already-attached discount can never be double-redeemed.
+        recheck = _recheck_coupon_landed(
+            subscription_id=subscription_id,
+            schedule_target=schedule_target,
+            coupon_id=coupon['id'],
+        )
+        if recheck is not None and recheck[0]:
+            if recheck[1] is not None:
+                updated = recheck[1]
+            logger.warning(
+                f"Promotion code {promo['id']} confirmed attached to {subscription_id} on recheck after error"
+            )
+        else:
+            if recheck is not None and not recheck[0]:
+                redemptions_db.release(promo['id'])
+            if isinstance(e, RedemptionError):
+                raise
+            if isinstance(e, stripe.StripeError):
+                raise RedemptionError(502, 'Could not apply this code. Please try again.') from e
+            raise
+
+    _deactivate_promotion_code(promo['id'], uid=uid, subscription_id=subscription_id)
+
+    if schedule_target is not None:
+        metadata_update = {'redeemed_promotion_code_id': promo['id']}
+        if attribution:
+            merged = stripe_utils.merge_promotion_attribution(subscription.get('metadata') or {}, attribution)
+            metadata_update.update(
+                {k: v for k, v in merged.items() if k in stripe_utils.PROMOTION_ATTRIBUTION_METADATA_KEYS}
+            )
+        try:
+            stripe.Subscription.modify(subscription_id, metadata=metadata_update)
+        except Exception:
+            logger.warning(f"Optional redemption metadata update failed for {subscription_id}")
+    elif attribution:
         try:
             merged = stripe_utils.merge_promotion_attribution(subscription.get('metadata') or {}, attribution)
-            attribution_metadata = {
-                key: merged[key] for key in stripe_utils.PROMOTION_ATTRIBUTION_METADATA_KEYS if key in merged
-            }
-            stripe.Subscription.modify(subscription_id, metadata=attribution_metadata)
+            stripe.Subscription.modify(
+                subscription_id,
+                metadata={k: v for k, v in merged.items() if k in stripe_utils.PROMOTION_ATTRIBUTION_METADATA_KEYS},
+            )
         except Exception:
-            # Optional provenance must never undo an already applied code benefit.
             logger.warning('Optional promotion attribution update failed')
 
     logger.info(f"Redeemed promotion code {promo['id']} onto {subscription_id} for {uid}")
@@ -224,12 +410,3 @@ def _redeem_on_subscription(uid: str, code: str, subscription_id: str) -> dict:
         'currency': coupon.get('currency'),
         'applies_at': applies_at,
     }
-
-
-def _undo_claim(promotion_code_id: str) -> None:
-    try:
-        stripe.PromotionCode.modify(promotion_code_id, active=True)
-    except Exception as e:
-        logger.error(f"Could not reactivate promotion code {promotion_code_id}: {sanitize(str(e))}")
-        return
-    redemptions_db.release(promotion_code_id)

@@ -115,9 +115,14 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 // mount registers every route that takes the session owner proof.
 func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
+	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	// An ordinary session-ready response does not prove Record admission is enabled.
+	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord})
+	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
 	}))
