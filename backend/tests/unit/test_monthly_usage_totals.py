@@ -244,3 +244,112 @@ def test_ready_doc_under_another_epoch_is_a_missing_baseline_not_corruption(monk
     with pytest.raises(ValueError) as raised:
         totals.verified_transcription_seconds(doc, NOW)
     assert not isinstance(raised.value, totals.UsageBaselineNotReady)
+
+
+def _funded_reader(monkeypatch, store):
+    from database import funded_usage_session
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(funded_usage_session, 'datetime', Clock)
+    monkeypatch.setenv('FSR_USAGE_MONTH_TOTAL_EPOCH', 'qualified_test')
+    store.docs['users/u/monthly_usage_totals/2026-10']['epoch'] = 'qualified_test'
+    return funded_usage_session.LegacyUsageSession()
+
+
+@pytest.mark.parametrize('launch', [NOW.replace(month=9), NOW.replace(day=17)])
+def test_funded_one_read_after_opt_in_and_fresh_hourly_rollback(monkeypatch, launch):
+    store = seeded_month()
+    reader = _funded_reader(monkeypatch, store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    hourly = reader.read('u', launch, firestore_client=store)
+    assert store.reads == (744 if launch.month == 9 else 360)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100,"funded_usage_month_total":100}')
+    store.reads = 0
+    assert reader.read('u', launch, firestore_client=store) == hourly
+    assert store.reads == 1
+    # A closed-hour edit must be visible immediately when the reader is killed.
+    store.docs['users/u/hourly_usage/2026-10-18-10']['speech_seconds'] += 41
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"funded_usage_month_total":100}')
+    assert reader.read('u', launch, firestore_client=store)['speech_seconds'] == hourly['speech_seconds'] + 41
+    assert store.writes == 0
+
+
+@pytest.mark.parametrize('reason', ['absent', 'unready', 'epoch', 'negative', 'partial', 'inconsistent'])
+def test_unverified_funded_month_never_seeds_or_authorizes_zero(monkeypatch, reason):
+    store = seeded_month()
+    reader = _funded_reader(monkeypatch, store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100,"funded_usage_month_total":100}')
+    path = 'users/u/monthly_usage_totals/2026-10'
+    data = store.docs[path]
+    if reason == 'absent':
+        del store.docs[path]
+    elif reason == 'unready':
+        data['ready'] = False
+    elif reason == 'epoch':
+        data['epoch'] = 'stale'
+    elif reason == 'negative':
+        data['days']['02']['speech_seconds'] = -1
+    elif reason == 'partial':
+        del data['totals']['transcription_seconds']
+    else:
+        data['totals']['transcription_seconds'] += 50
+    assert reader.read('u', NOW.replace(month=9), firestore_client=store)['transcription_seconds'] == sum(range(744))
+    assert store.reads == 745 and store.writes == 0
+
+
+@pytest.mark.parametrize('path', ['funded_cold', 'stats_since_fallback'])
+@pytest.mark.parametrize('outcome', ['match', 'mismatch', 'skipped', 'error'])
+def test_hourly_authority_shadows_at_candidate_snapshot(monkeypatch, path, outcome):
+    from database import firestore_snapshot_query, monthly_usage_observation
+    from services.monthly_usage_shadow import install_month_shadow
+    from tests.unit.fixtures.shadow_usage_firestore import Doc
+    from utils import executors, read_cache_shadow
+
+    store = seeded_month()
+    reader = _funded_reader(monkeypatch, store)
+    monkeypatch.setattr(user_usage, 'db', store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_ENABLED', 'true')
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_RATE', '1')
+    monkeypatch.setattr(monthly_usage_observation, '_observer', None)
+    pending, metric = [], Mock()
+    monkeypatch.setattr(executors, 'submit_with_context', lambda pool, fn: pending.append(fn))
+    monkeypatch.setattr(read_cache_shadow, 'MONTH_SHADOW', metric)
+    original = Doc.get
+
+    def snapshot(ref, **kwargs):
+        if outcome == 'error':
+            raise RuntimeError('unavailable')
+        doc = original(ref, **kwargs)
+        doc.read_time = NOW
+        return doc
+
+    monkeypatch.setattr(Doc, 'get', snapshot)
+    stream = Mock(side_effect=lambda query, at, **kw: query.stream())
+    monkeypatch.setattr(firestore_snapshot_query, 'stream_at_read_time', stream)
+    install_month_shadow()
+    data = store.docs['users/u/monthly_usage_totals/2026-10']
+    if outcome == 'mismatch':
+        data['days']['23']['transcription_seconds'] += 10000
+        data['totals']['transcription_seconds'] += 10000
+    elif outcome == 'skipped':
+        data['ready'] = False
+    if path == 'funded_cold':
+        result = reader.read('u', NOW, firestore_client=store)
+    else:
+        result = user_usage.get_monthly_usage_stats_since('u', NOW, NOW)
+    assert result['transcription_seconds'] == sum(range(22 * 24, 744))
+    assert store.reads == 216 and len(pending) == 1
+    pending.pop()()
+    assert metric.labels.call_args.kwargs['path'] == path
+    assert metric.labels.call_args.kwargs['outcome'] == outcome
+    if outcome in ('match', 'mismatch'):
+        assert stream.call_args.args[1] == NOW
+        assert store.reads == 216 * 2 + 1
+    else:
+        stream.assert_not_called()
+    assert store.writes == 0

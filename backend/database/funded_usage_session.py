@@ -10,6 +10,8 @@ import time
 
 from google.cloud.firestore_v1 import FieldFilter
 from database._client import get_customer_firestore_client
+from database.monthly_usage_observation import observe_hourly_fallback
+from database.monthly_usage_totals import funded_month
 from database.usage_units_session import UsageUnitsSession
 
 
@@ -26,11 +28,18 @@ class LegacyUsageSession:
         key = (uid, now.strftime('%Y-%m'), launch.isoformat(), client_identity(firestore_client))
         hour = now.strftime('%Y-%m-%d-%H')
         client = firestore_client if firestore_client is not None else get_customer_firestore_client()
+        projected = funded_month(uid, now, launch, client)
+        if projected is not None:
+            # Do not reuse closed-hour state across a switch, invalidation or failed point read.
+            state.clear()
+            self._firestore_client = None
+            return projected
         collection = client.collection('users').document(uid).collection('hourly_usage')
         names = ('transcription_seconds', 'speech_seconds', 'words_transcribed', 'insights_gained', 'memories_created')
         if state.get('key') != key or time.monotonic() - state.get('full_at', 0) >= 900:
             kwargs = {'firestore_client': firestore_client} if firestore_client is not None else {}
             rows = read_month(uid, now, launch, **kwargs)
+            observe_hourly_fallback('funded_cold', uid, now, launch, client)
             closed = {name: sum(row.get(name, 0) for identity, row in rows if identity != hour) for name in names}
             current = next((row for identity, row in rows if identity == hour), {})
             full_at = time.monotonic()

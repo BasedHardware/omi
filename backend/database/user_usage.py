@@ -18,7 +18,7 @@ from .firestore_index_registry import HOURLY_USAGE_UTC_DAY_QUERY
 from .llm_usage import nest_usage_fields, resolve_usage_plan_id
 from .usage_units import hourly_shadow, normalize_plan_usage
 from models.user_usage import UsageStats
-from .monthly_usage_observation import observe_cached_month
+from .monthly_usage_observation import observe_cached_month, observe_hourly_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -692,6 +692,7 @@ def get_monthly_usage_stats_since(
     )
     with read_origin('job:usage_month_total_fallback'):
         stats, document_count = _aggregate_stats_with_count(query.stream())
+    observe_hourly_fallback('stats_since_fallback', uid, date, start_date, db)
     record_firestore_read(
         FirestoreReadFamily.LISTEN_MONTHLY_USAGE,
         FirestoreReadMode.UNBOUNDED,

@@ -32,6 +32,7 @@ KNOWN_LEVERS = frozenset(
         'deletion_marker_cache',
         'usage_month_cache',
         'usage_month_total',
+        'funded_usage_month_total',  # requires qualified usage_month_total too; absent = hourly
         'request_read_dedupe',
         'serving_config_cache',
         'candidates_page',
