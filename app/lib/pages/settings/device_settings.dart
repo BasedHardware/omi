@@ -396,7 +396,14 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
-      await ServiceManager.instance().device.forgetDevice(deviceId);
+      // Forget is the escape hatch from a band that will not stay connected, so
+      // the screen must always finish even if teardown throws: swallow any error
+      // here so the UI below (clear connected state, leave the page) still runs.
+      try {
+        await ServiceManager.instance().device.forgetDevice(deviceId);
+      } catch (e) {
+        Logger.debug("DeviceSettings: forgetDevice for $deviceId failed: $e");
+      }
       try {
         BleHostApi().unmanageDevice(deviceId);
       } catch (_) {}

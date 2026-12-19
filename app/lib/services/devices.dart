@@ -565,13 +565,29 @@ class DeviceService {
     if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
-    await _configureSavedReconnect(deviceId, false);
+    // Forget is the user's final "remove this band" action, so no single step's
+    // error may abort the rest or leave the band armed for reconnect: a target
+    // left in the saved-reconnect set has the native layer keep retrying a band
+    // the user just removed, and that retry churn is what can wedge the screen.
+    // Disarm first; if the platform call throws, log it and still drop the id so
+    // nothing re-arms it (_configureSavedReconnect re-adds a failed disarm to
+    // keep it retryable, which we do not want for a forget), then carry on.
+    try {
+      await _configureSavedReconnect(deviceId, false);
+    } catch (e) {
+      Logger.debug("DeviceService: saved-reconnect disarm for $deviceId failed: $e");
+    }
+    _savedReconnectDevices.remove(deviceId);
     if (cancelled()) return;
     clearStaleBondRecoveryRequirement();
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
-      await BleHostApi().unmanageDevice(deviceId);
+      try {
+        await BleHostApi().unmanageDevice(deviceId);
+      } catch (e) {
+        Logger.debug("DeviceService: unmanage for $deviceId failed: $e");
+      }
     }
     if (cancelled()) return;
 
