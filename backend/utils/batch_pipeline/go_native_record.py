@@ -491,14 +491,21 @@ def _remember_reseal(store, uid, content, segment, fence, revision, now):
     store.run(body)
 
 
-def wants_lookup(job):
-    # Resolve the cohort outside the retried lease transaction.
+def lookup_candidate(job) -> bool:
+    """Static prerequisites for a declared lookup marker, before any runtime grant check."""
+    marker = job.get(MARKER)
     return (
-        (job.get('record_snapshot') or {}).get('server_batch_only') is True
+        (marker is None or marker == {'lookup': True})
+        and isinstance(job.get('owner_id'), str)
+        and (job.get('record_snapshot') or {}).get('server_batch_only') is True
         and not job.get('partial_coordinator')
         and declared_server_batch_native_record_enabled()
-        and native_record_cohort_contains(job['owner_id'])
     )
+
+
+def wants_lookup(job):
+    # Resolve the cohort outside the retried lease transaction.
+    return lookup_candidate(job) and native_record_cohort_contains(job['owner_id'])
 
 
 def prepare_drain_marker(tx, job, lookup):

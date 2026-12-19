@@ -1448,9 +1448,10 @@ def test_external_record_replays_after_rollback_without_another_post(external_re
     monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda h: {'job_id': h, 'status': 'completed'}))
     # Two units share one claim. Account and pin are two additional point reads
     # outside the transaction adapter (stubbed by cohort).
-    with patch.object(
-        MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get
-    ) as reads, patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as writes:
+    with (
+        patch.object(MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get) as reads,
+        patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as writes,
+    ):
         result = external_submit(store)
         assert (reads.call_count, writes.call_count) == (7, 3)
     assert result and result['outcome'] == 'go'
@@ -2407,3 +2408,289 @@ def test_paused_lookup_keeps_claim_exposure_through_rollback(external_record, mo
     assert run.store.rows[JOB][custody.OUTCOME] == 'go_claimed'
     assert counter._value.get() == before + 1
     assert len(run.posts) == len(run.hourly) == 1
+
+
+COLD_GRANT_CASES = (
+    'success',
+    'refusal',
+    'epoch_refusal',
+    'retry',
+    'replay',
+    'rollback',
+    'rollback_failed',
+    'rollback_handback',
+)
+
+
+def _run_declared_cold_grant_case(monkeypatch, case, *, prewarm):
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from database import rollout_cohorts
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+    from utils.batch_pipeline import live
+    from utils.rollout import runtime_percent as rp
+    import database.batch_pipeline_backfill_usage as usage
+
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', raising=False)
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'k' * 32)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://workerd.internal')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'https://workerd.internal')
+
+    ramp_reads = []
+
+    def read_ramp():
+        ramp_reads.append(1)
+        entry = {
+            'percents': {go_batch.GO_BATCH_BUCKET_PERCENT: 100},
+            'legacy_sync': 'dark',
+            'locked_by': None,
+        }
+        return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
+
+    monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda s, uid, *, external, byok: True)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
+    monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(read_ramp))
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
+    if prewarm:
+        asyncio.run(rp.warm_ramp())
+
+    store = store_with(pending_row(record_snapshot={'language': 'en'}))
+    store.namespace = 'synthetic'
+    store.rows[PIN]['go_batch_external'] = True
+    store.rows[TARGET]['private_cloud_sync_enabled'] = True
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows['users', OWNER] = {'byok': {'active': False}}
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB]['available_at'] = SEALED.timestamp()
+    store.rows[JOB]['policy'] = {'batch_enabled': True}
+
+    client = StrictFirestore({('users', OWNER): {'uid': OWNER}})
+    store.client = client
+    hourly, monthly, _ = _track_usage(monkeypatch, client)
+    ledger = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    publish = usage.publish
+
+    def publish_ledger(c, uid, write):
+        client.rows[ledger] = store.rows[FENCE]
+        result = publish(c, uid, write)
+        store.rows[FENCE] = client.rows[ledger]
+        return result
+
+    monkeypatch.setattr(usage, 'publish', publish_ledger)
+    artifacts = MagicMock()
+    artifacts.key_for_owner.return_value = b'0' * 32
+    artifacts.stage_audio.return_value = 'gs://synthetic/audio'
+    monkeypatch.setattr(live, 'create_storage_client', MagicMock)
+    monkeypatch.setattr(live, 'create_artifact_store', lambda *a: artifacts)
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
+    )
+    monkeypatch.setattr(live, 'native_finish_route', lambda *a: None)
+    monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'read_reference', lambda c, r, *a, **k: reader()(r))
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (u for u in units()))
+    monkeypatch.setattr(live, 'prove_manifest', AsyncMock(side_effect=lambda s, a, i, m: m))
+    monkeypatch.setattr(live, 'attest', lambda *a, **k: None)
+    monkeypatch.setattr(live, 'load_job_policy', lambda s, seg: (None, SimpleNamespace(batch_enabled=True)))
+    monkeypatch.setattr(live, '_manual_finish_admitted', AsyncMock())
+
+    python_admits = []
+
+    def fake_admit(s, staged, binding, now, **kwargs):
+        python_admits.append(kwargs.get('record_handback') is not None)
+        s.rows[JOB]['state'] = 'queued'
+        if kwargs.get('record_handback'):
+            s.rows[FENCE] = {'engine': 'python', 'job_id': binding.job_id}
+        return {'outcome': 'batch', 'job_id': binding.job_id}
+
+    monkeypatch.setattr(live, 'admit_record_units', fake_admit)
+
+    posts, polls = [], []
+    lookups = []
+    orig_wants_lookup = go_native_record.wants_lookup
+
+    def record_lookup(job):
+        result = orig_wants_lookup(job)
+        lookups.append(result)
+        return result
+
+    monkeypatch.setattr(go_native_record, 'wants_lookup', record_lookup)
+
+    def call(method, path, uid, body=None, **kwargs):
+        if path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if method == 'GET':
+            polls.append(path)
+            if case == 'retry' and len(polls) == 1:
+                raise GoAdmissionUnavailable('poll timeout')
+            if case == 'rollback_handback':
+                return None
+            return {
+                'job_id': path.rsplit('/', 1)[1],
+                'status': 'failed' if case == 'rollback_failed' else 'completed',
+                'speech_seconds': 1.1,
+            }
+        if case == 'refusal':
+            posts.append('refused')
+            raise GoAdmissionRefused('403')
+        if case == 'epoch_refusal':
+            posts.append('sealed')
+            raise go_session.AdmissionEpochSealed('epoch sealed')
+        reply = workerd(posts)(method, path, uid, body)
+        if case == 'retry':
+            raise GoAdmissionUnavailable('reply lost')
+        return reply
+
+    monkeypatch.setattr(go_session, '_call', call)
+
+    now = SEALED.timestamp()
+    outcomes = []
+    orig_admit = live.admit_recording
+
+    async def capture_admit(*a, **k):
+        result = await orig_admit(*a, **k)
+        outcomes.append(result)
+        return result
+
+    monkeypatch.setattr(live, 'admit_recording', capture_admit)
+
+    def drain():
+        nonlocal now
+        now = max(now + 1, store.rows[JOB]['available_at'] + 1)
+        monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: now, monotonic=live.time.monotonic))
+        client.rows['users', OWNER, 'conversations', CID] = store.rows[TARGET]
+        asyncio.run(live.drain_recordings(store))
+
+    with (
+        patch.object(MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get) as tx_reads,
+        patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as tx_writes,
+    ):
+        drain()
+        if case.startswith('rollback'):
+            monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+            monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+        if case not in ('refusal', 'epoch_refusal'):
+            drain()
+            if case == 'retry':
+                assert outcomes[-1]['outcome'] == 'go_pending'
+                drain()
+        if case == 'replay':
+            replay = asyncio.run(go_native_record.resume(store, store.rows[JOB], store.rows[TARGET], now=now + 1))
+            assert replay and replay['outcome'] == 'go_completed'
+
+    return SimpleNamespace(
+        tx_reads=tx_reads.call_count,
+        tx_writes=tx_writes.call_count,
+        ramp_reads=len(ramp_reads),
+        first_lookup=lookups[0],
+        lookups=lookups,
+        posts=len(posts),
+        polls=len(polls),
+        python_admits=python_admits,
+        hourly=len(hourly),
+        monthly=len(monthly),
+        final_state=store.rows[JOB]['state'],
+        last_outcome=outcomes[-1]['outcome'],
+    )
+
+
+@pytest.mark.parametrize('case', COLD_GRANT_CASES)
+def test_cold_grant_declared_pairs_match_warm_budget(monkeypatch, case):
+    warm = _run_declared_cold_grant_case(monkeypatch, case, prewarm=True)
+    cold = _run_declared_cold_grant_case(monkeypatch, case, prewarm=False)
+    assert cold.first_lookup is True and warm.first_lookup is True
+    assert cold.ramp_reads == 1 and warm.ramp_reads == 1
+    assert (cold.tx_reads, cold.tx_writes) == (warm.tx_reads, warm.tx_writes)
+    assert cold.posts == warm.posts == 1
+    assert cold.python_admits == warm.python_admits
+    assert cold.final_state == warm.final_state
+    assert cold.last_outcome == warm.last_outcome
+    assert cold.hourly == warm.hourly and cold.monthly == warm.monthly
+    if case in ('refusal', 'epoch_refusal', 'rollback_failed', 'rollback_handback'):
+        assert cold.last_outcome == 'batch' and cold.final_state == 'queued'
+        assert cold.python_admits == [case.startswith('rollback')]
+        assert cold.hourly == 0
+    else:
+        assert cold.last_outcome == 'go_completed' and cold.final_state == 'committed'
+        assert cold.python_admits == []
+        assert cold.hourly == 1 and cold.monthly == 1
+    if case == 'retry':
+        # Drain 3 already has the materialized marker, so lookup selection does not re-trigger.
+        assert cold.lookups == [True, True, False]
+
+
+@pytest.mark.parametrize(
+    'scenario',
+    ['non_declared', 'not_server_batch', 'partial', 'materialized_marker', 'warm_ramp_off', 'grant_zero', 'revoked'],
+)
+def test_drain_lookup_refresh_gates_and_authority_recheck(external_record, record_ramp, monkeypatch, scenario):
+    from unittest.mock import AsyncMock
+    from utils.batch_pipeline import live
+
+    rp, reads, control = record_ramp
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB]['available_at'] = SEALED.timestamp()
+    monkeypatch.setattr(
+        live, 'time', SimpleNamespace(time=lambda: SEALED.timestamp() + 1, monotonic=live.time.monotonic)
+    )
+
+    if scenario == 'non_declared':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    elif scenario == 'not_server_batch':
+        store.rows[JOB]['record_snapshot'].pop('server_batch_only')
+    elif scenario == 'partial':
+        store.rows[JOB]['partial_coordinator'] = True
+    elif scenario == 'materialized_marker':
+        store.rows[JOB][go_native_record.MARKER] = {'handle': H1, 'claim_token': T1}
+    elif scenario == 'warm_ramp_off':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
+    elif scenario == 'grant_zero':
+        control['percent'] = 0
+
+    seen_pre_admit = {}
+    cohort_after_revoke = []
+
+    async def fake_admit(s, pending, **kwargs):
+        seen_pre_admit['reads'] = len(reads)
+        seen_pre_admit['marker'] = s.rows[JOB].get(go_native_record.MARKER)
+        if scenario == 'revoked':
+            # Grant flips to 0% after lease selection: later authority check still closes Go routing.
+            control['percent'] = 0
+            rp._cache.invalidate()
+            cohort_after_revoke.append(await live._native_record_cohort_contains(OWNER))
+        return {'outcome': 'batch'}
+
+    monkeypatch.setattr(live, 'admit_recording', AsyncMock(side_effect=fake_admit))
+    asyncio.run(live.drain_recordings(store))
+
+    if scenario in ('non_declared', 'not_server_batch', 'partial', 'materialized_marker'):
+        assert seen_pre_admit['reads'] == 0
+        if scenario != 'materialized_marker':
+            assert seen_pre_admit['marker'] is None
+    elif scenario == 'warm_ramp_off':
+        # Synchronous wants_lookup schedules the read without awaiting it, so lookup stays False.
+        assert seen_pre_admit['marker'] is None
+    elif scenario == 'grant_zero':
+        assert seen_pre_admit['reads'] == 1
+        assert seen_pre_admit['marker'] is None
+    else:
+        assert seen_pre_admit['reads'] == 1
+        assert seen_pre_admit['marker'] == {'lookup': True}
+        assert cohort_after_revoke == [False]
+        assert len(reads) == 2

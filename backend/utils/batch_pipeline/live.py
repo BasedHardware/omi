@@ -789,7 +789,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def _native_record_cohort_contains(uid: str) -> bool:
+async def _warm_native_record_cohort(uid: str) -> None:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
     if (
@@ -798,6 +798,10 @@ async def _native_record_cohort_contains(uid: str) -> bool:
         and external_native_record_candidate(uid)
     ):
         await warm_ramp()
+
+
+async def _native_record_cohort_contains(uid: str) -> bool:
+    await _warm_native_record_cohort(uid)
     return go_native_record.native_record_cohort_contains(uid)
 
 
@@ -1125,8 +1129,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             return
         busy_owners.add(owner)
         try:
+            if go_native_record.lookup_candidate(pending):
+                await _warm_native_record_cohort(owner)
+            lookup = go_native_record.wants_lookup(pending)
             try:
-                lookup = go_native_record.wants_lookup(pending)
                 claimed = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment, lookup))
             except BatchPrivacyBlocked:
                 # The claim write meets the same privacy fence as admission;
