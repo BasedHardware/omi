@@ -622,15 +622,11 @@ FIELD_SITES = {
     ],
     # The one-time pilot's halt markers are control-state documents, not conversation lifecycle writes.
     'database/llm_gateway_accounting.py': [
-        ('_record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
-        ('_record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
-        ('_record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
-        ('_record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
         ('halt_selfheal_pilot_cost_meter', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
-    ],
-    'utils/selfheal_pilot_accounting.py': [
-        ('record_paid_call_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
-        ('record_paid_call_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
     ],
     # Close acceptance wire response only; no lifecycle document write.
     'utils/pusher_record_close.py': [

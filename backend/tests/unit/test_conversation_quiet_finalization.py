@@ -578,6 +578,22 @@ def test_pilot_fallback_clock_is_flagged_and_attributed_in_durable_job(store, mo
     assert result['selfheal_pilot_id'] == PILOT_ID
     assert store.rows[('conversation_finalization_jobs', result['job_id'])]['selfheal_pilot_id'] == PILOT_ID
 
+    # Replay after the admission transaction committed but the manifest was not confirmed.
+    recovered = lifecycle.request_finalization(
+        'synthetic',
+        'old',
+        has_byok_keys=False,
+        trigger=quiet.ProcessingTrigger.SERVER_RECOVERY,
+        require_cloud_tasks=True,
+        recovery_cutoff=NOW - timedelta(minutes=2),
+        allow_pilot_clock_fallback=True,
+        selfheal_pilot_id=PILOT_ID,
+        firestore_client=store,
+    )
+    assert recovered['job_id'] == result['job_id']
+    assert recovered['selfheal_pilot_id'] == PILOT_ID
+    assert not recovered['created']
+
 
 from google.api_core.exceptions import InvalidArgument as FirestoreInvalidArgument
 

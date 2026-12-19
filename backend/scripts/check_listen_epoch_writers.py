@@ -695,7 +695,7 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT. Rule-discard requires status=='completed'. The process_conversation call is covered by persist_processing_result_with_lifecycle.",
     ),
-    'backend/database/llm_gateway_accounting.py::_record_selfheal_pilot_cost': _writer(
+    'backend/database/llm_gateway_accounting.py::record_selfheal_pilot_cost': _writer(
         NOT_LIVE,
         'Writes cost totals to the selfheal_pilot_runs ledger and its cohort-row documents, never to users/{uid}/conversations.',
     ),
@@ -730,10 +730,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/services/selfheal_pilot.py::write_prepared_cohort': _writer(
         NOT_LIVE,
         'Creates the immutable selfheal_pilot_runs cohort manifest and ready-state record.',
-    ),
-    'backend/utils/selfheal_pilot_accounting.py::record_paid_call_cost': _writer(
-        NOT_LIVE,
-        'Writes call cost events and totals to selfheal_pilot_runs cohort documents only.',
     ),
 }
 

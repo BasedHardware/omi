@@ -1320,3 +1320,39 @@ def test_vertex_2_5_flash_one_million_token_estimates(usage: ProviderUsage, expe
     )
     assert status == CostStatus.ESTIMATED
     assert cost == expected_micro_usd
+
+
+def test_pilot_dispatch_bound_requires_priced_bounded_text():
+    from llm_gateway.gateway.errors import GatewayInvalidRequestError
+    from llm_gateway.gateway.pilot_budget import dispatch_bound
+
+    body = {'messages': [{'role': 'user', 'content': 'hello'}], 'max_completion_tokens': 10}
+    bound = dispatch_bound('openai', LUNA_MODEL, body)
+    assert bound > 0
+    assert dispatch_bound('openai', LUNA_MODEL, dict(body, max_completion_tokens=1000)) > bound
+    for unbounded in ({'messages': body['messages']}, dict(body, tools=[{'type': 'web_search'}])):
+        with pytest.raises(GatewayInvalidRequestError):
+            dispatch_bound('openai', LUNA_MODEL, unbounded)
+    with pytest.raises(GatewayInvalidRequestError):
+        dispatch_bound('unknown', 'unpriced', body)
+
+
+def test_keyed_notes_settle_original_pilot_attempt_not_receipt_id(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from config.selfheal_pilot import PILOT_ID
+    from llm_gateway.gateway import notes_operation_store as notes
+
+    store = MagicMock()
+    store.deadline = datetime.now(timezone.utc) + timedelta(minutes=5)
+    store.claim.id = 'receipt-id'
+    receipt = MagicMock()
+    receipt.as_dict.return_value = {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID}
+    settle = MagicMock()
+    monkeypatch.setattr(notes.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(notes, 'record_selfheal_pilot_cost', settle)
+    monkeypatch.setattr(notes, 'gateway_shadow', lambda data: ({'rate_card_version': 'test'}, {}))
+    monkeypatch.setattr(notes, 'user_day_update', lambda *_: None)
+    notes.NotesOperationStore.finish(store, None, receipt)
+    assert store.client.transaction.return_value.update.call_args.args[1]['attempt_id'] == 'receipt-id'
+    settle.assert_called_once_with(store.client, {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID})

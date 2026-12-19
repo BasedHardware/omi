@@ -65,6 +65,8 @@ PILOT_RUN_TRANSACTION_WRITES = {
     ('backend/services/selfheal_pilot.py', 'refuse_candidate', 'state_ref'),
     ('backend/services/selfheal_pilot.py', 'settle_admission_refusal', 'state_ref'),
     ('backend/services/selfheal_pilot.py', 'record_result', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'write_prepared_cohort', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'confirm_admission', 'row_ref'),
     ('backend/services/selfheal_pilot.py', 'try_reserve_admission', 'row_ref'),
     ('backend/services/selfheal_pilot.py', 'refuse_candidate', 'row_ref'),
     ('backend/services/selfheal_pilot.py', 'settle_admission_refusal', 'row_ref'),

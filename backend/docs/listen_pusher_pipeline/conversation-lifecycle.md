@@ -950,16 +950,22 @@ per-row maximum liabilities from `SELFHEAL_PILOT_MAX_NOTES_USD_PER_ROW`,
 `SELFHEAL_PILOT_DIARIZATION_USD_PER_AUDIO_MINUTE` and
 `SELFHEAL_PILOT_EMBEDDING_USD_PER_CALL`, enabled gateway accounting, and
 `OMI_LLM_GATEWAY_FEATURE_MODE=gateway` are also required. Missing, unreadable,
-or unpriced cost data stops admissions. Gateway estimates are attributed to
-the admitted conversation, including notes and downstream calls; hosted
-diarization and speaker-embedding calls write their configured cost directly.
+or unpriced cost data stops admissions. Hosted diarization and speaker
+embeddings prepay each attempt. The gateway reserves a rate-card bound
+before every text or embedding attempt, including retries and fallbacks.
+Unbounded outputs, tool use and unsupported modalities are refused.
+Outstanding gateway holds survive verification until their priced events
+arrive. The last event releases unused liability for a terminal row.
+Expired leases remain pending. A retry first recovers any matching pilot
+job committed before the manifest was confirmed.
 The $0.02 notes figure is a budget target, not the per-row liability or a
 per-admission stop threshold.
 
 The manifest records each admitted row's uid, conversation id, admission time,
 per-call-type costs, and Home visibility before and after recovery. The run
 record holds admitted, healed, failed and refused counts plus the refusal
-histogram. A spend halt still permits Home verification of already-admitted
+histogram. Account erasure fences staging and removes cost events before
+their parent row. The run keeps no boundary path. A spend halt still permits Home verification of already-admitted
 rows but starts no more work. Disabling the flag stops future admissions;
 already-dispatched finalization jobs complete under their durable worker.
 This change adds no runtime configuration or arming, and performed no

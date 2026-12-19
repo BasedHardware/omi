@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from itertools import islice
 
 from config.refactor_modes import default_on
+from config.selfheal_pilot import PILOT_ID
 from database.speaker_evidence_verification import record_checked_sweep
 from database.action_item_fence import fenced_action_item_commit
 from database.home_feed_writer import suppress_during_account_erasure
@@ -43,6 +44,21 @@ from utils.observability import speaker_evidence_erasure as metrics
 SPEAKER_EVIDENCE_ERASURE_CHECK_ENV = 'SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED'
 
 logger = logging.getLogger(__name__)
+
+
+def purge_selfheal_pilot_rows(uid: str, client: Any) -> None:
+    """Leave a discoverable parent until all events are gone, even after a partial wipe."""
+    state = client.collection('selfheal_pilot_runs').document(PILOT_ID)
+    rows = state.collection('rows').where(filter=FieldFilter('uid', '==', uid)).limit(100)
+    while page := list(rows.stream()):
+        for snapshot in page:
+            ref = snapshot.reference
+            # Fence charging before enumerating children. An interrupted sweep
+            # can find this row on retry even when the user root is gone.
+            ref.set({'uid': uid})
+            for event in ref.collection('cost_events').list_documents():
+                event.delete()
+            ref.delete()
 
 
 def purge_finalization_jobs(uid: str, client: Any) -> None:
@@ -203,6 +219,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         logger.info(f"Deleting user document: {uid}")
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
+    purge_selfheal_pilot_rows(uid, data_plane)
     purge_finalization_jobs(uid, client)
     # Sweep again after the subtree. A receipt settled after the first UID
     # scan is still findable by its owner handle, even on a rootless retry.

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from llm_gateway.gateway import conversation_cap, flex_admission
+from llm_gateway.gateway.pilot_budget import authorize_pilot
 from llm_gateway.gateway.proactivity_budget import current_attempt, execute_budgeted_provider
 from llm_gateway.gateway.accounting import (
     AttemptTrace,
@@ -280,6 +281,7 @@ async def execute_embedding(
                 'provider request deadline exhausted',
                 failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT,
             )
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, request)
         try:
             response = await create_embedding(
                 request,
@@ -934,6 +936,7 @@ async def _attempt_provider(
                 if flex_deadline is not None
                 else flex_first_timeout_ms(route.lane_id, timeout_ms)
             )
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, provider_request)
         if attempt_trace is not None and attempt_trace.keyed:
             KEYED_PROVIDER_ATTEMPTS_TOTAL.inc()
         try:

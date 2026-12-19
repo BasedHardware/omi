@@ -736,6 +736,17 @@ def _create_or_get_finalization_intent_txn(
             if (privacy.get('byok') or {}).get('active'):
                 return _no_finalization_intent('refused_byok')
         if is_recovery_trigger(trigger):
+            # A committed pilot job makes its own conversation ineligible on replay.
+            bound_job = loaded.get('finalization_job_id')
+            if selfheal_pilot_id and isinstance(bound_job, str) and bound_job:
+                prior = jobs_collection.document(bound_job).get(transaction=transaction).to_dict() or {}
+                if (
+                    prior.get('selfheal_pilot_id') == selfheal_pilot_id
+                    and prior.get('uid') == uid
+                    and prior.get('conversation_id') == conversation_id
+                    and python_owns_finalization(prior)
+                ):
+                    return _intent_from_job(bound_job, prior)
             refusal = recovery_admission_refusal(
                 uid,
                 loaded,

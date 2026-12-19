@@ -13,9 +13,11 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from config.selfheal_pilot import PILOT_ID, PILOT_MAX_SPEND_USD, pilot_enabled
-from database._client import get_firestore_client
+from database._client import get_data_plane_firestore_client
+from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.conversations.lifecycle_clocks import recovery_clock as lifecycle_recovery_clock, utc
-from utils.selfheal_pilot_accounting import reservation_exceeded, reservation_remaining_usd
+from utils.selfheal_pilot_accounting import reservation_exceeded, reservation_remaining_usd, valid_meter
 
 PILOT_MAX_ROWS = 5_000
 PILOT_MAX_SCAN = 1_500_000
@@ -152,7 +154,7 @@ def ordered_candidates(heap: list[tuple[float, str, int, dict[str, Any]]]) -> li
 
 
 def _client(firestore_client: Any = None) -> Any:
-    return firestore_client or get_firestore_client()
+    return firestore_client or get_data_plane_firestore_client()
 
 
 def _state_ref(client: Any) -> Any:
@@ -228,7 +230,6 @@ def write_prepared_cohort(
     candidates: Sequence[Mapping[str, Any]],
     *,
     boundary_clock: datetime | None,
-    boundary_path: str | None,
     scanned: int,
     refusal_histogram: Mapping[str, int],
     now: datetime,
@@ -238,14 +239,23 @@ def write_prepared_cohort(
     client = _client(firestore_client)
     state_ref = _state_ref(client)
     rows = state_ref.collection('rows')
-    for start in range(0, len(candidates), 400):
-        if not renew_scan(owner, generation, now=datetime.now(timezone.utc), firestore_client=client):
+
+    @firestore.transactional
+    def stage(transaction: Any, chunk: Sequence[Mapping[str, Any]]) -> bool:
+        # A concurrent wipe conflicts with this read, including after the scan.
+        state = state_ref.get(transaction=transaction).to_dict() or {}
+        if state.get('scan_owner') != owner or state.get('scan_generation') != generation:
             return False
-        batch = client.batch()
-        for candidate in candidates[start : start + 400]:
-            path = str(candidate['path'])
-            batch.set(
-                rows.document(row_id(path)),
+        for uid in {candidate['uid'] for candidate in chunk}:
+            marker = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
+            if account_deletion_marker_blocks_access(
+                marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+            ):
+                return False
+        for candidate in chunk:
+            row_ref = rows.document(row_id(candidate['path']))
+            transaction.set(
+                row_ref,
                 {
                     **dict(candidate),
                     'generation': generation,
@@ -253,7 +263,13 @@ def write_prepared_cohort(
                     'cost_usd_by_type': {'notes': 0.0, 'diarization': 0.0, 'embedding': 0.0, 'downstream': 0.0},
                 },
             )
-        batch.commit()
+        return True
+
+    for start in range(0, len(candidates), 400):
+        if not renew_scan(owner, generation, now=datetime.now(timezone.utc), firestore_client=client):
+            return False
+        if not stage(client.transaction(), candidates[start : start + 400]):
+            return False
 
     @firestore.transactional
     def finish(transaction: Any) -> bool:
@@ -268,7 +284,7 @@ def write_prepared_cohort(
             {
                 'status': 'prepared',
                 'active_generation': generation,
-                'cohort_boundary': {'clock': boundary_clock, 'path': boundary_path},
+                'cohort_boundary': {'clock': boundary_clock},
                 'selected_count': len(candidates),
                 'scanned_count': scanned,
                 'refusal_histogram': dict(refusal_histogram),
@@ -307,8 +323,12 @@ def get_candidates(*, firestore_client: Any = None) -> list[dict[str, Any]]:
 
 def ramp_stop_reason(state: Mapping[str, Any]) -> str | None:
     """Increase concurrent reservations only after verified recoveries."""
-    admitted, healed, failed = (state.get(key) for key in ('admitted_count', 'healed_count', 'failed_count'))
-    if any(type(value) is not int or value < 0 for value in (admitted, healed, failed)):
+    admitted = state.get('admitted_count')
+    healed = state.get('healed_count')
+    failed = state.get('failed_count')
+    if type(admitted) is not int or type(healed) is not int or type(failed) is not int:
+        return 'pilot_state_unavailable'
+    if min(admitted, healed, failed) < 0:
         return 'pilot_state_unavailable'
     if failed:
         return 'pilot_recovery_failed'
@@ -340,10 +360,12 @@ def try_reserve_admission(
         row_snapshot = row_ref.get(transaction=transaction)
         state = state_snapshot.to_dict() or {} if getattr(state_snapshot, 'exists', False) else {}
         row = row_snapshot.to_dict() or {} if getattr(row_snapshot, 'exists', False) else {}
+        if not valid_meter(state):
+            return False, 'spend_meter_unreadable'
         reason = admission_stop_reason(
             admitted_count=int(state.get('admitted_count') or 0),
-            spent_usd=float(state.get('spent_usd') or 0),
-            reserved_usd=float(state.get('reserved_usd') or 0),
+            spent_usd=float(state['spent_usd']),
+            reserved_usd=float(state['reserved_usd']),
             next_row_ceiling_usd=ceiling,
             state_readable=bool(getattr(state_snapshot, 'exists', False) and getattr(row_snapshot, 'exists', False)),
         )
@@ -360,7 +382,7 @@ def try_reserve_admission(
             state_ref,
             {
                 'admitted_count': int(state.get('admitted_count') or 0) + 1,
-                'reserved_usd': float(state.get('reserved_usd') or 0) + ceiling,
+                'reserved_usd': float(state['reserved_usd']) + ceiling,
                 'updated_at': now,
             },
             merge=True,
@@ -391,9 +413,15 @@ def confirm_admission(
     firestore_client: Any = None,
 ) -> None:
     client = _client(firestore_client)
-    _state_ref(client).collection('rows').document(row_id(path)).set(
-        {'status': 'admitted', 'job_id': job_id, 'updated_at': now}, merge=True
-    )
+    row_ref = _state_ref(client).collection('rows').document(row_id(path))
+
+    @firestore.transactional
+    def confirm(transaction: Any) -> None:
+        row = row_ref.get(transaction=transaction).to_dict() or {}
+        if row.get('status') == 'admitting':
+            transaction.update(row_ref, {'status': 'admitted', 'job_id': job_id, 'updated_at': now})
+
+    confirm(client.transaction())
 
 
 def refuse_candidate(
@@ -451,8 +479,10 @@ def settle_admission_refusal(
         row_snapshot = row_ref.get(transaction=transaction)
         state = state_snapshot.to_dict() or {}
         row = row_snapshot.to_dict() or {}
-        if row.get('status') != 'admitting':
+        if row.get('status') != 'admitting' or row.get('pending_gateway'):
             return
+        if not valid_meter(state):
+            raise RuntimeError('pilot spend meter unavailable')
         reservation = row.get('reservation_remaining_usd')
         if not isinstance(reservation, (int, float)) or not math.isfinite(reservation) or reservation < 0:
             reservation = reservation_remaining_usd(row)
@@ -465,7 +495,7 @@ def settle_admission_refusal(
                 'admitted_count': max(0, int(state.get('admitted_count') or 0) - 1),
                 'reserved_usd': max(
                     0.0,
-                    float(state.get('reserved_usd') or 0) - (0.0 if reservation_unknown else float(reservation)),
+                    float(state['reserved_usd']) - (0.0 if reservation is None else float(reservation)),
                 ),
                 'refusal_histogram': histogram,
                 **({'status': 'halted', 'halt_reason': 'pilot_reservation_unavailable'} if reservation_unknown else {}),
@@ -511,10 +541,14 @@ def record_result(
             return
         if prior not in {'admitted', 'admitting'}:
             return
+        if not valid_meter(state):
+            raise RuntimeError('pilot spend meter unavailable')
         reservation = row.get('reservation_remaining_usd')
         if not isinstance(reservation, (int, float)) or not math.isfinite(reservation) or reservation < 0:
             reservation = reservation_remaining_usd(row)
         reservation_unknown = reservation is None
+        # A terminal job can still have undelivered gateway events.
+        defer_release = bool(row.get('pending_gateway'))
         transaction.set(
             state_ref,
             {
@@ -522,7 +556,8 @@ def record_result(
                 'failed_count': int(state.get('failed_count') or 0) + int(outcome == 'failed'),
                 'reserved_usd': max(
                     0.0,
-                    float(state.get('reserved_usd') or 0) - (0.0 if reservation_unknown else float(reservation)),
+                    float(state['reserved_usd'])
+                    - (0.0 if defer_release or reservation is None else float(reservation)),
                 ),
                 **(
                     {'status': 'halted', 'halt_reason': 'row_cost_exceeded_reservation'}
@@ -543,7 +578,11 @@ def record_result(
             {
                 'status': outcome,
                 'home_visible_after': home_visible_after,
-                **({'reservation_remaining_usd': 0.0} if not reservation_unknown else {}),
+                **(
+                    {'reservation_remaining_usd': reservation if defer_release else 0.0}
+                    if not reservation_unknown
+                    else {}
+                ),
                 'updated_at': now,
             },
             merge=True,

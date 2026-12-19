@@ -181,10 +181,9 @@ def _verify_pending_attempts(
         if status == 'leased':
             lease_expires_at = _utc_datetime(job.get('lease_expires_at'))
             if lease_expires_at is not None:
-                if lease_expires_at <= now:
+                # Pilot leases are reclaimable. Only a terminal job settles liability.
+                if lease_expires_at <= now and result_callback is None:
                     _expire_pending(entry, 'expired_lease', counters)
-                    if result_callback is not None:
-                        result_callback(entry, 'failed', None, 'expired_lease')
                 else:
                     remaining.append(entry)
             else:
@@ -436,7 +435,6 @@ def _prepare_pilot_cohort(
         generation,
         candidates,
         boundary_clock=boundary['sort_clock'] if boundary else None,
-        boundary_path=boundary['path'] if boundary else None,
         scanned=scanned_total,
         refusal_histogram=histogram,
         now=now,
@@ -596,6 +594,9 @@ def _run_pilot_tick(
             logger.error('selfheal pilot candidate read failed type=%s', type(error).__name__)
             counters['stop_reason'] = 'candidate_read_unavailable'
             break
+        if current is None and row.get('status') == 'admitting':
+            counters['stop_reason'] = 'admission_binding_unavailable'
+            break
         if current is None:
             pilot.refuse_candidate(
                 row['path'], 'missing', now=datetime.now(timezone.utc), firestore_client=firestore_client
@@ -632,10 +633,13 @@ def _run_pilot_tick(
             counters['stop_reason'] = latest_state.get('halt_reason') or 'spend_meter_unreadable'
             break
         if row.get('status') == 'selected':
+            if not pilot.valid_meter(latest_state):
+                counters['stop_reason'] = 'spend_meter_unreadable'
+                break
             stop = pilot.admission_stop_reason(
                 admitted_count=int(latest_state.get('admitted_count') or 0),
-                spent_usd=float(latest_state.get('spent_usd') or 0),
-                reserved_usd=float(latest_state.get('reserved_usd') or 0),
+                spent_usd=float(latest_state['spent_usd']),
+                reserved_usd=float(latest_state['reserved_usd']),
                 next_row_ceiling_usd=row_ceiling,
                 state_readable=True,
             )
@@ -661,11 +665,9 @@ def _run_pilot_tick(
                 firestore_client=firestore_client,
             )
         except lifecycle.FinalizationDispatchUnavailable:
-            pilot.settle_admission_refusal(
-                row['path'], 'dispatch_unavailable', now=datetime.now(timezone.utc), firestore_client=firestore_client
-            )
-            counters['refused'] += 1
-            continue
+            # Dispatch can fail after the job commit. Recover it on the next tick.
+            counters['stop_reason'] = 'dispatch_unavailable'
+            break
         except Exception as error:
             counters['errors'] += 1
             logger.error('selfheal pilot admission failed type=%s', type(error).__name__)

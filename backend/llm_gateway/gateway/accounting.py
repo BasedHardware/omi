@@ -131,6 +131,7 @@ class AttemptTrace:
     keyed: bool = False
     notes_accounting_event: AccountingEvent | None = None
     conversation_budget: tuple[str, int] | None = None
+    pilot_context: AccountingContext | None = None
 
     def record(
         self,

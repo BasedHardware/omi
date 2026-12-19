@@ -24,10 +24,10 @@ from llm_gateway.gateway.accounting import (
     cache_requested_for_openai_request,
     image_usage,
     openai_usage_from_sse_payload,
-    selfheal_pilot_fields,
 )
 from llm_gateway.gateway.proactivity_budget import attempt_scope, context_from_request
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
+from llm_gateway.gateway.pilot_budget import authorize_pilot, pilot_fields
 from llm_gateway.gateway.dream_usage import with_dream_usage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES
 from llm_gateway.gateway.auth import ServiceAuthDependency
@@ -183,9 +183,10 @@ async def _create_chat_completion(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved_route.lane.lane_id,
         )
-        pilot_fields = selfheal_pilot_fields(request, caller)
-        if pilot_fields:
-            accounting_context = replace(accounting_context, **pilot_fields)
+        attribution = pilot_fields(request, caller)
+        if attribution:
+            accounting_context = replace(accounting_context, **attribution)
+            attempt_trace.pilot_context = accounting_context
         if caller.name == 'backend' and resolved_route.lane.lane_id in margin_attribution.LANES and not keyed_request:
             revision, input_size = margin_attribution.parse_header(request.headers.get(margin_attribution.HEADER))
             accounting_context = replace(accounting_context, margin_revision=revision, margin_input_size=input_size)
@@ -203,6 +204,8 @@ async def _create_chat_completion(
                 idempotency_environment=keyed_request.environment,
             )
         proactivity = context_from_request(request, caller, accounting_context)
+        if proactivity is not None and attempt_trace.pilot_context is not None:
+            raise GatewayInvalidRequestError('pilot and proactivity budgets cannot be combined')
         if keyed_request and (
             proactivity is not None
             or selected_serving_route(resolved_route).primary.provider not in idempotency.PROVIDERS
@@ -659,6 +662,7 @@ async def _prepared_streaming_iterator(
         provider_request = provider_request_for(resolved_route, provider_ref)
         _request_stream_usage(provider_request, provider_ref.provider)
         await conversation_cap.admit(attempt_trace.conversation_budget)
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, provider_request)
         stream = stream_chat_completion(
             provider_request,
             provider_ref=provider_ref,

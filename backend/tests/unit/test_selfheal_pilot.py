@@ -212,3 +212,153 @@ def test_pilot_ramp_waits_for_verified_recoveries_and_stops_on_failure():
         state['failed_count'] = 1
         assert selfheal_pilot.ramp_stop_reason(state) == 'pilot_recovery_failed'
     assert selfheal_pilot.ramp_stop_reason({}) == 'pilot_state_unavailable'
+
+
+def test_expired_pilot_lease_remains_pending(monkeypatch):
+    monkeypatch.setattr(conversation_selfheal, 'account_deletion_blocks_user_work', lambda uid: False)
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    entry = {'uid': 'u', 'conversation_id': 'c', 'job_id': 'j'}
+    callback = Mock()
+    pending = conversation_selfheal._verify_pending_attempts(
+        [entry],
+        firestore_client=object(),
+        conversation_reader=Mock(),
+        job_reader=lambda *a, **kw: {'status': 'leased', 'lease_expires_at': now},
+        counters={},
+        now=now,
+        result_callback=callback,
+    )
+    assert pending == [entry]
+    callback.assert_not_called()
+
+
+def test_pilot_erasure_retries_children_before_removing_parent():
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    from database.user_data_deletion import purge_selfheal_pilot_rows
+
+    client = MagicMock()
+    query = (
+        client.collection.return_value.document.return_value.collection.return_value.where.return_value.limit.return_value
+    )
+    snapshot = MagicMock()
+    query.stream.side_effect = [[snapshot], [snapshot], []]
+    ref = snapshot.reference
+    event = Mock()
+    event.delete.side_effect = [RuntimeError('interrupted'), None]
+    ref.collection.return_value.list_documents.return_value = [event]
+    with pytest.raises(RuntimeError, match='interrupted'):
+        purge_selfheal_pilot_rows('u', client)
+    ref.delete.assert_not_called()
+    purge_selfheal_pilot_rows('u', client)
+    ref.collection.assert_called_with('cost_events')
+    assert event.delete.call_count == 2
+    ref.delete.assert_called_once()
+
+
+def _pilot_ledger(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from utils import selfheal_pilot_accounting as meter
+
+    monkeypatch.setattr(selfheal_pilot.firestore, 'transactional', lambda fn: fn)
+    client = MagicMock()
+    monkeypatch.setattr(meter, 'get_data_plane_firestore_client', lambda: client)
+    run = client.collection.return_value.document.return_value
+    row = run.collection.return_value.document.return_value
+    event = row.collection.return_value.document.return_value
+    event.get.return_value.exists = False
+    state = dict(status='prepared', admitted_count=1, healed_count=0, failed_count=0, spent_usd=0.0, reserved_usd=0.04)
+    data = dict(
+        status='admitted',
+        reserved_cost_usd_by_type={key: 0.01 for key in selfheal_pilot.PILOT_COST_LIMIT_ENV},
+        reservation_remaining_usd=0.04,
+        cost_usd_by_type={},
+    )
+    run.get.return_value.exists = row.get.return_value.exists = True
+    run.get.return_value.to_dict.return_value = state
+    row.get.return_value.to_dict.return_value = data
+
+    def write(ref, updates, **kwargs):
+        (state if ref is run else data).update(updates)
+
+    transaction = client.transaction.return_value
+    transaction.set.side_effect = transaction.update.side_effect = write
+    transaction.create.side_effect = lambda ref, values: setattr(ref.get.return_value, 'exists', True)
+    return client, state, data
+
+
+def test_incomplete_spend_meter_never_reserves(monkeypatch):
+    client, state, row = _pilot_ledger(monkeypatch)
+    row['status'] = 'selected'
+    for missing in (None, 'spent_usd', 'reserved_usd'):
+        state.update(spent_usd=99.95, reserved_usd=0.04, admitted_count=20, healed_count=19)
+        if missing:
+            del state[missing]
+        ok, reason = selfheal_pilot.try_reserve_admission(
+            'users/u/conversations/c',
+            {key: 0.005 for key in selfheal_pilot.PILOT_COST_LIMIT_ENV},
+            now=datetime.now(timezone.utc),
+            firestore_client=client,
+        )
+        assert not ok
+        assert reason == ('spend_meter_unreadable' if missing else 'spend_cap')
+    client.transaction.return_value.set.assert_not_called()
+
+
+def test_oversized_diarization_never_reaches_http(monkeypatch):
+    import time
+
+    import pytest
+
+    from utils.selfheal_pilot_accounting import cost_row_scope
+    from utils.stt import diarization
+
+    _, state, _ = _pilot_ledger(monkeypatch)
+    monkeypatch.setenv('HOSTED_DIARIZATION_API_URL', 'https://example.invalid')
+    monkeypatch.setenv('SELFHEAL_PILOT_DIARIZATION_USD_PER_AUDIO_MINUTE', '0.03')
+    post = Mock()
+    monkeypatch.setattr(diarization.httpx, 'post', post)
+    with cost_row_scope(selfheal_pilot.PILOT_ID, 'u', 'c'), pytest.raises(RuntimeError, match='exceeds reservation'):
+        diarization.HttpDiarizer('pyannote').diarize(bytes(32000 * 600), deadline=time.monotonic() + 60)
+    post.assert_not_called()
+    assert state['spent_usd'] == 0
+
+
+def test_terminal_row_retains_hold_and_books_late_gateway_attempt_once(monkeypatch):
+    import pytest
+
+    from database.llm_gateway_accounting import record_selfheal_pilot_cost
+    from utils.selfheal_pilot_accounting import hold_gateway_attempt
+
+    client, state, row = _pilot_ledger(monkeypatch)
+    args = (selfheal_pilot.PILOT_ID, 'u', 'c', 'conv_structure')
+    hold_gateway_attempt(*args, 'attempt', 8000, firestore_client=client)
+    with pytest.raises(RuntimeError, match='denied'):
+        hold_gateway_attempt(*args, 'retry', 3000, firestore_client=client)
+    selfheal_pilot.record_result(
+        'users/u/conversations/c',
+        outcome='healed',
+        home_visible_after=True,
+        now=datetime.now(timezone.utc),
+        firestore_client=client,
+    )
+    assert state['reserved_usd'] == 0.04
+    event = dict(
+        selfheal_pilot_id=selfheal_pilot.PILOT_ID,
+        selfheal_pilot_conversation_id='c',
+        user_uid='u',
+        attempt_id='attempt',
+        feature='conv_structure',
+        estimated_cost_micro_usd=7000,
+        cost_status='estimated',
+    )
+    record_selfheal_pilot_cost(client, event)
+    record_selfheal_pilot_cost(client, event)
+    assert state['reserved_usd'] == pytest.approx(0)
+    assert state['spent_usd'] == 0.007
+    assert row['cost_usd_by_type']['notes'] == 0.007
+    assert row['pending_gateway'] == {}
+    assert row['status'] == 'healed'
