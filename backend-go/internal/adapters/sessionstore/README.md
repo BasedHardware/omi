@@ -2,6 +2,7 @@
 
 | Rule | Test |
 | --- | --- |
+| Partial pages preserve text, carry no seal evidence, and cannot replay after full replacement. | `TestPartialRecordReplayThenCompleteReseal` and `TestPartialRecordPreservesTextUntilAuthoritativeFinish` in workerd |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
 | One SQL grant authorizes paid compute. Expiry cannot grant again. Settlement accounts for a chunk once. | `TestPackedClaimAndOnePaidGrantAfterLostResponse` |

@@ -39,6 +39,7 @@ type Intake struct {
 
 // UploadDetails holds upload metadata used for status polling.
 type UploadDetails struct {
+	PartialContent string
 	// EngineEpoch comes from the authenticated edge request, even on a
 	// retry whose existing chunk still carries older metadata.
 	EngineEpoch int64
@@ -150,7 +151,10 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
 			return nil, nil, ErrInvalid
 		}
-		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
+		key, err := audioKey(uid, in)
+		if err != nil {
+			return nil, nil, err
+		}
 		keys[i] = key
 		chunks[i] = Chunk{UID: uid, Key: key, CaptureStart: in.CaptureStart, CaptureEnd: in.CaptureStart + in.Duration,
 			Metadata: in.Metadata, State: Silent}
@@ -208,4 +212,19 @@ func UploadHandle(keys []IdempotencyKey) string {
 func OriginalKey(content string, epoch int64) IdempotencyKey {
 	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
 	return IdempotencyKey(hex.EncodeToString(digest[:]))
+}
+
+func audioKey(uid string, in Audio) (IdempotencyKey, error) {
+	key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
+	// A partial fill and a later authoritative replacement can contain
+	// identical audio. They have different publication obligations.
+	var meta Metadata
+	if len(in.Metadata) > 0 && json.Unmarshal(in.Metadata, &meta) != nil {
+		return "", ErrInvalid
+	}
+	if meta.PartialContent != "" {
+		sum := sha256.Sum256([]byte("partial:" + meta.PartialContent + ":" + string(key)))
+		key = IdempotencyKey(hex.EncodeToString(sum[:]))
+	}
+	return key, nil
 }

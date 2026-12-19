@@ -191,6 +191,8 @@ def admit(
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])
+        if binding.native_record and not partial_parent and pending.get('go_partial_page'):
+            return {'outcome': 'busy'}
         partial_metadata = intake or {}
         partial_parent = partial_metadata.get('record_partial_parent')
         if partial_parent:
@@ -198,6 +200,8 @@ def admit(
             run = pending.get('partial_run') or {}
             if (
                 not pending.get('partial_coordinator')
+                or pending.get('go_partial_page')
+                or pending.get('partial_retry') != partial_metadata.get('record_partial_retry')
                 or run.get('complete')
                 or run.get('generation') != partial_metadata.get('record_partial_generation')
                 or run.get('page') != partial_metadata.get('record_partial_page')
