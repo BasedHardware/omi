@@ -1465,18 +1465,21 @@ async def sync_local_files_v2(
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
         )
         owner = record_snapshot.get('record_lane_owner')
+        # Repair was bound to an original Python job before archive. Recheck it in intake.
+        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
         if (
             session_pin
             and owner
+            and not wal_route
             and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
-        if repair_identity is not None or (session_pin and not owner):
+        if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
             record_response = RecordUploadRoute.BATCH
         elif ledger and ledger.get('engine') == 'go':
             # An ordinary rollback may have restored this exact upload. Never append it again.
             try:
-                record_response = await go_session_intake.prior_go_response(uid, ledger)
+                record_response = await go_session_intake.prior_go_response(uid, ledger, conversation_id)
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
@@ -1585,6 +1588,7 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
+                    **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {

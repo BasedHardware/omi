@@ -105,6 +105,113 @@ def test_non_serving_process_does_not_construct_store_or_task(monkeypatch, outbo
     assert serving.start_serving_from_env() is None
 
 
+def test_residual_kill_switch_off_starts_nothing_when_serving_off(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'false')
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('kill switch off touched runtime')
+
+    monkeypatch.setattr(serving, 'serving_for_stage', forbidden)
+    monkeypatch.setattr(serving, 'start_background_task', forbidden)
+    assert serving.start_serving_from_env() is None
+
+
+def _record_loops(monkeypatch, serving):
+    started = []
+
+    def loop(name):
+        async def run(*_args, **_kwargs):
+            started.append(name)
+
+        return run
+
+    for name in (
+        '_supervise_allowance_holds',
+        '_supervise_held_dead_letters',
+        '_supervise_artifact_cleanup',
+        '_supervise_fresh_guard',
+        '_supervise_followup_recent',
+        '_supervise_backlog_heartbeat',
+    ):
+        monkeypatch.setattr(serving, name, loop(name))
+    return started
+
+
+@pytest.mark.asyncio
+async def test_serving_off_starts_only_record_drain_and_artifact_cleanup(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'true')
+    started = _record_loops(monkeypatch, serving)
+    drained = asyncio.Event()
+
+    async def drain_recordings(*_args, **kwargs):
+        # The Record drain only resumes or routes to Go: Python admission would strand without supervise().
+        assert kwargs['python_admission'] is False
+        drained.set()
+        return False
+
+    def forbidden(**_kwargs):
+        raise AssertionError('serving-off residual ran a serving pass')
+
+    service = SimpleNamespace(store=Mock(), metrics=None, reconcile_async=forbidden, dispatch_recovery=forbidden)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    monkeypatch.setattr(serving, 'drain_recordings', drain_recordings)
+    runtime = serving.start_serving_from_env()
+    assert runtime is not None
+    try:
+        await asyncio.wait_for(drained.wait(), timeout=5)
+    finally:
+        await serving.stop_serving(runtime)
+    assert started == ['_supervise_artifact_cleanup']
+
+
+@pytest.mark.asyncio
+async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'true')
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'off')
+    started = _record_loops(monkeypatch, serving)
+    reconciled = asyncio.Event()
+
+    async def reconcile_async(**_kwargs):
+        reconciled.set()
+
+    service = SimpleNamespace(store=Mock(), metrics=None, reconcile_async=reconcile_async, dispatch_recovery=Mock())
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    drain_recordings = AsyncMock(return_value=False)
+    monkeypatch.setattr(serving, 'drain_recordings', drain_recordings)
+    monkeypatch.setattr(serving, 'recovery_dispatch_interval_seconds', lambda: 0)
+    runtime = serving.start_serving_from_env()
+    try:
+        await asyncio.wait_for(reconciled.wait(), timeout=5)
+        for _ in range(500):
+            if drain_recordings.await_count:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await serving.stop_serving(runtime)
+    assert drain_recordings.await_args.kwargs['python_admission'] is True
+    assert sorted(started) == sorted(
+        [
+            '_supervise_allowance_holds',
+            '_supervise_held_dead_letters',
+            '_supervise_artifact_cleanup',
+            '_supervise_fresh_guard',
+            '_supervise_followup_recent',
+            '_supervise_backlog_heartbeat',
+        ]
+    )
+
+
 @pytest.mark.asyncio
 async def test_serving_outbox_recovers_without_legacy_projection_discovery(monkeypatch):
     from utils.batch_pipeline import serving
