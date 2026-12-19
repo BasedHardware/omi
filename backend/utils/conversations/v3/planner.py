@@ -1122,7 +1122,9 @@ def build(
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not prior.get('summary_covers_through'):
+    # Stored sections have no line anchors. Keep the original metadata only on its own card.
+    reused_outline = window.get('_deferred_outline_owner') == cid
+    if not prior.get('summary_covers_through') and not reused_outline:
         row['structured']['sections'] = [
             {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
             for s in section_clip.own(window.get('sections'), lines)

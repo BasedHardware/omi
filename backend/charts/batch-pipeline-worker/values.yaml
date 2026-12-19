@@ -223,6 +223,8 @@ worker:
   # Kill switch for context retry and positive-VAD custody; ship on.
   emptyAsrSafetyNetEnabled: true
   headPriorityEnabled: false
+  # Match the backend hosts' live-record-admission flag; false keeps the worker on the old default.
+  liveAdmissionEnabled: false
   workerSilenceDispositionEnabled: false
   workerValidationDispositionEnabled: true
   # Ship-on speech-only diarization; false restores full-unit diarization.
@@ -346,7 +348,7 @@ cpuCanary:
   replicas: 1
   # Request and limit alike; fixed at "3" (the name and label say cpu3).
   cpu: "3"
-  # Required when enabled, e.g. 5 when the primary floor is 6.
+  # Required when enabled, e.g. 2 when the primary floor is 3.
   mainReplicasWhenEnabled: null
 # SCA-5987 live speaker embedding on the batch L4s. When on, every primary
 # worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)

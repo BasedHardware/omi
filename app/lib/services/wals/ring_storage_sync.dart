@@ -159,6 +159,9 @@ class _RingPass {
     if (firstDevicePairedAt != null && firstDevicePairedAt.isNotEmpty) {
       return true;
     }
+    if (state.isFirstTimeBuyer != null) {
+      return state.isFirstTimeBuyer!;
+    }
     final accountCreatedRaw = state.accountCreatedAt;
     if (accountCreatedRaw == null || accountCreatedRaw.isEmpty) return false;
     final accountCreatedAt = DateTime.tryParse(accountCreatedRaw)?.toUtc();
@@ -1194,7 +1197,8 @@ class RingStorageSyncImpl implements RingStorageSync {
       }
     }
     if (complete && stillEpoch() && custodyCapable && isStableHardwareSerial) {
-      final deferMarkPaired = pass.sawNonSkippedUptimeRecord && pass.recordsSkippedPrePairing == 0;
+      final deferMarkPaired =
+          pass.pairingState == null && pass.sawNonSkippedUptimeRecord && pass.recordsSkippedPrePairing == 0;
       if (!deferMarkPaired) {
         await _checkPairingState(connection, markPaired: true);
       }

@@ -339,13 +339,14 @@ def native_record_ready(uid: str) -> bool:
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
+    from utils.observability.batch_rollout import RefusalCause
 
     try:
         reply = _call('GET', '/internal/batch/session-ready', uid)
     except GoAdmissionUnavailable:
-        raise GoCohortRefused('Go session readiness probe failed') from None
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS) from None
     if reply != {'version': 1, 'ready': True}:
-        raise GoCohortRefused('Go session readiness probe failed')
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
@@ -364,6 +365,29 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def committed_receipt(uid, epoch, content_id):
+    """Only an explicit, owner-bound miss allows a new decode."""
+    request = {'epoch': epoch, 'content_id': content_id}
+    reply = _call('POST', '/internal/batch/session-receipt', uid, _json_bytes(request))
+    if (
+        not reply
+        or reply.get('version') != 1
+        or reply.get('epoch') != epoch
+        or reply.get('content_id') != content_id
+        or 'receipt' not in reply
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup unavailable')
+    receipt = reply['receipt']
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or not isinstance(receipt.get('job_id'), str)
+        or not is_handle(receipt['job_id'])
+        or not {'status', 'total_files', 'total_segments', 'poll_after_ms', 'lane'} <= receipt.keys()
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup mismatch')
+    return receipt
 
 
 def status(uid, handle):

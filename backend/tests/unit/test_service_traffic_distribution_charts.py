@@ -1,4 +1,4 @@
-"""SCA-5987: each chart's trafficDistribution value is off by default and, set, changes only that field."""
+"""SCA-5987: verify production locality settings and the empty-string rollback."""
 
 import shutil
 import subprocess
@@ -64,9 +64,12 @@ def _render(chart, release, namespace, values, extra, setting=None):
 
 
 @pytest.mark.parametrize(('chart', 'release', 'namespace', 'values', 'extra', 'key'), CHARTS)
-def test_prefer_close_is_off_by_default_and_changes_only_the_service(chart, release, namespace, values, extra, key):
-    off = _render(chart, release, namespace, values, extra)
+def test_prefer_close_prod_setting_and_rollback(chart, release, namespace, values, extra, key):
+    prod = _render(chart, release, namespace, values, extra)
+    off = _render(chart, release, namespace, values, extra, f'{key}=')
     on = _render(chart, release, namespace, values, extra, f'{key}=PreferClose')
+
+    assert prod == (off if chart.endswith(('/listend', '/pushd')) else on)
 
     services = [doc for doc in off if doc['kind'] == 'Service']
     assert len(services) == 1

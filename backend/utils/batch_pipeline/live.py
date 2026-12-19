@@ -831,10 +831,12 @@ async def admit_recording(
             'verified_terminal_token': go_outcome['verified_terminal_token'],
         }
     # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
-    if not python_admission and (
-        current.get('record_audio_partial') or not go_native_record.native_record_cohort_contains(uid)
-    ):
-        raise ValueError(PYTHON_SERVING_OFF)
+    if not python_admission:
+        if current.get('record_audio_partial'):
+            raise ValueError(PYTHON_SERVING_OFF)
+        if not go_native_record.native_record_cohort_contains(uid):
+            go_native_record.observe_caller_skip()
+            raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -932,14 +934,15 @@ async def admit_recording(
             lambda ref: read_reference(
                 client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
             ),
-            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
-            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
+            untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:
             return go_outcome
+    else:
+        go_native_record.observe_caller_skip()
     if not python_admission:
         raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
