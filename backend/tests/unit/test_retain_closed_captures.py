@@ -4,6 +4,7 @@ import json
 from datetime import timedelta
 from unittest.mock import Mock
 
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 import pytest
 
 from scripts import retain_closed_captures as migration
@@ -53,3 +54,28 @@ def test_default_dry_run_count_gate_and_private_errors(tmp_path, monkeypatch, ca
     for line in capsys.readouterr().out.splitlines():
         assert json.loads(line)['paused'] == 1
         assert 'private' not in line
+
+
+def test_equal_finish_cursor_round_trips_all_nanos(tmp_path, monkeypatch):
+    finish = DatetimeWithNanoseconds.from_rfc3339('2026-12-01T00:00:00.123456789Z')
+    doc = Mock(update_time=finish)
+    doc.reference.path = 'users/synthetic/conversations/end'
+    doc.to_dict.return_value = dict(status='in_progress', record_audio_closed=True, finished_at=finish)
+    query = Mock()
+    for method in ('where', 'order_by', 'select', 'limit', 'start_after'):
+        getattr(query, method).return_value = query
+    query.get.side_effect = [[doc], []]
+    monkeypatch.setattr(migration, 'closed', lambda client: query)
+    monkeypatch.setattr(migration, 'PAGE', 1)
+    client = Mock()
+    path = tmp_path / 'private'
+    db = migration.checkpoint(path, True)
+    assert migration.scan_page(client, db)
+    db.close()
+    db = migration.checkpoint(path, False)
+    assert not migration.scan_page(client, db)
+    db.close()
+    stamp, ref = query.start_after.call_args.args[0]
+    assert stamp.timestamp_pb() == finish.timestamp_pb()
+    client.document.assert_called_once_with(doc.reference.path)
+    assert ref is client.document.return_value

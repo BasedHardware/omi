@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -95,7 +96,7 @@ def scan_page(client, db):
         .select(FIELDS)
     )
     if path:
-        query = query.start_after([datetime.fromisoformat(finish), client.document(path)])
+        query = query.start_after([DatetimeWithNanoseconds.from_rfc3339(finish), client.document(path)])
     docs = query.limit(PAGE).get(**RPC)
     if scanned + len(docs) > RETAINED_LIMIT:
         raise ValueError
@@ -106,7 +107,7 @@ def scan_page(client, db):
             check_path(path)
             if not cohort(row):
                 raise ValueError
-            finish = row['finished_at'].isoformat()
+            finish = row['finished_at'].rfc3339()
             if RETAINED_AT not in row:
                 db.execute("INSERT INTO plan VALUES (?, ?, 'ready')", (path, revision(doc)))
         db.execute(
@@ -120,7 +121,7 @@ def write_page(client, db, rollback):
     stamp = datetime.fromisoformat(db.execute('SELECT stamp FROM run').fetchone()[0])
     state = 'marked' if rollback else 'ready'
     plans = db.execute(
-        'SELECT path, version, state FROM plan WHERE state IN (?, ?) LIMIT ?', ('pending', state, PAGE)
+        "SELECT path, version, state FROM plan WHERE state IN ('pending', 'undo_pending', ?) LIMIT ?", (state, PAGE)
     ).fetchall()
     if not plans:
         return False
@@ -138,6 +139,9 @@ def write_page(client, db, rollback):
             owned = row.get(RETAINED_AT) == stamp
             # A crash after Commit but before local acknowledgement leaves a
             # pending page. Only that page can adopt the exact run timestamp.
+            if prior == 'undo_pending' and RETAINED_AT not in row and cohort(row) and revision(snap) != version:
+                db.execute("UPDATE plan SET state='undone' WHERE path=?", (path,))
+                continue
             if prior == 'pending' and owned and cohort(row):
                 db.execute("UPDATE plan SET state='marked', version=? WHERE path=?", (revision(snap), path))
                 continue
@@ -159,9 +163,9 @@ def write_page(client, db, rollback):
     if writes:
         if not masked_writes_enabled():
             raise ValueError  # A conservative token rotation would write a second document.
-        if not rollback:
-            with db:
-                db.executemany("UPDATE plan SET state='pending' WHERE path=?", [(p,) for p in writes])
+        pending = 'undo_pending' if rollback else 'pending'
+        with db:
+            db.executemany("UPDATE plan SET state=? WHERE path=?", [(pending, p) for p in writes])
         results = batch.commit(**RPC)
         with db:
             db.executemany(
@@ -175,6 +179,7 @@ def summary(db):
     scanned, complete, undo = db.execute('SELECT scanned, complete, undo FROM run').fetchone()
     states = dict(db.execute('SELECT state, count(*) FROM plan GROUP BY state'))
     eligible = sum(states.values())
+    pending = states.get('pending', 0) + states.get('undo_pending', 0)
     return dict(
         scanned=scanned,
         scan_complete=complete,
@@ -182,8 +187,8 @@ def summary(db):
         marked=states.get('marked', 0),
         skipped=scanned - eligible + states.get('changed', 0),
         changed=states.get('changed', 0),
-        pending=states.get('pending', 0),
-        remaining=states.get('marked' if undo else 'ready', 0) + states.get('pending', 0),
+        pending=pending,
+        remaining=states.get('marked' if undo else 'ready', 0) + pending,
         undone=states.get('undone', 0),
     )
 

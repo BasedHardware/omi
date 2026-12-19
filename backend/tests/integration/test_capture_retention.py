@@ -117,7 +117,15 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
     rows.document('old01').update({RETAINED_AT: before})
     with pytest.raises(ValueError):
         migration.run(client, db, args)
-    assert migration.run(client, db, args)['undone'] == 51
+    with monkeypatch.context() as patch:
+        patch.setattr(batch_type, 'commit', lose_ack)
+        with pytest.raises(KeyboardInterrupt):
+            migration.run(client, db, args)
+    db.close()
+    db = migration.checkpoint(path, False)
+    assert migration.summary(db)['pending'] == 50
+    resumed = migration.run(client, db, args)
+    assert (resumed['undone'], resumed['changed'], resumed['pending']) == (51, 1, 0)
     assert migration.run(client, db, args)['remaining'] == 0
     assert rows.document('old00').get().to_dict() == original
     assert receipt.get().update_time == receipt_time
