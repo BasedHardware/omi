@@ -95,14 +95,14 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 // and owns chunk deduplication across distinct uploads with overlapping audio.
 func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails) (UploadReceipt, error) {
 	if a.Err() != nil || details.ContentID == "" {
-		return UploadReceipt{}, ErrInvalid
+		return UploadReceipt{}, ErrAdmitScope
 	}
 	return s.admit(ctx, a.Tenant(), input, details, &a)
 }
 
 func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting) (UploadReceipt, error) {
 	if !details.ValidManifest() {
-		return UploadReceipt{}, ErrInvalid
+		return UploadReceipt{}, ErrIngestManifest
 	}
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
@@ -112,7 +112,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	if details.Kind != "" && details.Kind != ExternalUpload {
 		for _, key := range details.Keys {
 			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
-				return UploadReceipt{}, ErrInvalid
+				return UploadReceipt{}, ErrRecordManifestKey
 			}
 		}
 	}
@@ -140,7 +140,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 
 func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chunk, []IdempotencyKey, error) {
 	if uid == "" || len(input) == 0 || len(input) > 128 {
-		return nil, nil, ErrInvalid
+		return nil, nil, ErrPrepareEnvelope
 	}
 	chunks := make([]Chunk, len(input))
 	keys := make([]IdempotencyKey, len(input))
@@ -148,7 +148,7 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
 			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
 			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
-			return nil, nil, ErrInvalid
+			return nil, nil, ErrPrepareAudio
 		}
 		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
 		keys[i] = key
@@ -161,7 +161,7 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 	if len(manifest) > 0 {
 		for _, key := range keys {
 			if !slices.Contains(manifest, key) {
-				return nil, nil, ErrInvalid
+				return nil, nil, ErrPrepareManifestKey
 			}
 		}
 		keys = manifest
@@ -182,7 +182,7 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 		return nil
 	}
 	if s.Objects == nil {
-		return ErrInvalid
+		return ErrStageObjects
 	}
 	// A concurrent admission can reuse this generation. Leave abandoned
 	// objects to the staging lifecycle even if our transaction fails.

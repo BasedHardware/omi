@@ -32,7 +32,7 @@ from database.batch_engine_pin import (
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -478,8 +478,12 @@ async def admit_session_upload(
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
-            batch_rollout.go_intake_error.inc()
-            reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            reason = (
+                error.reason
+                if isinstance(error, GoAdmissionUnavailable) and isinstance(error.reason, AdmissionFailure)
+                else 'unexpected'
+            )
+            batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:

@@ -300,6 +300,15 @@ transport failure keeps the upload retryable. Native record custody is unchanged
 Vendor speech evidence ends at the decoded WAV duration, before the minimum
 speech check.
 
+An admission HTTP 422 also carries a fixed validation site in
+`X-Omi-Session-Rejection-Detail`. Workerd counts these requests in
+`omi_go_batch_admission_invalid_total{detail}`. The Python edge counts one failed
+logical submit in `omi_batch_rollout_intake_total{engine="go",outcome="error"}`
+with reason `invalid_<site>`, or `invalid` for missing or unknown details.
+The `receipt_conflict` rejection tag always maps to its own reason. Sync still
+returns `503 sync_batch_unavailable` with `Retry-After: 30`. See the
+[admission diagnostics note](changes/2026-12-19-go-session-422.md).
+
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing

@@ -62,7 +62,7 @@ const sealReceiptPageSize = 100
 
 func registerReceipt(ctx context.Context, tx pgx.Tx, uid, handle string, details session.UploadDetails) error {
 	if !ValidKey(session.IdempotencyKey(details.ContentID)) || len(details.Keys) == 0 || details.EngineEpoch <= 0 {
-		return session.ErrInvalid
+		return session.ErrReceiptManifest
 	}
 	keys := make([]string, len(details.Keys))
 	for i, key := range details.Keys {
