@@ -16535,6 +16535,28 @@
             ],
             "title": "First Paired At"
           },
+          "first_pairing_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Pairing Seen At"
+          },
+          "is_first_time_buyer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is First Time Buyer"
+          },
           "previously_paired": {
             "title": "Previously Paired",
             "type": "boolean"
