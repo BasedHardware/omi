@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -128,20 +127,12 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 			return nil, false, session.ErrInvalid
 		}
 	}
-	var out admittedUpload
 	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
 	if planErr != nil {
 		return nil, false, planErr
 	}
 	uid := a.Tenant()
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
-		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
-		if err == nil {
-			err = s.fence(ctx, tx, handle, details.AcceptBy)
-		}
-		return err
-	})
+	out, err := s.commitUpload(ctx, a, handle, chunks, details, plan)
 	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, []string{handle})
 	}
@@ -150,6 +141,28 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	s.observeAdmissions(out.routes, err)
 	return out.chunks, out.inserted && err == nil, err
+}
+
+func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (out admittedUpload, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	out, err = s.recordUpload(ctx, tx, a.Tenant(), handle, chunks, details, plan)
+	if err != nil {
+		return out, err
+	}
+	if details.Kind == session.NativeRecord {
+		// A replay can name an existing chunk. Check its persisted binding.
+		if err = s.CheckNative(ctx, a, out.chunks); err != nil {
+			return admittedUpload{}, err
+		}
+	}
+	if err = s.fence(ctx, tx, handle, details.AcceptBy); err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 // acceptBy is the admission's last statement before commit: the database's own

@@ -133,6 +133,10 @@ func (s Store) wakeQuiet(tx *docstore.Tx, check finalization.QuietCheck, now tim
 		return finalization.QuietWake{Check: check, Action: rules.QuietWait}, archiveProof{}, nil
 	}
 
+	// Both passes, including the transaction following the storage proof.
+	if retainedCapture(row) {
+		return finalization.QuietWake{Action: rules.QuietRetire}, archiveProof{}, retireQuiet(tx, rows.jobPath, job, now, "")
+	}
 	recording, err := readRecordingLease(tx, check.Ref, row)
 	if err != nil {
 		return finalization.QuietWake{}, archiveProof{}, err
@@ -181,6 +185,9 @@ func retireQuiet(tx *docstore.Tx, path docstore.Ref, job document, now time.Time
 }
 
 func quietEligible(row document) bool {
+	if retainedCapture(row) {
+		return false
+	}
 	source := field[string](row, "source")
 	return (source == "omi" || source == "phone") && field[string](row, "status") == string(rules.InProgress) &&
 		!field[bool](row, "deleted") && !field[bool](row, "is_deleted") && !field[bool](row, "discarded") &&

@@ -77,6 +77,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
+	store.NativeDocs = docs
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})

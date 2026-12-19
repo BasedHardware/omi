@@ -26,6 +26,7 @@ type Audio struct {
 
 // UploadStore atomically admits the chunks of an upload.
 type UploadStore interface {
+	NativeGuard
 	Store
 	AdmitUpload(context.Context, queue.Admitting, string, []Chunk, UploadDetails) ([]Chunk, bool, error)
 }
@@ -35,6 +36,11 @@ type Intake struct {
 	Queue   *queue.Store
 	Store   UploadStore
 	Objects ObjectStore
+}
+
+// NativeGuard checks recording authority before any object is staged.
+type NativeGuard interface {
+	CheckNative(context.Context, queue.Admitting, []Chunk) error
 }
 
 // UploadDetails holds upload metadata used for status polling.
@@ -135,7 +141,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	handle := UploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
 	write := func(a queue.Admitting) error {
-		if stageErr := s.stageAll(ctx, a, chunks, input); stageErr != nil {
+		if stageErr := s.stageAll(ctx, a, chunks, input, details.Kind); stageErr != nil {
 			return stageErr
 		}
 		if ready != nil {
@@ -190,7 +196,12 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 	return chunks, keys, nil
 }
 
-func (s Intake) stageAll(ctx context.Context, a queue.Admitting, chunks []Chunk, input []Audio) error {
+func (s Intake) stageAll(ctx context.Context, a queue.Admitting, chunks []Chunk, input []Audio, kind Kind) error {
+	if kind == NativeRecord {
+		if err := s.Store.CheckNative(ctx, a, chunks); err != nil {
+			return err
+		}
+	}
 	for i := range chunks {
 		if err := s.stage(ctx, a, &chunks[i], input[i].Bytes); err != nil {
 			return err

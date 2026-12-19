@@ -18,7 +18,15 @@ type ClosedArchive interface {
 	Empty(ctx context.Context, a queue.Admitting, ref finalization.Ref, sessionID string) (bool, error)
 }
 
+func retainedCapture(row document) bool {
+	_, retained := row["retained_without_transcription_at"]
+	return retained
+}
+
 func emptyBatch(row document) bool {
+	if retainedCapture(row) {
+		return false
+	}
 	return field[string](row, "record_lane_owner") == "batch_live_v1" &&
 		field[bool](row, "server_batch_audio_closed") && row["server_batch_audio_received"] == false &&
 		row["server_batch_audio_start"] == nil && row["server_batch_audio_end"] == nil &&

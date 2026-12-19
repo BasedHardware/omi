@@ -226,6 +226,9 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
+	if allowed, err := s.computeAllowed(ctx, a, key, token); err != nil || !allowed {
+		return false, err
+	}
 	tag, err := s.pool.Exec(ctx, authorizeSQL, a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
 }
@@ -242,6 +245,9 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	}
 	var valid bool
 	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&valid)
+	if err == nil && valid {
+		return s.computeAllowed(ctx, a, key, token)
+	}
 	return valid, err
 }
 

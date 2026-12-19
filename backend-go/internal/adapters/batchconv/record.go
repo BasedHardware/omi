@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // ErrRecordRollover reports a record replacement whose plan needs more than
@@ -159,7 +160,7 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	var plan rules.AssignmentPlan
 	err := s.tx(ctx, a, path, func(tx *docstore.Tx) error {
 		stored := map[string]map[string]any{}
-		reader := s.newRecordReader(tx, path, owner, stored, req.Obligation)
+		reader := s.newRecordReader(tx, path, owner, stored, req.Obligation, req.Plan.Binding)
 		var planErr error
 		plan, planErr = planRecord(req.Plan, reader)
 		if planErr != nil || plan.RepeatOnly || len(plan.Changes) == 0 {
@@ -187,7 +188,7 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	return plan, err
 }
 
-func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stored map[string]map[string]any, obligation []string) recordReader {
+func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stored map[string]map[string]any, obligation []string, binding RecordBinding) recordReader {
 	reader := recordReader{document: func(relative string) (rules.AssignmentRow, error) {
 		parts, err := recordDocument(relative)
 		if err != nil {
@@ -204,6 +205,9 @@ func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stor
 		}
 		if parts[0] != "conversations" {
 			return row, nil
+		}
+		if binding.Native && parts[1] == binding.TargetID && session.RetainedCapture(row) {
+			return nil, session.ErrRetained
 		}
 		stored[parts[1]] = row
 		return decode(s.Codec, owner, row)

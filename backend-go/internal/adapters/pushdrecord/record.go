@@ -125,6 +125,9 @@ func (s Store) transaction(ctx context.Context, uid, cid string, body func(*docs
 		if readErr != nil {
 			return readErr
 		}
+		if _, retained := fields["retained_without_transcription_at"]; retained {
+			return ErrRecord
+		}
 		if truthy(fields["deleted"]) {
 			fields = nil
 		}

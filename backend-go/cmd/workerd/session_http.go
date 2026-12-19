@@ -249,6 +249,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 
 func admissionFailure(err error) (int, string) {
 	switch {
+	case errors.Is(err, session.ErrRetained):
+		return http.StatusForbidden, "retained"
 	case errors.Is(err, session.ErrDeleted):
 		return http.StatusGone, "deleted"
 	case errors.Is(err, queue.ErrErased):

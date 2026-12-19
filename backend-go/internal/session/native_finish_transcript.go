@@ -67,7 +67,7 @@ func PendingTranscript(stamp *FinishStamp, now time.Time) TranscriptReceipt {
 // its current finalization job, revision and finish time.
 func TranscriptIdentity(row RecordRow) (FinishIdentity, bool) {
 	intent := row.Intent
-	if intent == nil || intent.JobID == "" || strings.Contains(intent.JobID, "/") || intent.JobID != row.FinalizationJobID {
+	if row.Retained || intent == nil || intent.JobID == "" || strings.Contains(intent.JobID, "/") || intent.JobID != row.FinalizationJobID {
 		return FinishIdentity{}, false
 	}
 	revision, ok := intent.Revision.Positive()
@@ -81,7 +81,7 @@ func TranscriptIdentity(row RecordRow) (FinishIdentity, bool) {
 // carry the same sealed upload revision.
 func MatchesSeal(row RecordRow, jobs []FinishUnit) bool {
 	revision, ok := row.UploadRevision.Positive()
-	if !ok || row.SealedAt == 0 || row.LaneOwner != RecordLaneOwner || !row.AudioClosed || row.Deleted ||
+	if row.Retained || !ok || row.SealedAt == 0 || row.LaneOwner != RecordLaneOwner || !row.AudioClosed || row.Deleted ||
 		row.AudioPartial || row.UploadFailed || row.UploadSessions || row.MergedInto != "" {
 		return false
 	}
@@ -155,7 +155,7 @@ func priorityName(priority int64) string {
 // valid unit priorities, and is downgraded to the state naming the first gap.
 func SettleTranscript(binding RecordBinding, finish FinishIdentity, job FinalizationJob, row RecordRow,
 	speech []FinishUnit, state TranscriptState) (TranscriptReceipt, bool) {
-	if job.UID != binding.OwnerID || job.ConversationID != binding.TargetConversationID || !job.Revision.Is(finish.Revision) ||
+	if row.Retained || job.UID != binding.OwnerID || job.ConversationID != binding.TargetConversationID || !job.Revision.Is(finish.Revision) ||
 		job.Outcome != "server_batch_capture" || job.Receipt == nil || !job.Receipt.State.pending() {
 		return TranscriptReceipt{}, false
 	}

@@ -166,6 +166,9 @@ func (w RecordWriter) bindRecord(ctx context.Context, a queue.Admitting, row ses
 		if readErr != nil {
 			return readErr
 		}
+		if session.RetainedCapture(stored) {
+			return session.ErrRetained
+		}
 		if !found || truthy(stored["deleted"]) {
 			return session.ErrDeleted
 		}
