@@ -2405,6 +2405,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # K-043 seam eval (2026-12-19, KB e1245eb9): the 250 ms VAD trim drops real speech (Soniox 650,
+          # Modulate 826 seam words per 10 h vs gate 5). Provider STT runs here. Rollback: '1'.
+          BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}

@@ -6813,6 +6813,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            BATCH_VENDOR_VAD_SLICING_ENABLED:
+              value: '0'
+              category: ops_kill
             SUPERWALL_FIRST_REPORT_TASKS_QUEUE:
               value: superwall-first-report
               category: reliability
