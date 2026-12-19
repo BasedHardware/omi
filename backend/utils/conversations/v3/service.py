@@ -1777,6 +1777,17 @@ def _resolve_quarantine_anchor(uid, recordings):
     )
 
 
+async def _note_held_finish(uid, eligible):
+    held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
+    if not held:
+        return
+    if finish_stream.enabled() and held.get(policy.NATIVE_MANUAL_STOP):
+        await run_blocking(db_executor, finish_delivery.mark_route, uid, held['id'], 'held')
+        return
+    args = (uid, held['id'], held[outline.HOLD_UNTIL], held[outline.HELD_TRANSCRIPTS])
+    await run_blocking(db_executor, finish_landing.arm, *args)
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -2028,18 +2039,7 @@ async def reconcile(
                 logger.warning('event=v3_settle_older outcome=landing_unreadable')
                 record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
-            held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
-            if held and finish_stream.enabled() and held.get(policy.NATIVE_MANUAL_STOP):
-                await run_blocking(db_executor, finish_delivery.mark_route, uid, held['id'], 'held')
-            elif held:
-                await run_blocking(
-                    db_executor,
-                    finish_landing.arm,
-                    uid,
-                    held['id'],
-                    held[outline.HOLD_UNTIL],
-                    held[outline.HELD_TRANSCRIPTS],
-                )
+            await _note_held_finish(uid, eligible)
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
             raise Conflict('rederive_live_open')
