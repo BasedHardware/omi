@@ -274,13 +274,13 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             'synthetic-worker',
             'synthetic-worker-t4',
         ]
-        assert deployment['spec']['replicas'] == 6  # Preserve the approved live floor for HPA.
+        assert deployment['spec']['replicas'] == 3  # Preserve the approved live floor for HPA.
         hpa = next(
             doc['spec']
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+        assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -526,17 +526,22 @@ def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
         assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
 
 
-def test_production_cutover_preserves_single_od_hpa_min6_max12():
-    # Production uses one HPA on the on-demand pool, with a floor of 6 and ceiling of 12.
+def test_production_cutover_preserves_single_od_hpa_min3_max12():
+    # Production uses one HPA on the on-demand pool, with a floor of 3 (one L4 per zone) and ceiling of 12.
     # The floor is config: replicaCount and minReplicas move together.
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 6
+    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 3
+    # The floor keeps one worker per zone (a/b/c) and alone carries the 7-day live /v2/embedding
+    # peak (16.05 req/s, ro-prod 2026-12-19) inside the 6 req/s per-L4 Bench B proof (SCA-5987).
+    assert values['autoscaling']['minReplicas'] >= len(('us-central1-a', 'us-central1-b', 'us-central1-c'))
+    assert values['liveEmbedding']['enabled'] is True
+    assert 16.05 / values['autoscaling']['minReplicas'] <= 6.0
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
-    assert hpas['synthetic-worker']['spec']['minReplicas'] == 6
+    assert hpas['synthetic-worker']['spec']['minReplicas'] == 3
     assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
@@ -849,9 +854,9 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_API_URL'] == config['worker']['apiUrl'] == config['worker']['audience']
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
-    assert docs['Deployment']['spec']['replicas'] == 6  # Keep the HPA floor through Helm upgrades.
+    assert docs['Deployment']['spec']['replicas'] == 3  # Keep the HPA floor through Helm upgrades.
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+    assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -1391,7 +1396,7 @@ def test_t4_fallback_refuses_three_processes():
 
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
-CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=5')
+CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=2')
 PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
     'preserveLiveEnv'
 ]
@@ -1597,11 +1602,11 @@ def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path)
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
-    assert primary_on == primary_off.replace('  replicas: 6\n', '  replicas: 5\n', 1)
+    assert primary_on == primary_off.replace('  replicas: 3\n', '  replicas: 2\n', 1)
     assert primary_on != primary_off
     hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
     hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
-    assert hpa_on['spec']['minReplicas'] == 5
+    assert hpa_on['spec']['minReplicas'] == 2
     hpa_on['spec']['minReplicas'] = hpa_off['spec']['minReplicas']
     assert hpa_on == hpa_off
     # Every other workload renders byte for byte as before.
