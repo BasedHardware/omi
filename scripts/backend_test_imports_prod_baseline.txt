@@ -152,7 +152,6 @@ test_firestore_security_rules.py
 test_firestore_unattributed_reads_alert.py
 test_flush_pending_batch1.py
 test_flutter_rest_inventory.py
-test_frame_request_retention_job.py
 test_fresh_latency_sim.py
 test_generated_compute_caps.py
 test_gke_operator_setting_persistence.py
