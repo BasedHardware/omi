@@ -7,15 +7,17 @@ deterministically from (uid, lifelog start-time) and skipping lifelogs that are
 already stored ("first import wins").
 """
 
+import asyncio
 import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import uuid as uuid_lib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zipfile import ZipFile
 from unittest.mock import MagicMock
 
 import pytest
+from google.cloud.exceptions import NotFound as BlobNotFound
 
 from database.document_ids import document_id_from_seed
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -566,3 +568,199 @@ def test_limitless_rejected_duplicate_preserves_active_workers_zip(store, monkey
     assert not path.exists()
     assert ref.get().to_dict()['status'] == ('cancelled' if cancel_active else 'completed')
     assert len(store.docs) == (0 if cancel_active else 1)
+
+
+def _setup_chunk_store(monkeypatch, tmp_path, zip_bytes: bytes, initial_doc: dict):
+    client = StrictFirestore()
+    job_id = initial_doc['id']
+    ref = client.collection('import_jobs').document(job_id)
+    ref.create(initial_doc)
+    monkeypatch.setattr(limitless, 'TEMP_DIR', str(tmp_path / 'tmp'))
+    monkeypatch.setattr(limitless.import_jobs_db, 'db', client)
+    monkeypatch.setattr(limitless.import_jobs_db, 'get_import_job', _REAL_GET_JOB)
+    monkeypatch.setattr(limitless.import_jobs_db, 'update_import_job_unless_cancelled', _REAL_CONDITIONAL_JOB_UPDATE)
+    monkeypatch.setattr(limitless.import_jobs_db, 'settle_import_job_cancellation', _REAL_SETTLE_CANCELLATION)
+
+    gcs_blobs = {}
+    if initial_doc.get('upload_bucket') and initial_doc.get('upload_blob'):
+        gcs_blobs[(initial_doc['upload_bucket'], initial_doc['upload_blob'])] = zip_bytes
+
+    def fake_download(bucket, blob, local_path):
+        key = (bucket, blob)
+        if key not in gcs_blobs:
+            raise BlobNotFound('missing')
+        with open(local_path, 'wb') as f:
+            f.write(gcs_blobs[key])
+
+    deleted_gcs = []
+
+    def fake_delete(bucket, blob):
+        deleted_gcs.append((bucket, blob))
+        gcs_blobs.pop((bucket, blob), None)
+
+    monkeypatch.setattr(limitless.storage, 'download_import_archive', fake_download)
+    monkeypatch.setattr(limitless.storage, 'delete_import_archive', fake_delete)
+    return client, ref, gcs_blobs, deleted_gcs
+
+
+def test_resumable_chunked_limitless_import_across_chunks_and_gcs_cleanup(store, monkeypatch, tmp_path):
+    files = {
+        f'lifelogs/2025-10-{day:02d}_07h00m00s_Call-{day}.md': _lifelog_md(f'Line {day}', start_ms=1000 * day)
+        for day in range(1, 6)
+    }
+    zip_data = _zip_bytes(files)
+    initial_doc = {
+        'id': 'job-chunk-1',
+        'uid': UID,
+        'status': 'pending',
+        'source_type': 'limitless',
+        'language_code': 'en',
+        'upload_bucket': 'syncing-local',
+        'upload_blob': f'imports/{UID}/job-chunk-1.zip',
+        'cursor_index': 0,
+        'processed_files': 0,
+        'conversations_created': 0,
+        'conversations_skipped': 0,
+        'error_count': 0,
+        'first_error': None,
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    client, ref, gcs_blobs, deleted_gcs = _setup_chunk_store(monkeypatch, tmp_path, zip_data, initial_doc)
+    enqueued = []
+    monkeypatch.setattr(
+        limitless.cloud_tasks,
+        'enqueue_limitless_import_task',
+        lambda job_id, cursor_index: enqueued.append((job_id, cursor_index)) or True,
+    )
+
+    res1 = asyncio.run(limitless.run_limitless_import_chunk('job-chunk-1', max_files=2, firestore_client=client))
+    assert res1['status'] == 'chunk_enqueued'
+    assert res1['cursor_index'] == 2
+    assert enqueued == [('job-chunk-1', 2)]
+    assert len(store.docs) == 2
+    # GCS archive retained while chunks remain; local temp file cleaned up
+    assert ('syncing-local', f'imports/{UID}/job-chunk-1.zip') in gcs_blobs
+    assert deleted_gcs == []
+    assert not (tmp_path / 'tmp' / 'job-chunk-1.zip').exists()
+
+    res2 = asyncio.run(limitless.run_limitless_import_chunk('job-chunk-1', max_files=2, firestore_client=client))
+    assert res2['status'] == 'chunk_enqueued'
+    assert res2['cursor_index'] == 4
+    assert enqueued == [('job-chunk-1', 2), ('job-chunk-1', 4)]
+    assert len(store.docs) == 4
+
+    res3 = asyncio.run(limitless.run_limitless_import_chunk('job-chunk-1', max_files=2, firestore_client=client))
+    assert res3['status'] == 'completed'
+    assert res3['cursor_index'] == 5
+    assert len(store.docs) == 5
+    # Terminal status deletes GCS archive and local temp file
+    assert deleted_gcs == [('syncing-local', f'imports/{UID}/job-chunk-1.zip')]
+    assert not gcs_blobs
+    final_state = ref.get().to_dict()
+    assert final_state['status'] == 'completed'
+    assert final_state['processed_files'] == 5
+    assert final_state['conversations_created'] == 5
+    assert final_state.get('heartbeat_at') is not None
+
+
+def test_chunked_import_lease_takeover_after_crash_and_unexpired_lease_skip(store, monkeypatch, tmp_path):
+    files = {
+        f'lifelogs/2025-10-{day:02d}_07h00m00s_Call-{day}.md': _lifelog_md(f'Line {day}', start_ms=1000 * day)
+        for day in range(1, 5)
+    }
+    zip_data = _zip_bytes(files)
+    # Seed first 2 files as already persisted before crash
+    for p in sorted(files)[:2]:
+        cid = limitless.conversation_id_for_lifelog(UID, p)
+        store.docs[cid] = {'id': cid}
+
+    past = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    crashed_doc = {
+        'id': 'job-crash-1',
+        'uid': UID,
+        'status': 'processing',
+        'source_type': 'limitless',
+        'language_code': 'en',
+        'worker_id': 'dead-worker',
+        'started_at': past,
+        'heartbeat_at': past,
+        'lease_expires_at': future,
+        'upload_bucket': 'syncing-local',
+        'upload_blob': f'imports/{UID}/job-crash-1.zip',
+        'cursor_index': 2,
+        'processed_files': 2,
+        'conversations_created': 2,
+        'conversations_skipped': 0,
+        'error_count': 0,
+        'first_error': None,
+        'created_at': past,
+    }
+    client, ref, _, deleted_gcs = _setup_chunk_store(monkeypatch, tmp_path, zip_data, crashed_doc)
+
+    # Unexpired lease protects active worker
+    skipped = asyncio.run(limitless.run_limitless_import_chunk('job-crash-1', max_files=10, firestore_client=client))
+    assert skipped == {'status': 'skipped'}
+    assert len(store.docs) == 2
+
+    # Once lease expires, takeover succeeds and finishes remaining 2 files without re-creating 0..1
+    assert limitless.import_jobs_db.update_import_job_unless_cancelled('job-crash-1', {'lease_expires_at': past})
+    resumed = asyncio.run(limitless.run_limitless_import_chunk('job-crash-1', max_files=10, firestore_client=client))
+    assert resumed['status'] == 'completed'
+    assert resumed['processed_files'] == 4
+    assert resumed['conversations_created'] == 4
+    assert len(store.docs) == 4
+    state = ref.get().to_dict()
+    assert state['worker_id'] != 'dead-worker'
+    assert state['started_at'] == past
+    assert deleted_gcs == [('syncing-local', f'imports/{UID}/job-crash-1.zip')]
+
+
+def test_chunked_import_missing_gcs_archive_fails_permanently(store, monkeypatch, tmp_path):
+    initial_doc = {
+        'id': 'job-missing-1',
+        'uid': UID,
+        'status': 'pending',
+        'source_type': 'limitless',
+        'upload_bucket': 'syncing-local',
+        'upload_blob': f'imports/{UID}/missing.zip',
+        'cursor_index': 0,
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    client, ref, gcs_blobs, _ = _setup_chunk_store(monkeypatch, tmp_path, b'', initial_doc)
+    gcs_blobs.clear()
+
+    res = asyncio.run(limitless.run_limitless_import_chunk('job-missing-1', firestore_client=client))
+    assert res['status'] == 'failed'
+    state = ref.get().to_dict()
+    assert state['status'] == 'failed'
+    assert state['error'] == limitless.ARCHIVE_MISSING_ERROR
+
+
+def test_inline_background_import_settles_on_cancelled_error(store, monkeypatch, tmp_path):
+    zip_data = _zip_bytes({f'lifelogs/{FN_A}': _lifelog_md()})
+    zip_path = tmp_path / 'job-inline-1.zip'
+    zip_path.write_bytes(zip_data)
+    initial_doc = {
+        'id': 'job-inline-1',
+        'uid': UID,
+        'status': 'pending',
+        'source_type': 'limitless',
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    client, ref, _, _ = _setup_chunk_store(monkeypatch, tmp_path, zip_data, initial_doc)
+
+    def raise_cancel(*_args, **_kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(limitless, '_import_single_lifelog', raise_cancel)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            limitless.run_limitless_import_background('job-inline-1', UID, str(zip_path), firestore_client=client)
+        )
+
+    state = ref.get().to_dict()
+    assert state['status'] == 'failed'
+    assert state['error'] == limitless.import_jobs_db.STALE_IMPORT_JOB_ERROR
+    assert not zip_path.exists()
