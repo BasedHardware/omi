@@ -2,11 +2,13 @@
 
 from google.cloud import firestore
 
+from database.hourly_usage_updates import prepare_hourly_usage_updates
+from database.monthly_usage_totals import publication_fence
+from database.fsr_read_cache import writing
+
 
 def publish(client, uid, write):
     """Keep the original work marker and both usage totals behind the same deletion fence."""
-    from database.fsr_read_cache import writing
-    from database.monthly_usage_totals import publication_fence
 
     owner = client.collection('users').document(uid)
 
@@ -20,8 +22,6 @@ def publish(client, uid, write):
 
 
 def usage_updates(hour, seconds, plan, *, source='sync_v2'):
-    from database.hourly_usage_updates import prepare_hourly_usage_updates
-
     return prepare_hourly_usage_updates(
         hour,
         {'transcription_seconds': seconds, 'speech_seconds': seconds},

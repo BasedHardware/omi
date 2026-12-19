@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from uuid import uuid4
 
@@ -11,8 +12,12 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
+from database import fsr_read_cache, llm_usage, monthly_usage_totals
 from database.pendant_journal_erasure import erase_owner
 from database.pendant_journal_page import IntakeDenied
+from utils import fair_use
+from utils.batch_pipeline import cap_hold_admission, go_session
+from utils.sync import cap_hold_recovery, cap_hold_reservations as reservations
 from utils.batch_pipeline import pendant_journal_service as service
 from utils.batch_pipeline import pendant_journal_worker as worker
 from utils.batch_pipeline.pendant_journal_wire import Source, encode, manifest
@@ -321,10 +326,6 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
     work = root.collection('pendant_journal_work').document(pending.id)
     assert pending.reference.get().get('go_handle') == work.get().get('batch_job') == handle
 
-    from database import llm_usage, fsr_read_cache
-    from utils import fair_use
-    from utils.batch_pipeline import go_session
-
     monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
     monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: None)
@@ -405,9 +406,6 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
 
 
 def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkeypatch):
-    from contextlib import nullcontext
-    from database import llm_usage, fsr_read_cache, monthly_usage_totals
-    from utils.sync import cap_hold_reservations as reservations
 
     uid, _, client, _ = serving
     monkeypatch.setattr(reservations, 'get_firestore_client', lambda: client)
@@ -439,10 +437,6 @@ def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkey
     [(True, False, 0), (True, False, 2), (True, True, 2), (False, False, 2), (False, False, 0)],
 )
 async def test_terminal_hold_releases_once_after_rollback(serving, monkeypatch, cancelled, projected, seconds):
-    from contextlib import nullcontext
-    from database import llm_usage, fsr_read_cache
-    from utils.batch_pipeline import cap_hold_admission, go_session
-    from utils.sync import cap_hold_recovery, cap_hold_reservations as reservations
 
     uid, _, client, _ = serving
     monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
@@ -483,3 +477,62 @@ async def test_terminal_hold_releases_once_after_rollback(serving, monkeypatch, 
         assert ref.get().get('state') == 'retained'
     month = owner.collection('monthly_usage_totals').document('2025-10').get()
     assert (month.get('totals.speech_seconds') if month.exists else 0) == seconds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('seconds, already_debited', [(0.25, False), (3.25, False), (3.25, True)])
+async def test_projected_hold_replays_committed_speech_before_erase(
+    serving, monkeypatch, seconds: float, already_debited: bool
+):
+    uid, _, client, _ = serving
+    monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
+    monkeypatch.setattr(reservations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(reservations, 'external_write_fence', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
+    monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: None)
+    owner = client.collection('users').document(uid)
+    ref = owner.collection('holds').document('projected')
+    handle = 'bp_go_' + 'c' * 64
+    ref.set({'state': 'batch_admitted', 'batch_job_id': handle})
+    if already_debited:
+        ref.update({'go_usage_job': handle})  # Previous worker left no speech receipt or reservation.
+    else:
+        reservations.reserve(uid, ref.id, units=4, period='2025-10', batch_job_id=handle)
+    content = cap_hold_admission.held_content_id(uid, ref.id)
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=seconds)
+    monkeypatch.setattr(go_session, 'backfill_receipt', lambda *args: receipt.copy())
+    events = []
+
+    def deliver(principal, ms, *, source, idempotency_key, raise_on_error):
+        assert (principal, ms, source, idempotency_key, raise_on_error) == (
+            uid,
+            int(seconds * 1000),
+            'sync_backfill',
+            content,
+            True,
+        )
+        events.append('speech')
+        if len(events) == 1:
+            raise TimeoutError('lost speech acknowledgment')
+
+    def erase(*args):
+        events.append('erase')
+        if events.count('erase') == 1:
+            raise TimeoutError('interrupted erase')
+        ref.delete()
+
+    monkeypatch.setattr(fair_use, 'record_speech_ms', deliver)
+    monkeypatch.setattr(cap_hold_recovery, '_erase', erase)
+    assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
+    assert events == ['speech']
+    saved = ref.get().to_dict()
+    assert saved['go_usage_job'] == handle and saved['go_usage_seconds'] == seconds
+    receipt['seconds'] = 9  # A retry must use the original committed step.
+    with pytest.raises(TimeoutError, match='interrupted erase'):
+        await cap_hold_recovery.finish_handoff(uid, ref.get())
+    assert ref.get().get('go_usage_at') == saved['go_usage_at']
+    assert await cap_hold_recovery.finish_handoff(uid, ref.get())
+    assert events == ['speech', 'speech', 'erase', 'speech', 'erase']
+    assert not ref.get().exists
+    for key, field in [('hourly_usage', 'speech_seconds'), ('monthly_usage_totals', 'totals.speech_seconds')]:
+        assert sum(row.get(field) for row in owner.collection(key).stream()) == (0 if already_debited else int(seconds))

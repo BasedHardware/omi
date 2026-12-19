@@ -8,6 +8,7 @@ from secrets import token_hex
 import tempfile
 import time
 
+from utils.batch_pipeline import go_backfill
 from utils.batch_pipeline.pendant_journal_wire import Source, verify
 from database.pendant_journal_page import Key
 from utils.executors import db_executor, run_blocking, storage_executor
@@ -103,7 +104,6 @@ async def admit(uid, key, work_id, extents, registered_at, store):
     from utils.batch_pipeline.intake import accept_upload, JOB_PREFIX
     from starlette.responses import JSONResponse
     from utils.batch_pipeline import go_session
-    from utils.batch_pipeline.go_backfill import Backfill
     import json
 
     # accept_upload owns language, VAD, admission, usage and publication.
@@ -117,7 +117,7 @@ async def admit(uid, key, work_id, extents, registered_at, store):
             content_id=work_id,
             paths=[str(path)],
             admission_store=store,
-            backfill=Backfill(work_id, generation=key.generation),
+            backfill=go_backfill.Backfill(work_id, generation=key.generation),
             lane='backfill',
             recording_age_seconds=max(0, time.time() - registered_at),
             source='omi',
@@ -164,9 +164,9 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
     if not reserved:
         return
     if reserved.get('go_handle'):
-        from utils.batch_pipeline.go_backfill import settle_journal
-
-        await run_blocking(storage_executor, settle_journal, repo, uid, key, snapshot.reference, reserved['go_handle'])
+        await run_blocking(
+            storage_executor, go_backfill.settle_journal, repo, uid, key, snapshot.reference, reserved['go_handle']
+        )
         return
     claimed = await run_blocking(db_executor, repo.claim_work, key, snapshot.id, token, 120)
     if not claimed:
@@ -192,9 +192,7 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
     store.work_ref = work
     if claimed.get('go_attempted'):
         # A committed manifest may outlive the edge response, enrollment or ramp.
-        from utils.batch_pipeline.go_backfill import receipt
-
-        prior = await run_blocking(storage_executor, receipt, uid, snapshot.id)
+        prior = await run_blocking(storage_executor, go_backfill.receipt, uid, snapshot.id)
         if prior['found']:
             store.go_handle = prior['job_id']
     accepted = store.go_handle or await submit(uid, key, snapshot.id, extents, row['registered_at'], store)

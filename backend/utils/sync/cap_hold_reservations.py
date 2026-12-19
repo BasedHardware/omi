@@ -19,6 +19,7 @@ writers, and every write is a read-modify-write transaction.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 import math
 import time
@@ -28,8 +29,13 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from database._client import get_data_plane_firestore_client as get_firestore_client
+from database.batch_pipeline_projection_usage import usage_stamp
 from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import external_write_fence
+from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage, monthly_usage_totals
+from utils.batch_pipeline import speech_steps
+from utils.batch_pipeline.cap_hold_admission import held_content_id
+from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.cap_hold import RETAINED_NEXT_ATTEMPT_AT
 from utils.sync.stage import current_stage
 
@@ -278,40 +284,49 @@ def batch_status(uid: str, batch_job_id: str) -> str:
 
 def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> bool:
     """Commit the funded-period debit and drop the reservation together, once per hold."""
-    from datetime import datetime, timezone
-    from database.batch_pipeline_projection_usage import usage_stamp
-    from database.batch_pipeline_backfill_usage import publish, usage_updates
-    from database.llm_usage import resolve_usage_plan_id
-    from database.monthly_usage_totals import queue_increment
 
     client = get_firestore_client()
     ref = _ref(uid, client)
     owner = client.collection('users').document(uid)
-    seconds = 0 if receipt.get('failed') is True else int(receipt['seconds'])
-    plan = resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
+    speech = 0.0 if receipt.get('failed') is True else receipt['seconds']
+    seconds = int(speech)
+    plan = llm_usage.resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
     now = datetime.now(timezone.utc)
+    step = {'go_usage_seconds': speech, 'go_usage_at': now.timestamp()}
 
-    def commit(tx: Any) -> bool:
+    def commit(tx: Any) -> tuple[float, float] | None:
         row = snapshot.reference.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
-            return False
+            return None
         if row.get('go_usage_job') == handle:
-            return True
+            if 'go_usage_seconds' in row:
+                return row['go_usage_seconds'], row['go_usage_at']
+            # An older worker debited this handle without publishing speech.
+            tx.update(snapshot.reference, step)
+            return speech, now.timestamp()
         entries = _entries(ref.get(transaction=tx).to_dict())
         entry = entries.get(snapshot.id) or {}
         if entry.get('batch_job_id') != handle:
-            return False
+            return None
         if seconds:
             hour = usage_stamp(now, receipt.get('period') or entry['period'])
-            updates = usage_updates(hour, seconds, plan)
+            updates = backfill_usage.usage_updates(hour, seconds, plan)
             tx.set(owner.collection('hourly_usage').document(hour.strftime('%Y-%m-%d-%H')), updates, merge=True)
-            queue_increment(tx, owner, hour, updates)
+            monthly_usage_totals.queue_increment(tx, owner, hour, updates)
         del entries[snapshot.id]
         tx.set(ref, {'entries': entries})
-        update: dict[str, Any] = {'go_usage_job': handle}
+        update: dict[str, Any] = {'go_usage_job': handle, **step}
         if receipt.get('failed') is True or receipt.get('projected') is False:
             update.update(state='retained', next_attempt_at=RETAINED_NEXT_ATTEMPT_AT)
         tx.update(snapshot.reference, update)
-        return True
+        return speech, now.timestamp()
 
-    return publish(client, uid, commit)
+    committed = backfill_usage.publish(client, uid, commit)
+    if committed is None:
+        return False
+    amount, at = committed
+    if amount > 0:
+        content = held_content_id(uid, snapshot.id)
+        binding = ProjectionBinding(uid, handle, content, (content,))
+        speech_steps.record_speech_steps(binding, 'sync_backfill', [0.0, amount], [at], time.time())
+    return True

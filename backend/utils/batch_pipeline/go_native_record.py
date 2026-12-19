@@ -78,7 +78,11 @@ from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, r
 from database import record_pause_custody as custody
 from database.batch_go_privacy import GO_BATCH_CUSTODY
 from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
-from utils.batch_pipeline import go_session
+from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage, monthly_usage_totals
+from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain
+from database.sync_content_documents import sync_content_document
+from utils.batch_pipeline import go_session, speech_steps
+from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 
@@ -882,19 +886,11 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
     """
     client = getattr(store, 'client', None) or getattr(getattr(store, 'store', None), 'client', None)
     if client is not None and hasattr(client, 'transaction'):
-        from database.batch_pipeline_backfill_usage import publish, usage_updates
-        from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain
-        from database.llm_usage import resolve_usage_plan_id
-        from database.monthly_usage_totals import queue_increment
-        from database.sync_content_documents import sync_content_document
-        from utils.batch_pipeline.contracts import ProjectionBinding
-        from utils.batch_pipeline.speech_steps import record_speech_steps
-
         ledger_ref = sync_content_document(client, uid, content)
         binding = ProjectionBinding(uid, handle, content, (content,), record_origin=True, native_record=True)
         stamp = datetime.fromtimestamp(now, timezone.utc)
         hour_key = stamp.strftime('%Y-%m-%d-%H')
-        plan = resolve_usage_plan_id(uid, firestore_client=client) if int(speech_seconds) else None
+        plan = llm_usage.resolve_usage_plan_id(uid, firestore_client=client) if int(speech_seconds) else None
 
         def debit(tx):
             ledger = ledger_ref.get(transaction=tx).to_dict() or {}
@@ -904,22 +900,32 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
                 accounting = {
                     'hour': hour_key,
                     'updates': (
-                        usage_updates(stamp, int(speech_seconds), plan, source='record_batch')
+                        backfill_usage.usage_updates(stamp, int(speech_seconds), plan, source='record_batch')
                         if int(speech_seconds)
                         else {}
                     ),
                 }
-                commit_usage(client, tx, ledger_ref, ledger, binding, accounting, speech_seconds, now, queue_increment)
+                commit_usage(
+                    client,
+                    tx,
+                    ledger_ref,
+                    ledger,
+                    binding,
+                    accounting,
+                    speech_seconds,
+                    now,
+                    monthly_usage_totals.queue_increment,
+                )
                 return ([0.0, speech_seconds], [now]) if speech_seconds > 0 else ([0.0], [])
             prior_seconds = float(ledger.get('usage_committed_seconds') or 0.0)
             if speech_seconds <= prior_seconds:
                 return charge_chain(ledger)
             delta = max(0, int(speech_seconds) - int(prior_seconds))
-            updates = usage_updates(stamp, delta, plan, source='record_batch') if delta > 0 else {}
+            updates = backfill_usage.usage_updates(stamp, delta, plan, source='record_batch') if delta > 0 else {}
             if updates:
                 owner_ref = client.collection('users').document(uid)
                 tx.set(owner_ref.collection('hourly_usage').document(hour_key), updates, merge=True)
-                queue_increment(tx, owner_ref, datetime.strptime(hour_key, '%Y-%m-%d-%H'), updates)
+                monthly_usage_totals.queue_increment(tx, owner_ref, datetime.strptime(hour_key, '%Y-%m-%d-%H'), updates)
             steps, times = extend_chain(*charge_chain(ledger), speech_seconds, now)
             previous_billed = ledger.get('allowance_billed_seconds')
             billed = (
@@ -939,8 +945,8 @@ def _settle_declared_usage(store, uid, content, handle, token, speech_seconds, n
             )
             return steps, times
 
-        steps, times = publish(client, uid, debit)
-        record_speech_steps(binding, 'record_batch', steps, times, now)
+        steps, times = backfill_usage.publish(client, uid, debit)
+        speech_steps.record_speech_steps(binding, 'record_batch', steps, times, now)
         return True
 
     def body(tx):

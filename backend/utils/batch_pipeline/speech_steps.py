@@ -5,14 +5,15 @@ Record or backfill usage do not pull conversation-processing modules into their
 runtime import closure.
 """
 
+from utils import fair_use
+
 
 def record_speech_step(binding, source: str, previous: float, committed: float) -> None:
     """Fair-use speech for one durable charge step, exactly once per step."""
     if committed <= previous:
         return
-    from utils.fair_use import record_speech_ms
 
-    record_speech_ms(
+    fair_use.record_speech_ms(
         binding.owner_id,
         int(committed * 1000) - int(previous * 1000),
         source=source,
@@ -25,9 +26,8 @@ def record_speech_step(binding, source: str, previous: float, committed: float) 
 
 def reissue_window_seconds() -> float:
     """Re-issue a step only while its once-key is certainly live (TTL less a two-day margin)."""
-    from utils.fair_use import FAIR_USE_REDIS_RETENTION_SECONDS
 
-    return max(0.0, FAIR_USE_REDIS_RETENTION_SECONDS - 2 * 86400)
+    return max(0.0, fair_use.FAIR_USE_REDIS_RETENTION_SECONDS - 2 * 86400)
 
 
 def record_speech_steps(binding, source: str, steps, times, now: float) -> None:
