@@ -821,8 +821,10 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Only a fence resume() proved terminal may be replaced by route(); never one read later.
     go_terminal = {}
     handback = None
+    handback_state = None
     if go_outcome and go_outcome.get('outcome') == 'go_handback':
         handback = go_outcome['fence']
+        handback_state = go_outcome['observed']
     elif go_outcome is not None:
         if go_outcome.get('outcome') != go_native_record.REROUTE:
             return go_outcome
@@ -1064,7 +1066,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # completed without admitting them, and a failed admission is retried.
     if _admitted_these_units(admitted, binding.job_id):
         if handback:
-            go_native_record._observe('handback_failed' if go_outcome['observed'] else 'handback_absent', content)
+            go_native_record.observe_handback(handback_state, content)
         await _manual_finish_admitted(
             store,
             uid,

@@ -357,9 +357,9 @@ def build_incoming(
 
 
 from utils.batch_pipeline.speech_steps import (
-    record_speech_step,
+    record_speech_step as record_speech_step,
     record_speech_steps,
-    reissue_window_seconds,
+    reissue_window_seconds as reissue_window_seconds,
 )
 
 

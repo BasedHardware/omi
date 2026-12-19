@@ -142,7 +142,7 @@ func sessionStatus(jobs *queue.Store, store *sessionstore.Store) func(context.Co
 func uploadStatus(u sessionstore.UploadStatus) synchttp.Status {
 	poll := u.PollAfter
 	s := synchttp.Status{JobID: u.JobID, State: u.Status, Files: u.Files, Segments: u.Total, Processed: u.Processed,
-		Successful: u.Successful, Failed: u.Failed, Lane: u.Lane, Reason: u.Reason, Poll: &poll}
+		Successful: u.Successful, Failed: u.Failed, SpeechSeconds: u.SpeechSeconds, Lane: u.Lane, Reason: u.Reason, Poll: &poll}
 	if r := u.Result; r != nil {
 		s.Result = &synchttp.Result{SpeechDetectedNoText: r.SpeechDetectedNoText, New: r.New, Updated: r.Updated,
 			Failed: r.Failed, Total: r.Total, Errors: r.Errors}

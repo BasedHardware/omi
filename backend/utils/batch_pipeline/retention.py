@@ -234,7 +234,7 @@ def _register_batch_artifact(
             uid,
             conversation_ids=conversation_ids,
             expected_generation=expected_generation,
-            **({'snapshots': protection_out} if protection_out is not None else {}),
+            snapshots=protection_out,
         )
         if protection_out is not None and 'user' not in protection_out:
             protection_out['user'] = (

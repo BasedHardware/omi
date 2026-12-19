@@ -27,9 +27,11 @@ import (
 // A Go Batch session status reaches the phone with the same JSON workerd's session-status
 // route (and so Python's go_session.status) serves.
 func TestSessionStatusKeepsTheWorkerdWire(t *testing.T) {
+	speech := 1.25
 	for _, u := range []sessionstore.UploadStatus{
+		{JobID: "bp_go_failed", Status: "failed", Total: 1, Processed: 1, Failed: 1, SpeechSeconds: new(float64)},
 		{JobID: "bp_go_a", Status: "processing", Files: 2, Total: 3, Processed: 1, Successful: 1, Lane: "fresh", PollAfter: 3000},
-		{JobID: "bp_go_b", Status: "partial_failure", Files: 1, Total: 2, Processed: 2, Successful: 1, Failed: 1, Lane: "backfill",
+		{JobID: "bp_go_b", Status: "partial_failure", SpeechSeconds: &speech, Files: 1, Total: 2, Processed: 2, Successful: 1, Failed: 1, Lane: "backfill",
 			Result: &sessionstore.UploadResult{SpeechDetectedNoText: true, New: []string{"c1"}, Updated: []string{}, Failed: 1, Total: 2, Errors: []string{}}},
 		{JobID: "bp_go_c", Status: "processing", Total: 1, Lane: "fresh", Reason: "allowance_held", PollAfter: 300000},
 	} {

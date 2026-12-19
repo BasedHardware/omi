@@ -600,15 +600,15 @@ coalesced and may run immediately on explicit demand. See the
 
 ### Offline upload status ownership
 
-`GET /v2/sync-local-files/{job_id}` first applies the per-UID hot-loop ceiling
-(40 polls per 20 seconds, HTTP 429 with `Retry-After: 20`), then reads the job
-without mutating it, checks
-the authenticated owner, and only then attempts stale Cloud Tasks recovery
-under the worker's run lease. An old progress timestamp alone cannot fail
-an active worker, override standby, or replace a concurrent completed result.
-Inline coordinators retain their own terminal-write authority. The recovery
-and retained-audio limits are documented in the
-[two-lane sync runbook](../runbooks/sync-two-lane.md).
+For Go session uploads, `POST /v2/sync-local-files/receipts/wait` preserves workerd's optional
+`speech_seconds`, including zero on terminal receipts. If workerd omits it, apid omits it too.
+
+`GET /v2/sync-local-files/{job_id}` limits each UID to 40 polls per 20 seconds
+(HTTP 429 with `Retry-After: 20`). It reads the job without mutation and checks
+the authenticated owner before attempting stale Cloud Tasks recovery under the worker's run lease.
+An old progress timestamp alone cannot fail an active worker, override standby, or replace a concurrent
+completed result. Inline coordinators retain terminal-write authority. See the
+[two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 

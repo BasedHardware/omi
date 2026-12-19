@@ -71,20 +71,21 @@ type Batch struct {
 
 // Status describes a durable worker receipt.
 type Status struct {
-	JobID      string  `json:"job_id"`
-	State      string  `json:"status"`
-	Files      int     `json:"total_files"`
-	Segments   int     `json:"total_segments"`
-	Processed  int     `json:"processed_segments"`
-	Successful int     `json:"successful_segments"`
-	Failed     int     `json:"failed_segments"`
-	Result     *Result `json:"result,omitempty"`
-	Error      string  `json:"error,omitempty"`
-	Lane       string  `json:"lane"`
-	Reason     string  `json:"reason_code,omitempty"`
-	Retry      *int    `json:"retry_after,omitempty"`
-	Age        *int    `json:"recording_age_seconds,omitempty"`
-	Poll       *int    `json:"poll_after_ms,omitempty"`
+	SpeechSeconds *float64 `json:"speech_seconds,omitempty"`
+	JobID         string   `json:"job_id"`
+	State         string   `json:"status"`
+	Files         int      `json:"total_files"`
+	Segments      int      `json:"total_segments"`
+	Processed     int      `json:"processed_segments"`
+	Successful    int      `json:"successful_segments"`
+	Failed        int      `json:"failed_segments"`
+	Result        *Result  `json:"result,omitempty"`
+	Error         string   `json:"error,omitempty"`
+	Lane          string   `json:"lane"`
+	Reason        string   `json:"reason_code,omitempty"`
+	Retry         *int     `json:"retry_after,omitempty"`
+	Age           *int     `json:"recording_age_seconds,omitempty"`
+	Poll          *int     `json:"poll_after_ms,omitempty"`
 }
 
 // AdmissionReceipt binds the durable worker acknowledgement to the original

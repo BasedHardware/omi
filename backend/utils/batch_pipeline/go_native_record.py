@@ -242,6 +242,10 @@ def _observe(outcome, content, reason='-'):
     logger.info('event=go_native_record outcome=%s reason=%s record=%s', outcome, reason, str(content or '-')[:16])
 
 
+def observe_handback(state, content):
+    _observe('handback_absent' if state is None else 'handback_failed', content)
+
+
 def _fence_key(uid, content):
     return f'{uid}/{content}'
 
@@ -973,7 +977,7 @@ async def _settle(store, uid, content, segment, fence, now, *, prior_status=None
             db_executor, _handback, store, uid, content, segment, handle, token, now, observed=state
         )
         if result == 'handed_back':
-            _observe('handback_absent' if state is None else 'handback_failed', content)
+            observe_handback(state, content)
             return None
         if result == 'retained':
             _observe('held_reseal', content, state or 'absent')
