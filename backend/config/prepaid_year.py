@@ -12,6 +12,8 @@ instead (Stripe ``cancel_at``). A cancel that ends the subscription now (a refun
 
 from __future__ import annotations
 
+from calendar import monthrange
+from datetime import datetime, timezone
 from typing import Mapping, Optional
 
 # Stripe coupon ids of the Shopify prepaid year (Stripe coupon metadata: channel shopify-skypilot). The older
@@ -33,6 +35,14 @@ def _coupon_id(discount: Mapping) -> object:
     # A discount carries its coupon directly, or under ``source`` on newer Stripe API versions.
     coupon = discount.get('coupon') or (discount.get('source') or {}).get('coupon')
     return coupon.get('id') if isinstance(coupon, Mapping) else coupon
+
+
+def anniversary(start: int) -> int:
+    """End of a rescheduled prepaid year in UTC, clamping February 29 to February 28."""
+    date = datetime.fromtimestamp(start, timezone.utc)
+    year = date.year + 1
+    day = min(date.day, monthrange(year, date.month)[1])
+    return int(date.replace(year=year, day=day).timestamp())
 
 
 def year_end(stripe_sub: Mapping) -> Optional[int]:

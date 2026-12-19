@@ -1613,10 +1613,7 @@ def cancel_subscription_endpoint(
         if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             message = "Subscription already canceled."
         elif forfeited_discount_schedule:
-            logger.info(
-                'Subscription cancellation forfeited upcoming schedule discount: schedule_id=%s',
-                forfeited_discount_schedule,
-            )
+            logger.info('Cancellation forfeited a discount on schedule_id=%s', forfeited_discount_schedule)
             if response is not None:
                 response.headers['X-Omi-Cancel-Warning'] = 'upcoming_discount_forfeited'
             message = "Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited."

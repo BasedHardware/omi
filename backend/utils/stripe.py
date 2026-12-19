@@ -2,13 +2,11 @@ import os
 import re
 import time
 from collections.abc import Mapping
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 from urllib.parse import urljoin
 
 import pycountry
 import stripe
-from dateutil.relativedelta import relativedelta
 
 from config import prepaid_year
 from database import redis_db
@@ -455,7 +453,7 @@ def _cancel_schedule(
         if removed:
             start = retained[-1]['end_date']
             # The coupon covers 12 calendar months, including any leap day in the new interval.
-            end_date = int((datetime.fromtimestamp(start, timezone.utc) + relativedelta(years=1)).timestamp())
+            end_date = prepaid_year.anniversary(start)
             if phase.get('trial_end') == phase['end_date']:
                 phase['trial_end'] = end_date
             elif phase.get('trial_end'):
