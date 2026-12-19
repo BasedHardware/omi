@@ -1422,9 +1422,11 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
-    assert "push:" not in header
-    assert "merge_group:" in header
-    assert "workflow_dispatch:" in header
+    # SCA-9202: main pushes, not the merge queue, mint mobile release evidence.
+    triggers = yaml.safe_load(mobile_checks)[True]
+    assert triggers["push"] == {"branches": "main"}
+    assert "merge_group" not in triggers
+    assert "workflow_dispatch" in triggers
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():

@@ -26,7 +26,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 MAX_FILES = 20
 MAX_VIEW_READS = 5 + 3 + MAX_JOBS + 2 * MAX_FILES
 MAX_REDIRECT_READS = 4
-MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 1
+MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 2  # terminal witness and current engine pin
 TERMINAL_KIND = 'wal_duplicate_terminal_v1'
 terminal_lookups = Counter(
     'omi_record_wal_handoff_duplicate_terminal_lookup_total',
@@ -289,7 +289,7 @@ def _read(view, reads, request, files, expected):
     source_digest = handoff.identity([job, generation, protection, attestation, row['finished_at'].isoformat()])
     if expected and source_digest != expected.source_digest:
         return None
-    reply = _completed_status(view, request, canonical, intake, job, segments, generation)
+    reply = _completed_status(view, uid, cid, canonical, intake, job, segments, generation)
     if reply is None:
         return None
     known = _file_receipts(view, request, generation, source_digest, file_ids)
@@ -306,14 +306,31 @@ def _read(view, reads, request, files, expected):
     )
 
 
-def _completed_status(view, request, canonical, intake, job, segments, generation):
+def completed_alias_status(view, uid, cid, record, intake, generation):
+    """A pre-existing alias is only as strong as the canonical receipt it points to."""
+    job = 'bp_' + record
+    original = view.get('content', f'{uid}/{record}')
+    if (
+        intake.get('owner_id') != uid
+        or intake.get('conversation_id') != cid
+        or intake.get('content_id') != record
+        or original.get('job_id') != job
+        or original.get('dispatch_protocol') != 'batch_v1'
+    ):
+        return None
+    return _completed_status(view, uid, cid, original, intake, job, intake.get('segment_ids'), generation)
+
+
+def _completed_status(view, uid, cid, canonical, intake, job, segments, generation):
     # Initially settle only completed, single-target native records. Polling
     # helper durable_status can re-drive held work and is never used here.
     result = canonical.get('result')
     if (
-        canonical.get('status') != 'completed'
+        not isinstance(segments, list)
+        or not 0 < len(segments) <= MAX_JOBS
+        or canonical.get('status') != 'completed'
         or not is_valid_completed_sync_content_result(result)
-        or set([*(result.get('new_memories') or []), *(result.get('updated_memories') or [])]) - {request.cid}
+        or set([*(result.get('new_memories') or []), *(result.get('updated_memories') or [])]) - {cid}
         or result['total_segments'] != len(segments)
     ):
         return None
@@ -321,10 +338,11 @@ def _completed_status(view, request, canonical, intake, job, segments, generatio
         unit = view.get('jobs', segment)
         if (
             unit.get('state') != 'committed'
-            or unit.get('owner_id') != request.uid
-            or unit.get('conversation_id') != request.cid
-            or unit.get('capture_source_conversation_id') not in {None, request.cid}
+            or unit.get('owner_id') != uid
+            or unit.get('conversation_id') != cid
+            or unit.get('capture_source_conversation_id') not in {None, cid}
             or unit.get('privacy_generation') != generation
+            or unit.get('audio_erased_at') is not None
             or artifact_missing(unit)
         ):
             return None
@@ -362,6 +380,8 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                 return None
         if state.prior or not commit:
             return state
+        if not handoff.python_owns_wal(view, request.uid):
+            return None
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=LEDGER_RETENTION_DAYS)
         job = state.reply['job_id']

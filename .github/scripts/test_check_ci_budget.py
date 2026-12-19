@@ -226,6 +226,32 @@ jobs:
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_push_trigger_skips_jobs_pinned_to_another_event(self):
+        baseline = MERGE_GROUP_WORKFLOW + """  pr-only:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps: []
+  either:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(baseline)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(baseline.replace(
+            "  merge_group:\n    types: [checks_requested]\n",
+            "  push:\n    branches: main\n",
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "Push replaces the merge group"
+        self.save(data)
+        errors = validate(self.root, self.base)
+        self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertIn("fixture.yml/either: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertNotIn("fixture.yml/pr-only: trigger change needs explicit budget or expected-runs change", errors)
+
     def test_draft_guard_defers_heavy_check_until_ready_without_budget_expansion(self):
         updated = WORKFLOW.replace(
             "  pull_request:\n    branches: main",

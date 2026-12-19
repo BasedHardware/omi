@@ -707,7 +707,7 @@ def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch,
     model = Mock()
     model.invoke.side_effect = [
         SimpleNamespace(content=json.dumps({'decisions': decisions}))
-        for decisions in ([good_decision, bad_decision], [good_decision], [bad_decision])
+        for decisions in ([good_decision, bad_decision], [bad_decision])
     ]
 
     report = observation_intake.complete_observation_intake(
@@ -724,7 +724,6 @@ def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch,
     requests = [json.loads(call.args[0][-1]['content']) for call in model.invoke.call_args_list]
     assert [[row['memory_id'] for row in request] for request in requests] == [
         [good.memory_id, bad.memory_id],
-        [good.memory_id],
         [bad.memory_id],
     ]
     assert db.docs[f'users/{UID}/memory_items/{good.memory_id}']['promotion']['route'] == 'archive'
@@ -732,6 +731,45 @@ def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch,
     assert 'outcome=split parse=schema' in caplog.text
     assert 'outcome=review parse=schema' in caplog.text
     assert 'outcome=failed' not in caplog.text
+
+
+@pytest.mark.parametrize('bad_id', ['first', 'foreign', None, []])
+def test_ambiguous_partition_retries_both_halves(bad_id):
+    items = [_item(key, 'Synthetic observation.') for key in ('first', 'second')]
+    first = {'source_memory_id': 'first', 'route': 'archive'}
+    second = {'source_memory_id': 'second', 'route': 'reject'}
+    model = Mock()
+    model.invoke.side_effect = [
+        SimpleNamespace(content=json.dumps({'decisions': rows}))
+        for rows in ([first, {**second, 'source_memory_id': bad_id}], [first], [second])
+    ]
+    decisions = observation_intake.plan_observation_intake(items, llm=model)
+    assert [d.route for d in decisions] == ['archive', 'reject']
+    assert model.invoke.call_count == 3
+
+
+def test_valid_sibling_is_not_committed_on_failed_retry():
+    items = [_item(key, 'Synthetic observation.') for key in ('first', 'second')]
+    db = _db_for_items(*items)
+    good = {'source_memory_id': 'first', 'route': 'archive'}
+    unsafe = {'source_memory_id': 'second', 'route': 'reject', 'evidence_ids': ['ev_first']}
+    model = Mock()
+    model.invoke.side_effect = [
+        SimpleNamespace(content=json.dumps({'decisions': [unsafe, good]})),
+        TimeoutError(),
+    ]
+    report = observation_intake.complete_observation_intake(
+        UID,
+        memory_ids=['first', 'second'],
+        db_client=db,
+        now=NOW,
+        run_id='failed_retry',
+        planner=lambda rows: observation_intake.plan_observation_intake(rows, llm=model),
+    )
+    assert report.failed_memory_ids == ['first', 'second']
+    assert not report.decided_memory_ids
+    assert all(not db.docs[f'users/{UID}/memory_items/{item.memory_id}'].get('promotion') for item in items)
+    assert [row['memory_id'] for row in json.loads(model.invoke.call_args.args[0][-1]['content'])] == ['second']
 
 
 @pytest.mark.parametrize('changed_field', ['source_generation', 'writer_epoch', 'writer_mode'])
@@ -849,3 +887,26 @@ def test_context_budget_splits_to_items_and_reviews_oversized_singleton(sizes, e
         assert stored.promotion['route'] == 'review'
         assert stored.content == source.content
         assert stored.status == MemoryItemStatus.active
+
+
+@pytest.mark.parametrize(
+    'reuse,expected',
+    [('true', [['a', 'b', 'c', 'd'], ['a', 'b']]), ('false', [['a', 'b', 'c', 'd'], ['a', 'b'], ['c', 'd']])],
+)
+def test_only_fully_valid_half_skips_retry(monkeypatch, reuse, expected):
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', reuse)
+    items = [_item(key, 'Synthetic observation.') for key in 'abcd']
+    calls = []
+
+    def invoke(messages):
+        ids = [item['memory_id'] for item in json.loads(messages[-1]['content'])]
+        calls.append(ids)
+        rows = [{'source_memory_id': key, 'route': 'archive'} for key in ids]
+        if len(ids) == 4:
+            rows[0]['evidence_ids'] = ['ev_b']
+            rows.reverse()
+        return SimpleNamespace(content=json.dumps({'decisions': rows}))
+
+    decisions = observation_intake.plan_observation_intake(items, llm=SimpleNamespace(invoke=invoke))
+    assert [(d.source_memory_id, d.route) for d in decisions] == [(key, 'archive') for key in 'abcd']
+    assert calls == expected

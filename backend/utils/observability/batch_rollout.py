@@ -45,11 +45,20 @@ EXTERNAL_SUBMIT = Counter(
     'External Go Batch admission submits attempted after the cohort recheck, and those not sent by the admission deadline',
     ('outcome', 'serving_revision'),
 )
+# Fresh sync admissions funded or flagged as BYOK, by engine: Release reads the Python share
+# while GO_BATCH_BYOK_SYNC_PERCENT ramps (SCA-4373).
+BYOK_INTAKE = Counter(
+    'omi_batch_rollout_byok_intake_total',
+    'Fresh BYOK sync upload admissions, by engine',
+    ('engine', 'serving_revision'),
+)
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
 python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
 python_intake_error = INTAKE.labels('python', 'error', _REVISION)
 go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
+python_byok_intake = BYOK_INTAKE.labels('python', _REVISION)
+go_byok_intake = BYOK_INTAKE.labels('go', _REVISION)
 go_intake_error = INTAKE.labels('go', 'error', _REVISION)
 # Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
 go_intake_deadline = INTAKE.labels('go', 'deadline', _REVISION)
@@ -83,6 +92,13 @@ def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
     ):
         return None
     return engine, accepted
+
+
+def observe_byok_intake(engine: str, request_keys: bool, user: Mapping[str, Any]) -> None:
+    """Count a fresh admission in the BYOK refusals' population: request keys, or BYOK active or unknown."""
+    byok = user.get('byok', {})
+    if request_keys or not isinstance(byok, Mapping) or byok.get('active', False) is not False:
+        BYOK_INTAKE.labels(engine, _REVISION).inc()
 
 
 def observe_session(engine: str, outcome: str) -> None:

@@ -636,9 +636,10 @@ def test_held_partial_log_lines_carry_only_counts_never_ids(monkeypatch, caplog)
     )
 
 
-def test_recovery_is_scheduled_inside_service_but_metrics_reconcile_does_not_dispatch():
+def test_recovery_is_scheduled_inside_service_but_metrics_reconcile_does_not_dispatch(monkeypatch):
     from unittest.mock import Mock
 
+    monkeypatch.setenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', 'false')
     recovery = Mock()
     service = Serving(MemoryStore(), recovery=recovery)
     service.reconcile()
@@ -1099,15 +1100,27 @@ def test_recovery_dispatch_tick_runs_only_recovery_on_the_maintenance_leader():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('interval,dispatches', [('1', True), ('off', False)])
-async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(monkeypatch, interval, dispatches):
+@pytest.mark.parametrize(
+    'interval,inline_flag,dispatches,recovers_inline',
+    [('1', None, True, True), ('1', 'true', True, True), ('1', 'false', True, False), ('off', 'false', False, True)],
+)
+async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(
+    monkeypatch, interval, inline_flag, dispatches, recovers_inline
+):
     from utils.batch_pipeline import serving
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', interval)
+    if inline_flag is None:
+        monkeypatch.delenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', inline_flag)
+    observe = AsyncMock(wraps=serving.observe_stock_pass)
+    monkeypatch.setattr(serving, 'observe_stock_pass', observe)
     passes = asyncio.Event()
 
     async def reconcile_async(**kwargs):
+        assert kwargs == {'recover_quarantine': recovers_inline, 'periodic': True, 'run_held_expiry': False}
         passes.set()
 
     service = SimpleNamespace(
@@ -1131,6 +1144,7 @@ async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(monke
             break
         await asyncio.sleep(0.01)
     await serving.stop_serving(runtime)
+    observe.assert_awaited_once()
     assert service.dispatch_recovery.called is dispatches
     assert runtime[1].done()
 
@@ -1303,6 +1317,92 @@ def test_serving_maintenance_fails_open_when_lease_store_errors():
     service = Serving(store, cleanup=Mock(), leader=LeaderLease(broken, SERVING_MAINTENANCE, ttl_seconds=60))
     service.reconcile(periodic=True)
     service.cleanup.assert_called_once()
+
+
+def _sweep_instance(store, lease_store=None):
+    from utils.batch_pipeline.leader import SERVING_SWEEP
+
+    projector = Mock(has_async_followups=True, owes_followups=False, owes_drains=False, owes_index=False)
+    projector.start_followups = AsyncMock()
+    return Serving(
+        store, projector=projector, sweep_leader=LeaderLease(lease_store or store, SERVING_SWEEP, ttl_seconds=60)
+    )
+
+
+def _leader_skips():
+    from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
+
+    return PROJECTION_STOCK_PASSES.labels('leader_skip')._value.get()
+
+
+@pytest.fixture
+def sweep_runtime(monkeypatch):
+    from utils.batch_pipeline import followup_push, projection_drain
+
+    monkeypatch.setattr(followup_push, 'flush', AsyncMock())
+    monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
+    monkeypatch.setattr(projection_drain, '_sweep_lead', True)
+    return projection_drain
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('flag', [None, 'true'])
+async def test_sweep_leader_only_sweeps_on_the_lease_holder_and_discovers_everywhere(monkeypatch, sweep_runtime, flag):
+    if flag is None:  # Ship-on: unset is on.
+        monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
+    store = MemoryStore()
+    leader, follower = _sweep_instance(store), _sweep_instance(store)
+    # A follower never sweeps, so it never learns that async rows wait; it still makes its discovery pass.
+    follower.projector.has_async_followups = False
+    before = _leader_skips()
+
+    await leader.reconcile_async(periodic=True, run_held_expiry=False)
+    assert sweep_runtime.recurring_sweep_active() is True
+    await follower.reconcile_async(periodic=True, run_held_expiry=False)
+
+    leader.projector.sweep.assert_called_once()
+    leader.projector.start_followups.assert_awaited_once_with(())
+    follower.projector.sweep.assert_not_called()
+    # Follow-up discovery and attempts stay on every instance: they are the fleet's capacity for rows no
+    # wake or walk names.
+    follower.projector.start_followups.assert_awaited_once_with(())
+    assert _leader_skips() - before == 1
+    # The follower runs no recurring sweep, so its live-target holds keep their wake (CONTRACT.md).
+    assert sweep_runtime.recurring_sweep_active() is False
+
+    # An explicit request sweeps and discovers wherever it lands.
+    await follower.reconcile_async(recover_quarantine=True, run_held_expiry=False)
+    follower.projector.sweep.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_sweep_leader_only_fails_open_on_a_lease_store_error(monkeypatch, sweep_runtime):
+    monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
+    broken = Mock()
+    broken.run.side_effect = RuntimeError('lease store down')
+    instances = [_sweep_instance(MemoryStore(), broken) for _ in range(2)]
+    for instance in instances:
+        await instance.reconcile_async(periodic=True, run_held_expiry=False)
+        instance.projector.sweep.assert_called_once()
+        instance.projector.start_followups.assert_awaited_once_with(())
+    assert sweep_runtime.recurring_sweep_active() is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('flag', ['false', 'FALSE'])
+async def test_sweep_leader_only_killed_keeps_every_instance_sweeping(monkeypatch, sweep_runtime, flag):
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
+    store = MemoryStore()
+    instances = [_sweep_instance(store) for _ in range(2)]
+    before = _leader_skips()
+    for instance in instances:
+        await instance.reconcile_async(periodic=True, run_held_expiry=False)
+        instance.projector.sweep.assert_called_once()
+        instance.projector.start_followups.assert_awaited_once_with(())
+    assert _leader_skips() == before
+    assert ('leases', 'serving_sweep') not in store.rows  # The lease is not even asked.
 
 
 @pytest.mark.asyncio
