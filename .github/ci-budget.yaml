@@ -5051,6 +5051,7 @@
             ".github/scripts/verify_release_eligibility.py",
             ".github/scripts/listen_helm_env_overrides.py",
             ".github/scripts/listen_helm_argv.py",
+            ".github/checks-manifest.yaml",
             ".github/workflows/sync_ledger_fence_cutover.yml",
             ".github/workflows/**",
             "scripts/changed-files",
