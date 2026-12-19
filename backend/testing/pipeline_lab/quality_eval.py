@@ -180,21 +180,82 @@ def ci() -> dict[str, Any]:
     }
 
 
-def _memory_ab(args: argparse.Namespace, work: Path) -> tuple[dict[str, Any], int]:
-    from evals.memory_accuracy import compare, run
+def memory_gauge_receipt(
+    base_result: dict[str, Any],
+    candidate_result: dict[str, Any],
+    *,
+    condition: str = 'pipeline',
+    cost_usd: float,
+    generated: str | None = None,
+) -> dict[str, Any]:
+    """Numbers-only Pillar 3 gauge receipt matching `omi-workspace:infra/quality/gauge/producer.py`."""
 
-    results, codes = {}, {}
+    def arm_metrics(result: dict[str, Any]) -> tuple[dict[str, float], int]:
+        conditions = result.get('conditions') or {}
+        selected = conditions.get(condition) or next(iter(conditions.values()), None)
+        if not selected:
+            raise ValueError(f'missing condition {condition!r} in memory eval result')
+        agg = selected['aggregate']
+        metrics: dict[str, float] = {}
+        if agg.get('precision') is not None:
+            metrics['memory_precision'] = float(agg['precision'])
+        if agg.get('keep_recall') is not None:
+            metrics['memory_recall'] = float(agg['keep_recall'])
+        actions = agg.get('action_items') or {}
+        if actions.get('precision') is not None:
+            metrics['action_item_precision'] = float(actions['precision'])
+        if actions.get('recall') is not None:
+            metrics['action_item_recall'] = float(actions['recall'])
+        return metrics, int(agg.get('conversations') or 0)
+
+    luna_metrics, items = arm_metrics(base_result)
+    candidate_metrics, _ = arm_metrics(candidate_result)
+    stamp = generated or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    return {
+        'generated': stamp,
+        'cost_usd': round(float(cost_usd), 4),
+        'items': items,
+        'luna': luna_metrics,
+        'candidate': candidate_metrics,
+    }
+
+
+def _budget_spent(budget: dict[str, Any] | None) -> float:
+    return float((budget or {}).get('spent_usd') or 0.0)
+
+
+def _memory_ab(args: argparse.Namespace, work: Path) -> tuple[dict[str, Any], int]:
+    from evals.memory_accuracy import compare, notes_run, run
+
+    results, codes, spends = {}, {}, {}
     arms = {'base': (args.base_provider, args.base_model), 'candidate': (args.candidate_provider, args.candidate_model)}
+    run_notes = bool(args.with_notes or args.gauge_receipt)
+    arm_budget = args.budget_usd / 2
     for arm, (provider, model) in arms.items():
-        out = work / f'memory-{arm}.json'
-        argv = ['--arm', 'l1', '--provider', provider, '--model', model, '--label', arm]
-        argv += [
+        mem_out = work / f'memory-{arm}.json'
+        mem_jsonl = work / f'memory-{arm}.jsonl'
+        l1_budget = arm_budget / 2 if run_notes else arm_budget
+        argv = [
+            '--arm',
+            'l1',
+            '--provider',
+            provider,
+            '--model',
+            model,
+            '--label',
+            arm,
+            '--condition',
+            args.condition,
+            '--judge',
+            'none' if run_notes else args.judge,
+            '--judge-model',
+            args.judge_model,
             '--budget-usd',
-            str(args.budget_usd / 2),
+            str(l1_budget),
             '--out',
-            str(out),
+            str(mem_out),
             '--save-predictions',
-            str(work / f'memory-{arm}.jsonl'),
+            str(mem_jsonl),
         ]
         if args.token_file:
             argv += ['--token-file', str(args.token_file)]
@@ -203,12 +264,85 @@ def _memory_ab(args: argparse.Namespace, work: Path) -> tuple[dict[str, Any], in
         codes[arm] = run.main(argv)
         if codes[arm] != 0:
             return {'suite': 'memory', 'arms': {k: list(v) for k, v in arms.items()}, 'exit_codes': codes}, codes[arm]
-        results[arm] = json.loads(out.read_text(encoding='utf-8'))
-    result = compare.compare(results['base'], results['candidate'])
+        l1_result = json.loads(mem_out.read_text(encoding='utf-8'))
+        l1_budget_summary = l1_result['meta'].get('budget')
+        if run_notes:
+            notes_out = work / f'memory-notes-{arm}.json'
+            notes_jsonl = work / f'memory-notes-{arm}.jsonl'
+            notes_budget_cap = round(arm_budget - _budget_spent(l1_budget_summary), 6)
+            if notes_budget_cap <= 0:
+                codes[arm] = 3
+                return {
+                    'suite': 'memory',
+                    'arms': {k: list(v) for k, v in arms.items()},
+                    'exit_codes': codes,
+                }, 3
+            notes_argv = [
+                '--memories',
+                str(mem_jsonl),
+                '--provider',
+                provider,
+                '--model',
+                model,
+                '--label',
+                arm,
+                '--condition',
+                args.condition,
+                '--judge',
+                args.judge,
+                '--judge-model',
+                args.judge_model,
+                '--budget-usd',
+                str(notes_budget_cap),
+                '--save-predictions',
+                str(notes_jsonl),
+                '--out',
+                str(notes_out),
+            ]
+            if args.token_file:
+                notes_argv += ['--token-file', str(args.token_file)]
+            if args.base_url:
+                notes_argv += ['--base-url', args.base_url]
+            codes[arm] = notes_run.main(notes_argv)
+            if codes[arm] != 0:
+                return {
+                    'suite': 'memory',
+                    'arms': {k: list(v) for k, v in arms.items()},
+                    'exit_codes': codes,
+                }, codes[arm]
+            final_result = json.loads(notes_out.read_text(encoding='utf-8'))
+            notes_budget_summary = final_result['meta'].get('budget')
+            results[arm] = final_result
+            spends[arm] = {
+                'l1': l1_budget_summary,
+                'notes_and_judge': notes_budget_summary,
+                'spent_usd': round(_budget_spent(l1_budget_summary) + _budget_spent(notes_budget_summary), 4),
+            }
+        else:
+            results[arm] = l1_result
+            spends[arm] = l1_budget_summary
+    try:
+        result = compare.compare(results['base'], results['candidate'])
+    except ValueError as exc:
+        return {
+            'suite': 'memory',
+            'arms': {k: list(v) for k, v in arms.items()},
+            'spend': spends,
+            'error': str(exc),
+        }, 2
+    total_cost = round(sum(_budget_spent(spends[arm]) for arm in arms), 4)
+    if args.gauge_receipt:
+        gauge_condition = 'pipeline' if 'pipeline' in results['base']['conditions'] else args.condition
+        gauge_payload = memory_gauge_receipt(
+            results['base'], results['candidate'], condition=gauge_condition, cost_usd=total_cost
+        )
+        args.gauge_receipt.parent.mkdir(parents=True, exist_ok=True)
+        args.gauge_receipt.write_text(json.dumps(gauge_payload, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     receipt = {
         'suite': 'memory',
         'arms': {k: list(v) for k, v in arms.items()},
-        'spend': {arm: results[arm]['meta'].get('budget') for arm in arms},
+        'spend': spends,
+        'total_cost_usd': total_cost,
         'regressed': result['regressed'],
         'conditions': {
             name: {
@@ -280,6 +414,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     ab.add_argument('--base-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
     ab.add_argument('--candidate-provider', default='vertex')
     ab.add_argument('--candidate-model')
+    ab.add_argument('--condition', choices=('clean', 'pipeline', 'both'), default='both')
+    ab.add_argument(
+        '--judge',
+        choices=('live', 'cache', 'none'),
+        default='live',
+        help='memory trap/task judge mode (default: live so uncached live predictions can be compared)',
+    )
+    ab.add_argument('--judge-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
+    ab.add_argument(
+        '--with-notes',
+        action='store_true',
+        help='also run the production notes arm to score action items (implied by --gauge-receipt)',
+    )
+    ab.add_argument(
+        '--gauge-receipt',
+        type=Path,
+        help='write a numbers-only Pillar 3 memory/action-item gauge receipt for omi-quality-gauge',
+    )
     ab.add_argument('--token-file', type=Path)
     ab.add_argument('--base-url')
     ab.add_argument('--blocks', type=Path)
