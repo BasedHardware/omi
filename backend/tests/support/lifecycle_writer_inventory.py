@@ -841,7 +841,12 @@ FIELD_SITES = {
             "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
             ('status',),
         ),
-        ('change_app_approval_status', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
+        (
+            'change_app_approval_status.change',
+            'status',
+            "'approved' if approved else 'rejected'",
+            ('approved', 'status'),
+        ),
     ],
     'database/batch_pipeline_artifact_missing.py': [
         (
@@ -3368,6 +3373,24 @@ FIELD_SITES = {
                 'record_snapshot',
                 'segment_id',
                 'state',
+            ),
+        ),
+    ],
+    'utils/batch_pipeline/live_upload.py': [
+        (
+            '_external_replay.bind',
+            'status',
+            "'go_session_receipt'",
+            (
+                'engine',
+                'engine_epoch',
+                'expires_at',
+                'job_id',
+                'native_unit_count',
+                'privacy_generation',
+                'record_content_id',
+                'status',
+                'upload_revision',
             ),
         ),
     ],

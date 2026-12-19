@@ -259,6 +259,84 @@ final class DeviceSessionCoordinatorTests: XCTestCase {
     XCTAssertNil(coordinator.snapshot.pairedDevice)
   }
 
+  func testRapidReconnectFlapsBackOffInsteadOfRetryingAtZeroDelay() async throws {
+    let scheduler = ManualDeviceSessionScheduler()
+    var now = ContinuousClock.now
+    var connections: [SessionConnectionDouble] = []
+    let coordinator = DeviceSessionCoordinator(
+      pairedDevice: bluetoothReliabilityTestDevice,
+      connectionFactory: { device, generation in
+        let connection = SessionConnectionDouble(device: device, sessionGeneration: generation)
+        connections.append(connection)
+        return connection
+      },
+      scheduler: scheduler,
+      reconnectDelay: .seconds(15),
+      autoReconnectEnabled: true,
+      stabilityWindow: .seconds(10),
+      now: { now }
+    )
+    var reconnectRequests: [DeviceReconnectRequest] = []
+    coordinator.onReconnectRequested = { reconnectRequests.append($0) }
+
+    _ = try await coordinator.connect(to: bluetoothReliabilityTestDevice)
+    for _ in 0..<6 {
+      now += .seconds(1)
+      coordinator.deviceConnection(
+        try XCTUnwrap(connections.last),
+        didDisconnectUnexpectedly: bluetoothReliabilityTestDevice
+      )
+      scheduler.runNext()
+      _ = try await coordinator.reconnect(try XCTUnwrap(reconnectRequests.last))
+    }
+
+    XCTAssertEqual(
+      scheduler.scheduledDelays,
+      [.zero, .seconds(15), .seconds(30), .seconds(45), .seconds(60), .seconds(60)]
+    )
+  }
+
+  func testStableSessionResetsReconnectBackoff() async throws {
+    let scheduler = ManualDeviceSessionScheduler()
+    var now = ContinuousClock.now
+    var connections: [SessionConnectionDouble] = []
+    let coordinator = DeviceSessionCoordinator(
+      pairedDevice: bluetoothReliabilityTestDevice,
+      connectionFactory: { device, generation in
+        let connection = SessionConnectionDouble(device: device, sessionGeneration: generation)
+        connections.append(connection)
+        return connection
+      },
+      scheduler: scheduler,
+      reconnectDelay: .seconds(15),
+      autoReconnectEnabled: true,
+      stabilityWindow: .seconds(10),
+      now: { now }
+    )
+    var reconnectRequests: [DeviceReconnectRequest] = []
+    coordinator.onReconnectRequested = { reconnectRequests.append($0) }
+
+    _ = try await coordinator.connect(to: bluetoothReliabilityTestDevice)
+    for _ in 0..<3 {
+      coordinator.deviceConnection(
+        try XCTUnwrap(connections.last),
+        didDisconnectUnexpectedly: bluetoothReliabilityTestDevice
+      )
+      scheduler.runNext()
+      _ = try await coordinator.reconnect(try XCTUnwrap(reconnectRequests.last))
+    }
+    XCTAssertEqual(scheduler.scheduledDelays.last, .seconds(30))
+
+    now += .seconds(10)
+    coordinator.deviceConnection(
+      try XCTUnwrap(connections.last),
+      didDisconnectUnexpectedly: bluetoothReliabilityTestDevice
+    )
+
+    XCTAssertEqual(scheduler.scheduledDelays.last, .zero)
+    XCTAssertEqual(coordinator.snapshot.phase, .waitingToReconnect(attempt: 1))
+  }
+
   private func makeCoordinator(
     connection: SessionConnectionDouble
   ) -> DeviceSessionCoordinator {
