@@ -29,11 +29,11 @@ func (s *Store) pendingAudio(ctx context.Context, call apix.Call, id string) (js
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	now := l.clk.Now().UTC().Truncate(time.Microsecond)
+	// No page-mode header: ReadFacts stops after v3 and holdout admission.
+	req := readmodel.ListRequest{Owner: call.Tenant(), Now: now, Statuses: []string{"processing", "completed"}}
 	var facts homemode.Facts
 	var stretch audioStretch
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		// No page-mode header: ReadFacts stops after v3 and holdout admission.
-		req := readmodel.ListRequest{Owner: call.Tenant(), Now: now, Statuses: []string{"processing", "completed"}}
 		facts = homemode.ReadFacts(ctx, tx, l.cfg.Redis, l.cfg.Caches, req, l.cfg.Env)
 		if !facts.V3 || facts.HeldOut || (s.batchStage != "prod" && s.batchStage != "dev") {
 			return nil
