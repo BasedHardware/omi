@@ -10,7 +10,14 @@ import re
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
-from utils.executors import db_executor, storage_executor, run_blocking, start_background_task, submit_with_context
+from utils.executors import (
+    cleanup_executor,
+    db_executor,
+    storage_executor,
+    run_blocking,
+    start_background_task,
+    submit_with_context,
+)
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -143,6 +150,16 @@ async def import_limitless_data(
     staged: Optional[Tuple[str, str]] = None
     try:
         staged = await run_blocking(storage_executor, storage.upload_import_archive, uid, job.id, zip_path)
+    except asyncio.CancelledError:
+        submit_with_context(
+            db_executor,
+            _abandon_limitless_import,
+            job.id,
+            zip_path,
+            'The import could not be started. Please try again.',
+            None,
+        )
+        raise
     except Exception as e:
         logger.error('limitless import GCS staging failed job_id=%s error_class=%s', job.id, type(e).__name__)
         await run_blocking(
@@ -157,20 +174,60 @@ async def import_limitless_data(
 
     if staged is not None:
         upload_bucket, upload_blob = staged
-        await run_blocking(
-            db_executor,
-            import_jobs_db.update_import_job_unless_cancelled,
-            job.id,
-            {
-                'upload_bucket': upload_bucket,
-                'upload_blob': upload_blob,
-                'heartbeat_at': datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        try:
+            updated = await run_blocking(
+                db_executor,
+                import_jobs_db.update_import_job_unless_cancelled,
+                job.id,
+                {
+                    'upload_bucket': upload_bucket,
+                    'upload_blob': upload_blob,
+                    'heartbeat_at': datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        except asyncio.CancelledError:
+            submit_with_context(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise
+        except Exception as e:
+            logger.error('limitless import metadata update failed job_id=%s error_class=%s', job.id, type(e).__name__)
+            await run_blocking(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise HTTPException(status_code=503, detail='The import could not be started. Try again shortly.') from e
+        if not updated:
+            await run_blocking(storage_executor, _discard_staged_upload, zip_path)
+            await run_blocking(storage_executor, storage.delete_import_archive, upload_bucket, upload_blob)
+            return ImportJobResponse(
+                job_id=job.id,
+                status=ImportJobStatus.cancelled,
+                source_type=ImportSourceType.limitless,
+            )
 
     if cloud_tasks.is_import_jobs_dispatch_configured() and staged is not None:
         try:
             await run_blocking(db_executor, cloud_tasks.enqueue_limitless_import_task, job.id, 0)
+        except asyncio.CancelledError:
+            submit_with_context(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise
         except Exception as e:
             logger.error('limitless import task enqueue failed job_id=%s error_class=%s', job.id, type(e).__name__)
             await run_blocking(
@@ -602,7 +659,7 @@ async def delete_limitless_conversations(
             await run_blocking(db_executor, _cleanup_deleted_limitless_indexes, uid, deleted_ids, batch_deleted_ids)
         else:
             start_background_task(
-                run_blocking(db_executor, _cleanup_deleted_limitless_indexes, uid, deleted_ids, batch_deleted_ids),
+                run_blocking(cleanup_executor, _cleanup_deleted_limitless_indexes, uid, deleted_ids, batch_deleted_ids),
                 name=f'limitless_delete_cleanup:{uid}',
             )
 

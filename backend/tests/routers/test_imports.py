@@ -567,3 +567,52 @@ class TestLazyStaleJobReapingOnRead:
         assert single.status == ImportJobStatus.failed
         assert single.error == imports_mod.import_jobs_db.STALE_IMPORT_JOB_ERROR
         assert reap_calls == ["stale-1", "stale-1"]
+
+
+class TestRound1ReviewRegressions:
+    def test_selective_delete_routes_transcript_corrections_to_full_delete(self):
+        from database import conversations as conversations_db
+
+        assert conversations_db._requires_full_conversation_delete({"has_transcript_corrections": True}) is True
+        assert conversations_db._requires_full_conversation_delete({"listen_batch_producer": "v3"}) is True
+        assert conversations_db._requires_full_conversation_delete({"status": "processing"}) is True
+        assert (
+            conversations_db._requires_full_conversation_delete(
+                {"source": "limitless", "imported": True, "status": "completed"}
+            )
+            is False
+        )
+
+    def test_import_limitless_cancelled_during_gcs_staging_cleans_up_without_enqueue(self, monkeypatch, tmp_path):
+        zip_bytes = b"PK\x05\x06" + b"\x00" * 18
+        fake_job = MagicMock(id="job-cancel-stage")
+        deleted_gcs = []
+        enqueued = []
+        bg_started = []
+
+        monkeypatch.setattr(imports_mod, "TEMP_DIR", str(tmp_path))
+        monkeypatch.setattr(imports_mod, "create_import_job", lambda uid, st, language_code="en": fake_job)
+        monkeypatch.setattr(
+            imports_mod.storage,
+            "upload_import_archive",
+            lambda uid, jid, path: ("syncing-local", f"imports/{uid}/{jid}.zip"),
+        )
+        monkeypatch.setattr(
+            imports_mod.import_jobs_db, "update_import_job_unless_cancelled", lambda jid, updates: False
+        )
+        monkeypatch.setattr(imports_mod.storage, "delete_import_archive", lambda b, o: deleted_gcs.append((b, o)))
+        monkeypatch.setattr(imports_mod.cloud_tasks, "is_import_jobs_dispatch_configured", lambda: True)
+        monkeypatch.setattr(
+            imports_mod.cloud_tasks, "enqueue_limitless_import_task", lambda jid, c: enqueued.append((jid, c))
+        )
+        monkeypatch.setattr(imports_mod, "start_background_task", lambda coro, name="": bg_started.append(name))
+
+        upload = imports_mod.UploadFile(filename="export.zip", file=io.BytesIO(zip_bytes))
+        resp = asyncio.run(imports_mod.import_limitless_data(file=upload, language="en", uid=UID))
+
+        assert resp.job_id == "job-cancel-stage"
+        assert resp.status == ImportJobStatus.cancelled
+        assert enqueued == []
+        assert bg_started == []
+        assert deleted_gcs == [("syncing-local", f"imports/{UID}/job-cancel-stage.zip")]
+        assert not (tmp_path / "job-cancel-stage.zip").exists()

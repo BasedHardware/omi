@@ -31,7 +31,7 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
-def _parse_job_timestamp(value: Any) -> Optional[datetime]:
+def parse_job_timestamp(value: Any) -> Optional[datetime]:
     """Parse a stored ISO-8601 string or datetime into a tz-aware UTC datetime."""
     if isinstance(value, datetime):
         return _ensure_utc(value)
@@ -46,6 +46,9 @@ def _parse_job_timestamp(value: Any) -> Optional[datetime]:
         except ValueError:
             return None
     return None
+
+
+_parse_job_timestamp = parse_job_timestamp
 
 
 def create_import_job(job_data: Dict[str, Any]) -> str:
@@ -161,6 +164,69 @@ def settle_import_job_cancellation(job_id: str, worker_id: str, progress: Dict[s
     return bool(run_transactional(db, apply))
 
 
+def settle_expired_cancelled_import_job(
+    job_id: str,
+    *,
+    now: Optional[datetime] = None,
+    firestore_client: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """Settle a cancelled job whose active lease already expired (e.g. cancelled between chunks).
+
+    Returns the settled job dict (so the caller can clean up any staged remote archive),
+    or ``None`` when the job is not waiting on cancellation settlement with an expired lease.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    job_ref = client.collection('import_jobs').document(job_id)
+    current_time = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+    now_iso = current_time.isoformat()
+
+    @firestore.transactional
+    def apply(transaction: Any) -> Optional[Dict[str, Any]]:
+        snapshot = job_ref.get(transaction=transaction)
+        current: object = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
+        if not isinstance(current, dict):
+            return None
+        if current.get('status') != _CANCELLED or not current.get('cancellation_pending', False):
+            return None
+        lease_expires_at = parse_job_timestamp(current.get('lease_expires_at'))
+        if lease_expires_at is None or current_time < lease_expires_at:
+            return None
+        updates = {'cancellation_pending': False, 'heartbeat_at': now_iso}
+        transaction.update(job_ref, updates)
+        settled = {**current, **updates}
+        settled.setdefault('id', job_id)
+        return settled
+
+    return cast(Optional[Dict[str, Any]], run_transactional(client, apply))
+
+
+def release_import_job_lease(
+    job_id: str,
+    worker_id: str,
+    *,
+    now: Optional[datetime] = None,
+    firestore_client: Any = None,
+) -> bool:
+    """Expire this worker's active processing lease so a Cloud Tasks retry can take over immediately."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    job_ref = client.collection('import_jobs').document(job_id)
+    current_time = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+    now_iso = current_time.isoformat()
+
+    @firestore.transactional
+    def apply(transaction: Any) -> bool:
+        snapshot = job_ref.get(transaction=transaction)
+        current: object = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
+        if not isinstance(current, dict):
+            return False
+        if current.get('status') != 'processing' or current.get('worker_id') != worker_id:
+            return False
+        transaction.update(job_ref, {'lease_expires_at': now_iso, 'heartbeat_at': now_iso})
+        return True
+
+    return bool(run_transactional(client, apply))
+
+
 def get_import_job(job_id: str) -> Optional[Dict[str, Any]]:
     """Get a single import job by ID."""
     job_ref = db.collection('import_jobs').document(job_id)
@@ -259,7 +325,7 @@ def claim_import_job_for_processing(
 
 
 def is_import_job_stale(
-    job: Dict[str, Any],
+    job: Any,
     *,
     now: Optional[datetime] = None,
     stale_after_seconds: int = STALE_IMPORT_JOB_SECONDS,
@@ -268,13 +334,13 @@ def is_import_job_stale(
     if not isinstance(job, dict) or job.get('status') not in ('pending', 'processing'):
         return False
     current_time = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
-    lease_expires_at = _parse_job_timestamp(job.get('lease_expires_at'))
+    lease_expires_at = parse_job_timestamp(job.get('lease_expires_at'))
     if lease_expires_at is not None and lease_expires_at > current_time:
         return False
     timestamps = [
         ts
         for field in ('lease_expires_at', 'heartbeat_at', 'started_at', 'created_at')
-        if (ts := _parse_job_timestamp(job.get(field))) is not None
+        if (ts := parse_job_timestamp(job.get(field))) is not None
     ]
     if not timestamps:
         return False

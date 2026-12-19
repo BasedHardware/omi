@@ -4098,10 +4098,13 @@ def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
     """True when a conversation may own subcollections, photos, offloaded blobs, or sync lineage."""
     if (
         data.get('has_photos')
+        or data.get('has_transcript_corrections')
         or data.get('sync_batch_session_id')
         or data.get('sync_merged_from')
         or data.get('audio_files')
         or data.get('transcript_parts_present')
+        or data.get('listen_batch_producer')
+        or data.get('status') in ('in_progress', 'processing')
     ):
         return True
     if data.get('screen_frames_revision') is not None or data.get('screen_frames_env_state') is not None:

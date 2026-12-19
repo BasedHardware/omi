@@ -31,7 +31,7 @@ from models.transcript_segment import TranscriptSegment
 from utils import cloud_tasks
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.executors import db_executor, run_blocking, storage_executor
+from utils.executors import db_executor, run_blocking, storage_executor, submit_with_context
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
     NotificationIntent,
@@ -540,6 +540,13 @@ def _download_staged_archive(upload_bucket: str, upload_blob: str, local_path: s
         raise LimitlessTransientError(f'Failed to download import archive: {type(exc).__name__}') from exc
 
 
+def _release_chunk_lease_safe(job_id: str, worker_id: str, *, firestore_client: Any = None) -> None:
+    try:
+        import_jobs_db.release_import_job_lease(job_id, worker_id, firestore_client=firestore_client)
+    except Exception as exc:
+        logger.warning('Limitless lease release failed job_id=%s error_class=%s', job_id, type(exc).__name__)
+
+
 def _settle_cancelled_counts(
     job_id: str,
     worker_id: str,
@@ -549,25 +556,28 @@ def _settle_cancelled_counts(
     conversations_skipped: int,
     error_count: int,
     first_error: Optional[str],
-) -> None:
+) -> bool:
     try:
-        import_jobs_db.settle_import_job_cancellation(
-            job_id,
-            worker_id,
-            {
-                'processed_files': processed_files,
-                'cursor_index': cursor_index,
-                'conversations_created': conversations_created,
-                'conversations_skipped': conversations_skipped,
-                'error_count': error_count,
-                'first_error': first_error,
-                'heartbeat_at': datetime.now(timezone.utc).isoformat(),
-            },
+        return bool(
+            import_jobs_db.settle_import_job_cancellation(
+                job_id,
+                worker_id,
+                {
+                    'processed_files': processed_files,
+                    'cursor_index': cursor_index,
+                    'conversations_created': conversations_created,
+                    'conversations_skipped': conversations_skipped,
+                    'error_count': error_count,
+                    'first_error': first_error,
+                    'heartbeat_at': datetime.now(timezone.utc).isoformat(),
+                },
+            )
         )
     except Exception as exc:
         logger.warning(
             'Limitless cancellation acknowledgement failed job_id=%s error_class=%s', job_id, type(exc).__name__
         )
+        return False
 
 
 async def _run_limitless_job(
@@ -614,6 +624,18 @@ async def _run_limitless_job(
             firestore_client=firestore_client,
         )
         if claimed_job is None:
+            if mode == 'chunk' or allow_lease_takeover:
+                settled_cancelled = await run_blocking(
+                    db_executor,
+                    import_jobs_db.settle_expired_cancelled_import_job,
+                    job_id,
+                    firestore_client=firestore_client,
+                )
+                if settled_cancelled is not None:
+                    upload_bucket = settled_cancelled.get('upload_bucket')
+                    upload_blob = settled_cancelled.get('upload_blob')
+                    terminal_reached = True
+                    return {'status': 'cancelled'}
             return {'status': 'skipped'}
 
         uid = str(claimed_job.get('uid') or '')
@@ -631,7 +653,7 @@ async def _run_limitless_job(
             if not upload_bucket or not upload_blob:
                 raise LimitlessArchiveMissingError(ARCHIVE_MISSING_ERROR)
             os.makedirs(TEMP_DIR, exist_ok=True)
-            resolved_zip_path = os.path.join(TEMP_DIR, f'{job_id}.zip')
+            resolved_zip_path = os.path.join(TEMP_DIR, f'{job_id}_{worker_id}.zip')
             await run_blocking(
                 storage_executor, _download_staged_archive, upload_bucket, upload_blob, resolved_zip_path
             )
@@ -664,10 +686,18 @@ async def _run_limitless_job(
                 f'No lifelog files found in ZIP. Found {all_files_count} total entries, '
                 f'{md_files_count} .md files. Expected files in lifelogs/ folder.'
             )
-            await run_blocking(
-                db_executor, settlement.run, _fail_limitless_job, uid, job_id, err, worker_id=worker_id, notify=False
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor,
+                    settlement.run,
+                    _fail_limitless_job,
+                    uid,
+                    job_id,
+                    err,
+                    worker_id=worker_id,
+                    notify=False,
+                )
             )
-            terminal_reached = True
             return {'status': 'failed'}
 
         while cursor_index < total_files:
@@ -824,61 +854,95 @@ async def _run_limitless_job(
         interrupted = True
         if claimed_job is not None and mode == 'inline':
             try:
-                await run_blocking(
-                    db_executor,
-                    settlement.run,
-                    _fail_limitless_job,
-                    uid,
-                    job_id,
-                    import_jobs_db.STALE_IMPORT_JOB_ERROR,
-                    worker_id=worker_id,
-                    notify=False,
+                terminal_reached = bool(
+                    await run_blocking(
+                        db_executor,
+                        settlement.run,
+                        _fail_limitless_job,
+                        uid,
+                        job_id,
+                        import_jobs_db.STALE_IMPORT_JOB_ERROR,
+                        worker_id=worker_id,
+                        notify=False,
+                    )
                 )
             except asyncio.CancelledError:
+                terminal_reached = bool(
+                    await run_blocking(
+                        db_executor,
+                        settlement.run,
+                        _fail_limitless_job,
+                        uid,
+                        job_id,
+                        import_jobs_db.STALE_IMPORT_JOB_ERROR,
+                        worker_id=worker_id,
+                        notify=False,
+                    )
+                )
+        elif claimed_job is not None and mode == 'chunk' and not chunk_handed_off:
+            try:
                 await run_blocking(
                     db_executor,
-                    settlement.run,
-                    _fail_limitless_job,
-                    uid,
+                    _release_chunk_lease_safe,
                     job_id,
-                    import_jobs_db.STALE_IMPORT_JOB_ERROR,
-                    worker_id=worker_id,
-                    notify=False,
+                    worker_id,
+                    firestore_client=firestore_client,
                 )
-            terminal_reached = True
+            except asyncio.CancelledError:
+                submit_with_context(
+                    db_executor,
+                    _release_chunk_lease_safe,
+                    job_id,
+                    worker_id,
+                    firestore_client=firestore_client,
+                )
         raise
     except LimitlessArchiveMissingError as exc:
         if claimed_job is not None:
-            await run_blocking(
-                db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+                )
             )
-            terminal_reached = True
         return {'status': 'failed', 'error': str(exc)}
     except LimitlessTransientError:
+        if claimed_job is not None and not chunk_handed_off:
+            await run_blocking(
+                db_executor,
+                _release_chunk_lease_safe,
+                job_id,
+                worker_id,
+                firestore_client=firestore_client,
+            )
         raise
     except Exception as exc:
         logger.error("Import job %s failed: %s", job_id, str(exc))
         traceback.print_exc()
         if claimed_job is not None:
-            await run_blocking(
-                db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+                )
             )
-            terminal_reached = True
         return {'status': 'failed', 'error': str(exc)}
     finally:
         if claimed_job is not None and not interrupted and not chunk_handed_off:
-            await run_blocking(
-                db_executor,
-                _settle_cancelled_counts,
-                job_id,
-                worker_id,
-                processed_files,
-                cursor_index,
-                conversations_created,
-                conversations_skipped,
-                error_count,
-                first_error,
+            cancelled_settled = bool(
+                await run_blocking(
+                    db_executor,
+                    _settle_cancelled_counts,
+                    job_id,
+                    worker_id,
+                    processed_files,
+                    cursor_index,
+                    conversations_created,
+                    conversations_skipped,
+                    error_count,
+                    first_error,
+                )
             )
+            if cancelled_settled:
+                terminal_reached = True
         delete_local = bool(
             downloaded_for_chunk
             or claimed_job is not None

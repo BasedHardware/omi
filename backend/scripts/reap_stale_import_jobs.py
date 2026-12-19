@@ -30,7 +30,7 @@ def _freshest_age_seconds(job: Dict[str, Any], now: datetime) -> Optional[int]:
     timestamps = [
         ts
         for field in ('lease_expires_at', 'heartbeat_at', 'started_at', 'created_at')
-        if (ts := import_jobs_db._parse_job_timestamp(job.get(field))) is not None
+        if (ts := import_jobs_db.parse_job_timestamp(job.get(field))) is not None
     ]
     if not timestamps:
         return None
