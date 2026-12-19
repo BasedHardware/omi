@@ -585,6 +585,27 @@ class TestResolveDesktopReleases:
         legacy.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_pending_pointer_skips_legacy_channel(self):
+        from routers.updates import _get_live_desktop_releases
+
+        with (
+            patch(
+                "routers.updates.resolve_pointer_release",
+                side_effect=[
+                    (None, "none", "pointer_missing"),
+                    (None, "none", "publication_pending"),
+                ],
+            ),
+            patch(
+                "routers.updates._get_legacy_live_desktop_releases",
+                return_value=[
+                    {"channel": "beta", "release": {"published_at": "2026-07-10T12:00:00Z"}},
+                ],
+            ),
+        ):
+            assert await _get_live_desktop_releases("macos") == []
+
+    @pytest.mark.asyncio
     async def test_missing_pointer_falls_back_only_to_same_legacy_channel(self):
         from routers.updates import _get_live_desktop_releases
 

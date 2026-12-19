@@ -1,0 +1,37 @@
+from datetime import datetime, timezone
+from typing import Any
+
+from database.redis_db import publish_beta_pointer_cache
+
+LIVE_TTL_SECONDS = 300
+LKG_TTL_SECONDS = 30 * 24 * 60 * 60
+
+
+def live_cache_key(platform: str, channel: str) -> str:
+    return f"desktop_update_pointer:{platform}:{channel}"
+
+
+def lkg_cache_key(platform: str, channel: str) -> str:
+    return f"{live_cache_key(platform, channel)}:lkg"
+
+
+def publish_beta_pointer_release(release: dict[str, Any]) -> dict[str, Any] | None:
+    return publish_beta_pointer_cache(
+        live_cache_key("macos", "beta"),
+        lkg_cache_key("macos", "beta"),
+        {**release, "cached_at": datetime.now(timezone.utc).isoformat()},
+        live_ttl=LIVE_TTL_SECONDS,
+        lkg_ttl=LKG_TTL_SECONDS,
+    )
+
+
+class BetaCacheUnavailable(Exception):
+    pass
+
+
+def fence_beta_pointer(generation: int) -> None:
+    # A transaction can retry. This marker has no servable manifest and only
+    # a committed pointer at this generation or later can replace it.
+    marker = {"pointer": {"generation": generation}, "pending": True}
+    if publish_beta_pointer_release(marker) is None:
+        raise BetaCacheUnavailable
