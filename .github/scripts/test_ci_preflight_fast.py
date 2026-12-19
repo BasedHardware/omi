@@ -37,8 +37,8 @@ def git(root: Path, *args: str) -> str:
 
 MANIFEST = """checks:
   - id: reads-diff-and-support
-    command: ["python3", ".github/scripts/fixture_check.py"]
-    triggers: ["all"]
+    command: ["python3", ".github/scripts/fixture_check.py", "{changed_files}"]
+    triggers: ["backend/**/*.py"]
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 0.1
@@ -50,9 +50,9 @@ MANIFEST = """checks:
     reason: "fixture: the fast tier must not run this"
 """
 
-FIXTURE_CHECK = """import pathlib, subprocess
-changed = subprocess.run(["git", "diff", "--name-only", "HEAD~1", "HEAD"], capture_output=True, text=True, check=True)
-missing = [p for p in changed.stdout.split() if not pathlib.Path(p).is_file()]
+FIXTURE_CHECK = """import pathlib, sys
+changed = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+missing = [p for p in changed if not pathlib.Path(p).is_file()]
 missing += [p for p in ("config/policy.json", "backend/tests/.import_time_side_effects_legacy") if not pathlib.Path(p).is_file()]
 raise SystemExit(f"missing on disk: {missing}" if missing else 0)
 """
@@ -132,7 +132,7 @@ class SparseCheckoutTests(unittest.TestCase):
             "backend/tests/.import_time_side_effects_legacy": "\n",
             "backend/utils/big/blob.bin": "x" * 1024,
             "backend/utils/pkg/sibling.py": "VALUE = 1\n",
-            "backend/utils/pkg/changed.py": "VALUE = 1\n",
+            "backend/utils/pkg/\u4f1a\u8bae \u8bb0\u5f55.py": "VALUE = 1\n",
             "app/lib/main.dart": "void main() {}\n",
         }
         for relative, content in files.items():
@@ -144,7 +144,7 @@ class SparseCheckoutTests(unittest.TestCase):
         git(origin, "commit", "-qm", "base")
         base = git(origin, "rev-parse", "HEAD").strip()
         (origin / "app/lib/main.dart").write_text("void main() { print(1); }\n", encoding="utf-8")
-        (origin / "backend/utils/pkg/changed.py").write_text("VALUE = 2\n", encoding="utf-8")
+        (origin / "backend/utils/pkg/\u4f1a\u8bae \u8bb0\u5f55.py").write_text("VALUE = 2\n", encoding="utf-8")
         git(origin, "commit", "-qam", "change app and a backend package")
         return origin, base
 
@@ -153,6 +153,7 @@ class SparseCheckoutTests(unittest.TestCase):
             origin, base = self.make_repo(Path(temp))
             clone = Path(temp) / "clone"
             git(Path(temp), "clone", "-q", "--no-checkout", str(origin), str(clone))
+            git(clone, "config", "core.quotePath", "true")
             git(clone, "sparse-checkout", "set", "--cone", ".github")
             git(clone, "checkout", "-q", "main")
             self.assertFalse((clone / "app/lib/main.dart").exists())

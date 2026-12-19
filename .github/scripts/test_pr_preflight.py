@@ -402,17 +402,28 @@ class SelectionTests(unittest.TestCase):
         root = Path("/repo")
         source = "desktop/macos/Desktop/Sources/FloatingControlBar/VoiceTurnStateMachine.swift"
         destination = "desktop/macos/Desktop/Sources/VoiceTurnDomain/VoiceTurnStateMachine.swift"
-        with patch("pr_preflight.run_git", return_value=f"{source}\n{destination}\n") as run_git:
+        with patch("run_checks.run_git", return_value=f"{source}\0{destination}\0") as run_git:
             self.assertEqual(changed_files(root, "base", "head"), [source, destination])
 
         run_git.assert_called_once_with(
             root,
             "diff",
             "--name-only",
+            "-z",
             "--no-renames",
             "--diff-filter=ACMRTD",
             "base...head",
         )
+
+    def test_changed_files_keeps_leading_spaces_and_rejects_line_breaks(self) -> None:
+        with patch("run_checks.run_git", return_value=" leading space.py\0"):
+            self.assertEqual(changed_files(Path("/repo"), "base", "head"), [" leading space.py"])
+        for separator in ("\n", "\r", "\u2028"):
+            with self.subTest(separator=separator), patch(
+                "run_checks.run_git", return_value=f"one{separator}two.py\0"
+            ):
+                with self.assertRaisesRegex(ValueError, "line break"):
+                    changed_files(Path("/repo"), "base", "head")
 
     def test_local_diff_includes_staged_unstaged_untracked_and_both_rename_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
@@ -441,21 +452,24 @@ class SelectionTests(unittest.TestCase):
                 )
 
             git("init", "-q")
-            for name in ("staged.txt", "unstaged.txt", "before.txt", "deleted.txt"):
+            git("config", "core.quotePath", "true")
+            for name in ("staged 雪.txt", "unstaged 雪.txt", "before.txt", "deleted.txt"):
                 (root / name).write_text("baseline\n", encoding="utf-8")
             (root / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
             git("add", ".")
             git("commit", "-qm", "baseline")
-            (root / "staged.txt").write_text("staged\n", encoding="utf-8")
-            git("add", "staged.txt")
-            (root / "unstaged.txt").write_text("unstaged\n", encoding="utf-8")
-            (root / "new.txt").write_text("new\n", encoding="utf-8")
+            (root / "staged 雪.txt").write_text("staged\n", encoding="utf-8")
+            git("add", "staged 雪.txt")
+            # The index still differs even though the working file matches HEAD.
+            (root / "staged 雪.txt").write_text("baseline\n", encoding="utf-8")
+            (root / "unstaged 雪.txt").write_text("unstaged\n", encoding="utf-8")
+            (root / "new 雪.txt").write_text("new\n", encoding="utf-8")
             (root / "ignored.txt").write_text("ignored\n", encoding="utf-8")
             (root / "deleted.txt").unlink()
             git("mv", "before.txt", "after.txt")
             self.assertEqual(
                 changed_files(root, "HEAD", "HEAD", include_worktree=True),
-                ["after.txt", "before.txt", "deleted.txt", "new.txt", "staged.txt", "unstaged.txt"],
+                ["after.txt", "before.txt", "deleted.txt", "new 雪.txt", "staged 雪.txt", "unstaged 雪.txt"],
             )
             self.assertEqual(changed_files(root, "HEAD", "HEAD"), [])
             self.assertEqual(changed_files(root, "HEAD", "HEAD~0", include_worktree=True), [])

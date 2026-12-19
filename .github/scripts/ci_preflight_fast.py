@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from run_checks import MANIFEST_RELATIVE_PATH, changed_files, load_manifest
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 # Non-cone sparse patterns for what the `local: fast` checks read on every pull
@@ -105,10 +107,7 @@ def current_patterns(root: Path, cone: bool) -> list[str]:
 
 def fast_tier_command_paths(root: Path) -> list[str]:
     """Repository files named on the command lines of the manifest's fast checks."""
-    sys.path.insert(0, str(SCRIPT_DIR))
-    from run_checks import MANIFEST_RELATIVE_PATH, load_manifest
-
-    tracked = set(git(root, "ls-tree", "-r", "--name-only", "HEAD").splitlines())
+    tracked = set(git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD").split("\0"))
     manifest = load_manifest(root / MANIFEST_RELATIVE_PATH)
     return sorted(
         {token for check in manifest.checks if check.local == "fast" for token in check.command if token in tracked}
@@ -138,11 +137,6 @@ def widened_patterns(existing: list[str], literal_paths: list[str]) -> list[str]
     return list(dict.fromkeys([*existing, *additions]))
 
 
-def changed_paths(root: Path, base: str, head: str) -> list[str]:
-    output = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", f"{base}...{head}")
-    return [line for line in output.splitlines() if line]
-
-
 def ensure_base(root: Path, base: str) -> None:
     """Fetch a missing `origin/<branch>` base once (blobless); an unresolvable base still fails closed."""
     def resolves() -> bool:
@@ -168,7 +162,7 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
         return 0
     cone = git_config_bool(root, "core.sparseCheckoutCone")
     existing = current_patterns(root, cone)
-    changed = changed_paths(root, base, head)
+    changed = changed_files(root, base, head, include_deleted=False)
     patterns = widened_patterns(
         existing, [*fast_tier_command_paths(root), *touched_package_roots(changed), *changed]
     )
@@ -193,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ensure_base(root, args.base)
         added = widen_sparse_checkout(root, args.base, args.head)
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, ValueError) as exc:
         print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
         return 2
     if added:
