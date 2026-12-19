@@ -7,6 +7,7 @@ rather than in the stored documents.
 """
 
 from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
+import hashlib
 import json
 import logging
 import os
@@ -1388,28 +1389,38 @@ _OWNER_ONLY_APP_FIELDS = (
 )
 
 
-def _project_review_for_viewer(review: Any, *, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
-    """Keep reviewer uid only for the app owner (reply target) or the reviewer themselves."""
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _project_review_for_viewer(
+    review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
     is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
     if isinstance(review, AppReview):
         if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
             return review
-        return review.model_copy(update={'uid': ''})
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
     if isinstance(review, dict):
-        if is_owner or (viewer_uid is not None and review.get('uid') == viewer_uid):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
             return dict(review)
         projected = dict(review)
-        if 'uid' in projected:
-            projected['uid'] = ''
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
         return projected
     return review
 
 
 def _project_reviews_for_viewer(
-    reviews: list[Any], *, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
 ) -> list[Any]:
     return [
-        _project_review_for_viewer(review, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid) for review in reviews
+        _project_review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
     ]
 
 
@@ -1427,7 +1438,7 @@ def get_app_details(
         for field in _OWNER_ONLY_APP_FIELDS:
             setattr(app, field, None)
         if app.reviews:
-            app.reviews = _project_reviews_for_viewer(app.reviews, app_owner_uid=app.uid, viewer_uid=uid)
+            app.reviews = _project_reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1666,11 +1677,14 @@ def app_reviews(
 ):
     viewer_uid = _resolve_optional_viewer_uid(http_request)
     app = get_app_by_id_db(app_id)
-    if not app or (app.get('uid') != viewer_uid and (app.get('private') or not app.get('approved'))):
+    if not app:
+        return []
+    is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
+    if not is_owner and (app.get('private') or not app.get('approved')):
         return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return _project_reviews_for_viewer(reviews, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
+    return _project_reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)

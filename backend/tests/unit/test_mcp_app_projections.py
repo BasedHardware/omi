@@ -604,17 +604,21 @@ def test_app_details_projects_reviewer_uids_by_viewer(marketplace, app_doc, monk
     client, _, _ = marketplace
     app_doc['reviews'] = [
         {'uid': 'reviewer-1', 'rated_at': '2026-12-01T00:00:00Z', 'score': 5, 'review': 'Great', 'username': 'Alice'},
-        {'uid': 'other', 'rated_at': '2026-12-02T00:00:00Z', 'score': 4, 'review': 'Mine', 'username': 'Bob'},
+        {'uid': 'reviewer-2', 'rated_at': '2026-12-02T00:00:00Z', 'score': 4, 'review': 'Nice', 'username': 'Carol'},
+        {'uid': 'other', 'rated_at': '2026-12-03T00:00:00Z', 'score': 4, 'review': 'Mine', 'username': 'Bob'},
     ]
     monkeypatch.setattr(apps_router, 'get_available_app_by_id_with_reviews', lambda app_id, uid: copy.deepcopy(app_doc))
 
     client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'other'
     other_reviews = client.get('/v1/apps/app-1').json()['reviews']
-    assert [r['uid'] for r in other_reviews] == ['', 'other']
+    assert other_reviews[0]['uid'].startswith('anon_')
+    assert other_reviews[1]['uid'].startswith('anon_')
+    assert other_reviews[0]['uid'] != other_reviews[1]['uid']
+    assert other_reviews[2]['uid'] == 'other'
 
     client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'owner'
     owner_reviews = client.get('/v1/apps/app-1').json()['reviews']
-    assert [r['uid'] for r in owner_reviews] == ['reviewer-1', 'other']
+    assert [r['uid'] for r in owner_reviews] == ['reviewer-1', 'reviewer-2', 'other']
 
 
 def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monkeypatch):

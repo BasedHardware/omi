@@ -12,6 +12,9 @@ from routers import apps
     'app_record',
     [
         None,
+        {'id': 'fixture', 'private': True},
+        {'id': 'fixture', 'uid': None, 'private': True, 'approved': True},
+        {'id': 'fixture', 'uid': None, 'private': False, 'approved': False},
         {'id': 'fixture', 'uid': 'owner', 'private': True, 'approved': True},
         {'id': 'fixture', 'uid': 'owner', 'private': False, 'approved': False},
         {'id': 'fixture', 'uid': 'owner', 'private': False},
@@ -39,12 +42,16 @@ def test_public_app_reviews_redact_third_party_uids_for_anonymous_and_other_view
         patch.object(apps, 'get_app_reviews', return_value=reviews),
     ):
         anon = apps.app_reviews('fixture')
-        assert [r['uid'] for r in anon] == ['', '']
+        anon_uids = [r['uid'] for r in anon]
+        assert all(u.startswith('anon_') and len(u) > 5 for u in anon_uids)
+        assert len(set(anon_uids)) == 2
+        assert 'reviewer-a' not in anon_uids and 'reviewer-b' not in anon_uids
         assert [r['review'] for r in anon] == ['Example review', 'Another review']
 
         with patch.object(apps, '_resolve_optional_viewer_uid', return_value='reviewer-a'):
             self_view = apps.app_reviews('fixture')
-        assert [r['uid'] for r in self_view] == ['reviewer-a', '']
+        assert self_view[0]['uid'] == 'reviewer-a'
+        assert self_view[1]['uid'] == anon_uids[1]
 
         with patch.object(apps, '_resolve_optional_viewer_uid', return_value='owner'):
             owner_view = apps.app_reviews('fixture')
