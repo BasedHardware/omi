@@ -845,10 +845,8 @@ async def _execute_route(
     raise GatewayInvalidRouteConfigError(f'route {route.route_artifact_id} has no provider refs')
 
 
-def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason, rejected: bool) -> None:
+def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason) -> None:
     FLEX_FIRST_TOTAL.labels(lane_id=lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
-    if rejected:
-        flex_admission.gate.fallbacks += 1
     FLEX_FALLBACK_REASON_TOTAL.labels(
         lane_id=lane_id,
         reason=reason_label(ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason),
@@ -932,7 +930,7 @@ async def _attempt_provider(
                 # Only a confirmed 429 can schedule another scoped attempt.
                 # Admission or remaining slack may have changed during backoff.
                 if flex_attempts:
-                    _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429, True)
+                    _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429)
                 flex_deadline = None
         if flex_attempt:
             flex_attempts += 1
@@ -1007,6 +1005,10 @@ async def _attempt_provider(
                 )
             rejected = exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID and exc.upstream_http_status == 429
             if flex_attempt:
+                # Count every confirmed Flex HTTP 429 against the <5% fleet admission gate
+                # when it occurs, even if a subsequent Flex retry succeeds.
+                if rejected:
+                    flex_admission.gate.fallbacks += 1
                 if single_dispatch_flex:
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
@@ -1049,7 +1051,7 @@ async def _attempt_provider(
                         else ConvStructureFlexFallbackReason.OTHER
                     )
                 )
-                _record_flex_fallback(route.lane_id, reason, rejected)
+                _record_flex_fallback(route.lane_id, reason)
                 continue
             if error.failure_class not in RETRYABLE_PROVIDER_FAILURE_CLASSES:
                 return None, error

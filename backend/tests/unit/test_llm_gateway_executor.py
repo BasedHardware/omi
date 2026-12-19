@@ -1415,7 +1415,8 @@ async def test_background_flex_retries_within_shared_budget(monkeypatch, lane, b
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
     )
 
-    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (2, 0)
+    # Every confirmed Flex HTTP 429 counts against the <5% admission gate even when the Flex retry succeeds.
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (2, 1)
     assert slept == [2]
     assert [call.request['service_tier'] for call in provider.calls] == ['flex', 'flex']
     assert [call.timeout_ms for call in provider.calls] == pytest.approx([flex_ms, flex_ms - 2_000], abs=1)
@@ -1442,7 +1443,7 @@ async def test_background_flex_preserves_standard_reserve_after_rejections(
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
     )
-    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (expected_flex_calls, 1)
+    assert (flex_admission.gate.attempts, flex_admission.gate.fallbacks) == (expected_flex_calls, expected_flex_calls)
     assert slept == ([2] if expected_flex_calls == 2 else [])
     assert [call.request.get('service_tier') for call in provider.calls] == ['flex'] * expected_flex_calls + [None]
     assert provider.calls[-1].timeout_ms >= 45_000
