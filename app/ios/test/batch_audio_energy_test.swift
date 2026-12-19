@@ -27,6 +27,7 @@ struct BatchAudioEnergyTests {
         try testCapturePolicyAdmission()
         try testProcessMuteLatch()
         try testIngressPolicyDecodeEconomy()
+        try testSharedPolicyDecodeMemo()
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
         try testSilentDeviceClosesTheFile()
@@ -155,6 +156,42 @@ struct BatchAudioEnergyTests {
             let cached = measure(decoder)
             print("POLICY_BENCHMARK iterations=\(iterations) uncached_seconds=\(uncached) cached_seconds=\(cached)")
         }
+    }
+
+    // Callers without a decoder (writer, connect gate) share one process memo:
+    // an identical raw string skips the decode, any change decodes again, and
+    // malformed, non-string, oversized and absent values stay fail-closed.
+    static func testSharedPolicyDecodeMemo() throws {
+        let defaults = UserDefaults(suiteName: "shared-decode-\(UUID().uuidString)")!
+        CaptureAdmissionPolicy.resetProcessLatchForTesting()
+        defer { CaptureAdmissionPolicy.resetProcessLatchForTesting() }
+        let open = "{\"version\":1,\"revision\":7,\"muted\":false}"
+        defaults.set(open, forKey: CaptureAdmissionPolicy.defaultsKey)
+        for _ in 0..<10_000 {
+            check(CaptureAdmissionPolicy.load(from: defaults) == .init(muted: false, revision: 7))
+        }
+        check(CaptureAdmissionPolicy.sharedDecodeCountForTesting() == 1)
+        defaults.set("{\"version\":1,\"revision\":7,\"muted\":true}", forKey: CaptureAdmissionPolicy.defaultsKey)
+        check(CaptureAdmissionPolicy.load(from: defaults).muted)
+        check(CaptureAdmissionPolicy.sharedDecodeCountForTesting() == 2)
+        for value: Any in ["{broken", "{\"version\":2,\"revision\":8,\"muted\":false}", 123, String(repeating: "x", count: 4097)] {
+            defaults.set(value, forKey: CaptureAdmissionPolicy.defaultsKey)
+            check(CaptureAdmissionPolicy.load(from: defaults).muted)
+            check(CaptureAdmissionPolicy.load(from: defaults).muted)
+        }
+        defaults.removeObject(forKey: CaptureAdmissionPolicy.defaultsKey)
+        defaults.set(true, forKey: "flutter.deviceMuted")
+        check(CaptureAdmissionPolicy.load(from: defaults).muted)
+        defaults.set(false, forKey: "flutter.deviceMuted")
+        check(!CaptureAdmissionPolicy.load(from: defaults).muted)
+        let before = CaptureAdmissionPolicy.sharedDecodeCountForTesting()
+        defaults.set(open, forKey: CaptureAdmissionPolicy.defaultsKey)
+        check(CaptureAdmissionPolicy.load(from: defaults) == .init(muted: false, revision: 7))
+        check(CaptureAdmissionPolicy.load(from: defaults) == .init(muted: false, revision: 7))
+        check(CaptureAdmissionPolicy.sharedDecodeCountForTesting() == before + 1)
+        // The deny-only process latch still wins over a cached open policy.
+        check(CaptureAdmissionPolicy.applyProcessUpdate(muted: true, revision: 8, defaults: defaults) == .applied)
+        check(CaptureAdmissionPolicy.load(from: defaults) == .init(muted: true, revision: 8))
     }
 
     private struct CapturePolicyFixture: Decodable {

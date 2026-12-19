@@ -85,6 +85,8 @@ from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
+from config import shopify_prepaid_grant as shopify_grant_config
+from utils import shopify_prepaid_grants
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
@@ -937,11 +939,13 @@ def set_memory_summary_rating(
     '/v1/users/analytics/memory_summary',
     tags=['v1'],
     response_model=MemorySummaryRatingResponse,
-    dependencies=[Depends(auth.get_current_user_uid)],
 )
-def get_memory_summary_rating(memory_id: str):
+def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_current_user_uid)):
     rating = get_conversation_summary_rating_score(memory_id)
-    if not rating:
+    if not rating or rating.get('uid') != uid:
+        return {'has_rating': False}
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
+    if owner_record is None or owner_record.get('deleted'):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 
@@ -964,7 +968,9 @@ def set_chat_message_analytics(
         reason: Optional reason for thumbs down. Enum keys only.
     """
     rating_value = None if value == 0 else value
-    snapshot = chat_db.update_message_rating(uid, message_id, rating_value) or {}
+    snapshot = chat_db.update_message_rating(uid, message_id, rating_value)
+    if snapshot is None:
+        return {'status': 'ok'}
     triage = extract_rating_triage_fields(snapshot)
     normalized_reason = normalize_rating_reason(reason)
     app_version = (x_app_version or '').strip()[:64] or None
@@ -1454,8 +1460,31 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+        if await _auto_claim_shopify_grant(uid, response):
+            already_read.clear()
+            response = await _user_subscription_response(
+                uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
+            )
     await read_billing_db(_attach_subscription_allowance, response, uid, x_app_platform, x_app_build, already_read)
     return response, already_read
+
+
+async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse) -> bool:
+    """Claim a Shopify prepaid month bought with this user's verified email. Off: no read at all.
+
+    Fails open: any error logs a warning and the normal subscription response is returned."""
+    if shopify_grant_config.mode() == 'off' or response.subscription.plan != PlanType.basic:
+        return False
+    try:
+        claimed = await run_blocking(db_executor, shopify_prepaid_grants.auto_claim_for_user, uid)
+    except Exception as error:  # noqa: BLE001 - never break the subscription route
+        logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
+        return False
+    if claimed:
+        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
+        # logs and swallows its own errors.
+        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
+    return claimed
 
 
 def _attach_subscription_allowance(
@@ -2115,7 +2144,9 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2508,7 +2539,9 @@ def regenerate_daily_summary(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
@@ -3080,6 +3113,8 @@ class DevicePairingStateResponse(BaseModel):
     first_paired_at: Optional[str] = None
     first_device_paired_at: Optional[str] = None
     account_created_at: Optional[str] = None
+    is_first_time_buyer: Optional[bool] = None
+    first_pairing_seen_at: Optional[str] = None
 
 
 @router.post(

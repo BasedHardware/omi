@@ -35,6 +35,7 @@ type sessionRuntime struct {
 	privacy sessionprivacy.Store
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
+	custody *custodyCollector
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
@@ -78,6 +79,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
+	custody := newCustodyCollector(store, clock.System{})
+	registry.MustRegister(custody)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
 		Help: "External Go Batch custody failures observed by workerd.",
@@ -97,7 +100,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	vendors := sessionVendors(s, registry, &gpu, logger)
+	vendors := sessionVendors(s, registry, &gpu, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
@@ -131,18 +134,18 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
+	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
-func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger) map[session.Route]sessionVendor {
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu)
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
-	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, count429[session.Soniox])
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, staging, count429[session.Soniox])
 	return vendors
 }
 
@@ -181,7 +184,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
 		releases.WithLabelValues(state)
 	}
-	registry.MustRegister(operations, intakes, units, steps, completed, releases, newCustodyCollector(store, clock.System{}))
+	registry.MustRegister(operations, intakes, units, steps, completed, releases)
 	return operations, intakes, steps, releases
 }
 
@@ -274,7 +277,11 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
+		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
+	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
 			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)

@@ -8,6 +8,7 @@ import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import payment
 
@@ -31,7 +32,7 @@ def price(pid, amount, interval):
 
 
 @pytest.fixture
-def case(monkeypatch):
+def case(subscription_locks, monkeypatch):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', MONTH)
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', YEAR)
     monkeypatch.setenv('STRIPE_OPERATOR_MONTHLY_PRICE_ID', OPERATOR_MONTH)
@@ -105,6 +106,7 @@ def case(monkeypatch):
     ]:
         monkeypatch.setattr(owner, name, Mock())
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
+    monkeypatch.setattr(payment.redemptions_db, 'get', lambda promo_id: None)
     monkeypatch.setattr(payment.omi_flags, 'snapshot', lambda: payment.omi_flags.Snapshot(version=1, rules={}))
     arms = {}
     monkeypatch.setattr(payment.omi_flags, 'resolve', lambda key, uid: None)

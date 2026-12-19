@@ -14188,16 +14188,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Φτάσατε το όριο αυτού του μήνα. Οι εγγραφές σας έχουν αποθηκευτεί και θα απομαγνητοφωνηθούν αφού το όριό σας μηδενιστεί στις $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Οι νέες εγγραφές θα απομαγνητοφωνηθούν σε αυτό το τηλέφωνο. Οι εγγραφές σε αναμονή θα απομαγνητοφωνηθούν αφού το όριό σας μηδενιστεί στις $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Εγγραφή, $time';
   }
@@ -14219,18 +14209,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Απομαγνητοφώνηση αφού το όριο μηδενιστεί στις $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration σε αναμονή';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Απομαγνητοφωνείται αφού το όριο μηδενιστεί στις $date';
   }
 
   @override
@@ -15817,19 +15797,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get batteryRestartToRefresh => 'Κάντε επανεκκίνηση του Omi για να ανανεωθεί η ένδειξη';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Θα επεξεργαστούν στις $date όταν ανανεωθούν τα λεπτά σας';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ή επεξεργαστείτε τα αμέσως με μια αναβάθμιση προγράμματος';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Επεξεργασία στις $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
 
   @override
@@ -16626,21 +16593,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date. Επεξεργαστείτε την τώρα με τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Λήψη μόνο κατά τη φόρτιση';
@@ -17713,4 +17665,32 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Το ιστορικό σύνδεσης δεν είναι διαθέσιμο';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Δεν βρέθηκε ενεργό πλάνο. Περιλαμβάνει η αγορά σας το Pro; Ελέγξτε το email της παραγγελίας για σύνδεσμο ή κωδικό.';
+
+  @override
+  String get restoreEnterCode => 'Εισαγωγή κωδικού';
+
+  @override
+  String get shopifyClaimUsed => 'Αυτή η προσφορά έχει ήδη εξαργυρωθεί.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Έχετε ήδη ενεργό πλάνο.';
+
+  @override
+  String get shopifyClaimRevoked => 'Αυτή η προσφορά δεν είναι πλέον διαθέσιμη.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Αυτός ο σύνδεσμος δεν είναι έγκυρος. Ελέγξτε το email της παραγγελίας για τον αρχικό σύνδεσμο.';
+
+  @override
+  String get shopifyClaimFailed => 'Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Το Omi Pro είναι ενεργό έως $date.';
+  }
 }

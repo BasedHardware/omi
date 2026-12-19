@@ -5,34 +5,56 @@ Parses Limitless lifelog exports and creates Omi conversations.
 Uses "light import" mode - no AI processing, just stores the data directly.
 """
 
+import asyncio
+import logging
 import os
 import re
-import uuid
+import threading
+import time
 import traceback
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Tuple, Optional
-from zipfile import ZipFile
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from zipfile import BadZipFile, ZipFile
+
+from google.cloud.exceptions import NotFound as BlobNotFound
 
 import database.conversations as conversations_db
 import database.import_jobs as import_jobs_db
 from database.document_ids import document_id_from_seed
 from models.conversation import AppResult, Conversation
 from models.conversation_enums import CategoryEnum, ConversationSource, ConversationStatus
-from models.structured import Structured
 from models.import_job import ImportJob, ImportJobStatus, ImportSourceType
+from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
+from utils import cloud_tasks
+from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.projection_payload import omit_null_processing_state
+from utils.executors import db_executor, run_blocking, storage_executor, submit_with_context
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
     NotificationIntent,
     NotificationKind,
     dispatch_notification,
 )
-from utils.conversations import lifecycle as lifecycle_service
-from utils.conversations.projection_payload import omit_null_processing_state
-import logging
+from utils.other import storage
 
 logger = logging.getLogger(__name__)
+
+TEMP_DIR = '_temp'
+LIMITLESS_LEASE_SECONDS = 300
+LIMITLESS_CHUNK_MAX_FILES = 200
+LIMITLESS_CHUNK_MAX_SECONDS = 45.0
+ARCHIVE_MISSING_ERROR = 'Import archive is no longer available. Please re-upload your export to continue.'
+
+
+class LimitlessArchiveMissingError(Exception):
+    """Non-retryable error when a staged import archive cannot be found or read."""
+
+
+class LimitlessTransientError(Exception):
+    """Retryable infrastructure error (e.g., GCS download or Cloud Tasks enqueue failure)."""
 
 
 def _notify_import_job(uid: str, job_id: str, title: str, body: str, data: Dict[str, str]) -> None:
@@ -294,58 +316,731 @@ def _job_cancelled(job_id: str) -> bool:
     return current is None or current.get('status') == ImportJobStatus.cancelled.value
 
 
+def _chunk_max_files() -> int:
+    raw = os.getenv('LIMITLESS_CHUNK_MAX_FILES', '').strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return LIMITLESS_CHUNK_MAX_FILES
+
+
+def _chunk_max_seconds() -> float:
+    raw = os.getenv('LIMITLESS_CHUNK_MAX_SECONDS', '').strip()
+    if raw:
+        try:
+            return max(0.01, float(raw))
+        except ValueError:
+            pass
+    return LIMITLESS_CHUNK_MAX_SECONDS
+
+
+def _open_limitless_archive(zip_path: str) -> Tuple[ZipFile, int, int, List[str]]:
+    """Open ZIP archive and return (zf, all_files_count, md_files_count, sorted_lifelog_files)."""
+    zf = ZipFile(zip_path, 'r')
+    try:
+        all_files = [name for name in zf.namelist() if not _is_macos_archive_metadata(name)]
+        lifelog_files = sorted(
+            name
+            for name in all_files
+            if ('lifelogs/' in name or name.startswith('lifelogs'))
+            and name.endswith('.md')
+            and '__MACOSX' not in name
+            and not Path(name).name.startswith('.')
+        )
+        md_files = [name for name in all_files if name.endswith('.md')]
+        return zf, len(all_files), len(md_files), lifelog_files
+    except Exception:
+        zf.close()
+        raise
+
+
+def _import_single_lifelog(zf: ZipFile, lifelog_path: str, uid: str, language_code: str) -> str:
+    """Read, parse, and persist one lifelog entry; returns 'created', 'skipped', or 'empty'."""
+    content = zf.read(lifelog_path).decode('utf-8')
+    filename = Path(lifelog_path).name
+
+    started_at, segments, title, plain_summary, formatted_summary = parse_lifelog_md(content, filename)
+    if not segments:
+        return 'empty'
+
+    conversation_id = conversation_id_for_lifelog(uid, lifelog_path, started_at=started_at)
+
+    if segments and started_at:
+        last_segment_end = max(seg.end for seg in segments)
+        finished_at = datetime.fromtimestamp(started_at.timestamp() + last_segment_end, tz=timezone.utc)
+    else:
+        finished_at = started_at or datetime.now(timezone.utc)
+
+    source_started_at = started_at
+    if not started_at:
+        started_at = datetime.now(timezone.utc)
+
+    overview = plain_summary if plain_summary else _create_overview_from_transcript(segments)
+
+    apps_results: List[AppResult] = []
+    if formatted_summary:
+        apps_results.append(AppResult(app_id='01KBTYQAZSQFRZ809BQ46HW76M', content=formatted_summary))
+
+    structured = Structured(
+        title=title or 'Imported Conversation',
+        overview=overview,
+        emoji='💬',
+        category=CategoryEnum.other,
+        action_items=[],
+        events=[],
+    )
+
+    conversation = Conversation(
+        id=conversation_id,
+        created_at=started_at,
+        started_at=started_at,
+        finished_at=finished_at,
+        source=ConversationSource.limitless,
+        language=language_code,
+        structured=structured,
+        transcript_segments=segments,
+        apps_results=apps_results,
+        status=ConversationStatus.completed,
+        discarded=False,
+        imported=True,
+    )
+
+    legacy_id = find_legacy_limitless_conversation_id(uid, source_started_at) if source_started_at else None
+    if legacy_id and legacy_id != conversation_id:
+        logger.info("[Limitless Import] Skipped already-imported lifelog")
+        return 'skipped'
+    if lifecycle_service.persist_imported_conversation(uid, omit_null_processing_state(conversation.model_dump())):
+        return 'created'
+    logger.info("[Limitless Import] Skipped already-imported lifelog")
+    return 'skipped'
+
+
+def _notify_completion_or_failure(
+    uid: str,
+    job_id: str,
+    final_status: str,
+    conversations_created: int,
+    conversations_skipped: int,
+    error_count: int,
+    error_msg: Optional[str],
+) -> None:
+    if final_status == ImportJobStatus.completed.value:
+        complete_body = f"Successfully imported {conversations_created} conversations from your Limitless data."
+        if conversations_skipped:
+            complete_body = (
+                f"Imported {conversations_created} new conversations "
+                f"({conversations_skipped} already imported) from your Limitless data."
+            )
+        if error_count:
+            complete_body += f" {error_count} file(s) could not be processed."
+        _notify_import_job(
+            uid,
+            job_id,
+            "Limitless Import Complete! 🎉",
+            complete_body,
+            {
+                'type': 'import_complete',
+                'job_id': job_id,
+                'conversations_created': str(conversations_created),
+                'conversations_skipped': str(conversations_skipped),
+            },
+        )
+    else:
+        _notify_import_job(
+            uid,
+            job_id,
+            "Limitless Import Failed",
+            error_msg or "There was an error importing your data. Please try again.",
+            {'type': 'import_failed', 'job_id': job_id},
+        )
+
+
+def _fail_limitless_job(
+    uid: str,
+    job_id: str,
+    message: str,
+    *,
+    worker_id: Optional[str] = None,
+    notify: bool = True,
+) -> bool:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    applied = import_jobs_db.update_import_job_unless_cancelled(
+        job_id,
+        {
+            'status': ImportJobStatus.failed.value,
+            'error': message,
+            'completed_at': now_iso,
+            'heartbeat_at': now_iso,
+        },
+        worker_id=worker_id,
+    )
+    if applied and notify:
+        _notify_import_job(
+            uid,
+            job_id,
+            "Limitless Import Failed",
+            message or "There was an error importing your data. Please try again.",
+            {'type': 'import_failed', 'job_id': job_id},
+        )
+    return applied
+
+
+class _Settlement:
+    """Ensure only one terminal settlement write runs on a job (normal finish vs shutdown cancel)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._claimed = False
+
+    def run(self, write: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            if self._claimed:
+                return None
+            self._claimed = True
+        try:
+            return write(*args, **kwargs)
+        except BaseException:
+            with self._lock:
+                self._claimed = False
+            raise
+
+
+def _cleanup_archive_files(
+    zf: Optional[ZipFile],
+    local_zip_path: Optional[str],
+    upload_bucket: Optional[str],
+    upload_blob: Optional[str],
+    *,
+    delete_local: bool,
+    delete_remote: bool,
+) -> None:
+    try:
+        if zf is not None:
+            zf.close()
+    except Exception:
+        pass
+    if delete_local and local_zip_path:
+        try:
+            if os.path.exists(local_zip_path):
+                os.remove(local_zip_path)
+        except OSError as exc:
+            logger.error("Failed to clean up ZIP file %s: %s", local_zip_path, type(exc).__name__)
+    if delete_remote and upload_bucket and upload_blob:
+        storage.delete_import_archive(upload_bucket, upload_blob)
+
+
+def _download_staged_archive(upload_bucket: str, upload_blob: str, local_path: str) -> None:
+    try:
+        storage.download_import_archive(upload_bucket, upload_blob, local_path)
+    except BlobNotFound as exc:
+        raise LimitlessArchiveMissingError(ARCHIVE_MISSING_ERROR) from exc
+    except Exception as exc:
+        raise LimitlessTransientError(f'Failed to download import archive: {type(exc).__name__}') from exc
+
+
+def _release_chunk_lease_safe(job_id: str, worker_id: str, *, firestore_client: Any = None) -> None:
+    try:
+        import_jobs_db.release_import_job_lease(job_id, worker_id, firestore_client=firestore_client)
+    except Exception as exc:
+        logger.warning('Limitless lease release failed job_id=%s error_class=%s', job_id, type(exc).__name__)
+
+
+def _settle_cancelled_counts(
+    job_id: str,
+    worker_id: str,
+    processed_files: int,
+    cursor_index: int,
+    conversations_created: int,
+    conversations_skipped: int,
+    error_count: int,
+    first_error: Optional[str],
+) -> bool:
+    try:
+        return bool(
+            import_jobs_db.settle_import_job_cancellation(
+                job_id,
+                worker_id,
+                {
+                    'processed_files': processed_files,
+                    'cursor_index': cursor_index,
+                    'conversations_created': conversations_created,
+                    'conversations_skipped': conversations_skipped,
+                    'error_count': error_count,
+                    'first_error': first_error,
+                    'heartbeat_at': datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        )
+    except Exception as exc:
+        logger.warning(
+            'Limitless cancellation acknowledgement failed job_id=%s error_class=%s', job_id, type(exc).__name__
+        )
+        return False
+
+
+async def _run_limitless_job(
+    job_id: str,
+    *,
+    mode: Literal['chunk', 'inline'],
+    local_zip_path: Optional[str] = None,
+    allow_lease_takeover: bool = True,
+    max_files: Optional[int] = None,
+    max_seconds: Optional[float] = None,
+    firestore_client: Any = None,
+) -> Dict[str, Any]:
+    """Shared resumable coordinator for Cloud Tasks chunked mode and inline async mode."""
+    worker_id = str(uuid.uuid4())
+    zf: Optional[ZipFile] = None
+    claimed_job: Optional[Dict[str, Any]] = None
+    uid = ''
+    upload_bucket: Optional[str] = None
+    upload_blob: Optional[str] = None
+    resolved_zip_path = local_zip_path
+    downloaded_for_chunk = False
+    chunk_handed_off = False
+    interrupted = False
+    terminal_reached = False
+    cursor_index = 0
+    processed_files = 0
+    conversations_created = 0
+    conversations_skipped = 0
+    error_count = 0
+    first_error: Optional[str] = None
+    settlement = _Settlement()
+
+    chunk_file_limit = max_files if max_files is not None else _chunk_max_files()
+    chunk_time_limit = max_seconds if max_seconds is not None else _chunk_max_seconds()
+
+    try:
+        claimed_job = await run_blocking(
+            db_executor,
+            import_jobs_db.claim_import_job_for_processing,
+            job_id,
+            worker_id,
+            lease_seconds=LIMITLESS_LEASE_SECONDS,
+            allow_lease_takeover=allow_lease_takeover,
+            firestore_client=firestore_client,
+        )
+        if claimed_job is None:
+            if mode == 'chunk' or allow_lease_takeover:
+                settled_cancelled = await run_blocking(
+                    db_executor,
+                    import_jobs_db.settle_expired_cancelled_import_job,
+                    job_id,
+                    firestore_client=firestore_client,
+                )
+                if settled_cancelled is not None:
+                    upload_bucket = settled_cancelled.get('upload_bucket')
+                    upload_blob = settled_cancelled.get('upload_blob')
+                    terminal_reached = True
+                    return {'status': 'cancelled'}
+            return {'status': 'skipped'}
+
+        uid = str(claimed_job.get('uid') or '')
+        language_code = str(claimed_job.get('language_code') or 'en')
+        upload_bucket = claimed_job.get('upload_bucket')
+        upload_blob = claimed_job.get('upload_blob')
+        cursor_index = int(claimed_job.get('cursor_index') or 0)
+        processed_files = int(claimed_job.get('processed_files') or 0)
+        conversations_created = int(claimed_job.get('conversations_created') or 0)
+        conversations_skipped = int(claimed_job.get('conversations_skipped') or 0)
+        error_count = int(claimed_job.get('error_count') or 0)
+        first_error = claimed_job.get('first_error')
+
+        if not resolved_zip_path or not os.path.exists(resolved_zip_path):
+            if not upload_bucket or not upload_blob:
+                raise LimitlessArchiveMissingError(ARCHIVE_MISSING_ERROR)
+            os.makedirs(TEMP_DIR, exist_ok=True)
+            resolved_zip_path = os.path.join(TEMP_DIR, f'{job_id}_{worker_id}.zip')
+            await run_blocking(
+                storage_executor, _download_staged_archive, upload_bucket, upload_blob, resolved_zip_path
+            )
+            downloaded_for_chunk = True
+
+        try:
+            zf, all_files_count, md_files_count, lifelog_files = await run_blocking(
+                storage_executor, _open_limitless_archive, resolved_zip_path
+            )
+        except BadZipFile as exc:
+            raise LimitlessArchiveMissingError('The uploaded file is not a valid ZIP archive.') from exc
+
+        total_files = len(lifelog_files)
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        lease_expires_iso = (now_dt + timedelta(seconds=LIMITLESS_LEASE_SECONDS)).isoformat()
+
+        if claimed_job.get('total_files') != total_files:
+            if not await run_blocking(
+                db_executor,
+                import_jobs_db.update_import_job_unless_cancelled,
+                job_id,
+                {'total_files': total_files, 'heartbeat_at': now_iso, 'lease_expires_at': lease_expires_iso},
+                worker_id=worker_id,
+            ):
+                return {'status': 'cancelled'}
+
+        if total_files == 0:
+            err = (
+                f'No lifelog files found in ZIP. Found {all_files_count} total entries, '
+                f'{md_files_count} .md files. Expected files in lifelogs/ folder.'
+            )
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor,
+                    settlement.run,
+                    _fail_limitless_job,
+                    uid,
+                    job_id,
+                    err,
+                    worker_id=worker_id,
+                    notify=False,
+                )
+            )
+            return {'status': 'failed'}
+
+        while cursor_index < total_files:
+            chunk_start = time.monotonic()
+            files_in_chunk = 0
+            while cursor_index < total_files:
+                if files_in_chunk >= chunk_file_limit or (
+                    files_in_chunk > 0 and (time.monotonic() - chunk_start) >= chunk_time_limit
+                ):
+                    break
+
+                if files_in_chunk % 10 == 0:
+                    if await run_blocking(db_executor, _job_cancelled, job_id):
+                        return {'status': 'cancelled'}
+
+                lifelog_path = lifelog_files[cursor_index]
+                try:
+                    outcome = await run_blocking(
+                        storage_executor, _import_single_lifelog, zf, lifelog_path, uid, language_code
+                    )
+                    if outcome == 'created':
+                        conversations_created += 1
+                    elif outcome == 'skipped':
+                        conversations_skipped += 1
+                except Exception as exc:
+                    error_msg = f"Error processing {lifelog_path}: {str(exc)}"
+                    logger.info(error_msg)
+                    error_count += 1
+                    if first_error is None:
+                        first_error = error_msg
+
+                cursor_index += 1
+                processed_files += 1
+                files_in_chunk += 1
+
+                if processed_files % 10 == 0 and cursor_index < total_files:
+                    now_dt = datetime.now(timezone.utc)
+                    progress_updates = {
+                        'processed_files': processed_files,
+                        'cursor_index': cursor_index,
+                        'conversations_created': conversations_created,
+                        'conversations_skipped': conversations_skipped,
+                        'error_count': error_count,
+                        'first_error': first_error,
+                        'heartbeat_at': now_dt.isoformat(),
+                        'lease_expires_at': (now_dt + timedelta(seconds=LIMITLESS_LEASE_SECONDS)).isoformat(),
+                    }
+                    if not await run_blocking(
+                        db_executor,
+                        import_jobs_db.update_import_job_unless_cancelled,
+                        job_id,
+                        progress_updates,
+                        worker_id=worker_id,
+                    ):
+                        return {'status': 'cancelled'}
+
+            if cursor_index < total_files:
+                now_dt = datetime.now(timezone.utc)
+                now_iso = now_dt.isoformat()
+                next_lease = (
+                    now_iso if mode == 'chunk' else (now_dt + timedelta(seconds=LIMITLESS_LEASE_SECONDS)).isoformat()
+                )
+                boundary_updates = {
+                    'processed_files': processed_files,
+                    'cursor_index': cursor_index,
+                    'conversations_created': conversations_created,
+                    'conversations_skipped': conversations_skipped,
+                    'error_count': error_count,
+                    'first_error': first_error,
+                    'heartbeat_at': now_iso,
+                    'lease_expires_at': next_lease,
+                }
+                if not await run_blocking(
+                    db_executor,
+                    import_jobs_db.update_import_job_unless_cancelled,
+                    job_id,
+                    boundary_updates,
+                    worker_id=worker_id,
+                ):
+                    return {'status': 'cancelled'}
+                if mode == 'chunk':
+                    try:
+                        await run_blocking(db_executor, cloud_tasks.enqueue_limitless_import_task, job_id, cursor_index)
+                    except Exception as exc:
+                        raise LimitlessTransientError(
+                            f'Failed to enqueue continuation task: {type(exc).__name__}'
+                        ) from exc
+                    chunk_handed_off = True
+                    return {
+                        'status': 'chunk_enqueued',
+                        'cursor_index': cursor_index,
+                        'processed_files': processed_files,
+                        'conversations_created': conversations_created,
+                        'conversations_skipped': conversations_skipped,
+                    }
+                await asyncio.sleep(0)
+
+        if await run_blocking(db_executor, _job_cancelled, job_id):
+            return {'status': 'cancelled'}
+
+        final_status = ImportJobStatus.completed.value
+        error_msg: Optional[str] = None
+        if error_count > 0:
+            if conversations_created == 0 and conversations_skipped == 0:
+                final_status = ImportJobStatus.failed.value
+                error_msg = f"All files failed to process. First error: {first_error}"
+            else:
+                error_msg = f"{error_count} files failed to process"
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        completed_updates = {
+            'status': final_status,
+            'completed_at': now_iso,
+            'heartbeat_at': now_iso,
+            'error': error_msg,
+            'processed_files': processed_files,
+            'cursor_index': cursor_index,
+            'conversations_created': conversations_created,
+            'conversations_skipped': conversations_skipped,
+            'error_count': error_count,
+            'first_error': first_error,
+        }
+        if not await run_blocking(
+            db_executor,
+            settlement.run,
+            import_jobs_db.update_import_job_unless_cancelled,
+            job_id,
+            completed_updates,
+            worker_id=worker_id,
+        ):
+            return {'status': 'cancelled'}
+
+        terminal_reached = True
+        await run_blocking(
+            db_executor,
+            _notify_completion_or_failure,
+            uid,
+            job_id,
+            final_status,
+            conversations_created,
+            conversations_skipped,
+            error_count,
+            error_msg,
+        )
+        return {
+            'status': final_status,
+            'cursor_index': cursor_index,
+            'processed_files': processed_files,
+            'conversations_created': conversations_created,
+            'conversations_skipped': conversations_skipped,
+        }
+
+    except asyncio.CancelledError:
+        interrupted = True
+        if claimed_job is not None and mode == 'inline':
+            try:
+                terminal_reached = bool(
+                    await run_blocking(
+                        db_executor,
+                        settlement.run,
+                        _fail_limitless_job,
+                        uid,
+                        job_id,
+                        import_jobs_db.STALE_IMPORT_JOB_ERROR,
+                        worker_id=worker_id,
+                        notify=False,
+                    )
+                )
+            except asyncio.CancelledError:
+                terminal_reached = bool(
+                    await run_blocking(
+                        db_executor,
+                        settlement.run,
+                        _fail_limitless_job,
+                        uid,
+                        job_id,
+                        import_jobs_db.STALE_IMPORT_JOB_ERROR,
+                        worker_id=worker_id,
+                        notify=False,
+                    )
+                )
+        elif claimed_job is not None and mode == 'chunk' and not chunk_handed_off:
+            try:
+                await run_blocking(
+                    db_executor,
+                    _release_chunk_lease_safe,
+                    job_id,
+                    worker_id,
+                    firestore_client=firestore_client,
+                )
+            except asyncio.CancelledError:
+                submit_with_context(
+                    db_executor,
+                    _release_chunk_lease_safe,
+                    job_id,
+                    worker_id,
+                    firestore_client=firestore_client,
+                )
+        raise
+    except LimitlessArchiveMissingError as exc:
+        if claimed_job is not None:
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+                )
+            )
+        return {'status': 'failed', 'error': str(exc)}
+    except LimitlessTransientError:
+        if claimed_job is not None and not chunk_handed_off:
+            await run_blocking(
+                db_executor,
+                _release_chunk_lease_safe,
+                job_id,
+                worker_id,
+                firestore_client=firestore_client,
+            )
+        raise
+    except Exception as exc:
+        logger.error("Import job %s failed: %s", job_id, str(exc))
+        traceback.print_exc()
+        if claimed_job is not None:
+            terminal_reached = bool(
+                await run_blocking(
+                    db_executor, settlement.run, _fail_limitless_job, uid, job_id, str(exc), worker_id=worker_id
+                )
+            )
+        return {'status': 'failed', 'error': str(exc)}
+    finally:
+        if claimed_job is not None and not interrupted and not chunk_handed_off:
+            cancelled_settled = bool(
+                await run_blocking(
+                    db_executor,
+                    _settle_cancelled_counts,
+                    job_id,
+                    worker_id,
+                    processed_files,
+                    cursor_index,
+                    conversations_created,
+                    conversations_skipped,
+                    error_count,
+                    first_error,
+                )
+            )
+            if cancelled_settled:
+                terminal_reached = True
+        delete_local = bool(
+            downloaded_for_chunk
+            or claimed_job is not None
+            or await run_blocking(db_executor, import_jobs_db.unclaimed_import_upload_can_be_released, job_id)
+        )
+        delete_remote = bool(terminal_reached and not chunk_handed_off)
+        await run_blocking(
+            storage_executor,
+            _cleanup_archive_files,
+            zf,
+            resolved_zip_path,
+            upload_bucket,
+            upload_blob,
+            delete_local=delete_local,
+            delete_remote=delete_remote,
+        )
+
+
+async def run_limitless_import_chunk(
+    job_id: str,
+    *,
+    local_zip_path: Optional[str] = None,
+    allow_lease_takeover: bool = True,
+    max_files: Optional[int] = None,
+    max_seconds: Optional[float] = None,
+    firestore_client: Any = None,
+) -> Dict[str, Any]:
+    """Process one resumable chunk of a Limitless import job (Cloud Tasks worker)."""
+    return await _run_limitless_job(
+        job_id,
+        mode='chunk',
+        local_zip_path=local_zip_path,
+        allow_lease_takeover=allow_lease_takeover,
+        max_files=max_files,
+        max_seconds=max_seconds,
+        firestore_client=firestore_client,
+    )
+
+
+async def run_limitless_import_background(
+    job_id: str,
+    uid: str,
+    zip_path: str,
+    language_code: str = 'en',
+    *,
+    max_files: Optional[int] = None,
+    max_seconds: Optional[float] = None,
+    firestore_client: Any = None,
+) -> Dict[str, Any]:
+    """Async coordinator for inline background Limitless import when Cloud Tasks is disabled."""
+    return await _run_limitless_job(
+        job_id,
+        mode='inline',
+        local_zip_path=zip_path,
+        allow_lease_takeover=False,
+        max_files=max_files,
+        max_seconds=max_seconds,
+        firestore_client=firestore_client,
+    )
+
+
 def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code: str = 'en') -> None:
     """
-    Background worker to process a Limitless ZIP export using LIGHT IMPORT mode.
+    Synchronous Limitless ZIP export processor (light import mode).
 
-    Light import mode:
-    - Uses the title directly from the Limitless markdown
-    - Creates a simple overview from the transcript (no AI)
-    - Skips AI processing (no memories, trends, action items, apps)
-    - Just stores the conversation with transcript
-
-    This makes imports almost instant (~0.1 sec per file instead of ~7 sec).
-
-    Args:
-        job_id: The import job ID
-        uid: User ID
-        zip_path: Path to the uploaded ZIP file
-        language_code: Language code for conversation processing
+    Preserved for direct synchronous callers and unit tests. Stamps ``heartbeat_at``
+    and sorts lifelog entries deterministically.
     """
     worker_id = str(uuid.uuid4())
     processed_files = conversations_created = conversations_skipped = 0
     claimed = False
     try:
-        # Atomically claim a pending job; cancellation and duplicate starts are final.
+        now_iso = datetime.now(timezone.utc).isoformat()
         if not import_jobs_db.update_import_job_unless_cancelled(
             job_id,
             {
                 'status': ImportJobStatus.processing.value,
-                'started_at': datetime.now(timezone.utc).isoformat(),
+                'started_at': now_iso,
+                'heartbeat_at': now_iso,
                 'worker_id': worker_id,
             },
         ):
             return
         claimed = True
 
-        # Open and scan the ZIP file
         with ZipFile(zip_path, 'r') as zf:
             all_files = [name for name in zf.namelist() if not _is_macos_archive_metadata(name)]
             logger.info(f"[Limitless Import] ZIP contains {len(all_files)} entries")
             logger.info(f"[Limitless Import] First 20 entries: {all_files[:20]}")
 
-            # Find all lifelog markdown files
-            # Handle both "lifelogs/..." and "something/lifelogs/..." structures.
-            # Skip macOS archive metadata (__MACOSX/ tree and AppleDouble "._name" files)
-            # that Finder's "Compress" adds alongside every real entry.
-            lifelog_files = [
+            lifelog_files = sorted(
                 name
                 for name in all_files
                 if ('lifelogs/' in name or name.startswith('lifelogs'))
                 and name.endswith('.md')
                 and '__MACOSX' not in name
                 and not Path(name).name.startswith('.')
-            ]
+            )
 
             logger.info(f"[Limitless Import] Found {len(lifelog_files)} lifelog files")
             if lifelog_files:
@@ -356,7 +1051,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 return
 
             if total_files == 0:
-                # Log more details about what we found
                 md_files = [name for name in all_files if name.endswith('.md')]
                 logger.info(f"[Limitless Import] Total .md files found: {len(md_files)}")
                 if md_files:
@@ -381,87 +1075,22 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 if _job_cancelled(job_id):
                     return
                 try:
-                    # Read and parse the lifelog
-                    content = zf.read(lifelog_path).decode('utf-8')
-                    filename = Path(lifelog_path).name
-
-                    started_at, segments, title, plain_summary, formatted_summary = parse_lifelog_md(content, filename)
-
-                    # Skip empty files
-                    if not segments:
+                    outcome = _import_single_lifelog(zf, lifelog_path, uid, language_code)
+                    if outcome == 'empty':
                         processed_files += 1
-                        import_jobs_db.update_import_job_unless_cancelled(job_id, {'processed_files': processed_files})
+                        import_jobs_db.update_import_job_unless_cancelled(
+                            job_id,
+                            {
+                                'processed_files': processed_files,
+                                'cursor_index': processed_files,
+                                'heartbeat_at': datetime.now(timezone.utc).isoformat(),
+                            },
+                        )
                         continue
-
-                    conversation_id = conversation_id_for_lifelog(uid, lifelog_path, started_at=started_at)
-
-                    # Calculate finished_at from last segment
-                    if segments and started_at:
-                        last_segment_end = max(seg.end for seg in segments)
-                        finished_at = datetime.fromtimestamp(started_at.timestamp() + last_segment_end, tz=timezone.utc)
-                    else:
-                        finished_at = started_at or datetime.now(timezone.utc)
-
-                    source_started_at = started_at
-                    if not started_at:
-                        started_at = datetime.now(timezone.utc)
-
-                    # Use plain summary (unformatted H2/H3 headers) for overview,
-                    # fall back to transcript excerpt if no headers found
-                    overview = plain_summary if plain_summary else _create_overview_from_transcript(segments)
-
-                    # Create apps_results with formatted markdown summary
-                    apps_results: List[AppResult] = []
-                    if formatted_summary:
-                        apps_results.append(AppResult(app_id='01KBTYQAZSQFRZ809BQ46HW76M', content=formatted_summary))
-
-                    # Create structured data directly (no AI)
-                    structured = Structured(
-                        title=title or 'Imported Conversation',
-                        overview=overview,
-                        emoji='💬',
-                        category=CategoryEnum.other,
-                        action_items=[],
-                        events=[],
-                    )
-
-                    # Create conversation object directly (no AI processing).
-                    conversation = Conversation(
-                        id=conversation_id,
-                        created_at=started_at,  # Use started_at as created_at for proper ordering
-                        started_at=started_at,
-                        finished_at=finished_at,
-                        source=ConversationSource.limitless,
-                        language=language_code,
-                        structured=structured,
-                        transcript_segments=segments,
-                        apps_results=apps_results,
-                        status=ConversationStatus.completed,
-                        discarded=False,
-                        imported=True,
-                    )
-
-                    # Create-if-absent so re-importing the same export skips lifelogs already
-                    # stored instead of overwriting them. This is atomic (Firestore create()),
-                    # so it never duplicates and never clobbers edits a user may have made to a
-                    # previously-imported conversation ("first import wins").
-                    # Before create, skip when a legacy random-UUID Limitless row already
-                    # exists at this started_at so the first post-upgrade re-import does
-                    # not insert a deterministic duplicate.
-                    legacy_id = (
-                        find_legacy_limitless_conversation_id(uid, source_started_at) if source_started_at else None
-                    )
-                    if legacy_id and legacy_id != conversation_id:
-                        conversations_skipped += 1
-                        logger.info("[Limitless Import] Skipped already-imported lifelog")
-                    elif lifecycle_service.persist_imported_conversation(
-                        uid, omit_null_processing_state(conversation.model_dump())
-                    ):
+                    if outcome == 'created':
                         conversations_created += 1
-                    else:
+                    elif outcome == 'skipped':
                         conversations_skipped += 1
-                        logger.info("[Limitless Import] Skipped already-imported lifelog")
-
                 except Exception as e:
                     error_msg = f"Error processing {lifelog_path}: {str(e)}"
                     logger.info(error_msg)
@@ -469,18 +1098,19 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
 
                 processed_files += 1
 
-                # Update progress every 10 files to reduce database writes
                 if processed_files % 10 == 0 or processed_files == total_files:
                     import_jobs_db.update_import_job_unless_cancelled(
                         job_id,
                         {
                             'processed_files': processed_files,
+                            'cursor_index': processed_files,
                             'conversations_created': conversations_created,
                             'conversations_skipped': conversations_skipped,
+                            'error_count': len(errors),
+                            'first_error': errors[0] if errors else None,
+                            'heartbeat_at': datetime.now(timezone.utc).isoformat(),
                         },
                     )
-                    # A cancel has to stop the work, not just the final status write, or
-                    # conversations keep appearing after the user cancelled the import.
                     if processed_files != total_files and _job_cancelled(job_id):
                         logger.info(
                             f"Import job {job_id} was cancelled; stopped after {processed_files} of {total_files} files"
@@ -492,31 +1122,27 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 f"{conversations_skipped} skipped (already imported), {len(errors)} errors"
             )
 
-            # Mark as completed
             final_status = ImportJobStatus.completed.value
             error_msg = None
 
             if errors:
-                # Only a hard failure if nothing was created and nothing was skipped
-                # (a re-import that skips everything is a success, not a failure).
                 if conversations_created == 0 and conversations_skipped == 0:
                     final_status = ImportJobStatus.failed.value
                     error_msg = f"All files failed to process. First error: {errors[0]}"
                 else:
-                    # Partial success
                     error_msg = f"{len(errors)} files failed to process"
 
-            # A user cancel during processing must stick: don't overwrite a cancelled job with the
-            # final completed/failed status.
             if _job_cancelled(job_id):
                 logger.info(f"Import job {job_id} was cancelled; skipping final status write")
                 return
 
+            now_iso = datetime.now(timezone.utc).isoformat()
             if not import_jobs_db.update_import_job_unless_cancelled(
                 job_id,
                 {
                     'status': final_status,
-                    'completed_at': datetime.now(timezone.utc).isoformat(),
+                    'completed_at': now_iso,
+                    'heartbeat_at': now_iso,
                     'error': error_msg,
                     'conversations_created': conversations_created,
                     'conversations_skipped': conversations_skipped,
@@ -524,36 +1150,15 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             ):
                 return
 
-            # Send push notification
-            if final_status == ImportJobStatus.completed.value:
-                complete_body = f"Successfully imported {conversations_created} conversations from your Limitless data."
-                if conversations_skipped:
-                    complete_body = (
-                        f"Imported {conversations_created} new conversations "
-                        f"({conversations_skipped} already imported) from your Limitless data."
-                    )
-                if errors:
-                    complete_body += f" {len(errors)} file(s) could not be processed."
-                _notify_import_job(
-                    uid,
-                    job_id,
-                    "Limitless Import Complete! 🎉",
-                    complete_body,
-                    {
-                        'type': 'import_complete',
-                        'job_id': job_id,
-                        'conversations_created': str(conversations_created),
-                        'conversations_skipped': str(conversations_skipped),
-                    },
-                )
-            else:
-                _notify_import_job(
-                    uid,
-                    job_id,
-                    "Limitless Import Failed",
-                    error_msg or "There was an error importing your data. Please try again.",
-                    {'type': 'import_failed', 'job_id': job_id},
-                )
+            _notify_completion_or_failure(
+                uid,
+                job_id,
+                final_status,
+                conversations_created,
+                conversations_skipped,
+                len(errors),
+                error_msg,
+            )
 
     except Exception as e:
         logger.error(f"Import job {job_id} failed: {str(e)}")
@@ -569,7 +1174,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
         ):
             return
 
-        # Send failure notification
         _notify_import_job(
             uid,
             job_id,
@@ -594,7 +1198,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             logger.warning(
                 'Limitless cancellation acknowledgement failed job_id=%s error_class=%s', job_id, type(exc).__name__
             )
-        # Clean up the ZIP file
         try:
             if (claimed or import_jobs_db.unclaimed_import_upload_can_be_released(job_id)) and os.path.exists(zip_path):
                 os.remove(zip_path)
@@ -602,13 +1205,29 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             logger.error(f"Failed to clean up ZIP file {zip_path}: {e}")
 
 
-def create_import_job(uid: str, source_type: ImportSourceType = ImportSourceType.limitless) -> ImportJob:
+def create_import_job(
+    uid: str,
+    source_type: ImportSourceType = ImportSourceType.limitless,
+    *,
+    language_code: str = 'en',
+    upload_bucket: Optional[str] = None,
+    upload_blob: Optional[str] = None,
+) -> ImportJob:
     """Create a new import job record."""
+    now = datetime.now(timezone.utc)
     job = ImportJob(
         id=str(uuid.uuid4()),
         uid=uid,
         status=ImportJobStatus.pending,
         source_type=source_type,
+        language_code=language_code,
+        upload_bucket=upload_bucket,
+        upload_blob=upload_blob,
+        cursor_index=0,
+        error_count=0,
+        first_error=None,
+        created_at=now,
+        heartbeat_at=now,
     )
     import_jobs_db.create_import_job(job.model_dump())
     return job

@@ -194,7 +194,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
-    'database.conversations_v3.commit_projection': 'c2a5e1da13959c782056d57784d98181ac5c7614617feba34e4b23e2ae51f805',
+    'database.conversations_v3.commit_projection': 'af5e9bee95f6876b5534e8f354b30839407db9ada5ff25aab704908035c26ca3',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -264,7 +264,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
-    'database.batch_pipeline_staging.reap': '4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
+    'database.batch_pipeline_staging.reap': '9bf12bc7afe521dca1a19badb0a717d7d8e8d2c805d9ecec929a330b8fa00c82',
     'database.batch_pipeline_store.FirestoreStore.projection_pending': '4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
@@ -297,7 +297,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
+    # Closed batch recovery checks the existing recording lease and stamps the close marker.
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '0ba2af31bbb8b9b7ff6985e10dfda9c807d50c87ceb04b14c1bb1015379d54de',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -316,7 +317,6 @@ BODY_DIGEST = {
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
-    'database.client_telemetry_ops.purge_expired_observations': '8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
     # Open-loop store: whole-subcollection stream by document id, filtered in Python.
     'database.open_loops.get_loops': 'f4d9bd449d4e45fbe81ce42d21c7f80d026dcb56369cf95cded23374b6828e2e',
     'database.memory_ledger._append_commit_transaction': 'a30c4549844f8f10865249fc2c4444476c92a4d901191c69d2bac89a657ee7a8',
@@ -450,13 +450,6 @@ for _entry in task_filter_entries():
     _add(_entry)
 
 
-_add(
-    DriverEntry(
-        'database._client.delete_collection_recursive',
-        base={'collection_ref': ref_collection('users/shape-user/trash')},
-        neutrals={'batch_size': _PAGE},
-    )
-)
 _add(DriverEntry('database._client.get_users_uid'))
 _add(
     DriverEntry(
@@ -605,6 +598,31 @@ _add(
     )
 )
 _add(DriverEntry('database.play_subscriptions.purchase_keys_for_uid', base={'uid': UID}))
+# SCA-9589 Shopify prepaid grants: single-field equality lookups only (no composite index).
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_order', base={'order_id': '5550001'}, neutrals={'limit': _LIMIT}
+    )
+)
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_email_hash',
+        base={'email_hash': 'a' * 64},
+        neutrals={'limit': (5, 'auto-claim bound; fixed small positive, not filter-affecting')},
+    )
+)
+_add(DriverEntry('database.shopify_prepaid_grants.grant_for_token_hash', base={'token_hash': 'b' * 64}))
+_add(
+    CoveredByEntry(
+        'database.shopify_prepaid_grants._query',
+        (
+            'database.shopify_prepaid_grants.grants_for_order',
+            'database.shopify_prepaid_grants.grants_for_email_hash',
+            'database.shopify_prepaid_grants.grant_for_token_hash',
+        ),
+        'Private single-field equality query behind the three public lookups.',
+    )
+)
 # The pager's separate operations database uses a built-in next_at index.
 _add(DriverEntry('paging.store.due_deliveries', base={'now': T0}))
 # Sealed owner groups use an existing single-field uid index on obligations.
@@ -1053,7 +1071,12 @@ _add(
     )
 )
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
-_add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
+_add(
+    DriverEntry(
+        'database.apps.get_unapproved_public_apps_db',
+        neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
 _add(DriverEntry('database.apps.list_api_keys_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.migrate_app_owner_id_db', base={'new_id': 'new-1', 'old_id': 'old-1'}))
@@ -1648,10 +1671,9 @@ _add(DriverEntry('database.conversations.count_conversations_with_geolocation', 
 _add(DriverEntry('database.conversations.delete_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
 _add(
     DriverEntry(
-        'database.conversations.get_action_items',
+        'database.conversations.delete_imported_limitless_conversations',
         base={'uid': UID},
-        domains={'include_completed': [True, False], 'start_date': [None, T0], 'end_date': [None, T1]},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={'batch_size': (200, 'Firestore WriteBatch commit size; same query and index')},
     )
 )
 _add(
@@ -1906,6 +1928,12 @@ _add(
     )
 )
 _add(DriverEntry('database.daily_summaries.get_daily_summary_by_date', base={'uid': UID, 'date': '2026-01-01'}))
+_add(
+    DriverEntry(
+        'database.daily_summaries._count_quarantined_day_recordings',
+        base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
+    )
+)
 _add(DriverEntry('database.daily_summaries.get_day_recording_count', base={'uid': UID, 'start': T0, 'end': T1}))
 _add(
     DriverEntry(
@@ -1928,6 +1956,24 @@ _add(
 )
 _add(DriverEntry('database.daily_summaries.get_desktop_daily_usage', base={'uid': UID, 'date': '2026-01-01'}))
 _add(DriverEntry('database.daily_summaries.get_summaries_count', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.device_pairing_state._has_prior_non_untrusted_conversation',
+        base={'user_ref': ref_document(f'users/{UID}')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.device_pairing_state.get_or_update_device_pairing_state',
+        base={'uid': UID, 'device_key': '00:11:22:33:44:55'},
+        domains={'mark_paired': [False, True]},
+        neutrals={
+            'firmware_version': (None, 'device metadata written inside pendant entry; no query effect'),
+            'now': (T0, 'timestamp for pairing metadata only; no query effect'),
+            'firestore_client': (None, 'default global firestore client used by driver harness'),
+        },
+    )
+)
 
 _add(
     DriverEntry(
@@ -2381,6 +2427,7 @@ _add(
 )
 
 _add(DriverEntry('database.import_jobs.get_import_jobs', base={'uid': UID}, neutrals={'limit': _LIMIT}))
+_add(DriverEntry('database.import_jobs.list_active_import_jobs', neutrals={'limit': _LIMIT}))
 
 _add(
     CoveredByEntry(
@@ -2717,7 +2764,6 @@ _add(
 )
 _add(DriverEntry('database.memories.delete_all_memories', base={'uid': UID}))
 _add(DriverEntry('database.memories.delete_memories', base={'uid': UID}))
-_add(DriverEntry('database.memories.delete_memories_for_conversation', base={'uid': UID, 'memory_id': 'mem-1'}))
 _add(
     DriverEntry(
         'database.memories.get_memories',
@@ -2831,7 +2877,6 @@ _add(
     )
 )
 _add(DriverEntry('database.memories.recent_search_memories', base={'uid': UID}, neutrals={'budget': _BUDGET}))
-_add(DriverEntry('database.memories.ripple_source_deletion', base={'uid': UID, 'source_id': 'src-1'}))
 _add(
     DriverEntry(
         'database.memories.scan_memories_created_at_page',
@@ -3044,6 +3089,14 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.wear_reactivation.get_accounts_page',
+        base={'limit': 1000},
+        domains={'after_uid': [None, UID]},
+    )
+)
+_add(DriverEntry('database.wear_reactivation.get_pendant_history', base={'uid': UID, 'rows': 5}))
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
 _add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
 _add(
@@ -4219,12 +4272,15 @@ _add(
 )
 
 _add(
-    SkipEntry(
+    DriverEntry(
+        'database.client_telemetry_ops.channel_roster',
+        domains={'owners': [set(), {UID}]},
+    )
+)
+_add(
+    DriverEntry(
         'database.client_telemetry_ops.purge_expired_observations',
-        reason='Ops retention cleanup streams whole collections and deletes by '
-        'reference (expires_at checked in Python, not as a Firestore filter); '
-        'cron-invoked via the admin purge endpoint, not a serving query path.',
-        body_digest='8526c30b11ad8548356a136220232a607937bc464628c0eb5326e0a2e928897f',
+        neutrals={'now': _NOW, 'batch_limit': _PAGE},
     )
 )
 

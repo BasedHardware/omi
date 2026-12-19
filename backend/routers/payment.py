@@ -38,6 +38,7 @@ from database import (
     conversations as conversations_db,
     memories as memories_db,
     action_items as action_items_db,
+    promotion_redemptions as redemptions_db,
 )
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
@@ -79,8 +80,10 @@ from utils.notification_dispatch import (
 )
 from utils import billing_recovery
 from utils import cancel_grace, cancel_grace_reads
+from utils import stripe_dunning_grace
 from utils import payment_recovery_push
 from utils import local_currency
+from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
 from utils.subscription import (
@@ -126,7 +129,7 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
@@ -373,11 +376,17 @@ def _invoice_subscription_id(invoice: dict) -> str | None:
 
 
 def _build_subscription_from_stripe_object(
-    stripe_sub: dict, grant_cancel_grace: bool = False, now: int | None = None, kept_until: int | None = None
+    stripe_sub: dict,
+    grant_cancel_grace: bool = False,
+    now: int | None = None,
+    kept_until: int | None = None,
+    grant_dunning_grace: bool = False,
 ) -> Subscription | None:
     """Builds a Subscription object from a Stripe Subscription object.
 
     ``kept_until`` is the date an immediate cancel keeps the plan to (``cancel_grace_reads.grace_end``); None ends it.
+    ``grant_dunning_grace`` keeps the plan for a past_due renewal the caller proved
+    payable (``utils.stripe_dunning_grace``); an unknown price then returns None.
     """
     stripe_status = stripe_sub['status']
     # For inactive subscriptions (canceled, unpaid, etc.), always downgrade to Basic
@@ -389,6 +398,41 @@ def _build_subscription_from_stripe_object(
     # candidate still routes through the stale-downgrade shield in the webhook handler, so
     # a newer stored paid subscription or an adopted replacement always wins over this grace.
     if stripe_status not in ('active', 'trialing'):
+        period_end = stripe_sub.get('current_period_end')
+        if (
+            grant_dunning_grace
+            and stripe_status == 'past_due'
+            and period_end
+            and period_end > (now if now is not None else int(time.time()))
+        ):
+            items = stripe_sub.get('items', {}).get('data', [])
+            price_id = items[0]['price']['id'] if items else None
+            try:
+                dunning_plan = get_plan_type_from_price_id(price_id) if price_id else None
+            except ValueError:
+                dunning_plan = None
+            if dunning_plan is None:
+                record_fallback(
+                    component='other',
+                    from_mode='stripe_dunning_grace_price',
+                    to_mode='skip_subscription_write',
+                    reason='config_incomplete',
+                    outcome='degraded',
+                    log=logger,
+                )
+                logger.error(f"Unresolvable Stripe price {sanitize(str(price_id))} on a dunning-grace subscription")
+                return None
+            if is_paid_plan(dunning_plan):
+                # Omi's stored status is active; Stripe's past_due stays in _first_week_payment_status.
+                return Subscription(
+                    plan=dunning_plan,
+                    status=SubscriptionStatus.active,
+                    current_period_end=period_end,
+                    current_period_start=stripe_sub.get('current_period_start'),
+                    stripe_subscription_id=stripe_sub['id'],
+                    cancel_at_period_end=False,
+                    limits=get_plan_limits(dunning_plan),
+                )
         if (
             grant_cancel_grace
             and kept_until
@@ -995,7 +1039,16 @@ def create_checkout_session_endpoint(
         if not promo_list.data:
             raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
         resolved_promotion = promo_list.data[0]
+        if monthly_coupon.requires_monthly_pro(resolved_promotion):
+            try:
+                price = stripe.Price.retrieve(request.price_id)
+            except stripe.StripeError as error:
+                raise HTTPException(status_code=503, detail="Could not load this price. Please try again.") from error
+            if not monthly_coupon.is_monthly_pro(price):
+                raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
         resolved_checkout_promo_id = resolved_promotion.id
+        if redemptions_db.get(resolved_checkout_promo_id) is not None:  # used even if deactivation failed; fails closed
+            raise HTTPException(status_code=409, detail="This code has already been used.")
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
     # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
@@ -1110,33 +1163,9 @@ def _new_buyer_checkout_currency(
     return offer.currency
 
 
-def _release_attached_schedules(stripe_sub: dict) -> None:
-    """Detach any active/not-started SubscriptionSchedule from this subscription.
-
-    Stripe rejects both Subscription.modify() and SubscriptionSchedule.create()
-    with "You cannot migrate a subscription that is already attached to a
-    schedule" once a schedule is attached — e.g. a user who earlier scheduled a
-    monthly→annual change. That left those users unable to change plans at all.
-    Releasing detaches the schedule without canceling the subscription (billing
-    continues on the current phase), which unblocks the new change. Mirrors the
-    release pattern already used by the cancel-subscription endpoint.
-    """
-    customer_id = stripe_sub.get('customer')
-    sub_id = stripe_sub.get('id')
-    if not customer_id or not sub_id:
-        return
-    try:
-        schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
-    except Exception as e:
-        logger.error(f"Error listing subscription schedules before plan change: {sanitize(str(e))}")
-        return
-    for schedule in schedules.data:
-        if schedule.status in ('active', 'not_started') and getattr(schedule, 'subscription', None) == sub_id:
-            try:
-                stripe.SubscriptionSchedule.release(schedule.id)
-                logger.info(f"Released subscription schedule {schedule.id} for {sub_id} before plan change")
-            except Exception as e:
-                logger.error(f"Error releasing subscription schedule {schedule.id}: {sanitize(str(e))}")
+def _release_attached_schedules(stripe_sub: dict) -> list[dict]:
+    """Detach any active/not-started SubscriptionSchedule from ``stripe_sub`` before a plan change."""
+    return schedule_discounts.release_attached_schedules(stripe_sub, stripe_module=stripe)
 
 
 def _unlock_paid_content(uid: str) -> None:
@@ -1213,6 +1242,20 @@ def upgrade_subscription_endpoint(
     if not is_paid_plan(current_subscription.plan):
         raise HTTPException(status_code=400, detail="Can only upgrade paid plan subscriptions.")
 
+    try:
+        with subscription_mutation.exclusive(current_subscription.stripe_subscription_id):
+            return _change_plan(request, uid, http_request, current_subscription, currency_binding)
+    except subscription_mutation.Unavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def _change_plan(
+    request: UpgradeSubscriptionRequest,
+    uid: str,
+    http_request: Optional[Request],
+    current_subscription: Subscription,
+    currency_binding: Optional[tuple[PlanType, str, str]],
+):
     try:
         # Retrieve current subscription to get current price ID
         stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()
@@ -1317,12 +1360,25 @@ def upgrade_subscription_endpoint(
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
 
         # Validate and resolve promotion code if provided
+        monthly_target = target_plan == PlanType.unlimited_v2 and monthly_coupon.is_monthly(target_price)
         resolved_promo_id = None
         if request.promotion_code:
             promo_list = stripe.PromotionCode.list(code=request.promotion_code, active=True, limit=1)
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
+            if not monthly_target and monthly_coupon.requires_monthly_pro(promo_list.data[0]):
+                raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
             resolved_promo_id = promo_list.data[0].id
+            if redemptions_db.get(resolved_promo_id) is not None:  # Omi already redeemed it; fails closed
+                raise HTTPException(status_code=409, detail="This code has already been used.")
+            # One discount per plan, as on the redemption endpoint: never stack or replace one.
+            if schedule_discounts.has_existing_discount(stripe_sub, stripe_module=stripe):
+                raise HTTPException(status_code=409, detail="A discount is already applied to your plan.")
+
+        # A subscription update can carry an existing discount onto the new price even
+        # when the request contains no code. Check before detaching any schedule.
+        if not monthly_target and monthly_coupon.has_monthly_coupon(stripe_sub):
+            raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
 
         # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
         trialing = stripe_sub.get('status') == 'trialing'
@@ -1336,10 +1392,13 @@ def upgrade_subscription_endpoint(
         ):
             raise HTTPException(status_code=400, detail="trial_unavailable")
 
-        # A previously-scheduled change (e.g. monthly→annual) leaves a schedule
-        # attached to the subscription, which Stripe then refuses to modify or
-        # re-schedule. Release it first so the user can switch plans again.
-        _release_attached_schedules(stripe_sub)
+        # A previously-scheduled change (e.g. monthly→annual) leaves a schedule attached to the subscription.
+        ctx = schedule_discounts.prepare_released_schedule_context(
+            stripe_sub,
+            _release_attached_schedules(stripe_sub),
+            same_plan=(current_plan == target_plan),
+            target_interval=target_interval,
+        )
 
         # Cross-plan change (e.g. Unlimited→Architect), or the yearly switch: immediate swap with proration
         if current_plan != target_plan or request.switch_now:
@@ -1349,8 +1408,6 @@ def upgrade_subscription_endpoint(
                 'payment_behavior': 'error_if_incomplete',
                 'metadata': {'uid': uid, 'sub_type': target_plan.value},
             }
-            if resolved_promo_id:
-                modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
             if request.switch_now:
                 modify_params['metadata']['omi_yearly_switch'] = 'in_app'
                 if switch_arm:
@@ -1358,7 +1415,13 @@ def upgrade_subscription_endpoint(
                 coupon_id = first_year_coupon[0] if first_year_coupon else None
                 modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
-            updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            try:
+                if resolved_promo_id:  # has_existing_discount refused any existing discount above
+                    modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
+                updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            except Exception:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+                raise
             new_subscription = _store_modified_subscription(
                 uid, request.price_id, current_subscription, updated_sub.to_dict()
             )
@@ -1375,10 +1438,7 @@ def upgrade_subscription_endpoint(
                 "schedule_id": None,
             }
 
-        # Same plan, different interval during a Stripe trial: swap the price in place. A schedule
-        # ends the trial and bills the full current price at once (#23298). Only Stripe's status
-        # says trialing; the stored status never does. Every swap issues a new latest_invoice, so
-        # the key replays a retry of this change, never a later switch back.
+        # Same plan, different interval during a Stripe trial: swap the price in place (#23298).
         if trialing and trial_end:
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
@@ -1391,10 +1451,19 @@ def upgrade_subscription_endpoint(
                     f"-{request.price_id}-{trial_end}"
                 ),
             }
-            if resolved_promo_id:
-                modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
-
-            updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            try:
+                trial_discounts = schedule_discounts.build_subscription_modify_discounts(
+                    stripe_sub,
+                    released_future=ctx.released_future_discounts,
+                    resolved_promo_id=resolved_promo_id,
+                    stripe_module=stripe,
+                )
+                if trial_discounts:
+                    modify_params['discounts'] = trial_discounts
+                updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            except Exception:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+                raise
             new_subscription = _store_modified_subscription(
                 uid, request.price_id, current_subscription, updated_sub.to_dict()
             )
@@ -1413,37 +1482,34 @@ def upgrade_subscription_endpoint(
                 "schedule_id": None,
             }
 
-        # Same plan, different interval (e.g. monthly→annual): schedule for end of period
-        schedule = stripe.SubscriptionSchedule.create(
-            from_subscription=stripe_sub['id'],
-        )
-
-        updated_schedule = stripe.SubscriptionSchedule.modify(
-            schedule.id,
-            phases=[
-                {
-                    'items': [
-                        {
-                            'price': current_price_id,
-                            'quantity': 1,
-                        }
-                    ],
-                    'start_date': stripe_sub['current_period_start'],
-                    'end_date': stripe_sub['current_period_end'],
-                    **({'currency': option_currency} if option_currency else {}),
-                },
-                {
-                    'items': [
-                        {
-                            'price': request.price_id,
-                        }
-                    ],
-                    **({'discounts': [{'promotion_code': resolved_promo_id}]} if resolved_promo_id else {}),
-                    **({'currency': option_currency} if option_currency else {}),
-                },
-            ],
-            metadata={'uid': uid, 'upgrade_type': f'{current_plan.value}_{target_interval}'},
-        )
+        # Same plan, different interval (e.g. monthly→annual): schedule for end of period.
+        schedule = None
+        try:
+            schedule = stripe.SubscriptionSchedule.create(from_subscription=stripe_sub['id'])
+            phases, phase1_discounts = schedule_discounts.build_upgrade_schedule_phases(
+                schedule,
+                stripe_sub,
+                ctx,
+                current_price_id=current_price_id,
+                target_price_id=request.price_id,
+                option_currency=option_currency,
+                resolved_promo_id=resolved_promo_id,
+                stripe_module=stripe,
+            )
+            modified_schedule = stripe.SubscriptionSchedule.modify(
+                schedule.id,
+                phases=phases,
+                metadata={'uid': uid, 'upgrade_type': f'{current_plan.value}_{target_interval}'},
+            )  # phase1 carries active discounts and resolved_promo_id
+            schedule_discounts.verify_schedule_phase1_discounts(modified_schedule, phase1_discounts)
+        except Exception:
+            if schedule is None:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+            else:
+                schedule_discounts.rollback_failed_schedule_modify(
+                    stripe_sub['id'], schedule.id, ctx.prior_coupon_schedule, stripe_module=stripe
+                )
+            raise
 
         logger.info(f"Scheduled interval change for user {uid}: {current_plan.value} monthly -> {target_interval}")
 
@@ -1904,11 +1970,13 @@ class _GraceUntouched(Exception):
         self.response = response or {"status": "success"}
 
 
-async def _stored_cancel_grace(invoice_id: str | None, subscription_id: str | None):
+async def _stored_cancel_grace(
+    invoice_id: str | None, subscription_id: str | None, statuses: tuple[str, ...] = ('canceled',)
+):
     """(uid, canceled subscription, stored grace row) when the user's stored row is still its paid grace.
 
-    Acts only when the invoice is the latest invoice of a canceled subscription
-    and that subscription is the user's stored paid subscription, so a voided
+    Acts only when the invoice is the latest invoice of a subscription in one of
+    ``statuses`` (canceled; past_due too for a dunning grace) and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
     the old yearly invoice) or a replacement subscription never changes
     entitlement. Raises _GraceUntouched otherwise; a Stripe read failure raises
@@ -1922,7 +1990,7 @@ async def _stored_cancel_grace(invoice_id: str | None, subscription_id: str | No
         if e.code == 'resource_missing':
             raise _GraceUntouched() from None
         raise
-    if subscription_obj.get('status') != 'canceled' or _latest_invoice_id(subscription_obj) != invoice_id:
+    if subscription_obj.get('status') not in statuses or _latest_invoice_id(subscription_obj) != invoice_id:
         raise _GraceUntouched()
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
@@ -1953,11 +2021,11 @@ async def _stored_cancel_grace(invoice_id: str | None, subscription_id: str | No
 
 
 async def _end_unpaid_cancel_grace(event: dict) -> dict:
-    """End a paid-through grace whose period's invoice was voided or marked uncollectible."""
+    """End a paid-through or past_due dunning grace whose period's invoice was voided or marked uncollectible."""
     invoice = event['data']['object']
     try:
         uid, subscription_obj, current = await _stored_cancel_grace(
-            invoice.get('id'), _invoice_subscription_id(invoice)
+            invoice.get('id'), _invoice_subscription_id(invoice), statuses=('canceled', 'past_due')
         )
     except _GraceUntouched as untouched:
         return untouched.response
@@ -2280,9 +2348,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if _cancel_grace_window_open(graced, now)
                 else None
             )
-            new_subscription = _build_subscription_from_stripe_object(
-                subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
+            # Stripe past_due dunning grace (STRIPE_DUNNING_GRACE_ENABLED): no Stripe read when off. Grace needs
+            # Stripe's live subscription to still be this past_due renewal, so a late event never undoes a cancel.
+            dunning_grace = stripe_dunning_grace.local_candidate(subscription_obj, now) and await run_blocking(
+                stripe_executor, stripe_dunning_grace.live_renewal_payable, subscription_obj, now
             )
+            new_subscription = _build_subscription_from_stripe_object(
+                subscription_obj,
+                grant_cancel_grace=True,
+                now=now,
+                kept_until=kept_until,
+                grant_dunning_grace=dunning_grace,
+            )
+            dunning_grace = dunning_grace and new_subscription is not None and is_paid_plan(new_subscription.plan)
             stale_guard = late_subscription_event.guard_enabled()
             if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
                 live_subscription = await run_blocking(
@@ -2304,8 +2382,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
                     )
             if new_subscription:
+                # A dunning-grace candidate never cancels or refunds: like a past_due downgrade, the stale
+                # shield below keeps a live Play row untouched.
                 if (
                     is_paid_plan(new_subscription.plan)
+                    and not dunning_grace
                     and subscription_obj.get('status') in ('active', 'trialing', 'past_due')
                     and play_stripe_guard.live_play_row(
                         await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
@@ -2345,10 +2426,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 # all customer/storage IO remains in this adapter.
                 current_subscription = None
                 active_paid = None
-                # A paid-through canceled snapshot (grace) is downgrade-shaped for
-                # the stale shield: a newer stored paid sub or an adoptable active
-                # paid sub must still win over the grace candidate.
-                if not is_paid_plan(new_subscription.plan) or subscription_obj.get('status') == 'canceled':
+                # A paid-through canceled snapshot or a past_due dunning grace is
+                # downgrade-shaped for the stale shield: a newer stored paid sub or
+                # an adoptable active paid sub must still win over the grace candidate.
+                if (
+                    not is_paid_plan(new_subscription.plan)
+                    or subscription_obj.get('status') == 'canceled'
+                    or dunning_grace
+                ):
                     event_sub_id = subscription_obj.get('id')
                     current_subscription = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
                     if preserves_current_paid_subscription(current_subscription, event_sub_id, now):
@@ -2392,7 +2477,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         now,
                         active_paid,
                         billing_owner_confirmed,
-                        grace_paid=grace_candidate,
+                        grace_paid=grace_candidate or dunning_grace,
                         adopt_live_same_subscription=stale_guard,
                     ),
                 )
@@ -2433,6 +2518,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.info(
                         f"Early-cancel paid-through grace for user {uid}: keeping plan until period end "
                         f"for canceled sub {subscription_obj.get('id')}."
+                    )
+                elif dunning_grace and decision.outcome == 'projected':
+                    logger.info(
+                        f"Stripe dunning grace for user {uid}: keeping plan while past_due sub "
+                        f"{subscription_obj.get('id')} retries its open renewal invoice."
                     )
                 try:
                     if 'unlock_conversations' in decision.effects:

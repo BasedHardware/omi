@@ -106,7 +106,9 @@ def test_a_save_that_stops_after_batch_eight_stores_whole_conversations_and_the_
     assert placed(closure) == NEW  # none lost, none twice
     assert closure.rows[path('r')]['v3_pending'] is False
     for cid, row in halfway.items():  # what was shown in between did not change
-        row.pop('terminal_family_at')  # the planner carries this stamp over; the bare rows planned here do not
+        # The planner carries these creation stamps over (**existing); the bare rows planned here do not.
+        row.pop('terminal_family_at')
+        row.pop('has_photos')
         assert row == closure.rows[path(cid)]
 
 
@@ -170,7 +172,6 @@ async def test_opening_a_conversation_does_not_wait_for_a_long_save(closure, mon
         patched.setattr(routes, '_get_valid_conversation_by_id', lambda *a: dict(row))
         patched.setattr(routes, 'require_generated_compute', lambda *a: None)
         patched.setattr(routes.v3_first_open, 'note', lambda *a: None)
-        patched.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
         patched.setattr(summary, 'prepare', AsyncMock(return_value=None))
         patched.setattr(service, 'reconcile', reconcile)
         patched.setattr(routes.asyncio, 'wait_for', wait_for)

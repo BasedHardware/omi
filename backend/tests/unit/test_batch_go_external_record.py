@@ -30,7 +30,19 @@ from utils.observability import batch_rollout
 
 
 async def _sync_upload(monkeypatch, uid, store, owner):
+    sync_content, posts, response, _ = await _sync_upload_response(monkeypatch, uid, store, owner, lookup='on')
+    assert response.status_code == 202
+    handle = json.loads(response.body)['job_id']
+    assert posts == [handle]
+    return sync_content, posts, handle
+
+
+async def _sync_upload_response(monkeypatch, uid, store, owner, *, lookup, receipt_result='miss'):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if lookup is None:
+        monkeypatch.delenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', raising=False)
+    else:
+        monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', lookup)
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
@@ -49,13 +61,29 @@ async def _sync_upload(monkeypatch, uid, store, owner):
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
     sync_content = 'a' * 64
     posts = []
+    events = []
+
+    def decode(_):
+        events.append('decode')
+        return iter([audio_unit(10, bytes(2 * RATE))])
 
     def workerd(method, path, owner_id, body=None, **kwargs):
         assert owner_id == uid
         if method == 'GET':
             assert path.endswith('/' + posts[0])
             return {'job_id': posts[0], 'status': 'completed'}
+        if path == '/internal/batch/session-receipt':
+            events.append('lookup')
+            assert json.loads(body) == {'epoch': 7, 'content_id': sync_content}
+            if receipt_result == 'old_workerd':
+                return None  # _call maps a missing route (404) to None.
+            if receipt_result == 'unavailable':
+                raise go_session.GoAdmissionUnavailable('session workerd request unavailable')
+            if receipt_result == 'malformed':
+                return {'version': 1, **json.loads(body)}  # Missing receipt is not an explicit miss.
+            return {'version': 1, **json.loads(body), 'receipt': None}
         assert path == go_session.ADMISSION_PATH
+        events.append('admit')
         wire = json.loads(body)
         assert wire['content_id'] == sync_content and 'kind' not in wire
         assert wire['chunks'][0]['meta']['engine_epoch'] == 7
@@ -76,12 +104,36 @@ async def _sync_upload(monkeypatch, uid, store, owner):
         client_device_id=None,
         client_platform='ios',
         policy=BatchUnitPolicy(batch_enabled=True),
-        decode=lambda _: iter([audio_unit(10, bytes(2 * RATE))]),
+        decode=decode,
     )
-    assert response is not None and response.status_code == 202
-    handle = json.loads(response.body)['job_id']
-    assert posts == [handle]
-    return sync_content, posts, handle
+    assert response is not None
+    return sync_content, posts, response, events
+
+
+@pytest.mark.parametrize(
+    'lookup,receipt_result,status,expected',
+    [
+        (None, 'old_workerd', 202, ['decode', 'admit']),
+        ('off', 'old_workerd', 202, ['decode', 'admit']),
+        ('invalid', 'old_workerd', 202, ['decode', 'admit']),
+        ('on', 'old_workerd', 503, ['lookup']),
+        ('on', 'unavailable', 503, ['lookup']),
+        ('on', 'malformed', 503, ['lookup']),
+        ('on', 'miss', 202, ['lookup', 'decode', 'admit']),
+    ],
+)
+async def test_targetless_upload_receipt_lookup(monkeypatch, lookup, receipt_result, status, expected):
+    uid = 'synthetic'
+    store: Any = MemoryStore()
+    store.namespace = 'batch_pipeline_test_live'
+    owner = ('owners', owner_key(uid))
+    store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
+    _, posts, response, events = await _sync_upload_response(
+        monkeypatch, uid, store, owner, lookup=lookup, receipt_result=receipt_result
+    )
+    assert response.status_code == status
+    assert events == expected
+    assert posts == ([json.loads(response.body)['job_id']] if status == 202 else [])
 
 
 def _project_twice(monkeypatch, store, uid, content, segment, staged, target, now):
@@ -143,7 +195,8 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
     monkeypatch.setattr(
         live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), False))
     )
-    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **kw: ['fixture'])
+    chunk = {'bucket': 'fixture', 'path': 'fixture', 'generation': 1, 'timestamp': 100.0, 'size': 4 * RATE}
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **kw: [chunk])
     monkeypatch.setattr(live, 'retained_record_units', retained)
     return content, segment, pending, staged, target
 
@@ -233,3 +286,56 @@ async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
         assert ledger not in store.rows
     assert store.rows['jobs', segment]['state'] == 'record_pending'
     assert not any(table in {'queues', 'intakes'} for table, _ in store.rows)
+
+
+@pytest.mark.parametrize('byok,validated_owner', [(False, None), (True, None), (True, 'synthetic'), (True, 'other')])
+async def test_external_native_live_admission_preserves_sync_pin_and_funding(monkeypatch, byok, validated_owner):
+    import hashlib
+    from utils import byok as funding
+
+    uid = 'synthetic'
+    store: Any = MemoryStore()
+    store.namespace = 'batch_pipeline_test_live'
+    owner = ('owners', owner_key(uid))
+    pin = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
+    store.rows[owner] = dict(pin)
+    _, posts, sync_handle = await _sync_upload(monkeypatch, uid, store, owner)
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setattr(funding, 'has_validated_byok_keys', lambda: validated_owner is not None)
+    monkeypatch.setattr(funding, 'get_byok_uid', lambda: validated_owner)
+    content, segment, pending, staged, _ = _reserve_record(monkeypatch, store, uid)
+    assert pending.get('record_validated_byok', False) == (validated_owner == uid)
+    store.client.rows['users', uid]['byok'] = {'active': byok}
+    store.rows['users', uid] = store.client.rows['users', uid]
+    monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
+    pcm = bytes(4 * RATE)
+    ref = dict(
+        bucket='fixture',
+        path='fixture',
+        generation=1,
+        frames=2 * RATE,
+        start_frame=0,
+        offset_frame=0,
+        pcm_sha256=hashlib.sha256(pcm).hexdigest(),
+    )
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **kw: (unit for unit in [(100, 2, [ref])]))
+    monkeypatch.setattr(live, 'read_reference', lambda *a, **kw: pcm)
+
+    def workerd(method, path, owner_id, body=None, **kwargs):
+        assert method == 'POST' and path == go_session.ADMISSION_PATH and owner_id == uid
+        wire = json.loads(body)
+        assert wire['kind'] == 'native_record' and wire['lane'] == 'fresh'
+        assert kwargs['byok'] is byok and 'byok' not in wire
+        assert wire['chunks'][0]['meta']['engine_epoch'] == 7
+        handle = 'bp_go_' + wire['chunk_keys'][0]
+        posts.append(handle)
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': handle}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    result = await live.admit_recording(store, pending, now=110)
+    fallback = byok and validated_owner != uid
+    assert result['outcome'] == ('batch' if fallback else 'go')
+    assert posts == ([sync_handle] if fallback else [sync_handle, result['job_id']])
+    assert bool(staged) == fallback
+    assert store.rows['content', f'{uid}/{content}']['job_id'] == result['job_id']
+    assert pin_fields(store.rows[owner]) == pin

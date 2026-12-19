@@ -153,6 +153,7 @@ def test_surface_2_detail_and_share_endpoints_return_404_and_refuse_visibility_c
 
     monkeypatch.setattr(conversations_router.redis_db, 'get_conversation_uid', lambda cid: 'owner-synth')
     monkeypatch.setattr(conversations_router, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(conversations_router.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     with pytest.raises(HTTPException) as exc4:
         conversations_router.get_shared_conversation_by_id(q_doc['id'], response=MagicMock())
     assert exc4.value.status_code == 404

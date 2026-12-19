@@ -55,7 +55,17 @@ func checkPageTap(t *testing.T, taps []readmodeltest.Tap, i int, nb neighbours) 
 		// A page Python aborted (it raised) leaves no finished window record to count, and its
 		// request answers 500 whatever it charged: only its error is compared.
 		if !isInner(in) && tap.Error == "" {
-			if want := pageCharge(t, tap.Case, as[string](in["uid"])); got.charged != want {
+			want := pageCharge(t, tap.Case, as[string](in["uid"]))
+			switch {
+			case certifiedOwner(t, tap.Case):
+				// A transcript-v1 certified owner: Python reads field-masked rows and re-reads each
+				// in_progress row in full; Go reads each row once, for the same body. Go must not
+				// charge more. P1 stays held while either transcript-v1 owner variable is set
+				// (deploy/apid/waves.json), so this path is not served yet.
+				if got.charged > want {
+					t.Errorf("%s: Go charged %d documents, Python's page charged %d", tap.Case, got.charged, want)
+				}
+			case got.charged != want:
 				t.Errorf("%s: Go charged %d documents, Python's page charged %d", tap.Case, got.charged, want)
 			}
 		}
@@ -249,6 +259,13 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 		out.ids = append(out.ids, id)
 	}
 	return out
+}
+
+// certifiedOwner reports whether the case certifies its owner for the transcript-v1 list
+// (OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS).
+func certifiedOwner(t *testing.T, caseID string) bool {
+	t.Helper()
+	return readmodeltest.LoadGiven(t, caseID).Env["OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"] != ""
 }
 
 // maxDocuments is the case's page budget: OMI_LIST_READ_MAX_DOCUMENTS, else 25,000.
