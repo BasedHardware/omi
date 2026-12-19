@@ -683,8 +683,9 @@ def get_action_items(
         reset_request_read_trace(token)
     # Count only this cache miss, excluding auth. Compare count overhead with avoided scans.
     logger.info(
-        'action_items_list_read filtered=%s probe=%s incomplete=%d completed=%d legacy=%d counts=%d truncated=%s',
+        'action_items_list_read filtered=%s mixed=%s probe=%s incomplete=%d completed=%d legacy=%d counts=%d truncated=%s',
         filtered,
+        completed is None,
         probe,
         trace.components.get(ReadComponent.INCOMPLETE, 0),
         trace.components.get(ReadComponent.COMPLETED, 0),

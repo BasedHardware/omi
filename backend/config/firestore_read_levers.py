@@ -82,6 +82,7 @@ KNOWN_LEVERS = frozenset(
 
 
 DEFAULT_PERCENTAGES = {
+    'action_items_filtered_legacy_probe': 1,
     'batch_metrics_oldest_leader': 100,
     'batch_timeliness_leader': 100,
     'admission_frontier_hint': 100,
