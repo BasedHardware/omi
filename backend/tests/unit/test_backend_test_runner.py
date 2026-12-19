@@ -630,8 +630,11 @@ def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_p
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix timeout and Bash 3 fallback probes')
-@pytest.mark.parametrize('with_timeout,enforce', [(True, None), (True, '0'), (False, None)])
-def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout, enforce):
+@pytest.mark.parametrize(
+    'with_timeout,enforce,failed_first',
+    [(True, None, False), (True, '0', False), (True, '0', True), (False, None, False)],
+)
+def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout, enforce, failed_first):
     import shutil
 
     if with_timeout and shutil.which('timeout') is None:
@@ -642,9 +645,9 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
     # Avoid an extra env/PATH interpreter launch inside the unchanged 100ms probe.
     _write_executable(
         fake_python,
-        '#!/bin/bash\n'
-        'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
-        '  exec sleep 2\n'
+        '#!/bin/bash\n' 'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
+        # A test that failed before the hang leaves conftest's failure marker.
+        + (': > "$BACKEND_UNIT_FILE_FAILED_MARKER"\n' if failed_first else '') + '  exec sleep 2\n'
         'fi\n'
         'echo after-probe-ran\n',
     )
@@ -680,9 +683,10 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
         capture_output=True,
         timeout=10,
     )
-    assert result.returncode == (1 if with_timeout and enforce is None else 0), result.stdout + result.stderr
+    enforced = with_timeout and (enforce is None or failed_first)
+    assert result.returncode == (1 if enforced else 0), result.stdout + result.stderr
     assert 'after-probe-ran' in result.stdout
-    if enforce == '0':
+    if enforce == '0' and not failed_first:
         # merge_group/main push: the hang is still killed and reported, but does not fail the run.
         assert (
             'Backend unit file timed out (not enforced on this run)::tests/unit/test_hanging_probe.py exceeded 0.1s'

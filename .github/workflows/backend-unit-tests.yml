@@ -564,10 +564,10 @@ jobs:
           BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
           # Timing guards (the 1.0s per-test CPU limit and the per-file wall)
           # fail only where the author can fix them: pull_request runs. On
-          # merge_group and main push they report the overrun and pass, so an
-          # untouched test on a noisy runner no longer ejects a group
-          # (#29139/#29192, #29138 twice, #29195, #29185 on 2026-12-18/19).
-          BACKEND_UNIT_TIMING_ENFORCE: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && '0' || '1' }}
+          # merge_group, main push and nightly they report the overrun and
+          # pass, so an untouched test on a noisy runner no longer ejects a
+          # group (#29139/#29192, #29138 twice, #29195, #29185 on 2026-12-18/19).
+          BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           # Kill switch for import-graph selection (on unless set to 0/false/off).
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}

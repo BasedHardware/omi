@@ -158,7 +158,7 @@ fi
 echo "Selected $selected_count backend unit test file(s)${shard_note}: $reason"
 export BACKEND_FAST_UNIT_WARN_SECONDS="0.1"
 export BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"
-# merge_group and main push (BACKEND_UNIT_TIMING_ENFORCE=0 from the workflow):
+# Every event but pull_request (BACKEND_UNIT_TIMING_ENFORCE=0 from the workflow):
 # report CPU overruns as warnings instead of failing; test.sh does the same for
 # the per-file wall. pull_request runs keep both limits.
 if [ "${BACKEND_UNIT_TIMING_ENFORCE:-1}" = "0" ]; then
