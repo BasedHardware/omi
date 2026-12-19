@@ -23,6 +23,10 @@ def check(baseline: str) -> bool:
         )
         ref = client.collection('listen_measurements').document('background_stt_custody')
         snapshot = ref.get(timeout=5, retry=None)
+        if not snapshot.exists:
+            # The veto commits in the same transaction as any late exposure, so a
+            # successful read of no document means none has ever committed.
+            return True
         late = (snapshot.to_dict() or {}).get('last_late_at')
         return isinstance(late, datetime) and late.utcoffset() is not None and late < start
     except Exception:

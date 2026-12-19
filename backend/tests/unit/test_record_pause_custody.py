@@ -250,6 +250,7 @@ def test_release_veto_reads_one_aggregate_and_fails_closed(case, monkeypatch, ca
     if case == 'error':
         ref.get.side_effect = TimeoutError('private-resource')
     else:
+        ref.get.return_value.exists = case != 'absent'
         ref.get.return_value.to_dict.return_value = {
             'before': {'last_late_at': baseline - timedelta(seconds=1)},
             'equal': {'last_late_at': baseline},
@@ -260,10 +261,9 @@ def test_release_veto_reads_one_aggregate_and_fails_closed(case, monkeypatch, ca
             'invalid': {'last_late_at': 'private-resource'},
             'off': {},
         }[case]
-    assert gate.main(['--baseline', baseline.isoformat()]) == (0 if case == 'before' else 1)
-    assert capsys.readouterr().out == (
-        'late-exposure check: PASS\n' if case == 'before' else 'late-exposure check: HOLD\n'
-    )
+    passes = case in ('before', 'absent')
+    assert gate.main(['--baseline', baseline.isoformat()]) == (0 if passes else 1)
+    assert capsys.readouterr().out == ('late-exposure check: PASS\n' if passes else 'late-exposure check: HOLD\n')
     if case == 'off':
         factory.assert_not_called()
     else:
