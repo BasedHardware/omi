@@ -68,6 +68,25 @@ spec:
           # 0.56 target covers both (replay: docs/batch-pipeline-hpa-frontier.md).
           type: AverageValue
           averageValue: {{ .instance.chainTarget | quote }}
+    {{- if and .Values.autoscaling.scheduledFloor (eq .instance.name .Release.Name) }}
+    {{- if .Values.autoscaling.balancedPools.enabled }}
+    {{- fail "scheduledFloor reads one fleet-wide floor; it needs a single HPA, not balancedPools" }}
+    {{- end }}
+    - type: External
+      external:
+        metric:
+          # scheduledFloor (SCA-5987): the adapter returns the replica floor for
+          # the time of day, so target 1 asks for exactly that many workers. The
+          # primary HPA alone reads it; a -borrow fleet stays demand-only.
+          name: omi_batch_pipeline_scheduled_floor_replicas
+          selector:
+            matchLabels:
+              worker_release: {{ .Release.Name }}
+              namespace: {{ .Release.Namespace }}
+        target:
+          type: AverageValue
+          averageValue: "1"
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- if and .Values.enabled .Values.autoscaling.enabled }}
