@@ -350,7 +350,7 @@ void main() {
       conn.debugSetEncryptedSession(vKey, vNonce);
       final frames = <List<int>>[];
       for (final p in vStreamPackets) {
-        frames.addAll(conn.processAudioFrames(p));
+        frames.addAll(conn.processAudioPackets(p));
       }
       expect(frames, vStreamFrames);
     });
@@ -367,7 +367,7 @@ void main() {
       conn.debugSetEncryptedSession(vKey, vNonce);
       // The second packet starts inside a frame, as a packet after a reconnect can.
       for (final p in vStreamPackets.skip(1)) {
-        conn.processAudioFrames(p);
+        conn.processAudioPackets(p);
       }
       expect(nullStatus(), isNot(BeeEncryptionStatus.keyDoesNotDecrypt));
     });
@@ -383,7 +383,7 @@ void main() {
       var bytes = 0;
       for (final p in packets) {
         expect(nullStatus(), isNull, reason: 'called wrong after only $bytes bytes');
-        conn.processAudioFrames(p);
+        conn.processAudioPackets(p);
         bytes += p.length - 4;
         if (bytes >= BeeDeviceConnection.keyCheckBytes) break;
       }
@@ -401,13 +401,13 @@ void main() {
       final wrongKeyFrames = <List<int>>[];
       var bytes = 0;
       for (final p in vStreamPackets) {
-        wrongKeyFrames.addAll(conn.processAudioFrames(p));
+        wrongKeyFrames.addAll(conn.processAudioPackets(p));
         bytes += p.length - 4;
       }
       expect(wrongKeyFrames, isEmpty, reason: 'a wrong key must yield no audio');
       // Feed noise until the key-check threshold so the status settles.
       for (var seq = 0; bytes < BeeDeviceConnection.keyCheckBytes; seq++) {
-        conn.processAudioFrames([0, 0, 0, seq, for (var j = 0; j < 200; j++) (seq * 31 + j * 7) & 0xFF]);
+        conn.processAudioPackets([0, 0, 0, seq, for (var j = 0; j < 200; j++) (seq * 31 + j * 7) & 0xFF]);
         bytes += 200;
       }
       expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
@@ -417,7 +417,7 @@ void main() {
       conn.debugSetEncryptedSession(vKey, vNonce);
       final rightKeyFrames = <List<int>>[];
       for (final p in vStreamPackets) {
-        rightKeyFrames.addAll(conn.processAudioFrames(p));
+        rightKeyFrames.addAll(conn.processAudioPackets(p));
       }
       expect(rightKeyFrames, vStreamFrames);
       expect(nullStatus(), BeeEncryptionStatus.ready);
@@ -446,7 +446,7 @@ void main() {
 
     Future<bool> run(String firmware) => conn.debugFinishSetup(firmware);
     BeeEncryptionStatus? status() => BeeDeviceConnection.encryptionStatus.value[id];
-    List<List<int>> feed(Iterable<List<int>> packets) => [for (final p in packets) ...conn.processAudioFrames(p)];
+    List<List<int>> feed(Iterable<List<int>> packets) => [for (final p in packets) ...conn.processAudioPackets(p)];
 
     void connectTo(_FakeBeeTransport t) {
       transport = t;
@@ -543,6 +543,19 @@ void main() {
       expect(status(), BeeEncryptionStatus.sealedNoKey);
     });
 
+    test('unknown firmware with no usable secure IDs clears the status to the plain path', () async {
+      // Firmware version never read (usesEncryption == null) and the secure IDs
+      // come back unusable: the bracelet must be treated as plain old firmware
+      // so its AAC audio reads as listening, not left on connecting with the
+      // live words hidden.
+      connectTo(_FakeBeeTransport(sealed: true, secureId: const []));
+      expect(await run(''), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(status(), isNull);
+      expect(conn.isEncryptedStream, isFalse);
+      expect(transport.audioSubscriptions, 1);
+    });
+
     test('a bare key cannot be installed on an unsealed bracelet', () async {
       await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
       connectTo(_FakeBeeTransport(sealed: false));
@@ -608,7 +621,7 @@ void main() {
       const nonce2 = [0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc];
       transport.emit(DeviceTransportState.disconnected);
       // Audio that arrives while the link is down is dropped, not decrypted with the old nonce.
-      expect(conn.processAudioFrames(vStreamPackets.first), isEmpty);
+      expect(conn.processAudioPackets(vStreamPackets.first), isEmpty);
       transport.nonce = nonce2;
       transport.emit(DeviceTransportState.connected);
       await pumpEventQueue();

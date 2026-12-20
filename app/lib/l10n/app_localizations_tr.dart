@@ -14111,16 +14111,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Bu ayın sınırına ulaştınız. Kayıtlarınız saklandı ve limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Yeni kayıtlar bu telefonda yazıya dökülecek. Bekleyen kayıtlar, limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Kayıt, $time';
   }
@@ -14142,18 +14132,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration bekliyor';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
   }
 
   @override
@@ -15727,19 +15707,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date tarihinde işlenecek';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
 
   @override
@@ -16521,21 +16488,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir. Şimdi işlemek için bu ayın dakikalarını kullanın veya planınızı yükseltin.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Yalnızca şarj olurken indir';

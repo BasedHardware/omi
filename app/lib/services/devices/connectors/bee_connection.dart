@@ -506,6 +506,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (secureDeviceIds.value.containsKey(deviceId)) {
       secureDeviceIds.value = Map.of(secureDeviceIds.value)..remove(deviceId);
     }
+    // Only a Bee that has a key cached has anything in the key store, so a
+    // non-Bee device forgotten (or one that never held a key) skips the
+    // secure-storage delete instead of touching it on every forget.
+    if (!BeeKeyStore.hasKeyCached(deviceId)) return;
     try {
       await BeeKeyStore.clear(deviceId);
     } catch (e) {
@@ -673,7 +677,13 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       if (usesEncryption == true) {
         _encrypted = true;
         _setupStatus(run, BeeEncryptionStatus.noSecureIds);
+        return;
       }
+      // Firmware version never read (usesEncryption == null) and no secure IDs
+      // came back: treat it as plain old firmware and clear the connecting
+      // status, so its AAC audio reads as listening instead of the link sitting
+      // on connecting with live words hidden.
+      _clearStatus(id);
       return;
     }
     _encrypted = true;

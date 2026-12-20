@@ -182,8 +182,13 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       type = DeviceType.omi;
     }
 
+    // A reset Bee advertises its service with no local name, so it is admitted
+    // by service above but would otherwise show a blank row. Give it a plain
+    // fallback name; every other device keeps whatever it advertised.
+    final name = p.name.isEmpty && type == DeviceType.bee ? 'Bee' : p.name;
+
     return BtDevice(
-      name: p.name,
+      name: name,
       id: p.uuid,
       type: type,
       rssi: p.rssi,

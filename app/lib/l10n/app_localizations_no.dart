@@ -14096,16 +14096,6 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Du har nådd grensen for denne måneden. Opptakene dine er lagret og blir transkribert etter at grensen nullstilles $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nye opptak transkriberes på denne telefonen. Ventende opptak transkriberes etter at grensen nullstilles $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Opptak, $time';
   }
@@ -14127,18 +14117,8 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkriberes etter at grensen nullstilles $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration venter';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkriberes etter at grensen nullstilles $date';
   }
 
   @override
@@ -15714,19 +15694,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get batteryRestartToRefresh => 'Start Omi på nytt for å oppdatere verdien';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Behandles på $date når minuttene dine fornyes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Eller behandle dem umiddelbart med en planoppgradering';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Behandles $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Trykk og hold på en linje for å gi navn til den som snakker.';
 
   @override
@@ -16510,21 +16477,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Ingenting venter på behandling';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Behandles gratis når minuttene dine fornyes $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Behandles gratis når minuttene dine fornyes $date. Behandle opptaket nå med månedens minutter, eller oppgrader.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Behandles gratis etter $date, eller oppgrader for å behandle det nå';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Last ned bare mens telefonen lader';

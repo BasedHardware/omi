@@ -468,7 +468,9 @@ class BeeKeyFetchResult {
 /// Bee's own certificate authority, which signs the certificates of the
 /// api-N.ce-beeai-services.com hosts: the self-signed root
 /// "BeeCertificateAuthority" (valid 2025 to 2035) and "Bee Intermediate CA".
-/// Public CA certificates, not secrets.
+/// Public CA certificates, not secrets. Copied verbatim from the original Myna
+/// app's BeeCloud integration (BeeAccountAuth.swift), which embeds the same two
+/// DER certificates as Bee's private PKI.
 const List<String> beeCaCertificatesPem = [
   '''
 -----BEGIN CERTIFICATE-----
@@ -762,8 +764,15 @@ class BeeAccountAuth {
     for (final apiHost in hosts) {
       try {
         await _verify(apiHost: apiHost, ephemeral: ephemeral, proof: proof, secret: secret, client: client);
-      } on BeeCloudException {
-        // Carry on to the key call, which gives the real answer.
+      } on BeeCloudException catch (e) {
+        if (e.reason == BeeFetchFailure.network) {
+          // Verify never answered on this host (timeout or dead host). The key
+          // call would only hang on the same host, so skip it and try the next.
+          lastError = e;
+          continue;
+        }
+        // Any other verify failure: carry on to the key call, which gives the
+        // real answer.
       }
       try {
         final token = await _fetchKeyToken(

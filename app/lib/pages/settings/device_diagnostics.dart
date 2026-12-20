@@ -216,9 +216,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
-      // The commit the build was made from, injected at build time
-      // (--dart-define=GIT_COMMIT); empty for a build with no define.
-      'git_commit': const String.fromEnvironment('GIT_COMMIT'),
       'platform': Platform.operatingSystem,
       'os_version': Platform.operatingSystemVersion,
       'phone_model': phoneModel,
