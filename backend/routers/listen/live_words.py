@@ -470,9 +470,10 @@ class LiveWordsSession:
             # before the caller retires (finishes) this one.
             take = getattr(socket, 'take_unsent_audio', None)
             unsent = take() if callable(take) else b''
-            if unsent:
-                self.pending.appendleft(unsent)
-                self.pending_bytes += len(unsent)
+            if isinstance(unsent, (bytes, bytearray)) and unsent:
+                unsent_bytes = bytes(unsent)
+                self.pending.appendleft(unsent_bytes)
+                self.pending_bytes += len(unsent_bytes)
         return accepted
 
     # --- the End -------------------------------------------------------------------------------

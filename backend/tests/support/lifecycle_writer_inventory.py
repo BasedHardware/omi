@@ -3375,6 +3375,12 @@ FIELD_SITES = {
             ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
         ),
         (
+            'drain_recordings.admit_and_defer.defer',
+            'state',
+            "'dead'",
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+        ),
+        (
             'register_recording.commit',
             'state',
             "'record_pending'",

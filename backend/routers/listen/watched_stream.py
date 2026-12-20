@@ -374,7 +374,8 @@ class WatchedStream:
         """Lose the stream but keep audio it never delivered for the next one; close() clears the deque."""
         take = getattr(self.socket, 'take_unsent_audio', None)
         unsent = take() if callable(take) else b''
-        keep = ([(unsent, unsent_at)] if unsent else []) + list(self.pending) + rest
+        unsent_bytes = bytes(unsent) if isinstance(unsent, (bytes, bytearray)) and unsent else b''
+        keep = ([(unsent_bytes, unsent_at)] if unsent_bytes else []) + list(self.pending) + rest
         self._lost()
         if not self.failed:
             for pcm, at in keep:
