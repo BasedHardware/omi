@@ -17,6 +17,7 @@ export 'package:omi/services/wals/ring_drain_policy.dart' show ringDrainRecovery
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/wals/ring_metadata.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -1707,8 +1708,15 @@ class PendantCustodyStore {
       try {
         final dir = await _directory();
         final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
-        if (stored == null && !await file.exists()) return;
-        final decoded = stored != null ? stored.payload : jsonDecode(await file.readAsString());
+        Object? decoded = stored?.payload;
+        if (decoded == null && await file.exists()) {
+          final legacy = await readRingMetadata(
+            file,
+            () => {'version': pendantCustodyFileVersion, ...RingCustodyCheckpoint(deviceId: deviceId).toJson()},
+          );
+          // SQLite owns import decisions, even when its read returned no row.
+          if (stored == null) decoded = legacy;
+        }
         if (decoded is! Map<String, dynamic> || decoded['version'] != pendantCustodyFileVersion) return;
         final cp = RingCustodyCheckpoint.fromJson(decoded);
         if (cp == null || cp.deviceId != deviceId) return;
@@ -1748,7 +1756,7 @@ class PendantCustodyStore {
       final target = File('${_filePath(dir, deviceId)}.downloads.$ringId');
       if (await target.exists()) {
         try {
-          final json = jsonDecode(await target.readAsString());
+          final json = await readRingMetadata(target, () => {'device': deviceId, 'ring': ringId, 'ranges': []});
           if (json is Map && json['device'] == deviceId && json['ring'] == ringId && json['ranges'] is List) {
             for (final raw in json['ranges']) {
               final range = RingRangeProof.fromJson(raw);
@@ -1757,6 +1765,7 @@ class PendantCustodyStore {
           }
         } catch (error) {
           Logger.debug('PendantCustodyStore: unreadable download receipts: $error');
+          if (update != null) rethrow;
         }
       }
       if (update == null) return;
