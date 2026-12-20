@@ -550,11 +550,8 @@ def create_voice_message_stream(
                 yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
-            if attempt.finished:
-                # Transcription already succeeded; the answer stage failed. End the SSE body with a
-                # terminal error frame instead of an aborted stream, and keep the recorded outcome.
-                logger.warning('Voice answer stream failed after transcription: %s', type(error).__name__)
-            else:
+            # After a successful transcription the answer stage failed: keep that outcome, still end with error.
+            if not attempt.finished:
                 attempt.finish(failure.outcome)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
