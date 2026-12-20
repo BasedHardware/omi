@@ -29,8 +29,8 @@ Rollback: `gcloud firestore fields ttls update ledger_expires_at --collection-gr
 
 ## One-time Release procedure (SCA-6847)
 
-Deploy both reader guards and verify writer stamping first. Verify the policy above is ACTIVE.
-Use a single runner on the named database. Keep cursors private. From backend:
+Deploy FinOps, chat cost and admin reader guards and verify writer stamping first. Verify the policy above is ACTIVE.
+Use a single runner on the named database. Keep the segment JSON receipts including cursors private. From backend:
 
 ```bash
 python scripts/backstamp_gateway_attempts.py --limit 1000

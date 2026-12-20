@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from google.cloud import firestore
 
@@ -23,6 +23,7 @@ def eligible(doc):
 def run(client, *, limit, after='', apply=False, prior_writes=0):
     if not 1 <= limit <= MAX_ROWS or not 0 <= prior_writes < MAX_WRITES or '/' in after:
         raise ValueError('Invalid scan budget or cursor')
+    started = datetime.now(timezone.utc).isoformat()
     collection = client.collection('llm_gateway_attempts')
     query = collection.select(['attempt_id', FIELD, 'claim_token', 'expires_at', 'result_expires_at']).order_by(
         '__name__'
@@ -60,7 +61,10 @@ def run(client, *, limit, after='', apply=False, prior_writes=0):
         print(
             json.dumps(
                 dict(
+                    started=started,
+                    finished=datetime.now(timezone.utc).isoformat(),
                     dry_run=not apply,
+                    skipped=scanned - candidates,
                     scanned=scanned,
                     eligible=candidates,
                     written=written,
