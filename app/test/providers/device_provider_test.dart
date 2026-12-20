@@ -251,6 +251,104 @@ void main() {
       expect(provider.accountPairedDevice?.id, pendant.id);
     });
 
+    // As a running app finds an earlier run's pairing: on disk, with nothing in the provider.
+    final pairedByA = {
+      'uid': 'a',
+      'btDevice': jsonEncode(pendant.toJson()),
+      'btDevices': [jsonEncode(pendant.toJson())],
+      'pairedDeviceIds:a': ['SWITCH-PENDANT'],
+    };
+
+    for (final relaunched in [false, true]) {
+      test('a cold owner signs out and ${relaunched ? 'a relaunched ' : ''}b is first to open Device Settings',
+          () async {
+        var provider = await start(pairedByA);
+        expect(provider.pairedDevice, isNull);
+        await signOut(provider);
+        await prefs.saveString('uid', 'b');
+        if (relaunched) {
+          await SharedPreferencesUtil.init();
+          provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+          addTearDown(provider.dispose);
+        }
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull);
+        expect(provider.pairedDevice?.id, pendant.id, reason: 'Device Settings still shows the saved hardware');
+        expect(prefs.btDevice.id, pendant.id);
+
+        await signOut(provider);
+        await prefs.saveString('uid', 'a');
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice?.id, pendant.id, reason: 'its owner is back');
+
+        await signOut(provider);
+        await prefs.saveString('uid', 'b');
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull, reason: 'still not for b after a second visit');
+      });
+    }
+
+    test('two accounts that both connected it each keep it', () async {
+      final provider = await start({
+        ...pairedByA,
+        'pairedDeviceIds:b': [pendant.id]
+      });
+      await signOut(provider);
+      for (final (uid, offered) in [('a', isNotNull), ('b', isNotNull), ('c', isNull)]) {
+        await prefs.saveString('uid', uid);
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, offered, reason: uid);
+      }
+    });
+
+    test('an expired session leaves the owner on disk, and the next account is not offered it', () async {
+      final provider = await start(pairedByA);
+      prefs.clearUserDisplayCache();
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice, isNull);
+    });
+
+    test('what Sign Out keeps about an owner names neither the account nor the device', () async {
+      final provider = await start(pairedByA);
+      final stored = SharedPreferencesUtil.rawPreferences!;
+      final before = stored.getKeys();
+      await signOut(provider);
+      expect(stored.getKeys(), isNot(contains('pairedDeviceIds:a')));
+      final added = stored.getKeys().difference(before);
+      expect(added, hasLength(1));
+      for (final receipt in stored.getStringList(added.single)!) {
+        expect(receipt, matches(RegExp(r'^[0-9a-f]{64}:[0-9a-f]{64}$')));
+      }
+      await prefs.clear();
+      expect(stored.getKeys(), isEmpty, reason: 'Use a Different Account and account deletion drop it');
+    });
+
+    test('a returning owner with no pairing history keeps it though another account opened Device Settings', () async {
+      final provider = await start({'uid': 'a', 'btDevice': jsonEncode(pendant.toJson())});
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    test('it is offered only while it is still the saved device', () async {
+      final provider = await start(pairedByA);
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      final other = pendant.copyWith(id: 'other', locator: DeviceLocator.bluetooth(deviceId: 'other'));
+      await prefs.btDeviceSet(other);
+      expect(provider.accountPairedDevice, isNull, reason: 'replaced');
+      await prefs.btDeviceSet(pendant);
+      expect(provider.accountPairedDevice?.id, pendant.id, reason: 'selected again');
+      await prefs.btDeviceForget(pendant.id);
+      expect(provider.accountPairedDevice, isNull, reason: 'forgotten');
+      expect(provider.pairedDevice?.id, pendant.id);
+    });
+
     test('an owner with no pairing history still gets it once Device Settings loads it', () async {
       final provider = await start({'uid': 'a', 'btDevice': jsonEncode(pendant.toJson())});
       await provider.getDeviceInfo();

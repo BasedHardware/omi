@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -653,10 +654,63 @@ class SharedPreferencesUtil {
   }
 
   /// Whether the signed-in account has connected [id] on this phone. Reads the store as it is, like [accountBtDevice].
-  bool accountHasPaired(String id) {
-    final paired = _preferences?.get('pairedDeviceIds:${_preferences?.get('uid')}');
-    if (id.isEmpty || paired is! List || !_isStoredStringList(paired)) return false;
-    return paired.any((entry) => (entry as String).toUpperCase() == id.toUpperCase());
+  bool accountHasPaired(String id) => _pairedHistory('${_preferences?.get('uid')}').contains(id.toUpperCase());
+
+  static const _pairedHistoryPrefix = 'pairedDeviceIds:';
+
+  /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
+  static const pairedDeviceReceiptsKey = 'paired_device_receipts';
+
+  Iterable<String> _pairedHistory(String uid) =>
+      _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
+
+  List<String> _storedStrings(String key) {
+    final value = _preferences?.get(key);
+    return value is List && _isStoredStringList(value) ? List<String>.from(value) : const [];
+  }
+
+  static String _digest(String text) => sha256.convert(utf8.encode('paired-device:$text')).toString();
+  static String _pairedReceipt(String id, String uid) =>
+      '${_digest(id.toUpperCase())}:${_digest('${id.toUpperCase()}:$uid')}';
+
+  /// Whether the signed-in account ever connected [id] here: true; false when only others are known to have;
+  /// null when nobody is.
+  bool? accountEverPaired(String id) {
+    if (accountHasPaired(id)) return true;
+    final receipts = _storedStrings(pairedDeviceReceiptsKey);
+    if (receipts.contains(_pairedReceipt(id, '${_preferences?.get('uid')}'))) return true;
+    final device = _digest(id.toUpperCase());
+    final others = receipts.any((receipt) => receipt.startsWith(device)) ||
+        _pairedHistoryUids.any((uid) => _pairedHistory(uid).contains(id.toUpperCase()));
+    return others ? false : null;
+  }
+
+  Iterable<String> get _pairedHistoryUids => (_preferences?.getKeys() ?? const <String>{})
+      .where((key) => key.startsWith(_pairedHistoryPrefix))
+      .map((key) => key.substring(_pairedHistoryPrefix.length));
+
+  /// Before Sign Out clears every pairing history: what [accountEverPaired] still needs from them.
+  Future<void> keepPairedDeviceReceipts() async {
+    final kept = _storedStrings(pairedDeviceReceiptsKey);
+    final all = {
+      ...kept,
+      for (final uid in _pairedHistoryUids)
+        for (final id in _pairedHistory(uid)) _pairedReceipt(id, uid),
+    };
+    if (all.length > kept.length) await saveStringList(pairedDeviceReceiptsKey, all.toList());
+  }
+
+  /// Whether [id] is the device this phone has saved right now. Reads the store as it is, like [accountBtDevice].
+  bool isSavedBtDevice(String id) {
+    final saved = _preferences?.get('btDevice');
+    if (saved is! String || saved.isEmpty) return false;
+    try {
+      // omi-perf-allow: history-json-on-ui -- one saved device record, never history
+      final json = jsonDecode(saved);
+      return json is Map && '${json['id']}'.toUpperCase() == id.toUpperCase();
+    } catch (_) {
+      return false;
+    }
   }
 
   List<BtDevice> get btDevices {

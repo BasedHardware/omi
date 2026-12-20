@@ -201,12 +201,15 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                   OmiHaptics.selection();
                   final devices = context.read<DeviceProvider>();
                   final uid = SharedPreferencesUtil().uid;
-                  // Asked again on every tap and change: the account can go while this pill or the sheet is up.
-                  bool current(String? connectedId) => saved != null
-                      ? (connectedId == null || connectedId == saved.device.id) && _stillSaved(saved)
-                      : mounted &&
-                          SharedPreferencesUtil().uid == uid &&
-                          devices.accountPairedDevice?.id == pairedDevice.id;
+                  // Asked again on every tap and change: the account or the saved device can go while this pill or the
+                  // sheet is up, and Connect reaches the saved device, so another one's link is no success.
+                  bool current(String? connectedId) =>
+                      (connectedId == null || connectedId == pairedDevice.id) &&
+                      (saved != null
+                          ? _stillSaved(saved)
+                          : mounted &&
+                              SharedPreferencesUtil().uid == uid &&
+                              devices.accountPairedDevice?.id == pairedDevice.id);
                   // The phone mic's one Start lives here: no pendant, so offer the phone.
                   if (phoneMicSheetAvailable(context)) {
                     await showPhoneMicSheet(

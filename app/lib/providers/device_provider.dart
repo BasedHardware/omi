@@ -89,17 +89,23 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   BtDevice? connectedDevice;
   BtDevice? pairedDevice;
 
-  /// Who was signed in when [pairedDevice] was connected, or first read from storage. The saved device is the
-  /// phone's and outlives Sign Out, so reading it again for a later account does not make it theirs.
-  ({String id, String uid})? _pairedFor;
+  /// The last connection of this run and who was signed in for it.
+  ({String id, String uid})? _connectedFor;
 
-  /// [pairedDevice], only when it is the signed-in account's: that account connected it on this phone, or it was
-  /// loaded while they were signed in. The second keeps owners whose phone has no pairing history.
+  /// Who was signed in when [pairedDevice] was last read from storage. The saved device is the phone's and outlives
+  /// Sign Out, so a read says nothing about whose it is: it counts only when no account is known to have connected it.
+  String? _loadedFor;
+
+  /// [pairedDevice], only while it is the saved device and the signed-in account's to reconnect.
   BtDevice? get accountPairedDevice {
     final id = pairedDevice?.id ?? '';
     final prefs = SharedPreferencesUtil();
-    if (id.isEmpty || prefs.uid.isEmpty) return null;
-    return _pairedFor == (id: id, uid: prefs.uid) || prefs.accountHasPaired(id) ? pairedDevice : null;
+    final uid = prefs.uid;
+    if (id.isEmpty || uid.isEmpty || !prefs.isSavedBtDevice(id)) return null;
+    final connected = _connectedFor?.id == id ? _connectedFor?.uid == uid : null;
+    final paired = prefs.accountEverPaired(id);
+    final offered = connected == true || (paired ?? connected ?? _loadedFor == uid);
+    return offered ? pairedDevice : null;
   }
 
   /// Whether the app remembers any device, including before [getDeviceInfo] hydrates
@@ -505,7 +511,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     connectedDevice = device;
     pairedDevice = device;
-    if (device != null) _pairedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
+    if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
     _beginFirstChargeCheck();
     if (isNewConnection) {
       if (_firmwareUpdateDeviceId != null && _firmwareUpdateDeviceId != device.id) {
@@ -677,8 +683,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       if (SharedPreferencesUtil().btDevice.id.isEmpty) {
         pairedDevice = BtDevice.empty();
       } else {
-        final saved = pairedDevice = SharedPreferencesUtil().btDevice;
-        if (_pairedFor?.id != saved.id) _pairedFor = (id: saved.id, uid: SharedPreferencesUtil().uid);
+        pairedDevice = SharedPreferencesUtil().btDevice;
+        _loadedFor = SharedPreferencesUtil().uid;
       }
     }
     if (!_isCurrent(generation)) return;
