@@ -9,3 +9,8 @@ Use a fresh direct window after all receivers serve this change. The
 [receiver test](../../../tests/unit/test_listen_receiver_opus_frame_capacity.py)
 exercises direct cohort admission and retry. Edge remains at zero until
 Release arms the [guard](../../../../.github/scripts/listend_edge_guard.py).
+
+The receiver also counts LEP1 session outcomes separately so a fleet
+average cannot hide a failing sample. Live sessions use the existing
+transcript classifier. Batch sessions record terminal internal closes
+separately and never enter the live transcript denominator.

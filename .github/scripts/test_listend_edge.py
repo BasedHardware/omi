@@ -231,7 +231,8 @@ class Guard(unittest.TestCase):
     def run_guard(self, changes):
         def samples(name, query, start, end, token):
             default = dict(failures=0.01, first_text=5, reconnects=0.1, close_errors=0, requests=1000,
-                           http_5xx=0, receiver_up=1, relay_up=1, batches=200, compared=10000, mismatch=1)
+                           http_5xx=0, receiver_up=1, relay_up=1, batches=200, compared=10000, mismatch=1,
+                           edge_live=100, edge_failed=1, batch_failed=0)
             point = default[name]
             series = {t: point for t in range(start, end, guard.DAY)}
             index = (self.clock - 1000000) // guard.POLL - 1
@@ -260,6 +261,14 @@ class Guard(unittest.TestCase):
             "inputs[mode]=listend-edge-zero", "inputs[expected_sha]=" + self.args.control,
             "inputs[helm_revision]=8", "inputs[listend_image]=" + IMAGE, "inputs[listend_source_sha]=" + self.args.source,
         ])
+
+    def test_edge_only_faults_trip_with_flat_fleet_and_matching_vad(self):
+        for change in (dict(edge_live=0, edge_failed=0), dict(edge_failed=10), dict(batch_failed=1)):
+            with self.subTest(change=change):
+                self.clock = 1000000
+                self.posts.clear()
+                self.assertEqual(self.run_guard([change] * 3), 1)
+                self.assertEqual(len(self.posts), 1)
 
     def test_flapping_resets_streak(self):
         bad = dict(failures=0.02)

@@ -52,7 +52,11 @@ CURRENT = {
     "receiver_up": f'min(up{{{INCUMBENT}}})',
     "relay_up": 'min(up{cluster="prod-omi-gke",namespace="prod-omi-backend",job="prod-omi-listend"})',
 }
+EDGE_SESSIONS = "omi_listen_edge_sessions_total"
 EDGE = {
+    "edge_live": increase(EDGE_SESSIONS, '{outcome=~"transcribed|no_transcript"}'),
+    "edge_failed": increase(EDGE_SESSIONS, '{outcome="no_transcript"}'),
+    "batch_failed": increase(EDGE_SESSIONS, '{outcome="batch_failed"}'),
     "batches": increase("omi_listen_edge_batches_total"),
     "compared": increase(SHADOW),
     "mismatch": increase(SHADOW, '{outcome="mismatch"}'),
@@ -73,6 +77,8 @@ def observe(comparator, deployed):
     token = read("gcloud", "auth", "print-access-token").strip()
     values, limits = {}, {}
     for name, query in (SOCKET | CURRENT | (EDGE if deployed else {})).items():
+        # Redis publishes settled ends later. query_for offsets the scrape
+        # forward to now while the event clock (and deploy mask) lags by 150s.
         end = now - 150 if name == "reconnects" else now
         start = end - 7 * DAY if name in SOCKET else end
         points = samples(name, query, start, end, token)
@@ -89,6 +95,12 @@ def observe(comparator, deployed):
     if deployed and (not values["batches"] or not values["compared"]
                      or values["mismatch"] >= 0.001 * values["compared"]):
         faults.append("LEP1 coverage or mismatch")
+    # The fleet can hide even a complete failure of the 1% cohort. Use
+    # the historical live SLI as the pre-edge baseline, never a pooled
+    # denominator. A batch socket owes no live transcript.
+    if deployed and (not values["edge_live"] or values["edge_failed"] > limits["failures"] * values["edge_live"]
+                     or values["batch_failed"]):
+        faults.append("LEP1 session failure or missing cohort")
     # User-visible failures and latency are never hidden by a rollout. Retry
     # and close noise alone is not evidence of a user fault.
     for name in ("failures", "first_text"):

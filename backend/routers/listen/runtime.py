@@ -35,6 +35,7 @@ from utils.apps import is_audio_bytes_app_enabled
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
+from routers.listen.edge import EDGE_SESSIONS
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
@@ -475,10 +476,18 @@ class ListenSessionRuntime:
         self._session_transcript_outcome_recorded = True
         # getattr: harness-constructed runtimes may predate this field; a real
         # session always sets it in __init__ and defaults to counting.
-        if getattr(self, 'use_custom_stt', False) or getattr(self, 'server_batch_only', False):
+        if getattr(self, 'use_custom_stt', False):
+            return
+        edge = getattr(self.request, 'listen_edge', False)
+        if getattr(self, 'server_batch_only', False):
+            if edge:
+                # A batch socket owes no live text. Only a terminal server error is a fault.
+                EDGE_SESSIONS.labels('batch_failed' if self.state.close_code == 1011 else 'batch_closed').inc()
             return
         try:
             outcome = self._session_transcript_outcome()
+            if edge and outcome in ('transcribed', 'no_transcript'):
+                EDGE_SESSIONS.labels(outcome).inc()
             rollout = getattr(self, 'rollout_socket', None)
             if rollout is not None:
                 if rollout.terminal == 'other' and self.state.stt_terminal_failure:
