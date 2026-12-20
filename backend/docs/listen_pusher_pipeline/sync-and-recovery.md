@@ -112,12 +112,7 @@ ownership and conversation/segment scope checks still apply. Pending-upload rows
 retain an erasure outbox without TTL so later uploads remain erasable. Stale
 cleanup snapshots cannot overwrite a newer privacy request.
 
-The rollout lead deploys this image after T3b, covering API privacy-purge services
-before sync/backfill and batch cleanup workers. Audit every staging bucket's
-lifecycle/retention policy first: application custody cannot override GCS lifecycle
-deletion. Verify the serving release identity, hold/progress logs and approved
-synthetic privacy canary separately. See the [custody runbook](../runbooks/audio-cleanup-custody.md)
-for release checks and the retained legacy-data reconciliation obligation.
+See the [cleanup rollout checks](changes/2026-12-20-cleanup-rollout.md) before deployment.
 
 At a new recording reservation during a partial batch ramp, the owner-load
 predicate in `config/policy/ramp.py` keeps heavy owners on the legacy route.
