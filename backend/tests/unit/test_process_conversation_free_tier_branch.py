@@ -1298,7 +1298,7 @@ async def test_preview_registration_denial_precedes_result_write(monkeypatch, pc
     monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
     register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
     monkeypatch.setattr(finalizer, 'register_recording', register)
-    with pytest.raises((BatchPrivacyBlocked, finalizer.ConversationFinalizationError)):
+    with pytest.raises(BatchPrivacyBlocked):
         await finalizer.finalize_persisted_conversation(
             'uid', conversation.id, finalization_job_id='job', dispatch_generation=1, lease_epoch=1
         )

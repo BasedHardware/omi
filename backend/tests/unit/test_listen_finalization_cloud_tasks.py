@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from database import conversation_finalization_jobs as jobs_db
@@ -1397,8 +1397,8 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('preview', [False, True], ids=['no_preview', 'with_preview'])
-async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview):
+@pytest.mark.parametrize('preview,owned', [(False, True), (True, True), (True, False)])
+async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview, owned):
     row = {
         'id': 'conversation-1',
         'record_lane_owner': 'batch_live_v1',
@@ -1430,11 +1430,21 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
         persisted_finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, conversation))
     )
     monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
-    register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
+    failure = MagicMock()
+    monkeypatch.setattr(persisted_finalizer, 'record_finalization_failure', failure)
+    refusal = BatchPrivacyBlocked('recording_privacy_changed')
+    error: Exception = refusal
+    if preview:
+        wrapped = HTTPException(
+            status_code=500, detail=persisted_finalizer.GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+        )
+        wrapped.__cause__ = refusal
+        error = wrapped
+    register = MagicMock(side_effect=error)
     monkeypatch.setattr(persisted_finalizer, 'register_recording', register)
     fanout = MagicMock()
     monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'claim_finalization_fanout', fanout)
-    fenced_completion = MagicMock(return_value=True)
+    fenced_completion = MagicMock(return_value=owned)
     retryable = MagicMock()
     dead_letter = MagicMock()
     monkeypatch.setattr(jobs_db, 'mark_finalization_fenced', fenced_completion)
@@ -1445,9 +1455,15 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
         _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=2
     )
 
-    assert response.status_code == 200
-    assert json.loads(response.body) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
-    assert 'failure=batch_privacy_blocked reason=recording_privacy_changed' in caplog.text
+    failure.assert_not_called()
+    assert 'failure=processing_failed' not in caplog.text
+    if owned:
+        assert response.status_code == 200
+        assert json.loads(bytes(response.body)) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
+        assert 'failure=batch_privacy_blocked reason=recording_privacy_changed' in caplog.text
+    else:
+        assert response.status_code == 409
+        assert json.loads(bytes(response.body)) == {'status': 'completion_conflict'}
     register.assert_called_once()
     fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_blocked=True)
     fanout.assert_not_called()

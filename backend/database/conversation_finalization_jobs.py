@@ -190,6 +190,7 @@ class FinalizationClaim(TypedDict):
     attempt_count: int
     created_at: datetime | None
     notes_gateway_protocol: NotRequired[int]
+    fanout_completed: NotRequired[bool]
 
 
 def _candidate_queries_enabled() -> bool:
@@ -1132,6 +1133,8 @@ def _claim_finalization_job_txn(
         attempt_count,
         created_at if isinstance(created_at, datetime) else None,
     )
+    if job.get('fanout_status') == 'completed':
+        claim['fanout_completed'] = True
     if 'notes_gateway_protocol' in job:
         claim['notes_gateway_protocol'] = job['notes_gateway_protocol']
     return claim
@@ -1510,6 +1513,7 @@ def _mark_finalization_fenced_txn(
     projection_collection: Any | None = None,
     *,
     privacy_blocked: bool = False,
+    conversation_ref_for_job: Callable[[str, str], Any] | None = None,
 ) -> bool:
     """Terminally complete a current lease fenced by lifecycle or privacy.
 
@@ -1523,7 +1527,10 @@ def _mark_finalization_fenced_txn(
         return False
     job = snapshot.to_dict() or {}
     if job.get('status') == 'completed':
-        return job.get('finalization_outcome') == 'fenced' and int(job.get('lease_epoch') or 0) == lease_epoch
+        return int(job.get('lease_epoch') or 0) == lease_epoch and (
+            job.get('finalization_outcome') == 'fenced'
+            or (privacy_blocked and job.get('privacy_outcome') == BATCH_PRIVACY_BLOCKED)
+        )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return False
     fanout_status = job.get('fanout_status')
@@ -1531,11 +1538,30 @@ def _mark_finalization_fenced_txn(
         return False
     update = _fenced_finalization_update(now)
     if privacy_blocked:
-        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
-        # A replay can discover a privacy refusal after an earlier delivery
-        # committed fanout. Preserve that receipt while closing the job.
         if fanout_status == 'completed':
+            # Delivery is irrevocable. Keep the refusal separate from the receipt.
             del update['fanout_status'], update['fanout_fenced_at']
+            update.update(
+                finalization_outcome='success', terminal_outcome='success', privacy_outcome=BATCH_PRIVACY_BLOCKED
+            )
+            transaction.update(job_ref, update)
+            _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, success=1)
+            return True
+        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
+        if conversation_ref_for_job is not None and job.get('uid') and job.get('conversation_id'):
+            ref = conversation_ref_for_job(job['uid'], job['conversation_id'])
+            row = ref.get(transaction=transaction).to_dict() or {}
+            if (
+                row.get('status') == 'processing'
+                and python_owns_finalization(row)
+                and not row.get('discarded')
+                and not row.get('deleted')
+                and row.get('finalization_job_id') == job_ref.id
+                and job.get('finalization_revision') is not None
+                and row.get('finalization_revision') == job['finalization_revision']
+            ):
+                # No result, title, retry offer or derived work on a privacy denial.
+                transaction.update(ref, {'status': 'failed', 'finalization_failure_code': BATCH_PRIVACY_BLOCKED})
     transaction.update(job_ref, update)
     _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
     return True
@@ -1560,6 +1586,7 @@ def mark_finalization_fenced(
         _now(),
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
         privacy_blocked=privacy_blocked,
+        conversation_ref_for_job=lambda uid, cid: _conversation_ref(client, uid, cid),
     )
 
 

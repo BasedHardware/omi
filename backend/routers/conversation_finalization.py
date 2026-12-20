@@ -107,8 +107,9 @@ async def _drop_privacy_refusal(
         jobs_db.BATCH_PRIVACY_BLOCKED,
         error.reason.value,
     )
-    record_capture_finalization_terminal('stale', job.get('created_at'))
-    record_conversation_finalization_client_terminal('cancelled', job)
+    delivered = job.get('fanout_status') == 'completed'
+    record_capture_finalization_terminal('success' if delivered else 'stale', job.get('created_at'))
+    record_conversation_finalization_client_terminal('success' if delivered else 'cancelled', job)
     return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': jobs_db.BATCH_PRIVACY_BLOCKED})
 
 

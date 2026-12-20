@@ -83,6 +83,7 @@ from services.conversation_keyframes import ensure_conversation_keyframe_job, re
 
 from utils.retrieval.frame_request_authority import resolve_frame_request_authority
 from utils.observability.fallback import record_fallback
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.live import register_recording, reserve_recording
 
 logger = logging.getLogger(__name__)
@@ -827,6 +828,12 @@ async def _finalize_admitted_conversation(
             and isinstance(error.__cause__, Exception)
             else error
         )
+        if isinstance(source_error, BatchPrivacyBlocked):
+            raise source_error
+        if isinstance(source_error, ConversationFinalizationError) and isinstance(
+            source_error.__cause__, BatchPrivacyBlocked
+        ):
+            raise source_error.__cause__
         reason = classify_finalization_failure(source_error)
         record_finalization_failure(reason)
         # WARNING, not ERROR: this fires on every failed attempt, including

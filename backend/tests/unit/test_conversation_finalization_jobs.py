@@ -996,12 +996,15 @@ def test_batch_privacy_refusal_closes_job_without_recording_a_failed_attempt(fan
     assert jobs._mark_finalization_fenced_txn(transaction, ref, 1, 4, now, privacy_blocked=True)
     update = transaction.updates[0][1]
     assert update['status'] == 'completed'
-    assert update['terminal_outcome'] == 'stale'
-    assert update['last_failure_code'] == 'batch_privacy_blocked'
     assert 'attempt_count' not in update
     if fanout_status == 'completed':
         assert 'fanout_status' not in update
+        assert update['terminal_outcome'] == update['finalization_outcome'] == 'success'
+        assert update['last_failure_code'] is None
+        assert update['privacy_outcome'] == 'batch_privacy_blocked'
     else:
+        assert update['terminal_outcome'] == 'stale'
+        assert update['last_failure_code'] == 'batch_privacy_blocked'
         assert update['fanout_status'] == 'fenced'
 
 
@@ -1116,7 +1119,13 @@ def test_expired_lease_reclaim_fences_a_stale_worker_terminal_write():
 
     reclaim = _Transaction()
     new_claim = jobs._claim_finalization_job_txn(reclaim, ref, 3, False, 1500, now, count_worker_claim=True)
-    assert new_claim == {'status': 'claimed', 'lease_epoch': 5, 'attempt_count': 0, 'created_at': None}
+    assert new_claim == {
+        'status': 'claimed',
+        'lease_epoch': 5,
+        'attempt_count': 0,
+        'created_at': None,
+        'fanout_completed': True,
+    }
     ref.data = ref.data | reclaim.updates[0][1]
 
     stale_completion = _Transaction()
@@ -2789,3 +2798,32 @@ def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim()
     assert not jobs._reacquire_deferred_processing_txn(tx, ref, later, False)
     assert jobs._reacquire_deferred_processing_txn(tx, ref, later, True)
     assert tx.updates[-1][1]['idle_backlog.opened_at'] == later
+
+
+@pytest.mark.parametrize(
+    'revision,epoch,fanout', [(2, 4, 'pending'), (3, 4, 'pending'), (2, 5, 'pending'), (2, 4, 'completed')]
+)
+def test_privacy_terminal_only_closes_still_bound_processing_row(revision, epoch, fanout):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    path = ('users', 'uid', jobs.CONVERSATIONS_COLLECTION, 'conv')
+    row = {'status': 'processing', 'finalization_job_id': 'job', 'finalization_revision': revision}
+    job = {
+        'uid': 'uid',
+        'conversation_id': 'conv',
+        'status': 'leased',
+        'dispatch_generation': 1,
+        'lease_epoch': 4,
+        'fanout_status': fanout,
+        'finalization_revision': 2,
+    }
+    client = StrictFirestore({path: row, (jobs.FINALIZATION_JOBS_COLLECTION, 'job'): job})
+    closed = jobs.mark_finalization_fenced('job', 1, epoch, privacy_blocked=True, firestore_client=client)
+    assert closed is (epoch == 4)
+    if closed and revision == 2 and fanout == 'pending':
+        assert client.rows[path] == {**row, 'status': 'failed', 'finalization_failure_code': 'batch_privacy_blocked'}
+    else:
+        assert client.rows[path] == row
+    if fanout == 'completed':
+        replay = jobs.claim_finalization_job('job', 1, firestore_client=client)
+        assert replay['status'] == 'completed'
