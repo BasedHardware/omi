@@ -469,21 +469,22 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
 CANCELABLE_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
 
 
-def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> set[str]:
-    """Search covers separate customers. List also finds legacy purchases without uid."""
-    query = f"metadata['uid']:'{_search_escape(uid)}'"
-    ids = {
-        sub['id']
-        for sub in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
-        if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
-    }
-    for customer in customer_ids:
-        ids.update(
-            sub['id']
-            for sub in stripe.Subscription.list(customer=customer, status='all', limit=100).auto_paging_iter()
-            if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
-        )
-    return ids
+def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> tuple[set[str], bool]:
+    """Keep IDs from successful pages even when another page or source fails."""
+    ids: set[str] = set()
+    complete = True
+    for customer in [None, *sorted(customer_ids)]:
+        try:
+            if customer is None:
+                page = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'", limit=100)
+            else:
+                page = stripe.Subscription.list(customer=customer, status='all', limit=100)
+            for sub in page.auto_paging_iter():
+                if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES:
+                    ids.add(sub['id'])
+        except stripe.error.StripeError:
+            complete = False
+    return ids, complete
 
 
 def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:

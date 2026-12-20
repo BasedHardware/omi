@@ -296,11 +296,24 @@ def test_duplicate_plans_retry_only_unconfirmed_and_keep_marketplace_and_other_o
     cancellation.update.assert_called_once()
 
 
-def test_discovery_failure_cannot_report_success(cancellation):
-    payment.stripe.Subscription.search.side_effect = payment.stripe.APIConnectionError('offline')
-    assert cancellation.client.delete('/v1/payments/subscription').status_code == 500
+@pytest.mark.parametrize('failed, working', [('search', 'list'), ('list', 'search')])
+def test_discovery_failure_cancels_known_targets_before_retry(cancellation, failed, working):
+    getattr(payment.stripe.Subscription, failed).side_effect = payment.stripe.APIConnectionError('offline')
+    live = {'id': 'sub_extra', 'customer': 'cus_123', 'status': 'active', 'metadata': {'uid': 'test_uid'}}
+    getattr(payment.stripe.Subscription, working).return_value.auto_paging_iter.return_value = [live]
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 503
+    assert [call.args[0] for call in cancellation.modify.call_args_list] == ['sub_extra', 'sub_123']
+    cancellation.update.assert_called_once()
+
+
+def test_missing_stripe_record_does_not_hide_confirmed_cancellation(cancellation):
+    live = {'id': 'sub_extra', 'customer': 'cus_123', 'status': 'active'}
+    missing = payment.stripe.InvalidRequestError('missing', 'id', code='resource_missing', http_status=404)
+    cancellation.retrieve.side_effect = [missing, live]
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_extra', cancel_at_period_end=True)
     cancellation.update.assert_not_called()
-    cancellation.modify.assert_not_called()
 
 
 def test_missing_pointer_still_reaches_legacy_customer_subscription(cancellation):

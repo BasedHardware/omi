@@ -54,9 +54,13 @@ def lane(monkeypatch):
     def effect(name):
         return lambda *args, **kwargs: state.calls.append((name, args))
 
-    def write(uid, payload, *, expected_stripe_grace=None):
+    def write(uid, payload, *, expected_stripe_grace=None, checkout_token=None, checkout_customer=None):
         if state.error:
             raise state.error
+        if checkout_token:
+            stripe_checkout.require_owner(state.checkout_store.rows[('users', uid)], checkout_token)
+            if checkout_customer:
+                effect('customer')(uid, checkout_customer)
         if expected_stripe_grace is not None:
             assert state.current == expected_stripe_grace
         state.calls.append(('write', (uid, payload)))
@@ -1251,7 +1255,7 @@ def test_unresolved_checkout_preserves_cache_and_valid_stored_plan_effects(
     lane.current = Subscription(plan=stored_plan, current_period_end=NOW + 100)
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     lane.event = _checkout_event()
-    monkeypatch.setattr(payment, '_update_subscription_from_session', lambda uid, session: False)
+    monkeypatch.setattr(payment, '_update_subscription_from_session', lambda uid, session, token: False)
     monkeypatch.setattr(payment, 'webhook_ledger_enabled', lambda: ledger_enabled)
     result = asyncio.run(payment._handle_stripe_event(lane.event))
     expected = ['credits']
@@ -2458,7 +2462,7 @@ def test_overlapping_checkouts_retry_even_when_created_event_already_moved_point
     lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-current')
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     # First session holds the lease. The other delivery must get a retryable HTTP response.
-    assert stripe_checkout.claim(uid, 'first') is None
+    assert stripe_checkout.claim(uid, 'first', 'sub-first') == (set(), set())
     assert _post_webhook().status_code == 503
     assert lane.calls == []
     stripe_checkout.finish(uid, 'first', 'sub-first')
@@ -2485,11 +2489,113 @@ def test_overlapping_checkouts_retry_even_when_created_event_already_moved_point
 
 def test_expired_checkout_worker_cannot_release_new_worker(lane):
     uid = 'fixture-user'
-    stripe_checkout.claim(uid, 'old')
+    stripe_checkout.claim(uid, 'old', 'sub-old')
     state = lane.checkout_store.rows[('users', uid)][stripe_checkout.FIELD]
     state['lease_until'] = datetime.fromtimestamp(0, timezone.utc)
-    stripe_checkout.claim(uid, 'new')
+    assert stripe_checkout.claim(uid, 'new', 'sub-new') == ({'sub-old'}, set())
     with pytest.raises(stripe_checkout.CheckoutBusy):
         stripe_checkout.finish(uid, 'old', 'sub-old')
     stripe_checkout.finish(uid, 'new', 'sub-new')
-    assert stripe_checkout.claim(uid, 'next') == 'sub-new'
+    assert stripe_checkout.claim(uid, 'next', 'sub-next') == ({'sub-new'}, set())
+
+
+@pytest.mark.parametrize('prepaid', ['code', 'year', 'newer'])
+def test_replacement_stops_incoming_and_keeps_survivor(lane, monkeypatch, prepaid):
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-survivor')
+    rows = {
+        sid: dict(event(EVENTS[1], 'active', sub_id=sid)['data']['object'], created=created)
+        for sid, created in [('sub-current', 10), ('sub-survivor', 20 if prepaid == 'newer' else 5)]
+    }
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', rows.__getitem__)
+    monkeypatch.setattr(
+        payment.prepaid_code_config,
+        'is_prepaid_subscription',
+        lambda sub: prepaid == 'code' and sub['id'] == 'sub-survivor',
+    )
+    monkeypatch.setattr(
+        payment.prepaid_year,
+        'year_end',
+        lambda sub: 4_000_000_000 if prepaid == 'year' and sub['id'] == 'sub-survivor' else None,
+    )
+    assert _post_webhook().status_code == 200
+    assert lane.calls == [('stripe_cancel', ('sub-current',))]
+    assert lane.current.stripe_subscription_id == 'sub-survivor'
+    state = lane.checkout_store.rows[('users', 'fixture-user')][stripe_checkout.FIELD]
+    assert state['subscription_id'] == 'sub-survivor'
+    assert 'token' not in state
+
+
+def test_expired_worker_cannot_cancel_after_takeover(lane, monkeypatch):
+    uid = 'fixture-user'
+    stripe_checkout.claim(uid, 'first', 'sub-first')
+    lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
+    state = lane.checkout_store.rows[('users', uid)][stripe_checkout.FIELD]
+    state['lease_until'] = datetime.fromtimestamp(0, timezone.utc)
+    stripe_checkout.claim(uid, 'second', 'sub-second')
+    with pytest.raises(stripe_checkout.CheckoutBusy):
+        payment._confirm_checkout_replacement(uid, 'first', 'sub-first', {'sub-second'}, set(), 'sub-second')
+    assert lane.calls == []
+
+
+def test_checkout_write_checks_owner_in_subscription_transaction(monkeypatch):
+    uid = 'fixture-user'
+    store = StrictFirestore({('users', uid): {}})
+    monkeypatch.setattr(payment.users_db, 'db', store)
+    monkeypatch.setattr(payment.users_db, 'first_week_enabled', lambda: False)
+    monkeypatch.setattr(payment.users_db, 'invalidate_subscription', lambda uid: None)
+    monkeypatch.setattr(stripe_checkout, 'get_firestore_client', lambda: store)
+    stripe_checkout.claim(uid, 'first', 'sub-first')
+    stripe_checkout.renew(uid, 'first', {'sub-old'}, {'sub-old'})
+    row = store.rows[('users', uid)]
+    row[stripe_checkout.FIELD]['lease_until'] = datetime.fromtimestamp(0, timezone.utc)
+    assert stripe_checkout.claim(uid, 'second', 'sub-second') == ({'sub-first', 'sub-old'}, {'sub-old'})
+    payment.users_db.update_user_subscription(
+        uid, {'stripe_subscription_id': 'sub-second'}, checkout_token='second', checkout_customer='cus-second'
+    )
+    stripe_checkout.finish(uid, 'second', 'sub-second')
+    stripe_checkout.finish(uid, 'second', 'sub-second')
+    with pytest.raises(stripe_checkout.CheckoutBusy):
+        payment.users_db.update_user_subscription(
+            uid, {'stripe_subscription_id': 'sub-first'}, checkout_token='first', checkout_customer='cus-first'
+        )
+    assert store.rows[('users', uid)]['subscription']['stripe_subscription_id'] == 'sub-second'
+    assert store.rows[('users', uid)]['stripe_customer_id'] == 'cus-second'
+
+
+def test_retry_restores_prepaid_after_incoming_cancel_committed(lane, monkeypatch):
+    uid = 'fixture-user'
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-current')
+    stripe_checkout.claim(uid, 'prior', 'sub-paid')
+    stripe_checkout.finish(uid, 'prior', 'sub-paid')
+    rows = {
+        sid: stripe.Subscription.construct_from(event(EVENTS[1], 'active', sub_id=sid)['data']['object'], 'fixture')
+        for sid in ('sub-current', 'sub-paid')
+    }
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', rows.__getitem__)
+    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda sub: sub.id == 'sub-paid')
+    lane.error = RuntimeError('interrupted save')
+    assert _post_webhook().status_code == 503
+    assert lane.calls == [('stripe_cancel', ('sub-current',))]
+    rows['sub-current']['status'] = 'canceled'
+    lane.error = None
+    assert _post_webhook().status_code == 200
+    assert lane.current.stripe_subscription_id == 'sub-paid'
+    assert _call_names(lane).count('stripe_cancel') == 1
+
+
+def test_prepaid_replay_does_not_cancel_newer_stored_survivor(lane, monkeypatch):
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-newer')
+    rows = {
+        sid: dict(event(EVENTS[1], 'active', sub_id=sid)['data']['object'], created=created)
+        for sid, created in [('sub-current', 10), ('sub-newer', 20)]
+    }
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', rows.__getitem__)
+    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda sub: sub['id'] == 'sub-current')
+    assert _post_webhook().status_code == 200
+    assert lane.calls == []
+    state = lane.checkout_store.rows[('users', 'fixture-user')][stripe_checkout.FIELD]
+    assert state['pending'] == ['sub-current', 'sub-newer']
+    assert 'token' not in state
