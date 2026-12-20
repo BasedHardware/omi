@@ -252,7 +252,7 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	var first bool
 	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&kind, &target, &first)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, s.recordFundingHold(ctx, a, key, token, beforeDispatch)
 	}
 	if err != nil || kind != "native_record" || s.NativeDocs == nil {
 		return err == nil && !first, err
@@ -301,18 +301,28 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 	return tag.RowsAffected() == 1, err
 }
 
-// DeferAuthorizedGPU parks a held dispatch without charging the attempt.
-// Only GPU work has no external vendor call to reconcile after a grant.
+// DeferAuthorizedGPU parks held audio. A native grant still authorized here
+// may have dispatched, including on an older worker. Meter it in the same
+// statement that retires its token so retries and expiry cannot double count.
+// Proven first refusals already lost authorization and use Release instead.
 func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
-		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
-		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
-		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
-		a.Tenant(), key, token, after.Microseconds())
-	return tag.RowsAffected() == 1, err
+	const park = `WITH deferred AS (
+        UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+            lease_until=NULL,authorized_at=NULL,gpu_first_check_token=NULL,
+            attempts=CASE WHEN s.kind='native_record' THEN c.attempts ELSE c.attempts-1 END,
+            ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+        FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + liveComputeReservation + `
+        RETURNING c.uid,s.kind='native_record' AND NOT ` + byokChunk + ` AS meter
+    ), usage AS (
+        INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM deferred WHERE meter
+        ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+1
+    ) SELECT EXISTS (SELECT FROM deferred)`
+	var changed bool
+	err := s.pool.QueryRow(ctx, park, a.Tenant(), key, token, after.Microseconds()).Scan(&changed)
+	return changed, err
 }
 
 // FailGPU records a definitive failed GPU report. A lease timeout or an

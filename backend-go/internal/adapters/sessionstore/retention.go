@@ -84,6 +84,23 @@ func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key sess
 	return err == nil, err
 }
 
+// A failed active-reservation lookup alone does not prove a funding hold.
+// Refund only a live first attempt blocked by the current entitlement fence.
+// Keep a revoked token until Release. Spend ambiguous first-check evidence
+// so a later request cannot refund an earlier worker's permission.
+func (s *Store) recordFundingHold(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, beforeDispatch bool) error {
+	const record = `UPDATE session_chunks c SET
+        authorized_at=CASE WHEN NOT $4 THEN c.authorized_at END,
+        attempts=CASE WHEN $4 THEN c.attempts-1 ELSE c.attempts END,
+        gpu_first_check_token=CASE WHEN $4 THEN c.reservation END
+        FROM sessions s WHERE s.kind='native_record' AND c.route='gpu' AND c.authorized_at IS NOT NULL
+        AND c.gpu_first_check_token=c.reservation AND c.result IS NULL AND NOT c.paid
+        AND NOT ` + byokChunk + ` AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NOT NULL)
+        AND ` + liveComputeReservation
+	_, err := s.pool.Exec(ctx, record, a.Tenant(), key, token, beforeDispatch)
+	return err
+}
+
 func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token, id string, first, beforeDispatch bool) (bool, error) {
 	err := s.checkTargets(ctx, a, []string{id})
 	if err != nil && !errors.Is(err, session.ErrRetained) {

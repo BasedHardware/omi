@@ -119,7 +119,7 @@ On authenticated `recheck`, optional `X-Omi-First-GPU-Check` carries one
 bit per lease in request order. A client may send 1 only on its first
 pre-dispatch attempt after obtaining that grant. Spend the bit before
 sending, including on timeout. Missing or malformed evidence keeps the
-attempt chargeable. A retained refusal can revoke authorization only with
+attempt chargeable. A retention or funding refusal can revoke authorization only with
 both that bit and the unspent native SQL token. This never grants access.
 
 Serve workerd with `recheck` and authorized GPU `defer` before updating Python
@@ -133,10 +133,14 @@ the lease allows). A denial, 404 or exhausted retry budget stops ASR and sends
 a hold, never another grant request.
 
 Only a live, matching, authorized `route='gpu'` reservation can take the
-post-grant defer path. A funding hold can return it to `pending` with audio
-intact, the grant and reservation cleared, and `ready_at` delayed by
-`retry_after_s` (worker default 60 seconds for held dispatch). No paid call
-is recorded. Ordinary release cannot reopen any authorized route, including
+post-grant defer path. A hold returns it to `pending` with audio intact,
+the grant and reservation cleared, and `ready_at` delayed by `retry_after_s`
+(worker default 60 seconds). A proven first native funding refusal revokes
+the grant and refunds the attempt before defer. Native grants that remain
+authorized may have dispatched. Defer preserves the attempt and atomically
+records one non-BYOK paid call without speech seconds. This includes recovery
+refusal after an earlier permission. Other GPU holds retain the attempt
+refund. Ordinary release cannot reopen any authorized route, including
 vendors. Session deletion and privacy refusal block both authorized defer
 and GPU retry. Neither is a retryable policy hold.
 
