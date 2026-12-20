@@ -108,7 +108,13 @@ class Replay:
             text = memory_transcript_from_segments([segment], user_name='Owner', people=[])
             prefix = ConversationPromptPrefix(conversation.id, 'FULL TRANSCRIPT\n' + text)
             inputs = dict(prefix=prefix, segments=[segment], rejected_examples=feedback, user_name='Owner')
-            with patch.object(dedupe, '_stored', return_value=saved):
+            # Rotate the compatible checkpoint key mode on half of the
+            # repeats, in both directions. Keep the prompt and routing fixed.
+            stable = bool(index % 2) ^ (repeat and (index // 2) % 2 == 1)
+            with (
+                patch.object(dedupe, '_stored', return_value=saved),
+                patch.object(dedupe, 'noise_skip_enabled', return_value=stable),
+            ):
                 digest, hit = dedupe.l1_input(uid, conversation, inputs)
             if hit:
                 assert repeat and index % 5
@@ -225,6 +231,9 @@ def main():
             assert candidate.counts[lane] == counts
             continue
         assert all(candidate.counts[lane][key] < counts[key] for key in ('calls', 'inputs', 'outputs'))
+    # 300 first calls, then only the 60 changed rejections. Half of the
+    # other 240 repeats need compatibility across checkpoint modes.
+    assert candidate.counts['memory-l1']['calls'] == 360
     print(json.dumps({'pairs': 300, 'off': control.counts, 'on': candidate.counts}, indent=2))
 
 

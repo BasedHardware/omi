@@ -699,6 +699,10 @@ def test_observation_intake_settles_singleton_after_parsing(response, parse_erro
 
 def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch, caplog):
     monkeypatch.delenv('MEMORY_OBSERVATION_INTAKE_ENABLED', raising=False)
+    checks = observation_intake.memory_call_reuse.DECISIONS
+    reused = checks.labels('memory-l2', 'reused')
+    retried = checks.labels('memory-l2', 'schema')
+    before = reused._value.get(), retried._value.get()
     good = _item('mem_good', 'A synthetic observation.')
     bad = _item('mem_bad', 'Another synthetic observation.')
     db = _db_for_items(good, bad)
@@ -721,6 +725,7 @@ def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch,
 
     assert report.error_code is None
     assert report.decided_memory_ids == [good.memory_id, bad.memory_id]
+    assert (reused._value.get(), retried._value.get()) == (before[0] + 1, before[1] + 1)
     requests = [json.loads(call.args[0][-1]['content']) for call in model.invoke.call_args_list]
     assert [[row['memory_id'] for row in request] for request in requests] == [
         [good.memory_id, bad.memory_id],
