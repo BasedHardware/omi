@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, Set, cast
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
@@ -20,6 +20,7 @@ from .apps_catalog_cache import (
 from .redis_db import (
     POPULAR_APPS_CACHE_KEY as POPULAR_APPS_CACHE_KEY,
     PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
+    claim_username_latch,
     delete_generic_cache,
 )
 from ._client import db, get_firestore_client
@@ -651,6 +652,42 @@ def set_app_review_in_db(app_id: str, uid: str, review: Dict[str, Any]) -> None:
     app_ref.set(review)
 
 
+def get_app_reviews_from_db(app_id: str) -> Dict[str, Dict[str, Any]]:
+    """Every review of one app, keyed by reviewer uid: the source the Redis copy is rebuilt from."""
+    reviews = db.collection(apps_collection).document(app_id).collection('reviews').stream()
+    return {doc.id: _typed_doc(doc) for doc in reviews}
+
+
+_REVIEW_LOOKUP_BATCH = 300
+
+
+def reviewed_app_ids_by_uid(uid: str, client: Any) -> List[str]:
+    """Ids of the marketplace apps this user has reviewed.
+
+    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}), so this
+    reads that one document per app instead of a collection-group query, which would
+    need an index and would also match Dream's unrelated `reviews` subcollections.
+    """
+    reviewed: List[str] = []
+    app_refs = list(client.collection(apps_collection).list_documents())
+    for start in range(0, len(app_refs), _REVIEW_LOOKUP_BATCH):
+        review_refs = [
+            ref.collection('reviews').document(uid) for ref in app_refs[start : start + _REVIEW_LOOKUP_BATCH]
+        ]
+        reviewed.extend(
+            snapshot.reference.parent.parent.id for snapshot in client.get_all(review_refs) if snapshot.exists
+        )
+    return reviewed
+
+
+def delete_reviews_by_uid(uid: str, app_ids: List[str], client: Any) -> None:
+    for start in range(0, len(app_ids), _REVIEW_LOOKUP_BATCH):
+        batch = client.batch()
+        for app_id in app_ids[start : start + _REVIEW_LOOKUP_BATCH]:
+            batch.delete(client.collection(apps_collection).document(app_id).collection('reviews').document(uid))
+        batch.commit()
+
+
 # ********************************
 # ************ TESTER ************
 # ********************************
@@ -735,6 +772,29 @@ def get_personas_by_username_db(persona_id: str) -> Optional[List[Dict[str, Any]
     if not docs:
         return None
     return [{**_typed_doc(doc), 'doc_id': doc.id} for doc in docs]
+
+
+def persona_username_owners_db(username: str) -> Set[str]:
+    """Uids of the persona docs that hold this username. An ordinary app's username field never counts."""
+    filters = [FieldFilter('username', '==', username), FieldFilter('capabilities', 'array_contains', 'persona')]
+    docs = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10).get()
+    return {uid for doc in docs if isinstance(uid := _typed_doc(doc).get('uid'), str) and uid}
+
+
+def username_owner_db(username: str) -> Optional[str]:
+    """The uid of a persona doc that holds this username, if any."""
+    return next(iter(sorted(persona_username_owners_db(username))), None)
+
+
+def claim_username(username: str, uid: str) -> None:
+    """Claim a persona username for uid. Raises ValueError('username_taken') when another
+    account's persona holds it, or another account's claim is in flight; writes nothing then.
+
+    The persona docs are the record. The Redis latch can be missing (expired, evicted, a cold
+    Valkey), so it is never the only check.
+    """
+    if persona_username_owners_db(username) - {uid} or not claim_username_latch(username, uid):
+        raise ValueError('username_taken')
 
 
 def get_persona_by_username_db(username: str) -> Optional[Dict[str, Any]]:

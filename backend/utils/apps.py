@@ -14,6 +14,8 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    get_app_reviews_from_db,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
@@ -51,7 +53,9 @@ from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
-    get_app_reviews,
+    get_app_reviews_or_none,
+    get_apps_reviews_or_none,
+    fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
     set_app_usage_history_cache,
@@ -59,7 +63,6 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_apps_reviews,
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
@@ -71,6 +74,7 @@ from database.redis_db import (
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
@@ -651,8 +655,35 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
     if 'score' in review:
         review['score'] = _clamp_review_score(review['score'])
     set_app_review_in_db(app_id, uid, review)
-    set_app_review_cache(app_id, uid, review)
+    if not set_app_review_cache(app_id, uid, review):
+        # No cached set to merge into: rebuild it from Firestore, which already holds this row.
+        # Another writer may fill it first; then merge into theirs.
+        if not fill_app_reviews_cache(app_id, get_app_reviews_from_db(app_id)):
+            set_app_review_cache(app_id, uid, review)
     return {'status': 'ok'}
+
+
+# Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
+# is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
+# as {} too, so catalog builds do not re-read every review-less app.
+def _load_app_reviews(app_id: str) -> Dict[str, Any]:
+    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+    fill_app_reviews_cache(app_id, reviews)
+    return reviews
+
+
+def get_app_reviews(app_id: str) -> Dict[str, Any]:
+    cached = get_app_reviews_or_none(app_id)
+    return cached if cached is not None else _load_app_reviews(app_id)
+
+
+def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
+    cached = get_apps_reviews_or_none(app_ids)
+    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+
+
+def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
+    return get_app_reviews(app_id).get(uid, {})
 
 
 def get_app_usage_count(app_id: str) -> int:
@@ -1147,10 +1178,21 @@ Use these facts, conversations and tweets to shape your personality. Responses s
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
 
 
-def increment_username(username: str) -> str:
+def _username_taken(username: str) -> bool:
     if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
+
+
+def increment_username(username: str) -> str:
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:

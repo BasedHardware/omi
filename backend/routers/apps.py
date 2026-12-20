@@ -86,6 +86,7 @@ from database.apps import (
     delete_app_from_db,
     update_app_visibility_in_db,
     get_personas_by_username_db,
+    claim_username,
     get_persona_by_id_db,
     delete_persona_db,
     get_persona_by_twitter_handle_db,
@@ -105,21 +106,20 @@ from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
-    get_specific_user_review,
     increase_app_installs_count,
     decrease_app_installs_count,
     enable_app,
     disable_app,
     delete_app_cache_by_id,
-    save_username,
     get_enabled_apps,
     get_conversation_summary_app_ids,
     add_conversation_summary_app_id,
     remove_conversation_summary_app_id,
     get_apps_installs_count,
-    get_apps_reviews,
 )
 from utils.apps import (
+    get_apps_reviews,
+    get_specific_user_review,
     active_app_creator_records,
     get_available_apps,
     get_available_app_by_id,
@@ -1060,6 +1060,15 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     return {'status': 'ok', 'app_id': app.id}
 
 
+async def _claim_username(username: str, uid: str) -> None:
+    try:
+        await run_blocking(db_executor, claim_username, username, uid)
+    except ValueError as error:
+        if str(error) != 'username_taken':
+            raise
+        raise HTTPException(status_code=409, detail='Username is already taken') from error
+
+
 @router.post('/v1/personas', tags=['v1'], response_model=PersonaMutationResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 async def create_persona(
@@ -1082,7 +1091,7 @@ async def create_persona(
     if 'username' not in data or data['username'] == '' or data['username'] is None:
         data['username'] = data['name'].replace(' ', '').lower()
         data['username'] = await run_blocking(db_executor, increment_username, data['username'])
-    await run_blocking(db_executor, save_username, data['username'], uid)
+    await _claim_username(data['username'], uid)
 
     if 'connected_accounts' not in data or data['connected_accounts'] is None:
         data['connected_accounts'] = ['omi']
@@ -1140,7 +1149,7 @@ async def update_persona(
     # `username` claims the handle, and `name` drives an LLM description rewrite —
     # both are destructive to do on a field the caller never mentioned.
     if 'username' in data and data['username'] and data['username'] != persona.get('username'):
-        await run_blocking(db_executor, save_username, data['username'], uid)
+        await _claim_username(data['username'], uid)
 
     if 'name' in data and data['name'] and data['name'] != persona.get('name'):
         # The name changed, so the generated description no longer matches it,
@@ -1245,7 +1254,7 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
     # Save username
-    await run_blocking(db_executor, save_username, persona_data['username'], uid)
+    await _claim_username(persona_data['username'], uid)
 
     # Add persona to database
     await run_blocking(db_executor, add_app_to_db, persona_create.model_dump(exclude_unset=True))
@@ -2079,7 +2088,12 @@ async def verify_twitter_ownership_tweet(
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
         if not uses_existing_persona:
-            persona = await upsert_persona_from_twitter_profile(username, handle, uid)
+            try:
+                persona = await upsert_persona_from_twitter_profile(username, handle, uid)
+            except ValueError as error:
+                if str(error) != 'username_taken':
+                    raise
+                raise HTTPException(status_code=409, detail='Username is already taken') from error
             if persona is None:
                 raise HTTPException(status_code=404, detail='Persona not found')
             res['persona_id'] = persona['id']

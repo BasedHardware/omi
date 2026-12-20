@@ -311,8 +311,9 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
-    # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs.
-    'database.user_data_deletion.purge_user_subtree': 'f33b8df24355844af56553fb0180493d54f19b532f4d5155144dfa66f8f92a43',
+    'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
+    # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
+    'database.user_data_deletion.purge_user_subtree': '982a4601b193390eda6cfd39f9145901fa26231dd15f074ac707aa8d701740d5',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -1063,6 +1064,7 @@ _add(DriverEntry('database.apps.get_app_chat_message_sent_usage_count_db', base=
 _add(DriverEntry('database.apps.get_app_memory_created_integration_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_memory_prompt_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_usage_count_db', base={'app_id': 'app-1'}))
+_add(DriverEntry('database.apps.get_app_reviews_from_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_usage_history_db', base={'app_id': 'app-1'}))
 _add(
     DriverEntry(
@@ -1082,6 +1084,17 @@ _add(
     )
 )
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
+_add(DriverEntry('database.apps.persona_username_owners_db', base={'username': 'shape-name'}))
+_add(DriverEntry('database.apps.username_owner_db', base={'username': 'shape-name'}))
+_add(
+    CoveredByEntry(
+        'database.apps.claim_username',
+        covered_by=('database.apps.persona_username_owners_db',),
+        reason='reads persona docs only through persona_username_owners_db, then claims the Redis latch',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.apps.claim_username'],
+    )
+)
 _add(DriverEntry('database.apps.get_popular_apps_db'))
 _add(DriverEntry('database.apps.get_private_apps_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_public_approved_apps_db'))
