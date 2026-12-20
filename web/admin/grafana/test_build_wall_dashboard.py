@@ -654,17 +654,21 @@ class WallV2Contract(unittest.TestCase):
         # The definition is on the wall, not in a separate doc.
         for phrase in ("Software profit", "omi_finops.margin_daily", "omi_finops.spend_daily",
                        "provisioned throughput", "organic trial credit plus recognized prepaid terms",
-                       "Margin 50", "profit basis 2026-12-18.1", "old basis 2026-11-28.1", "Real Prod COGS",
+                       "Margin 50", "profit basis 2026-12-18.1", "shows — (unavailable)", "Real Prod COGS",
                        "saas_product_runtime", "saas_posthog", "Profit / mo", "Gross margin",
                        "always the latest usable ledger day's 7-day figure", "reconciles with margin_daily within $0.01",
                        "7d settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",
                        "margin_daily returns no rows", "The hourly margin meter is not used", "60 days",
                        "Two 7-day numbers sit side by side", "paid-user cash-MRR",
-                       "profitMedianPerMonth", "grossMarginMedianPct", "Green when the 7-day figure is positive"):
+                       "Green when the 7-day figure is positive"):
             self.assertIn(phrase, ledger_text)
         for gone in ("under 3 hours old", "Hourly meter ·", "meter stale", "No complete ledger week",
-                     "no SaaS line is in either margin"):
+                     "no SaaS line is in either margin", "old basis", "profitMedianPerMonth"):
             self.assertNotIn(gone, ledger_text)
+        # David Zhang 2026-12-20: no help text on the board shows the old profit basis.
+        for text in help_texts().values():
+            for variant in text:
+                self.assertNotIn("old basis", variant)
         # Cost vs revenue on Health covers the run-rate view; the duplicate
         # chart and the tiny status lines are gone (David 2026-11-06).
         titles = {p["title"] for p in board["panels"]}
@@ -688,7 +692,9 @@ class WallV2Contract(unittest.TestCase):
     def test_cost_descriptions_lead_with_the_ledger(self):
         from build_wall_dashboard import LEDGER_BASIS, help_texts
         for name, (ledger_text, legacy_text) in help_texts().items():
-            self.assertIn(LEDGER_BASIS, ledger_text, name)
+            # The profit tile names its profit basis only, never the ledger's version string
+            # beside it (David Zhang 2026-12-20: no old-basis reading on the board).
+            self.assertIn(LEDGER_BASIS if name != "marginHelp" else "omi_finops.spend_daily", ledger_text, name)
             self.assertNotIn("OMI_TV_COST_SOURCE", legacy_text, name)  # the pre-ledger text, nothing added
             for gone in ("estimate as of", "configured, dated estimates", "Soniox-console", "$5.3K", "$4.8K"):
                 self.assertNotIn(gone, ledger_text)

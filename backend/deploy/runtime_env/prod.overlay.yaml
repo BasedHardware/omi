@@ -1378,6 +1378,10 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-6050 Phase 1 stage 2 (David overnight GO 2026-12-20, ANX event:ev-a9130a8e60ebaa5090ac): 'passes' turns on
+          # only C2/C3 (one ordinary wake per committed pass, named continuations) on the reconcile runtime; C1/C4 stay
+          # off. Read per call. Rollback: remove this line (unset), or 'off' by hand and fold it back.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1393,8 +1397,9 @@ overlay:
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
-          # SCA-4373. Enable only after workerd serves the receipt endpoint, before any apid upload ramp.
-          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
+          # SCA-4373 (David approved 2026-12-19): enable workerd receipt lookup on backend-sync once workerd serves #28956,
+          # before ramping apid sync-upload 0->10->100%. Rollback: return sync-upload weight to 0 first, drain retries, then set 'off'.
+          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'on', category: rollout}
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
           GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema

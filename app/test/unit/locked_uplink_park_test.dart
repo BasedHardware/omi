@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -183,6 +184,50 @@ void main() {
         expect(lockedUplinkParkBlocker(entry.value.$1), entry.value.$2);
       });
     }
+  });
+
+  group('battery-RC4', () {
+    tearDown(() => LockedParkV2.disabledForTesting = null);
+
+    for (final rollback in [false, true]) {
+      test('lock waits for custody, unlock cancels the wait, rollback=$rollback', () async {
+        LockedParkV2.disabledForTesting = rollback;
+        final h = _Harness()..inputs = _with(pendantRingCustody: false);
+        h.park.appPaused();
+        await h.elapse(LockedUplinkPark.debounce);
+        expect(h.scheduler.hasPendingTimers, rollback);
+        await h.elapse(const Duration(minutes: 2));
+        h.inputs = _clear;
+        h.park.custodyChanged();
+        h.park.custodyChanged();
+        expect(h.log, ['park']);
+        h.park.appResumed();
+        h.park.custodyChanged();
+        await h.elapse(const Duration(minutes: 3));
+        expect(h.log, ['park', 'seal', 'unpark:app_resumed', 'wake']);
+        expect(h.scheduler.hasPendingTimers, isFalse);
+      });
+    }
+
+    test('End cancels re-entry queued behind handback without dropping either tail', () async {
+      final first = Completer<bool>();
+      var entries = 0;
+      final h = _Harness(enter: () {
+        entries++;
+        return first.future;
+      });
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.unpark('no_durable_custody');
+      h.park.custodyChanged();
+      final tail = h.park.beforeEnd();
+      first.complete(true);
+      await tail;
+      expect(entries, 1);
+      expect(h.log.where((e) => e == 'exit+intake'), hasLength(1));
+      expect(h.log.where((e) => e == 'wake'), hasLength(2));
+      h.park.close();
+    });
   });
 
   group('quiet locked capture: park entry and native retry (SCA-9445)', () {
@@ -719,6 +764,9 @@ void main() {
     });
 
     test('a fast re-park waits for the prior handback, and End waits for every outstanding tail (review F9)', () async {
+      // Legacy scheduling enters twice, including the re-entry that outlived End.
+      LockedParkV2.disabledForTesting = true;
+      addTearDown(() => LockedParkV2.disabledForTesting = null);
       final first = Completer<bool>();
       final firstUpload = Completer<void>();
       final log = <String>[];
@@ -890,6 +938,24 @@ void main() {
       await world.elapse(LockedUplinkPark.debounce);
       expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
     }
+
+    test('battery-RC4 lock suspends the 2 s transcript and 5 s diagnostics timers until resume', () async {
+      final controller = world.controller;
+      controller.addMetricsListener();
+      controller.startInProgressConversationRefreshForTesting();
+      expect(controller.metricsSamplingForTesting, isTrue);
+      expect(controller.inProgressConversationRefreshActiveForTesting, isTrue);
+      controller.onAppLifecycleChanged(AppLifecycleState.hidden);
+      controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(const Duration(seconds: 15));
+      expect(controller.metricsSamplingForTesting, isFalse);
+      expect(controller.inProgressConversationRefreshActiveForTesting, isFalse);
+      controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      expect(controller.metricsSamplingForTesting, isTrue);
+      expect(controller.inProgressConversationRefreshAttemptsForTesting, 1);
+      controller.removeMetricsListener();
+      await world.settle();
+    });
 
     test('parks after 30 s locked: socket closed intentionally, BLE and WAL untouched, no reconnect', () async {
       final socket = world.socket!;
@@ -1090,7 +1156,8 @@ void main() {
       expect(events, ['end_forwarded']);
     });
 
-    test('SCA-9445: a reconnect across the debounce parks on the first live mark; every frame stays in order',
+    test(
+        'battery-RC4 SCA-9445: a reconnect across the debounce parks on the first live mark; every frame stays in order',
         () async {
       final park = world.controller.lockedUplinkParkForTesting;
       final emitted = <int>[];
@@ -1176,9 +1243,10 @@ void main() {
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.noDurableCustody);
 
-      // Re-enabling ring custody lets the next recheck park, and breaking custody unparks on the next frame.
+      // A mark after re-enabling custody can park, and broken custody unparks on the next frame.
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
-      await world.elapse(LockedUplinkPark.debounce);
+      PendantRingCustody.shared.notifyCustodyProgress(pendant.id);
+      await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
 
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);

@@ -11,9 +11,22 @@ MANIFEST_PATH = Path(__file__).resolve().parents[3] / 'firestore.indexes.json'
 EXPECTED_FIELD_KEYS = tuple(sorted(FIELD_INDEXING_EXEMPTIONS))
 
 
-def _field_payload(*, disabled: bool) -> dict:
+KEPT_FIELD_KEYS = {
+    ('batch_pipeline_prod_jobs', 'projection_binding.target_conversation_id'),
+    ('batch_pipeline_dev_jobs', 'projection_binding.target_conversation_id'),
+}
+
+
+def _field_payload(*, disabled: bool, explicit: bool = False) -> dict:
     if disabled:
         return {'indexConfig': {'indexes': [], 'usesAncestorConfig': False}}
+    if explicit:
+        return {
+            'indexConfig': {
+                'indexes': [{'fields': [{'order': 'ASCENDING'}], 'state': 'READY'}],
+                'usesAncestorConfig': False,
+            }
+        }
     return {
         'indexConfig': {
             'indexes': [{'fields': [{'order': 'ASCENDING'}]}],
@@ -23,8 +36,9 @@ def _field_payload(*, disabled: bool) -> dict:
 
 
 class FakeRunner:
-    def __init__(self, disabled=None, *, pending=(), slow=(), failures=(), lost=(), races=()):
+    def __init__(self, disabled=None, *, explicit=(), pending=(), slow=(), failures=(), lost=(), races=()):
         self.disabled = set(disabled or set())
+        self.explicit = set(explicit)
         self.pending = set(pending)
         self.slow = set(slow)
         self.failures = set(failures)
@@ -44,7 +58,8 @@ class FakeRunner:
         field_path = command[5]
         key = (collection_group, field_path)
         if command[4] == 'describe':
-            return SimpleNamespace(returncode=0, stdout=json.dumps(_field_payload(disabled=key in self.disabled)))
+            payload = _field_payload(disabled=key in self.disabled, explicit=key in self.explicit)
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload))
         assert command[4] == 'update'
         assert '--disable-indexes' in command
         assert '--async' in command
@@ -139,7 +154,7 @@ def test_apply_requires_the_destructive_confirmation(monkeypatch):
 def test_apply_disables_only_missing_declared_fields_and_verifies_convergence(monkeypatch):
     monkeypatch.setattr(field_reconciler, 'verify_manifest_source', lambda _path: json.loads(MANIFEST_PATH.read_text()))
     already_disabled = {('screen_activity', 'ocrText')}
-    runner = FakeRunner(disabled=already_disabled)
+    runner = FakeRunner(disabled=already_disabled, explicit=KEPT_FIELD_KEYS)
 
     field_reconciler.reconcile(
         project='based-hardware',
@@ -157,6 +172,34 @@ def test_apply_disables_only_missing_declared_fields_and_verifies_convergence(mo
     assert all('--disable-indexes' in command for command in updates)
     assert all('--clear-exemption' not in command for command in updates)
     assert runner.disabled == set(EXPECTED_FIELD_KEYS)
+
+
+@pytest.mark.parametrize('mode', ['dry_run', 'apply'])
+def test_map_exemption_waits_for_its_kept_subfield_override(monkeypatch, mode):
+    # projection_binding is exempt but target_conversation_id is queried: disabling the map while the
+    # subfield still inherits from it would delete the entries enrichment redrive filters on.
+    monkeypatch.setattr(field_reconciler, 'verify_manifest_source', lambda _path: json.loads(MANIFEST_PATH.read_text()))
+    ready_prod = {('batch_pipeline_prod_jobs', 'projection_binding.target_conversation_id')}
+    runner = FakeRunner(explicit=ready_prod)
+    kwargs = (
+        {'apply': True, 'confirmation': field_reconciler.APPLY_CONFIRMATION} if mode == 'apply' else {'dry_run': True}
+    )
+
+    with pytest.raises(RuntimeError, match=r'batch_pipeline_dev_jobs\.projection_binding\.target_conversation_id;'):
+        field_reconciler.reconcile(
+            project='based-hardware', database='(default)', manifest_path=MANIFEST_PATH, runner=runner, **kwargs
+        )
+
+    assert not [command for command in runner.commands if command[4] == 'update']
+
+
+def test_inherited_or_unready_subfield_config_is_not_explicit():
+    assert field_reconciler.field_is_explicitly_indexed(_field_payload(disabled=False, explicit=True))
+    assert not field_reconciler.field_is_explicitly_indexed(_field_payload(disabled=False))
+    assert not field_reconciler.field_is_explicitly_indexed(_field_payload(disabled=True))
+    creating = _field_payload(disabled=False, explicit=True)
+    creating['indexConfig']['indexes'][0]['state'] = 'CREATING'
+    assert not field_reconciler.field_is_explicitly_indexed(creating)
 
 
 FIRST = ('conversations', 'live_transcript_replay_receipt')

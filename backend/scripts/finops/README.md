@@ -989,9 +989,9 @@ subscriptions out of the cohort and the credited trials, minus this run's `trial
 and `trial_conversion_rate_organic`. `margin_daily` adds them plus
 `prepaid_basis_revenue_day_usd`, `prepaid_basis_monthly_software_profit_usd(_7d)`,
 `prepaid_basis_gross_margin_pct_7d` and `profit_headline_basis_version` (`2026-12-18.1` from
-2026-12-19 on a row whose 7-day new-basis figures exist, else `2026-11-28.1`; David Zhang 2026-12-19:
+2026-12-19 on a row whose 7-day new-basis figures exist, else NULL; David Zhang 2026-12-19:
 Margin 50 is this basis's trial-adjusted gross margin, target ≥ 50% on the trailing 7 settled days); the
-2026-11-28.1 columns are unchanged and stay as the labelled old basis. The view picks up a new
+2026-11-28.1 profit columns stay as data only and are never a headline (David Zhang 2026-12-20). The view picks up a new
 `PROFIT_BASIS_SWITCH` only when `load_bigquery.py` next replaces it (the daily finops job). `update_plan_revenue_trials`
 fills the three on their own NULL test, so a `--spend-only` backfill adds them to settled days without
 touching their credit or MRR. The reference and the Dec 10–16 before/after are omi-workspace

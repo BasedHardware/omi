@@ -8,7 +8,7 @@ A source mutation and coverage invalidation share the existing Commit fence.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Mapping
 import json
 import hashlib
 
@@ -154,6 +154,11 @@ def _visible(row):
         home_step.NOISE,
         home_step.FAILED,
     }
+
+
+def is_home_visible(row: Mapping[str, Any] | None) -> bool:
+    """Apply the same Home visibility predicate used by feed projection."""
+    return _visible(row)
 
 
 def _revision(snapshot):
