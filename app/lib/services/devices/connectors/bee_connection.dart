@@ -506,10 +506,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (secureDeviceIds.value.containsKey(deviceId)) {
       secureDeviceIds.value = Map.of(secureDeviceIds.value)..remove(deviceId);
     }
-    // Only a Bee that has a key cached has anything in the key store, so a
-    // non-Bee device forgotten (or one that never held a key) skips the
-    // secure-storage delete instead of touching it on every forget.
-    if (!BeeKeyStore.hasKeyCached(deviceId)) return;
+    // Clears unconditionally: forgetDevice only calls this for a Bee (or an
+    // unknown device), so a paired Bee forgotten before it has connected this
+    // launch still has its key removed.
     try {
       await BeeKeyStore.clear(deviceId);
     } catch (e) {
@@ -531,9 +530,14 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     // the link up inside it; connect() runs the handshake, so don't run two at
     // once on the same control channel.
     if (_inConnect) return;
-    final epoch = connectionEpoch;
     // Not inside the transport's state callback: the handshake writes to the link.
-    unawaited(Future<void>.microtask(() => _finishSetup(epoch)));
+    // Re-query the firmware version first: a firmware change between link-ups can
+    // flip the encrypted/plain path, and the cached version is otherwise read only
+    // on the first connect(). Read the epoch after the query, as connect() does.
+    unawaited(Future<void>.microtask(() async {
+      await _queryFirmwareVersion();
+      await _finishSetup(connectionEpoch);
+    }));
   }
 
   @override
@@ -594,8 +598,12 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         _status(BeeEncryptionStatus.setupFailed);
       }
     } catch (e) {
-      _trace('setup_failed', {'error': e.runtimeType.toString()});
-      _status(BeeEncryptionStatus.setupFailed);
+      // Only the live run may set the status, as the timeout branch above does:
+      // a superseded run that throws must not overwrite the current run's state.
+      if (run == _setupRun) {
+        _trace('setup_failed', {'error': e.runtimeType.toString()});
+        _status(BeeEncryptionStatus.setupFailed);
+      }
     }
     // Always subscribe once setup has finished or failed (pendant audio
     // retention), but never on a link that dropped while the handshake ran.
@@ -652,6 +660,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     final id = device.id;
     final usesEncryption = beeFirmwareUsesEncryption(_cachedFirmwareVersion);
     if (usesEncryption == false) {
+      // A downgraded bracelet (was encrypted, now plain) must not keep the old
+      // encrypted flag, or its plain audio would be dropped waiting for a
+      // decryptor that the plain path never sets up.
+      _encrypted = false;
       _clearStatus(id);
       return;
     }

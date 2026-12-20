@@ -69,6 +69,10 @@ class _FakeBeeTransport extends DeviceTransport {
   /// for a new link.
   List<int> nonce = vNonce;
 
+  /// The firmware version reply ([patch, minor, major]); a test can change it to
+  /// stand for a firmware change between link-ups. Default 0.6.1.
+  List<int> firmware = const [1, 6, 0];
+
   void emit(DeviceTransportState s) => _state.add(s);
 
   List<int>? _payloadFor(int cmd) => switch (cmd) {
@@ -76,7 +80,7 @@ class _FakeBeeTransport extends DeviceTransport {
         beeCmdSetEncryptionKey => const [],
         beeCmdGetSessionNonce => nonce,
         beeCmdGetDeviceState => const [1, 1],
-        beeCmdGetFirmwareVersion => const [1, 6, 0], // 0.6.1
+        beeCmdGetFirmwareVersion => firmware,
         _ => null,
       };
 
@@ -437,6 +441,21 @@ void main() {
       expect(BeeDeviceConnection.encryptionStatus.value, {'other': BeeEncryptionStatus.ready});
       expect(BeeDeviceConnection.secureDeviceIds.value, {'other': '0807060504030201'});
     });
+
+    test('forget clears the key even when it was never loaded this launch', () async {
+      const coldId = 'cold-bee';
+      // A key saved on a previous launch, with the in-memory cache cold: nothing
+      // has called warmUp/load/save for it this launch, so hasKeyCached is false.
+      final backend = InMemoryBeeSecureBackend();
+      backend.values[BeeKeyStore.storageKeyFor(coldId)] = BeeKeyMaterial.fromBytes(vToken)!.hex;
+      BeeKeyStore.backendForTesting = backend;
+      expect(BeeKeyStore.hasKeyCached(coldId), isFalse);
+
+      await BeeDeviceConnection.forget(coldId);
+
+      expect(backend.values.containsKey(BeeKeyStore.storageKeyFor(coldId)), isFalse);
+      expect(await BeeKeyStore.load(coldId), isNull);
+    });
   });
 
   group('handshake', () {
@@ -604,8 +623,9 @@ void main() {
       t.emit(DeviceTransportState.connected);
       expect(await result, isFalse);
       await pumpEventQueue();
-      // The old run sent nothing more; the new link got its own GetSecureIds.
-      expect(t.writes, [beeCmdGetSecureIds, beeCmdGetSecureIds]);
+      // The old run sent nothing more; the reconnect re-queried the firmware
+      // version, then the new link got its own GetSecureIds.
+      expect(t.writes, [beeCmdGetSecureIds, beeCmdGetFirmwareVersion, beeCmdGetSecureIds]);
       expect(t.installedToken, isNull);
       expect(t.audioSubscriptions, 0);
     });
@@ -626,7 +646,9 @@ void main() {
       transport.emit(DeviceTransportState.connected);
       await pumpEventQueue();
 
-      expect(transport.writes, [..._handshakeCommands, ..._handshakeCommands]);
+      // The reconnect re-queries the firmware version before the handshake, so a
+      // firmware change between link-ups can flip the encrypted/plain path.
+      expect(transport.writes, [..._handshakeCommands, beeCmdGetFirmwareVersion, ..._handshakeCommands]);
       expect(transport.audioSubscriptions, 1);
       // A new session: not ready again until its audio decodes.
       expect(status(), BeeEncryptionStatus.awaitingAudio);
@@ -643,6 +665,26 @@ void main() {
       ];
       expect(feed(packets), vStreamFrames);
       expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('a firmware downgrade between link-ups moves the bracelet to the plain path', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      final t = _FakeBeeTransport(sealed: false);
+      connectTo(t);
+      expect(await run('0.6.1'), isTrue);
+      expect(conn.isEncryptedStream, isTrue);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+
+      // The bracelet comes back on pre-encryption firmware (a downgrade). The
+      // reconnect re-queries the version, takes the plain path and clears the
+      // encrypted flag, so plain AAC is not dropped waiting for a decryptor.
+      t.firmware = const [0, 5, 0]; // 0.5.0
+      t.emit(DeviceTransportState.disconnected);
+      t.emit(DeviceTransportState.connected);
+      await pumpEventQueue();
+
+      expect(conn.isEncryptedStream, isFalse);
+      expect(status(), isNull);
     });
 
     test('a forced reconnect through connect() runs one handshake, not two', () async {

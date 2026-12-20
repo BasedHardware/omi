@@ -591,10 +591,16 @@ class DeviceService {
     }
     if (cancelled()) return;
 
+    // A Bee bracelet's audio key and setup status belong to this pairing. Only a
+    // Bee has them, so a non-Bee device skips the Bee key store. Read the type
+    // before _devices is cleared, with the stored record as a fallback, so a Bee
+    // forgotten before it has connected this launch is still cleared.
+    final forgotten = _devices.firstWhereOrNull((d) => d.id == deviceId) ?? _getStoredDevice(deviceId);
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
-    // A Bee bracelet's audio key and setup status belong to this pairing.
-    await BeeDeviceConnection.forget(deviceId);
+    if (forgotten == null || forgotten.type == DeviceType.bee) {
+      await BeeDeviceConnection.forget(deviceId);
+    }
     if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
