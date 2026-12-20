@@ -56,7 +56,7 @@ func TestRetainedGPUDispatchEvidence(t *testing.T) {
 				case "lost_grant_response":
 					return nil
 				}
-				f.setGPURetention(true, nil)
+				f.setGPURetention(true)
 				if ok, e := f.store.RecheckGPU(ctx, a, key, token, mode != "old_permission"); e != nil || ok {
 					t.Fatalf("refusal %v", e)
 				}
@@ -65,7 +65,7 @@ func TestRetainedGPUDispatchEvidence(t *testing.T) {
 						t.Fatalf("replayed first evidence %v", e)
 					}
 				}
-				f.setGPURetention(false, nil)
+				f.setGPURetention(false)
 				if ok, e := f.store.Authorize(ctx, a, key, token); e != nil || ok {
 					t.Fatalf("repeat grant %v", e)
 				}
@@ -124,7 +124,7 @@ func TestNativeGPUDeferAccounting(t *testing.T) {
 						return e
 					}
 				} else {
-					f.setGPURetention(true, nil)
+					f.setGPURetention(true)
 				}
 				if ok, e := f.store.RecheckGPU(ctx, a, key, token, first); e != nil || ok {
 					t.Fatalf("refusal %v", e)
@@ -282,24 +282,24 @@ func TestLegacyNativeGPUGrant(t *testing.T) {
 	if err != nil || result.RowsAffected() != 1 || f.count("SELECT count(*) FROM session_chunks WHERE gpu_first_check_token=reservation") != 1 {
 		t.Fatalf("legacy grant %v %v", result, err)
 	}
-	f.setGPURetention(true, nil)
+	f.setGPURetention(true)
 	f.scope(func(a queue.Admitting) error {
 		if ok, e := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); e != nil || ok {
 			t.Fatalf("retained recheck %v %v", ok, e)
 		}
 		return nil
 	})
-	f.setGPURetention(false, nil)
+	f.setGPURetention(false)
 	if result, err = f.pool.Exec(ctx, legacy, h.Reservation()); err != nil || result.RowsAffected() != 0 {
 		t.Fatalf("legacy regrant %v %v", result, err)
 	}
 }
-func (f *recordFixture) setGPURetention(present bool, marker any) {
+func (f *recordFixture) setGPURetention(present bool) {
 	f.t.Helper()
 	row := f.recording()
 	const field = "retained_without_transcription_at"
 	if present {
-		row[field] = marker
+		row[field] = nil
 	} else {
 		delete(row, field)
 	}
