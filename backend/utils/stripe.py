@@ -432,8 +432,11 @@ def _cancel_schedule(
 
     # Skip billable phases. A later purchase starts immediately after the preceding entitlement.
     retained = phases[:1]
+    current_prepaid = _phase_has_prepaid_year_coupon(phases[0])
     if len(phases) == 1 or not _phase_has_prepaid_year_coupon(phases[1]):
-        retained[0]['end_date'] = keep_until or subscription['current_period_end']
+        # Subscription discounts can be bare IDs even while the schedule proves a paid year.
+        if keep_until is not None or not current_prepaid:
+            retained[0]['end_date'] = keep_until or subscription['current_period_end']
     removed = []
     for phase in phases[1:]:
         if not _phase_has_prepaid_year_coupon(phase):
@@ -455,7 +458,8 @@ def _cancel_schedule(
         raise CancellationUnconfirmed
 
     params: Dict[str, Any] = {'end_behavior': 'cancel'}
-    if len(retained) > 1:
+    prepaid_phases = retained if current_prepaid else retained[1:]
+    if prepaid_phases:
         params['expand'] = _SCHEDULE_EXPAND
     if removed or end != schedule['phases'][-1].get('end_date'):
         params['proration_behavior'] = 'none'
@@ -479,7 +483,7 @@ def _cancel_schedule(
     result = updated.get('phases') or []
     if updated.get('end_behavior') != 'cancel' or not result or result[-1].get('end_date') != end:
         raise CancellationUnconfirmed
-    for phase in retained[1:]:
+    for phase in prepaid_phases:
         if not any(
             p.get('start_date') == phase['start_date']
             and p.get('end_date') == phase['end_date']
@@ -490,7 +494,7 @@ def _cancel_schedule(
     forfeited = (
         schedule_id if any(subscription_schedule_discounts.phase_has_discount(phase) for phase in removed) else None
     )
-    return forfeited, len(retained) > 1
+    return forfeited, bool(prepaid_phases)
 
 
 def cancel_scheduled_subscription(
@@ -534,10 +538,12 @@ def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Option
         schedule_id = _schedule_id(live['schedule'])
         attached = _read_schedule(schedule_id)
         if not any(
-            _phase_has_prepaid_year_coupon(phase) for phase in attached.get('phases') or [] if phase['start_date'] > now
+            _phase_has_prepaid_year_coupon(phase)
+            for phase in subscription_schedule_discounts.active_schedule_phases(attached)
+            if phase['start_date'] > now or phase['end_date'] > (live.get('current_period_end') or now)
         ):
             return None
-        _cancel_schedule(schedule_id, attached, live, None, now)
+        _cancel_schedule(schedule_id, attached, live, prepaid_year.cancel_end(live, now), now)
         return stripe.Subscription.retrieve(subscription_id)
     if not prepaid_year.cut_short(live, now):
         return None

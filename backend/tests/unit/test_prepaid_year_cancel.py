@@ -303,12 +303,16 @@ async def test_portal_cancel_of_a_prepaid_year_is_moved_to_the_year_end(monkeypa
         {'discount': {'id': 'di_year', 'coupon': {'id': COUPON}}},
     ],
 )
-async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypatch, discount):
+@pytest.mark.parametrize('already_started', [False, True])
+async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypatch, discount, already_started):
     cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
     kept = _sub(coupon=None, schedule='sched_1')
     modify = Mock()
     build, _ = _webhook(monkeypatch, Mock(side_effect=[cancelled, kept]), modify)
-    schedule = Mock(return_value=_annual_switch(discount))
+    attached = _annual_switch(discount)
+    if already_started:
+        attached['phases'] = [{**attached['phases'][1], 'start_date': REDEEMED}]
+    schedule = Mock(return_value=attached)
     update = Mock(return_value={**schedule.return_value, 'end_behavior': 'cancel'})
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)

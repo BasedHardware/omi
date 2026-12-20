@@ -217,6 +217,39 @@ def test_unresolved_discount_reference_leaves_schedule_untouched(cancel_world, r
     cancel_world.clear.assert_not_called()
 
 
+@pytest.mark.parametrize('paid_followup', [False, True])
+def test_cancel_preserves_current_prepaid_phase_with_bare_subscription_discount(cancel_world, paid_followup):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1', discounts=['di_year'])
+    current = {
+        'start_date': STARTED,
+        'end_date': YEAR_END,
+        'items': [{'price': 'price_pro_month'}],
+        'discounts': [{'discount': {'id': 'di_year', 'coupon': PREPAID_YEAR_COUPON}}],
+    }
+    phases = [current]
+    if paid_followup:
+        phases.append({'start_date': YEAR_END, 'end_date': YEAR_END + 30 * DAY, 'items': [{'price': 'price_paid'}]})
+    cancel_world.schedule_retrieve.return_value = {'phases': phases}
+    cancel_world.schedule_modify.return_value = {'end_behavior': 'cancel', 'phases': [current]}
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 200
+    assert 'prepaid year' in response.json()['message']
+    cancel_world.schedule_modify.assert_called_once()
+    params = cancel_world.schedule_modify.call_args.kwargs
+    assert params['end_behavior'] == 'cancel'
+    if paid_followup:
+        assert params['phases'] == [{**current, 'discounts': [{'discount': 'di_year'}]}]
+    else:
+        assert 'phases' not in params
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    cancel_world.update.assert_called_once_with(
+        'uid_contract', 'sub_active_1', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
 @pytest.mark.parametrize('retry', [False, True])
 @pytest.mark.parametrize('status', ['active', 'trialing'])
 @pytest.mark.parametrize(
