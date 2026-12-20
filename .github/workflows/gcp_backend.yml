@@ -22,6 +22,8 @@
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
 #                       same workerd image, same CI identity). Install renders an activation values
 #                       file (enabled: true) that release-identity.sh also receives.
+#   pushd-install       One isolated shadow replica using the exact admitted workerd digest.
+#   pushd-rollback      Reset the dark release to zero replicas at a verified digest.
 #   apid-image-only     Publish only the admitted linux/amd64 apid image (Dockerfile.apid).
 #   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
 #                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
@@ -109,6 +111,8 @@ on:
           - apid-image-only
           - apid-install
           - apid-rollback
+          - pushd-install
+          - pushd-rollback
           - repair-traffic-only
           - operator-qualify-publish
           - recover-split
@@ -178,6 +182,10 @@ on:
         default: ''
       workerd_helm_revision:
         description: 'workerd-rollback only. Helm revision of prod-omi-workerd to restore.'
+        required: false
+        default: ''
+      pushd_digest:
+        description: 'pushd-install/rollback only. Exact workerd sha256 digest built from release_sha.'
         required: false
         default: ''
       apid_digest:
@@ -433,7 +441,9 @@ jobs:
       github.event.inputs.mode == 'workerd-rollback-batchshadow' ||
       github.event.inputs.mode == 'apid-image-only' ||
       github.event.inputs.mode == 'apid-install' ||
-      github.event.inputs.mode == 'apid-rollback'
+      github.event.inputs.mode == 'apid-rollback' ||
+      github.event.inputs.mode == 'pushd-install' ||
+      github.event.inputs.mode == 'pushd-rollback'
     runs-on: ubuntu-latest
     steps:
       - name: Reject unsupported production deployment boundary before side effects
@@ -488,7 +498,7 @@ jobs:
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
-          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* || "$WORKFLOW_MODE" == apid-* ]]; then
+          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* || "$WORKFLOW_MODE" == apid-* || "$WORKFLOW_MODE" == pushd-* ]]; then
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SKIP_ELIGIBILITY" == true || "$BREAK_GLASS_LOCK" == true ]]; then
               echo "$WORKFLOW_MODE requires prod and normal release admission." >&2
               exit 1
@@ -739,7 +749,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -1806,6 +1816,132 @@ jobs:
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
             echo "- Helm rollback never changes the database. If the restored image rejects the current migration checksums, fix forward."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  pushd-helm:
+    name: Install or roll back prod pushd in shadow mode
+    needs: [validate-production-boundary, firestore_readiness]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'pushd-install' || inputs.mode == 'pushd-rollback') &&
+      inputs.environment == 'prod' &&
+      needs.firestore_readiness.outputs.break_glass == 'false'
+    environment: prod
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NAMESPACE: prod-omi-backend
+      RELEASE: prod-omi-pushd
+      CHART: backend-go/deploy/pushd
+      PUSHD_DIGEST: ${{ inputs.pushd_digest }}
+      MODE: ${{ inputs.mode }}
+      SOURCE: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+    steps:
+      - name: Checkout admitted pushd chart
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v4.2.4
+
+      - name: Check shadow defaults and chart refusals
+        run: bash "$CHART/test-render.sh"
+
+      - name: Google Auth (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure Docker for GCR
+        run: gcloud auth configure-docker --quiet
+
+      - name: Bind the workerd digest to the requested revision and tree
+        env:
+          REQUESTED_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PUSHD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$SOURCE" == "$REQUESTED_SHA" && "$(git rev-parse HEAD)" == "$SOURCE" ]]
+          image="gcr.io/based-hardware/workerd@$PUSHD_DIGEST"
+          tree="$(git rev-parse HEAD:backend-go)"
+          labels="$(docker buildx imagetools inspect "$image" --format '{{ json .Image.Config.Labels }}')"
+          jq -e --arg sha "$SOURCE" --arg tree "$tree" '
+            .["org.opencontainers.image.revision"] == $sha and
+            .["omi.workerd.backend-go-tree"] == $tree
+          ' <<< "$labels" >/dev/null || { echo "::error::workerd revision or tree mismatch"; exit 1; }
+          echo "Verified $image at $SOURCE (backend-go $tree)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Apply and verify the isolated shadow release
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            pushd-install) replicas=1; install=(--install) ;;
+            pushd-rollback) replicas=0; install=() ;;
+            *) exit 1 ;;
+          esac
+          k=(kubectl -n "$NAMESPACE")
+          # A differently named Service can target any subset of the pod labels.
+          check_isolation() {
+            local labels pods
+            labels="$(jq -ce '.spec.template.metadata.labels | select(type == "object" and length > 0)')"
+            # The ReplicaSet hash is unknown before rollout. Treat every hash as
+            # possible on the template and also inspect labels on existing Pods.
+            pods="$("${k[@]}" get pods -l "app.kubernetes.io/instance=$RELEASE" -o json |
+              jq -ce '.items | select(type == "array") | map(.metadata.labels)')"
+            "${k[@]}" get services -o json |
+              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" '
+                .items | select(type == "array") |
+                all(.[];
+                  (.spec.selector // {} | to_entries) as $selector |
+                  if .metadata.name == $release or
+                    (($selector | length) > 0 and
+                      (all($selector[]; .key == "pod-template-hash" or $labels[.key] == .value) or
+                       any($pods[]; . as $pod | all($selector[]; $pod[.key] == .value))))
+                  then error("Service \(.metadata.name) conflicts with dark pushd")
+                  else true end)
+              '
+          }
+          values=(
+            -f "$CHART/values-prod.yaml" --set-string "image.digest=$PUSHD_DIGEST"
+            --set "enabled=true,replicas=$replicas,service.enabled=false,shadowSettings.audioApps=false"
+            --set-string "mode=shadow,settings=fixed,custody=off,appIntegrations.mode=off,sharedSecretName="
+          )
+          helm template "$RELEASE" "$CHART" -n "$NAMESPACE" "${values[@]}" --show-only templates/deployment.yaml |
+            "${k[@]}" create --dry-run=client -f - -o json | check_isolation
+          helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
+            --wait --timeout 10m
+          "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
+          "${k[@]}" get deployment "$RELEASE" -o json |
+            jq -e --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" --argjson count "$replicas" '
+              .spec.replicas == $count and (.status.readyReplicas // 0) == $count and
+              (.spec.template.spec.containers | map(select(.name == "pushd").image) == [$image])
+            '
+          helm get values "$RELEASE" -n "$NAMESPACE" --all -o json |
+            jq -e --arg digest "$PUSHD_DIGEST" --argjson count "$replicas" '
+              .enabled == true and .replicas == $count and .image.digest == $digest and
+              .mode == "shadow" and .settings == "fixed" and .custody == "off" and
+              .appIntegrations.mode == "off" and .shadowSettings.audioApps == false and
+              .service.enabled == false and .sharedSecretName == ""
+            '
+          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation
 
   # SCA-9016: the apid image, published like workerd's. The build context is backend-go/ only,
   # so its git tree identifies the image and a later admitted SHA with the same tree reuses

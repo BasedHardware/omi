@@ -137,8 +137,9 @@ rate card needs `--price-in` and `--price-out`. Each result's `meta.budget` reco
 `compare` flags a drop of more than 3 points in keep or critical recall, 5 in precision, a rise of more than 2
 points in trap hit rate, more than one new wrong-subject memory, or any new extraction error, and lists the facts
 newly missed and traps newly hit. It exits 2 if datasets differ, either run has unresolved trap judge misses,
-or the runs share no condition. The one-command `quality_eval ab` uses cache-only judging. For new predictions
-that need verdicts, use the two live commands above.
+or the runs share no condition. `quality_eval ab --suite memory` defaults to `--judge live` so uncached predictions
+can be compared directly, and accepts `--with-notes` / `--gauge-receipt` to also score action items via `notes_run`
+and emit a numbers-only Pillar 3 quality-gauge receipt.
 
 Tests: `tests/unit/test_memory_accuracy_eval.py`, `test_memory_accuracy_notes_arm.py` and
 `test_memory_accuracy_gateway.py` are hermetic and run in the normal backend unit selection. They check the dataset

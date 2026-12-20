@@ -339,6 +339,39 @@ describe("ledger → TV groups", () => {
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
   });
 
+  it("itemizes excluded spend without changing the stack, API cost or profit", () => {
+    const day = "2026-12-16";
+    const l = ledger(7, day);
+    for (const margin of l.margin) margin.trialCreditUsdDay = 50;
+    const [before] = ledgerCostFrame(l, 1);
+    expect(before).toMatchObject({
+      replicateMemo: null,
+      xaiMemo: null,
+      anthropicSeatsMemo: null,
+      codingPlansMemo: null,
+    });
+    const profit = ledgerSoftwareProfitByDay(l);
+    expect(profit.get(day)).toBeCloseTo((1050 - 500) * 30.44);
+    l.lines.push(
+      line(day, "replicate", 78.19, "memo"),
+      line(day, "xai", 0, "memo"),
+      line(day, "saas_anthropic_seats", 0, "memo"),
+      { ...line(day, "saas_coding_plans", 1.92, "memo"), status: "estimated" }
+    );
+    l.margin[6].memoUsd = 130.11;
+    expect(ledgerCostFrame(l, 1)).toEqual([
+      {
+        ...before,
+        memoTotal: 130.11,
+        replicateMemo: 78.19,
+        xaiMemo: 0,
+        anthropicSeatsMemo: 0,
+        codingPlansMemo: 1.92,
+      },
+    ]);
+    expect(ledgerSoftwareProfitByDay(l)).toEqual(profit);
+  });
+
   it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
     const l = ledger(2);
     const [d0] = days(2);
