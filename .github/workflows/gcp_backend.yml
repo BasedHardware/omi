@@ -1084,7 +1084,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ needs.firestore_readiness.outputs.admitted_sha }}
           # Read the shared cache but never write it: build-only moves no mutable tag.
-          cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
+          cache-from: type=gha,scope=backend-runtime
 
       - name: Verify built runtime image before publish
         if: steps.image-tag.outputs.exists == 'false'
