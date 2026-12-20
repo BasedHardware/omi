@@ -634,3 +634,94 @@ def test_suppressed_rejoin_write_cannot_release_a_held_job(monkeypatch):
     )
     assert result.status_code == 409
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+def _commit_payload(segment_ids: list[str]) -> dict[str, Any]:
+    return {
+        'segment_ids': segment_ids,
+        'client_session_id': 'stable',
+        'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+    }
+
+
+@pytest.mark.parametrize('gone', ['soft_deleted', 'erased', 'tombstoned'])
+def test_retry_after_the_replay_conversation_is_deleted_is_not_already_committed(monkeypatch, gone):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    conversations = _FakeConversationStore()
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    url = '/v2/sync-local-files/held-audio/commit'
+    first = client.post(url, json=_commit_payload(['one']))
+    assert first.status_code == 200
+    cid = first.json()['conversation_id']
+    assert client.post(url, json=_commit_payload(['one'])).json()['status'] == 'already_committed'
+
+    if gone == 'soft_deleted':
+        conversations.rows[('owner', cid)]['deleted'] = True
+    elif gone == 'tombstoned':
+        monkeypatch.setattr(replay.conversation_tombstones, 'is_deleted', lambda uid, c: c == cid)
+    else:
+        del conversations.rows[('owner', cid)]
+    upserts = conversations.upsert_calls
+    retry = client.post(url, json=_commit_payload(['one']))
+    assert retry.status_code == 404
+    assert conversations.upsert_calls == upserts
+
+
+@pytest.mark.parametrize('gone', ['soft_deleted', 'erased'])
+def test_deleted_live_target_retires_its_held_units_without_owner_cancel(monkeypatch, gone):
+    from utils.batch_pipeline.owner_cancel import is_owner_cancelled
+
+    store = _FakeBatchStore()
+    store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
+    store.seed_job('two', _live_job('owner', capture_at=1016, conversation_id='target'))
+    store.seed_job('other', _live_job('owner', capture_at=2000, conversation_id='kept'))
+    conversations = _FakeConversationStore()
+    if gone == 'soft_deleted':
+        conversations.seed('owner', 'target', {'deleted': True, 'status': 'completed'})
+    invalidated: list[str] = []
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=invalidated,
+    )
+    result = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['one', 'two']))
+
+    assert result.status_code == 404
+    assert conversations.upsert_calls == 0
+    for seg in ('one', 'two'):
+        job = store.tables['jobs'][seg]
+        assert job['state'] == 'privacy_blocked'
+        assert job['privacy_blocked_reason'] == 'conversation_deleted'
+        assert 'owner_cancelled_at' not in job
+        assert 'local_replay_conversation_id' not in job
+        assert not is_owner_cancelled(job)
+    assert store.tables['jobs']['other']['state'] == 'allowance_held'
+    assert store.tables['allowance_holds'][replay.owner_key_for('owner')]['held_count'] == 1
+    assert invalidated == ['owner']
+
+
+def test_unknown_explicit_target_for_sync_units_keeps_them_held(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    payload = {**_commit_payload(['one']), 'target_conversation_id': 'missing'}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 404
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'
