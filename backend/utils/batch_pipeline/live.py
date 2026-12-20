@@ -1349,9 +1349,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         _admission_stage.reset(stage)
         if progressed:
             admitted += 1
-        if expired and barrier_open and metrics is not None:
-            # This counter and its alert are scoped to record_barrier_aged; a
-            # record_admission_refused letter is counted as attempt outcome=expired.
+        if expired and metrics is not None:
             metrics.record_dead_letter.inc()
         if barrier_open and metrics is not None and barrier_cause_metrics_enabled():
             _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)

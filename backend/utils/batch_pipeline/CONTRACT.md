@@ -199,7 +199,7 @@ maintenance (`utils/batch_pipeline/serving.py:start_serving_from_env.run`).
 
 | Machine:state | Entry writer | Exit writer | Deadline field | Dwell metric | Alert | Flag / kill switch | Rollback behavior |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; `omi_batch_record_barrier_refusals_total{blocker,token_kind}` and `omi_batch_record_barrier_aged_total{blocker,token_kind}` (`RECORD_BARRIER_CAUSE_METRICS`); existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
+| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier or deterministic admission refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; `omi_batch_record_barrier_refusals_total{blocker,token_kind}` and `omi_batch_record_barrier_aged_total{blocker,token_kind}` (`RECORD_BARRIER_CAUSE_METRICS`); existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
 | `batch:ready` | `J:Scheduler.enqueue_in_transaction`, `J:Scheduler.requeue_quarantined_in_transaction` | `J:Scheduler._pull_shard.commit` | none | T | T | No held-specific switch | Existing queue/ownership fences |
 | `batch:leased` | `J:Scheduler._pull_shard.commit` | `J:Scheduler.complete`, `J:Scheduler.recover` | `lease_until` | T | T | No held-specific switch | Token-fenced lease expiry |
 | `batch:retry` | `utils/batch_pipeline/scheduler.py:_defer`, `J:Scheduler.defer` | `J:Scheduler.recover`, then `J:Scheduler._pull_shard.commit` | `available_at` retry schedule; no total dwell deadline | T | T | No held-specific switch | Retain attempts and custody |
@@ -207,7 +207,7 @@ maintenance (`utils/batch_pipeline/serving.py:start_serving_from_env.run`).
 | `batch:result_ready` | `J:Scheduler.enqueue_in_transaction` (intake silence), `J:Scheduler.complete`, `R:RecoveryStore.settle`, `V:ProviderSttStore.settle` | `M:OrderedMerge.commit_next` | none | T | T | No held-specific switch | Retain result, ordered merge |
 | `batch:vendor_held` | `V:ProviderSttStore.hold` | `V:ProviderSttStore.redrive` via `V:ProviderSttStage._held` | `vendor_hold.redrive_at` retry schedule | T; `omi_batch_pipeline_vendor_held_oldest_age_seconds` | T | `BATCH_VENDOR_HELD_REDRIVE_ENABLED` | False parks holds; rollback past vendor failover requires route-table removal and drain (see provider module); never put provider work on GPU ring |
 | `batch:quarantined` | `Q:quarantine_job`; provider `V:ProviderSttStore.settle`, `V:ProviderSttStore.terminal` | `R:RecoveryStore.prepare/start/settle`; dormant GPU expiry `R:expire_held_in_transaction` via `H:HeldDeadLetter.tick` | `held_deadline_at` for enabled GPU path; provider entry paths remain unstamped | T | T | `BATCH_HELD_DEAD_LETTER_ENABLED` | False stops new stamps/automatic GPU maintenance; manual requeue survives |
-| `batch:dead` | `R:expire_held_in_transaction` for `dead_letter_reason=held_expired`; historical dead reasons predate this expiry writer | `R:RecoveryStore.requeue_quarantined` → `J:Scheduler.requeue_quarantined_in_transaction`; legacy `J:Scheduler.redrive_dead` | `held_deadline_at`, retained after expiry | `omi_batch_held_expired_units` (stock, not dwell) | `omi-batch-held-expired-volume` (agent) | `BATCH_HELD_DEAD_LETTER_ENABLED` for new held expiry/nightly GPU requeue | `merge_pending=true` keeps pre-4a re-drive possible; unrelated dead reasons excluded. Record reason `record_barrier_aged` retains `merge_pending=false`; private OIDC requeue-record, separate record inflow/stock alert. Record reason `record_admission_refused` (deterministic retained-capture refusal, or a strict raw-listing refusal still repeating 24 h after enqueue, on our own unchanged lease) retains `merge_pending=false`, stamps `record_dead_letter_at`, counts as admission attempt `outcome=expired` and as census dead reason. |
+| `batch:dead` | `R:expire_held_in_transaction` for `dead_letter_reason=held_expired`; historical dead reasons predate this expiry writer | `R:RecoveryStore.requeue_quarantined` → `J:Scheduler.requeue_quarantined_in_transaction`; legacy `J:Scheduler.redrive_dead` | `held_deadline_at`, retained after expiry | `omi_batch_held_expired_units` (stock, not dwell) | `omi-batch-held-expired-volume` (agent) | `BATCH_HELD_DEAD_LETTER_ENABLED` for new held expiry/nightly GPU requeue | `merge_pending=true` keeps pre-4a re-drive possible; unrelated dead reasons excluded. Both `record_barrier_aged` and `record_admission_refused` retain `merge_pending=false`, stamp `record_dead_letter_at`, and count as `outcome=expired` and as census dead reasons. They share private OIDC requeue-record and the record inflow/stock alert. |
 | `batch:dead/input_expiring` | `R:expire_input_in_transaction` via existing held sweep; GPU-quarantined, assignment-held, allowance-held, or exhausted-allowance retry input under `session-staging/` only (`input_retention.age_deleted`); every other held or parked input is kept (#27930) | Manual `RecoveryStore.requeue_quarantined` (GPU), target-restorable `ProjectionReleaseStore.release(operator=True)` (assignment), entitlement-checked `RecoveryStore.release_allowance_input` (allowance), or existing exact-bundle client re-upload (GPU uploads) | `audio_staged_at + 59d`, else legacy `enqueued_at + 59d`; repair stamps the current object | `omi_batch_held_oldest_age_seconds{leg="staged_input"}` (`age_deleted` only) before terminal | `omi-batch-staged-input-age` warning above 51d (`age_deleted` only) | `BATCH_INPUT_EXPIRING_ENABLED` default on, plus existing held-sweep kill | Retained audio/results/paid history. No polling/nightly resurrection; no lifecycle change. [Runbook](../../docs/runbooks/held-staging-inputs.md). |
 | `batch:privacy_blocked` | `database/batch_pipeline_recovery.py:quarantine_fenced.revoke`; `database/jobstore/postgres_store.py:PostgresStore.quarantine_fenced` privacy fence; owner cancel `utils/batch_pipeline/owner_cancel.py:_fence` (detached units only, stamped `owner_cancelled_at`, erased by `owner_cancel_erase.FirestoreEraser`) | Terminal; privacy owner only | none | none | none | No held switch bypasses privacy | Retain fence; no held requeue |
 | `batch:partial_retired` | `database/record_partial.py:update_run` | Terminal placeholder; replacement units own work | none | none | none | `RECORD_AUDIO_PARTIAL_ENABLED` | Retain partial inventory lineage |
@@ -523,7 +523,7 @@ thresholds, not production-calibrated values. No expiry metric proves recovery.
 
 ### Record barrier settlement (2026-11-07)
 
-`utils/batch_pipeline/live.py:drain_recordings.admit_and_defer.defer` handles only the literal
+`utils/batch_pipeline/live.py:drain_recordings.admit_and_defer.defer` applies the barrier deadline only to the literal
 `ValueError('capture upload/finalization barrier not closed')`. Under
 `BATCH_HELD_DEAD_LETTER_ENABLED` (default true), the existing privacy-fenced
 defer transaction stamps `record_dead_letter_deadline_at=now+14*86400` on first
@@ -536,10 +536,11 @@ This composes with #24863: the same barrier classification retains age-based
 retry backoff; disabling shared settlement preserves that backoff. The barrier
 message is defined once in `config/record_audio.py`; bool, nonfinite or missing
 `enqueued_at` values are young/unknown, and future timestamps have zero age.
-Not-ready and deterministic refusals (2026-12-03, SCA-6215; exact `ValueError`
-texts in `config/record_drain.py:FAILURE_BACKOFF_REASONS`, such as a tail or finish
-not durable yet, or a budget/size/checksum refusal) back off by the same age:
-60 s under 10 min, 300 s to 1 h, then 900 s. RECORD_READ_CUT_ENABLED
+With settlement enabled and the same lease, deterministic retained-capture
+refusals become `dead` with `dead_letter_reason=record_admission_refused`.
+Strict raw refusals qualify only after 24 hours from enqueue. While still
+pending, refusals in `config/record_drain.py:FAILURE_BACKOFF_REASONS` back
+off by age (60 s under 10 min, 300 s to 1 h, then 900 s). RECORD_READ_CUT_ENABLED
 (default on) leaves this schedule unchanged. For fixed raw slices the maximum
 listed end plus rounding slack may prove a short tail before download. It
 never proves admission. Set the switch off to restore the full walk and
@@ -552,23 +553,27 @@ rewritten. Privacy blocks keep their original defer behavior. No new
 loop, query, conversation/custody mutation or provider call is added to defer.
 
 `database/batch_pipeline_record_dead_letter.py:requeue_record` is the sanctioned
-CAS for this reason only: `dead` → `record_pending`, `available_at=now`,
-`merge_pending=false`, with reason, terminal stamp and deadline cleared to null.
+CAS for `record_barrier_aged` and `record_admission_refused` only. It moves
+`dead` → `record_pending` with `available_at=now` and `merge_pending=false`.
+It clears the reason, terminal stamp and deadline to null.
 The normal store commit-boundary privacy fence rechecks owner, conversation and
 privacy generation. Private worker-OIDC `POST /v2/batch-pipeline/requeue-record`
 uses the existing stage-qualified `RedriveRequest`; it remains available with
 expiry disabled. No GPU queue append or paid replay is issued. Requeue permits
-ordinary admission after the cause is repaired. This pre-admission shape is
+ordinary admission after the cause is repaired. It preserves `enqueued_at`,
+so an unchanged strict raw refusal past its 24-hour grace can immediately
+dead-letter again. This pre-admission shape is
 excluded from GPU redrive and `_terminally_held`, so it cannot acknowledge phone
 custody as a successful/held transcript. Reverting the feature restores ordinary
 retry for pending rows; already dead rows require this reason-aware requeue
 before reverting if they must resume (older code does not recover this reason).
 
-`omi_batch_record_dead_letter_total` counts successful committed flips, outside
+`omi_batch_record_dead_letter_total` counts committed flips for both record reasons outside
 retryable callbacks; stock `omi_batch_record_dead_letter_units` and freshness
 `omi_batch_record_dead_letter_observed_at_seconds` are sampled by the existing
 projection nightly helper on the maintenance leader at its five-minute cadence,
-via one reason-filtered aggregate count. Flag false stops new
+via one aggregate count over both reasons in `dead`. The barrier cause counters
+remain specific to barrier failures. Flag false stops new
 stamps, flips and stock queries, leaving previous gauge timestamps stale.
 `charts/monitoring/alerts/batch-record-dead-letter.json` alerts agents on fresh
 stock >100 or >10 new flips/30m for five minutes. All three metric families are
