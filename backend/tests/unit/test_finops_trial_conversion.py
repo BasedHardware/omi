@@ -316,6 +316,21 @@ def test_load_plan_revenue_keeps_the_first_snapshot_of_a_date():
     assert "DATE('2026-12-14'), DATE('2026-12-16')" in queries[0]
 
 
+def test_a_kept_book_still_fills_its_null_trial_columns():
+    """The first book-only write may have had a skipped trial pull: keep its MRR, fill its NULLs."""
+    loader = load('load_bigquery')
+    filled = []
+    n = loader.load_plan_revenue(
+        [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}],
+        ['2026-12-14'],
+        '2026-12-18',
+        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
+        lambda *a: pytest.fail('replaced an earlier snapshot'),
+        lambda: filled.append('null-only trial update'),
+    )
+    assert (n, filled) == (0, ['null-only trial update'])
+
+
 def test_load_plan_revenue_writes_nothing_when_every_date_has_an_earlier_book():
     loader = load('load_bigquery')
     rows = [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}]

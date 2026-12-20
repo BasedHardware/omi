@@ -1127,13 +1127,17 @@ def dates_with_earlier_snapshot(dates: list[str], snapshot_date: str, bq_fn) -> 
     return {row["date"] for row in json.loads(raw_json or "[]") if row.get("date")}
 
 
-def load_plan_revenue(rows: list[dict], dates: list[str], snapshot_date: str, bq_fn, load_replace_fn) -> int:
+def load_plan_revenue(
+    rows: list[dict], dates: list[str], snapshot_date: str, bq_fn, load_replace_fn, fill_trials=None
+) -> int:
     """First snapshot wins: a date's book is the first run that reached it (its snapshot day).
 
     Stripe is not replayable, so a later run (a gap-fill after a failed day, an explicit rerun)
     holds a later book, not that date's. Replacing the earlier rows moved them to the later
     snapshot_date and left the failed day with no book on Omi TV (2026-12-16/17). Same-day
-    reruns still replace. Fails closed: an unreadable table fails the load.
+    reruns still replace. Fails closed: an unreadable table fails the load. A kept date still
+    takes this run's trial/prepaid columns where its own are NULL (`fill_trials`, the NULL-only
+    update), so a skipped trial pull on the first run does not leave them NULL for good.
     """
     if not rows:
         return load_replace_fn("plan_revenue_daily", rows, dates)  # no book pulled: nothing changes
@@ -1141,6 +1145,8 @@ def load_plan_revenue(rows: list[dict], dates: list[str], snapshot_date: str, bq
     fresh = [d for d in dates if d not in kept]
     if kept:
         sys.stderr.write("  plan_revenue_daily: kept the earlier snapshot for %s\n" % ", ".join(sorted(kept)))
+        if fill_trials is not None:
+            fill_trials()
     if not fresh:
         return 0
     rows = preserve_existing_plan_trials([r for r in rows if r["date"] in fresh], fresh, bq_fn)
@@ -1329,7 +1335,8 @@ def main() -> None:
             return
         ensure_dataset()
         ensure_table("plan_revenue_daily")
-        loaded = {"plan_revenue_daily": load_plan_revenue(rows, dates, snapshot_date, bq, load_replace)}
+        fill = lambda: update_plan_revenue_trials(raw, ensure_table, bq)  # noqa: E731
+        loaded = {"plan_revenue_daily": load_plan_revenue(rows, dates, snapshot_date, bq, load_replace, fill)}
         print(json.dumps({"run_id": a.run_id, "dates": dates, "rows_loaded": loaded}, indent=1))
         return
     if not a.derived:
@@ -1388,7 +1395,14 @@ def main() -> None:
         ensure_table(name)
         rows = tables[name]
         if name == "plan_revenue_daily":
-            loaded[name] = load_plan_revenue(rows, dates, snapshot_date, bq, load_replace)
+            loaded[name] = load_plan_revenue(
+                rows,
+                dates,
+                snapshot_date,
+                bq,
+                load_replace,
+                lambda: update_plan_revenue_trials(pathlib.Path(a.raw), ensure_table, bq),
+            )
             continue
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)

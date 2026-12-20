@@ -1906,8 +1906,9 @@ interface LegEntry {
 type Doc = LegDoc<LegEntry>;
 /** Bump a leg's version when its rows change shape, so a deploy refills it
  * that day instead of serving the old rows until the next UTC day.
- * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
