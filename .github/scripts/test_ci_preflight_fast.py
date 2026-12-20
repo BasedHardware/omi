@@ -51,7 +51,10 @@ MANIFEST = """checks:
 """
 
 FIXTURE_CHECK = """import pathlib, subprocess
-changed = subprocess.run(["git", "diff", "--name-only", "HEAD~1", "HEAD"], capture_output=True, text=True, check=True)
+changed = subprocess.run(
+    ["git", "diff", "--name-only", "--diff-filter=ACMRT", "HEAD~1", "HEAD"],
+    capture_output=True, text=True, check=True,
+)
 missing = [p for p in changed.stdout.split() if not pathlib.Path(p).is_file()]
 missing += [p for p in ("config/policy.json", "backend/tests/.import_time_side_effects_legacy") if not pathlib.Path(p).is_file()]
 raise SystemExit(f"missing on disk: {missing}" if missing else 0)
@@ -134,6 +137,7 @@ class SparseCheckoutTests(unittest.TestCase):
             "backend/utils/pkg/sibling.py": "VALUE = 1\n",
             "backend/utils/pkg/changed.py": "VALUE = 1\n",
             "app/lib/main.dart": "void main() {}\n",
+            "docs/removed.md": "old\n",
         }
         for relative, content in files.items():
             (origin / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +149,8 @@ class SparseCheckoutTests(unittest.TestCase):
         base = git(origin, "rev-parse", "HEAD").strip()
         (origin / "app/lib/main.dart").write_text("void main() { print(1); }\n", encoding="utf-8")
         (origin / "backend/utils/pkg/changed.py").write_text("VALUE = 2\n", encoding="utf-8")
-        git(origin, "commit", "-qam", "change app and a backend package")
+        (origin / "docs/removed.md").unlink()
+        git(origin, "commit", "-qam", "change app and a backend package, remove a doc")
         return origin, base
 
     def test_widens_a_cone_checkout_to_the_diff_and_support_paths_only(self) -> None:
@@ -198,7 +203,34 @@ class SparseCheckoutTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed file's base blob is hydrated")
             self.assertTrue(has_local_blob(f"{base}:backend/utils/pkg/changed.py"), "every changed base blob is hydrated")
+            self.assertTrue(has_local_blob(f"{base}:docs/removed.md"), "a deleted file's base blob is hydrated too")
             self.assertFalse(has_local_blob(f"{base}:backend/utils/big/blob.bin"), "unchanged out-of-diff paths stay sparse")
+
+    def test_hydrates_base_blobs_in_a_blobless_checkout_without_sparse_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            origin, base = self.make_repo(Path(temp))
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            clone = Path(temp) / "clone"
+            git(Path(temp), "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+            git(clone, "checkout", "-q", "main")
+            no_fetch_env = {**clean_env(), "GIT_NO_LAZY_FETCH": "1"}
+
+            def has_local_blob(spec: str) -> bool:
+                return (
+                    subprocess.run(
+                        ["git", "cat-file", "-e", spec], cwd=clone, env=no_fetch_env, check=False
+                    ).returncode
+                    == 0
+                )
+
+            self.assertFalse(has_local_blob(f"{base}:app/lib/main.dart"))
+            result = subprocess.run(
+                [sys.executable, str(clone / ".github/scripts/ci_preflight_fast.py"), "--base", base],
+                cwd=clone, env=clean_env(), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed base blob is hydrated without a sparse tree")
+            self.assertTrue(has_local_blob(f"{base}:docs/removed.md"), "deleted base blob is hydrated without a sparse tree")
 
     def test_a_missing_origin_base_is_fetched_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

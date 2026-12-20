@@ -138,8 +138,8 @@ def widened_patterns(existing: list[str], literal_paths: list[str]) -> list[str]
     return list(dict.fromkeys([*existing, *additions]))
 
 
-def changed_paths(root: Path, base: str, head: str) -> list[str]:
-    output = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", f"{base}...{head}")
+def changed_paths(root: Path, base: str, head: str, diff_filter: str = "ACMRT") -> list[str]:
+    output = git(root, "diff", "--name-only", "--no-renames", f"--diff-filter={diff_filter}", f"{base}...{head}")
     return [line for line in output.splitlines() if line]
 
 
@@ -176,32 +176,30 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     return len(patterns) - len(existing)
 
 
-def hydrate_base_blobs(root: Path, base: str, head: str) -> int:
+def hydrate_base_blobs(root: Path, base: str, head: str) -> None:
     """Fetch the base-side blobs of changed files in one promisor request.
 
-    Widening the sparse checkout materializes the changed files at HEAD, but a
-    blobless clone still lacks their blobs at the diff base. Every fast check
-    that inspects a changed file's base version (new-file-headers,
+    A blobless clone materializes only HEAD's tree (with or without a sparse
+    checkout), so the changed files' blobs at the merge base are absent. Every
+    fast check that inspects a changed file's base version (new-file-headers,
     deferred-work-markers, deployment-secret-boundary, ...) otherwise triggers
     its own lazy promisor fetch per file: dozens of sequential HTTPS round
     trips, which in Backend Emulator Proofs run 50422072258 attempt 1 pushed
     the 3-minute Stage 1 step past its timeout on a commit that passed on
-    attempt 2. One diff over the changed paths makes git batch all missing
-    base blobs into a single fetch. Returns the number of changed paths read;
-    a full checkout has nothing to hydrate.
+    attempt 2. One diff over the changed paths, including deleted ones, makes
+    git batch all missing base blobs into a single fetch. A full non-blobless
+    checkout resolves the same diff locally.
     """
-    if not git_config_bool(root, "core.sparseCheckout"):
-        return 0
-    changed = changed_paths(root, base, head)
+    changed = changed_paths(root, base, head, diff_filter="ACMRTD")
     if not changed:
-        return 0
+        return
+    merge_base = git(root, "merge-base", base, head).strip()
     subprocess.run(
-        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", base, "--", *changed],
+        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", merge_base, "--", *changed],
         cwd=root,
         check=True,
         stdout=subprocess.DEVNULL,
     )
-    return len(changed)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
