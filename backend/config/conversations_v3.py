@@ -86,17 +86,17 @@ def pass_wakes_coalesced() -> bool:
     return default_off(WAKE_COALESCE_ENV)
 
 
-def wake_coalesce_enabled(cid: str) -> bool:
+def wake_coalesce_cohort(cid: str) -> str | None:
     """Select C1 owed-write names consistently across producers. Zero restores passes."""
     if not pass_wakes_coalesced() or not cid:
-        return False
+        return None
     try:
         percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
     except ValueError:
         percent = 0
     selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
     record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
-    return selected
+    return 'on' if selected else WAKE_COALESCE_PASSES
 
 
 def commit_lease_renewal_enabled() -> bool:

@@ -97,7 +97,7 @@ def is_retry(response):
 def deliveries(outcome, name_class='minute'):
     """Deliveries counted with this outcome, whatever the write probe measured."""
     return sum(
-        wake_attribution.DELIVERIES.labels(name_class, outcome, writes)._value.get()
+        wake_attribution.DELIVERIES.labels(name_class, outcome, writes, 'unknown')._value.get()
         for writes in wake_attribution.DELIVERY_WRITES
     )
 
@@ -143,6 +143,15 @@ async def test_the_continuation_keeps_the_body_and_the_queue_that_delivered_it(m
     (task,) = tasks.created
     assert task.queue == queue
     assert route.ReconcileRequest(**task.payload) == request
+
+
+@pytest.mark.asyncio
+async def test_a_continuation_does_not_count_as_another_write_wake(monkeypatch, tasks):
+    settles_then_yields(monkeypatch)
+    request = route.ReconcileRequest(uid=UID, c1_cohort='on', c1_wake_ms=123)
+    assert await route.reconcile(request, delivery(), _retry=0) == {'outcome': 'continued'}
+    (task,) = tasks.created
+    assert task.payload == {'uid': UID}
 
 
 @pytest.mark.asyncio

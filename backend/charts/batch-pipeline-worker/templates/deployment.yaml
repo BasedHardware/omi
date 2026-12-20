@@ -235,6 +235,10 @@ spec:
             - {name: embedding, containerPort: {{ int .Values.liveEmbedding.port }}}
             {{- end }}
           env:
+            {{- if hasKey .Values.worker "CONVERSATIONS_V3_WAKE_COALESCE" }}
+            - {name: CONVERSATIONS_V3_WAKE_COALESCE, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE | quote }}}
+            - {name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT | quote }}}
+            {{- end }}
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}
             # Immutable rollout exporter identity, including supervised GPU children.

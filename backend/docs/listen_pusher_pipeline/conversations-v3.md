@@ -260,6 +260,11 @@ Ends, native ready, held Finish landings and keyed wakes keep their names. C2 ke
 wake per committed pass and every settlement deadline. An earlier settlement replaces the ordinary wake.
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>` instead of by lease token.
 
+C1-eligible reconcile tasks and their slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and
+`c1_wake_ms` (Unix milliseconds at the write wake). Both are observation-only. A retry keeps the original
+assignment and clock. Owner continuations omit both. The [C1 recording rules and rollout](changes/2026-12-20-c1-guard-inputs.md)
+use these fields without exposing source IDs.
+
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
 landing stamps and content revisions against the transaction's reads. A changed source stays pending
 for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
