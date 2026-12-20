@@ -219,6 +219,7 @@ export class TranscriptionSocket {
       // minute refresh is why a long session loses its transcript (#5399).
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
+      this.isAuthenticated = false;
 
       socket.binaryType = 'arraybuffer';
 
@@ -273,6 +274,7 @@ export class TranscriptionSocket {
         if (this.ws !== socket) return;
         this.clearConnectionTimeout();
         this.state = 'disconnected';
+        this.isAuthenticated = false;
         this.ws = null;
 
         // Don't call onDisconnected during token refresh - it's a seamless reconnection

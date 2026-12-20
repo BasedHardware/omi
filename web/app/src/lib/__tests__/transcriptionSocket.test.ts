@@ -188,6 +188,31 @@ describe('recording failure', () => {
     expect(onError).toHaveBeenCalledWith('Connection timeout - server unreachable');
   });
 
+  it('times out an auto-reconnected socket if auth_response never arrives', async () => {
+    const onError = vi.fn();
+    client = new TranscriptionSocket({
+      onSegment: vi.fn(),
+      onConnected: vi.fn(),
+      onDisconnected: vi.fn(),
+      onError,
+    });
+    const { pending, socket } = await beginConnect(client);
+    socket.onopen?.();
+    socket.message({ type: 'auth_response', success: true });
+    await pending;
+
+    // Unexpected close triggers auto-reconnect after 1000ms.
+    socket.onclose?.({ code: 1006 } as CloseEvent);
+    await vi.advanceTimersByTimeAsync(1000);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    const replacement = FakeWebSocket.current;
+    expect(replacement).not.toBe(socket);
+    replacement.onopen?.();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(onError).toHaveBeenCalledWith('Connection timeout - server unreachable');
+  });
+
   it('surfaces token-refresh failure and a later ring overflow', async () => {
     vi.mocked(getIdToken).mockReset();
     vi.mocked(getIdToken)
