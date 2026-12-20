@@ -547,7 +547,11 @@ class BeeAccountAuth {
   // key paths.
   static const List<String> apiHostCandidates = ['api-3.ce-beeai-services.com', authHost];
 
-  /// Domains of Bee's compute-edge API hosts.
+  /// Domains of Bee's compute-edge API hosts, the same pair the original Myna
+  /// BeeCloud client (BeeAccountAuth.swift) trusts. bee.amazon.dev is Bee's own
+  /// domain (Amazon acquired Bee in 2025; its developer API is
+  /// api.developer.bee.amazon.dev), and a host here is used only if Bee's own
+  /// GET /endpoints returns it.
   static const List<String> apiHostSuffixes = ['.ce-beeai-services.com', '.ce.bee.amazon.dev'];
 
   /// Whether [host] is one of Bee's: the auth host or a compute-edge API host.
