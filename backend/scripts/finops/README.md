@@ -852,23 +852,27 @@ projection version; readers must not mix versions within a day.
 | `stt_modulate_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
 | `stripe_fees_subscription` | stripe_api / measured | yes | yes | variable (g) |
 | `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
-| `saas_product_runtime` | mercury / run rate × class share (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
-| `saas_posthog` | mercury / PostHog bank rate (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
-| `saas_engineering_tooling`, `saas_unknown` | mercury / run rate × class share (David 2026-12-06 Split A cleanup / Option A) | no | no | memo |
+| `saas_product_runtime` | Mercury named runtime vendors; included once in Real Prod COGS | no | no | memo |
+| `saas_posthog` | Mercury PostHog bank rate; included once in Real Prod COGS | no | no | memo |
+| `saas_engineering_tooling` | Mercury named engineering vendors | no | no | memo |
 | `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
-| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
-| `saas_company_overhead`, `saas_one_time` | mercury / run rate × class share; listed one-time charges | no | no | memo (ruling 18) |
+| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, separate from engineering tooling | no | no | memo |
+| `saas_company_overhead`, `saas_one_time` | Mercury remainder and listed one-time charges | no | no | memo (ruling 18) |
 | `stripe_fees_other` | stripe_api / measured | no | no | memo (g) |
 | `saas_anthropic_seats`, `xai`, `replicate` | mercury / measured cash | no | no | memo (b, c) |
 | `stt_modulate_modelled` | prometheus / estimate | no | no | crosscheck (f): never a cost |
 
-**SaaS classes (ruling 18, R4).** The Mercury SaaS run rate (`saas_tooling`, no longer a
-ledger line; PostHog filtered out before cadence detection) is split as the margin
-producer's `method.saas_split`: PostHog added once at its bank run rate (trailing 30
-posted days / 30.4375), the listed one-time charges (memo; a list above the run rate
-makes that day's split unavailable), and the recurring remainder by
-the dated class shares projected from the KB `all_in.saas_class_shares` (product
-runtime, engineering tooling and unknown in all-in; company overhead memo).
+**SaaS classes.** Before deploying the producer, add `product_runtime_vendors`
+and `engineering_tooling_vendors` to the private `adjustments.saas_classes` in both
+basis files. Keep the old shares through the rollback window for older producers.
+Both lists use vendor map keys and exclude separate lines such as coding plans and
+PostHog. The producer uses the same retained history and annual cadence for each
+group, moves listed one-time charges to their memo, and assigns the remaining
+non-product spend to overhead. It no longer emits `saas_unknown`. PostHog keeps
+its separate bank rate (30 posted days / 30.4375). For each unmatched SaaS
+merchant above $200 in the latest 30 posted days, the pull logs a
+`mercury_unmatched_saas` warning with the rank, total, and window end.
+Merchant names stay in memory.
 
 Retired in 2026-11-28.1: `saas_tooling` (now its class lines), `agent_tooling_claude_code` (the $80 cap), `stripe_fees`
 (all fees), the rate × MRR `stripe_fees_subscription` estimate, payment-day
