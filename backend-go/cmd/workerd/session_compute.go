@@ -109,7 +109,7 @@ func (s sessionGPU) Recheck(ctx context.Context, lease batch.ExternalLease) (bat
 	var grant batch.ComputeGrant
 	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
 		var err error
-		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
+		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token, lease.FirstGPUCheck)
 		return err
 	})
 	return grant, err

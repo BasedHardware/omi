@@ -84,11 +84,13 @@ func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key sess
 	return err == nil, err
 }
 
-func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token, id string, first bool) (bool, error) {
+func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token, id string, first, beforeDispatch bool) (bool, error) {
 	err := s.checkTargets(ctx, a, []string{id})
 	if err != nil && !errors.Is(err, session.ErrRetained) {
 		return false, err
 	}
+	// Old workers can allow without consuming the SQL token. Require the
+	// client's independent first-attempt evidence before revoking it.
 	if !first {
 		return err == nil, nil
 	}
@@ -102,7 +104,9 @@ func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key sessio
         AND c.result IS NULL AND NOT c.paid AND s.kind='native_record' AND s.target_conversation_id=$4
         AND c.gpu_first_check_token=c.reservation AND ` + activeComputeReservation
 	allowed := err == nil
-	tag, err := s.pool.Exec(ctx, decide, a.Tenant(), key, token, id, allowed)
+	// Consume ambiguous evidence too. No later recheck may undo that grant.
+	keepGrant := allowed || !beforeDispatch
+	tag, err := s.pool.Exec(ctx, decide, a.Tenant(), key, token, id, keepGrant)
 	return allowed && tag.RowsAffected() == 1, err
 }
 

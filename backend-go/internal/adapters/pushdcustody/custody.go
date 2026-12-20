@@ -43,6 +43,8 @@ const callTimeout = 10 * time.Second
 type Fence interface {
 	// WithWriteFence includes the same checks in each route transaction.
 	WithWriteFence(ctx context.Context, uid, conversationID string, write func(*docstore.Tx) error) error
+	// CheckMedia checks retention and the full pre-write fence together.
+	CheckMedia(ctx context.Context, uid, conversationID string) error
 	// CheckWrite refuses a write for an owner being deleted, an account held by a running
 	// destructive operation, or a tombstoned conversation. An unreadable authority refuses.
 	CheckWrite(ctx context.Context, uid, conversationID string) error
@@ -166,7 +168,11 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	if w.Bucket == w.RegionalBucket && o.prefix == pushd.CustodyManifestPrefix && len(payload) > maxManifestBytes {
 		return committed{}, ErrCollision
 	}
-	if fenceErr := w.Fence.CheckWrite(ctx, o.uid, o.conversationID); fenceErr != nil {
+	check := w.Fence.CheckWrite
+	if o.prefix == pushd.CustodyMediaPrefix && o.conversationID != "" && w.RegionalBucket == "" {
+		check = w.Fence.CheckMedia
+	}
+	if fenceErr := check(ctx, o.uid, o.conversationID); fenceErr != nil {
 		return committed{}, fenceErr
 	}
 	generation, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)

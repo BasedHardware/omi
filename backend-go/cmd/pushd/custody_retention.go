@@ -48,3 +48,18 @@ func (c *custodySession) blockRetention(cid string) {
 	c.forgetLease(cid)
 	c.retire(cid)
 }
+
+// A successful Begin or Renew has already checked the marker in this run.
+// An earlier run's lease cannot prove that retention is still absent.
+func (c *custodySession) beforeAppend(ctx context.Context, cid string) error {
+	cached := c.checked[cid] || c.failed[cid]
+	c.begin(ctx, cid)
+	if c.blocked[cid] {
+		return nil
+	}
+	_, renewed := c.renew(ctx, cid)
+	if renewed || c.blocked[cid] || (!cached && !c.failed[cid]) {
+		return nil
+	}
+	return c.checkRetention(ctx, cid)
+}

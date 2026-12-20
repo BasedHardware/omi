@@ -115,6 +115,13 @@ renewal and settlement go through the family capability-scoped port.
 | `defer` | Identity plus optional `retry_after_s`, `held_reason` and `admission_refused`. For an authorized session GPU hold, refund the attempt and schedule retry on the server clock. Ungranted session releases keep the claim attempt. |
 | `release` | Identity only. Apply the lease-expiry retry disposition with the attempt charged. |
 
+On authenticated `recheck`, optional `X-Omi-First-GPU-Check` carries one
+bit per lease in request order. A client may send 1 only on its first
+pre-dispatch attempt after obtaining that grant. Spend the bit before
+sending, including on timeout. Missing or malformed evidence keeps the
+attempt chargeable. A retained refusal can revoke authorization only with
+both that bit and the unspent native SQL token. This never grants access.
+
 Serve workerd with `recheck` and authorized GPU `defer` before updating Python
 workers. Roll back workers first. Updated workerd advertises
 `X-Omi-Batch-Recheck: 1` on compute HTTP responses; when a `pull` reply omits

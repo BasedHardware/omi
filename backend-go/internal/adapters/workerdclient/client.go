@@ -47,6 +47,10 @@ func (c *Client) Close() { c.http.CloseIdleConnections() }
 var ErrLost = errors.New("compute lease lost")
 
 func (c *Client) call(ctx context.Context, action string, fields map[string]any, out any) error {
+	return c.callAttempt(ctx, action, fields, out, false)
+}
+
+func (c *Client) callAttempt(ctx context.Context, action string, fields map[string]any, out any, first bool) error {
 	fields["version"] = 1
 	raw, err := json.Marshal(fields)
 	if err != nil || len(raw) > 16<<10 {
@@ -55,7 +59,7 @@ func (c *Client) call(ctx context.Context, action string, fields map[string]any,
 	ctx, stop := context.WithTimeout(ctx, 6*time.Second)
 	defer stop()
 	for attempt := 0; ; attempt++ {
-		status, body, err := c.post(ctx, action, raw)
+		status, body, err := c.post(ctx, action, raw, first && attempt == 0)
 		if err != nil {
 			return err
 		}
@@ -77,7 +81,7 @@ func (c *Client) call(ctx context.Context, action string, fields map[string]any,
 	}
 }
 
-func (c *Client) post(ctx context.Context, action string, raw []byte) (int, []byte, error) {
+func (c *Client) post(ctx context.Context, action string, raw []byte, first bool) (int, []byte, error) {
 	token, err := c.token(ctx)
 	if err != nil || token == "" {
 		return 0, nil, errors.New("compute identity unavailable")
@@ -88,6 +92,9 @@ func (c *Client) post(ctx context.Context, action string, raw []byte) (int, []by
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
+	if first {
+		req.Header.Set("X-Omi-First-GPU-Check", "1")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, nil, errors.New("compute transport unavailable")
@@ -117,7 +124,7 @@ func decode(body []byte, out any) error {
 func (c *Client) RequireRecheck(ctx context.Context) error {
 	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
-	status, body, err := c.post(ctx, "recheck", []byte(`{"version":1,"leases":[]}`))
+	status, body, err := c.post(ctx, "recheck", []byte(`{"version":1,"leases":[]}`), false)
 	var reply struct {
 		Version int    `json:"version"`
 		Error   string `json:"error"`

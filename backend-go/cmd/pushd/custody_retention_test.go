@@ -72,3 +72,25 @@ func TestRetainedReleaseDoesNotRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestRenewSuppliesOnlyCurrentAppendCheck(t *testing.T) {
+	f := newCustodyFixture()
+	f.tokens.lease = tokenLease{Active: true, Serving: true, Duration: time.Minute}
+	c := f.session(newMetrics())
+	c.begin(t.Context(), "a")
+	delete(c.renewedAt, "a")
+	run := pushd.CustodyRun{ConversationID: "a", PCM: seconds(1)}
+	if err := c.audio(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if f.j.count("renew:a") != 1 || f.j.count("retention:a") != 0 {
+		t.Fatal(f.j.all())
+	}
+	f.tokens.retainOp = "retention"
+	if err := c.audio(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if !c.blocked["a"] || f.j.count("append:a") != 1 {
+		t.Fatal(f.j.all())
+	}
+}

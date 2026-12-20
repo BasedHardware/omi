@@ -163,9 +163,9 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	committed := value(m.custodyWindows.WithLabelValues("committed"))
 	t.Logf("C3 harness (integrated): %.1f fence reads and %.1f debt reads per committed window (%v and %v reads, %v windows, %d GCS creates); "+
 		"%v token reads including retention checks", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, inserts.Load(), tokenReads)
-	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows || debtReads != 2*windows {
+	if committed != windows || inserts.Load() != 2*windows || fenceReads != 13*windows || debtReads != 2*windows {
 		t.Fatalf("committed %v windows, %d creates, %v fence and %v debt reads; want %d, %d, %d, %d",
-			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 12*windows, 2*windows)
+			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 13*windows, 2*windows)
 	}
 	token := c.minted["c"]
 	held := rowOf(t, raw, "c")

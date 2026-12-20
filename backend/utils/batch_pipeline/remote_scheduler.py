@@ -7,6 +7,7 @@ import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -158,6 +159,9 @@ class RemoteScheduler:
         self._token_lock = threading.Lock()
         self._oidc, self._refresh_at = '', 0.0
         self._server_supports_recheck: bool | None = None
+        # Missing/evicted evidence is always treated as possible dispatch.
+        self._unchecked: OrderedDict[str, str] = OrderedDict()
+        self._check_lock = threading.Lock()
 
     def _token(self):
         with self._token_lock:
@@ -166,14 +170,17 @@ class RemoteScheduler:
                 self._refresh_at = time.monotonic() + 300
             return self._oidc
 
-    def _call(self, action: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+    def _call(self, action: str, fields: dict[str, Any], *, first_checks: str = "") -> dict[str, Any] | None:
         try:
             token = self._token()
+            headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
+            if '1' in first_checks:
+                headers['X-Omi-First-GPU-Check'] = first_checks
             with self._send(
                 'POST',
                 self._url + action,
                 json={'version': 1, **fields},
-                headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'},
+                headers=headers,
                 timeout=httpx.Timeout(2 if action == 'recheck' else 5, connect=2),
                 follow_redirects=False,
             ) as response:
@@ -337,7 +344,14 @@ class RemoteScheduler:
         if self._server_supports_recheck is False:
             logger.warning('event=batch_go_authorize outcome=recheck_unsupported')
             raise _ComputeUnavailable('Go workerd does not advertise /recheck support')
-        return self._admission('authorize', leases)
+        reply = self._admission('authorize', leases)
+        with self._check_lock:
+            for lease in leases:
+                if lease.item.segment_id in reply['allowed']:
+                    self._unchecked[lease.token] = '1'
+            while len(self._unchecked) > 4096:
+                self._unchecked.popitem(last=False)
+        return reply
 
     def recheck(self, leases):
         # Never replay the one-shot authorize. Leave time to park a held lease.
@@ -354,7 +368,12 @@ class RemoteScheduler:
         if not 1 <= len(leases) <= 4:
             raise ValueError('admission requires 1–4 leases')
         identities = [self._wire_identity(self._identity(lease.item.segment_id, lease.token)) for lease in leases]
-        reply = self._call(action, {'leases': identities})
+        first_checks = ''
+        if action == 'recheck':
+            # Spend before sending. Even a lost reply may have allowed work.
+            with self._check_lock:
+                first_checks = ''.join(self._unchecked.pop(lease.token, '0') for lease in leases)
+        reply = self._call(action, {'leases': identities}, first_checks=first_checks)
         if reply is None:
             raise InvalidReceipt('missing Go spend admission receipt')
         segments = {v['segment_id'] for v in identities}

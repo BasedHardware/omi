@@ -70,7 +70,7 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 
 // custodyAccounting counts the owner fence's Firestore reads in
 // omi_pushd_firestore_reads_total{op="custody_<kind>"}: the reads-per-committed-window figure
-// the custody owner pinned at 12 (four fence checks of three reads each).
+// includes four three-read fences and, on direct media, one retention read.
 func custodyAccounting(m *metrics) docstore.Accounting { return prefixedAccounting(m, "custody_") }
 
 // custodyTokenAccounting counts the C2 producer-token transactions' reads and writes under

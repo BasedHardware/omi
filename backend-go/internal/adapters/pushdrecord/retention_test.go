@@ -33,6 +33,9 @@ func TestRetainedRecovery(t *testing.T) {
 		if _, err := s.Renew(ctx, "owner", "capture", "held"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("renew: %v", err)
 		}
+		if _, err := s.ClearAndSeal(ctx, "owner", "capture", "held"); !errors.Is(err, ErrRetained) {
+			t.Fatalf("clear and seal %v", err)
+		}
 		if _, err := s.Seal(ctx, "owner", "capture"); !errors.Is(err, ErrRetained) {
 			t.Fatalf("seal: %v", err)
 		}
@@ -66,5 +69,34 @@ func TestRetainedTokenReplayBudget(t *testing.T) {
 		if ok == marked || (marked && !errors.Is(err, ErrRetained)) || (!marked && err != nil) || reads != 3 || writes != 0 {
 			t.Fatalf("unexpected token replay: %v", err)
 		}
+	}
+}
+
+func TestClearAndSealExactProducer(t *testing.T) {
+	b, s := recordBench(t)
+	ctx := t.Context()
+	write(t, b, conversation, row{"record_lane_owner": "batch_live_v1"})
+	begin(t, s, "mine", false)
+	begin(t, s, "other", false)
+	foreign := s
+	foreign.Producer.Pod = "other-pod"
+	if _, err := foreign.ClearAndSeal(ctx, "owner", "capture", "mine"); !errors.Is(err, ErrToken) {
+		t.Fatal(err)
+	}
+	if outcome, err := s.ClearAndSeal(ctx, "owner", "capture", "mine"); err != nil || outcome != ProducerPending {
+		t.Fatal(outcome, err)
+	}
+	fields := read(t, b, conversation)
+	if sessions := testSessions(t, fields); len(sessions) != 1 || sessions["other"] == nil || fields[markerField] != true || truthy(fields[closedField]) {
+		t.Fatal("other producer lost")
+	}
+	if _, err := s.Abandon(ctx, "owner", "capture", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearAndSeal(ctx, "owner", "capture", "other"); !errors.Is(err, ErrToken) {
+		t.Fatal(err)
+	}
+	if truthy(read(t, b, conversation)[closedField]) {
+		t.Fatal("abandoned token cleared")
 	}
 }

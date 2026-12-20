@@ -448,3 +448,30 @@ def test_go_only_worker_runs_remote_and_idle_flights_without_firestore(monkeypat
     (result,) = [body['result']['object'] for action, body, _ in calls if action == 'complete']
     assert result['uri'].startswith(f'gs://synthetic/{prefix}results/') and result['generation'] == 41
     assert len(uploads) == 1 and uploads[0]['if_generation_match'] == 0
+
+
+def test_first_dispatch_evidence_consumed_before_retry_and_later_checks():
+    attempts = []
+
+    def respond(action, body):
+        if action == 'pull':
+            return 200, {'leases': [claim()]}
+        if action == 'recheck' and len(attempts) == 1:
+            return 503, {}
+        return 200, {'allowed': [IDENTITY['segment_id']], 'retry_after': {}, 'held_reason': {}}
+
+    with go_server(respond) as (client, calls):
+        send = client._send
+
+        def observe(method, url, **kwargs):
+            if url.endswith('/recheck'):
+                attempts.append(kwargs['headers'].get('X-Omi-First-GPU-Check'))
+            return send(method, url, **kwargs)
+
+        client._send = observe
+        now = time.time()
+        leases = client.pull(now, capacity=PoolCapacity(now, 1))
+        client.authorize(leases)
+        client.recheck(leases)
+        client.recheck(leases)
+        assert attempts == ['1', None, None]

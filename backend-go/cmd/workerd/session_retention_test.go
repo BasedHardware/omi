@@ -132,7 +132,7 @@ func TestRetainedWhileGrantWaitsForChunk(t *testing.T) {
 			}
 		}
 		f.setRetention(true, false)
-		if ok, err := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation()); err != nil || ok {
+		if ok, err := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); err != nil || ok {
 			t.Fatalf("dispatch: %t %v", ok, err)
 		}
 		return nil

@@ -320,3 +320,37 @@ func TestBatchFailureEvidenceBeforeSettlement(t *testing.T) {
 		t.Fatal("valid worker failure must reach settlement unchanged")
 	}
 }
+
+func TestBatchComputeFirstEvidence(t *testing.T) {
+	body := batchAuthorizeWire{batchWireVersion: batchWireVersion{1}}
+	for _, segment := range []string{"a", "b"} {
+		job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: "owner", Epoch: 1, SegmentID: segment})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.Leases = append(body.Leases, batchIdentityWire{"owner", 1, segment, job.Key, "1"})
+	}
+	for _, tc := range []struct {
+		action, header string
+		want           [2]bool
+	}{
+		{"recheck", "10", [2]bool{true, false}}, {"recheck", "01", [2]bool{false, true}},
+		{"recheck", "1", [2]bool{}}, {"recheck", "1x", [2]bool{}}, {"recheck", "", [2]bool{}},
+		{"authorize", "11", [2]bool{}},
+	} {
+		var seen []bool
+		h := (batchComputeEndpoint{}).batchGrantHandler(func(_ batchGPUCompute, _ context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
+			seen = append(seen, lease.FirstGPUCheck)
+			return batch.ComputeGrant{}, nil
+		})
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, batchComputePath+tc.action, strings.NewReader(computeJSON(t, body)))
+		if tc.header != "" {
+			r.Header.Set("X-Omi-First-GPU-Check", tc.header)
+		}
+		w := httptest.NewRecorder()
+		h(w, r)
+		if len(seen) != 2 || [2]bool(seen) != tc.want {
+			t.Fatalf("%s %q status %d saw %v", tc.action, tc.header, w.Code, seen)
+		}
+	}
+}

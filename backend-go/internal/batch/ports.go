@@ -18,11 +18,13 @@ type PullRequest struct {
 // ExternalLease is a reservation delivered to a GPU pod. Token is a fence,
 // and LeasedUntil comes from the database clock.
 type ExternalLease struct {
-	Key         UnitKey
-	JobKey      string
-	Token       int64
-	Attempt     int
-	LeasedUntil time.Time
+	// FirstGPUCheck is present only on the trusted client's first pre-dispatch check.
+	FirstGPUCheck bool
+	Key           UnitKey
+	JobKey        string
+	Token         int64
+	Attempt       int
+	LeasedUntil   time.Time
 }
 
 // ComputeLease is the worker's immutable input and the scope of one claim.

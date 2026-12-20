@@ -244,7 +244,7 @@ const recheckGPUSQL = `SELECT s.kind,COALESCE(s.target_conversation_id,''),
 
 // RecheckGPU validates a previously granted reservation without granting,
 // renewing or settling it. A proven first native refusal revokes the grant.
-func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, beforeDispatch bool) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
@@ -257,7 +257,7 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err != nil || kind != "native_record" || s.NativeDocs == nil {
 		return err == nil && !first, err
 	}
-	return s.recheckNative(ctx, a, key, token, target, first)
+	return s.recheckNative(ctx, a, key, token, target, first, beforeDispatch)
 }
 
 const expireAuthorizedSQL = `WITH expired AS (

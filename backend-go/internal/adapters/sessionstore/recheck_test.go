@@ -22,7 +22,7 @@ func TestGPURecheckRequiresCurrentPaidReservation(t *testing.T) {
 		}
 		check := func(key session.IdempotencyKey, token string, want bool) {
 			t.Helper()
-			if got, err := s.RecheckGPU(ctx, a, key, token); err != nil || got != want {
+			if got, err := s.RecheckGPU(ctx, a, key, token, false); err != nil || got != want {
 				t.Fatalf("recheck = %t, %v, want %t", got, err, want)
 			}
 		}
@@ -113,7 +113,7 @@ func TestDeferAuthorizedGPURefundsHeldDispatchOnly(t *testing.T) {
 				continue
 			}
 			holdEntitlement(t, s, true)
-			if allowed, err := s.RecheckGPU(ctx, a, key, token); err != nil || allowed {
+			if allowed, err := s.RecheckGPU(ctx, a, key, token, false); err != nil || allowed {
 				t.Fatalf("held recheck = %t, %v", allowed, err)
 			}
 			if changed, err := s.DeferAuthorizedGPU(ctx, a, key, token, time.Minute); err != nil || !changed {

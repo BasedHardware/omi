@@ -46,6 +46,10 @@ func (f *fence) WithWriteFence(ctx context.Context, uid, _ string, write func(*d
 	return f.docs.Fenced(ctx, testOwner(uid), uid, write)
 }
 
+func (f *fence) CheckMedia(ctx context.Context, uid, cid string) error {
+	return f.CheckWrite(ctx, uid, cid)
+}
+
 func (f *fence) CheckWrite(context.Context, string, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
