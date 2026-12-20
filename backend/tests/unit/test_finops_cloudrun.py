@@ -397,6 +397,20 @@ def test_explicit_reruns_take_no_book_snapshot(monkeypatch):
     assert rc == 0
 
 
+def test_a_failed_execution_has_a_declared_alert():
+    alert = json.loads((_BACKEND / "deploy/monitoring/finops-unit-cost-job-failed.alert.json").read_text())
+    [condition] = alert["conditions"]
+    threshold = condition["conditionThreshold"]
+    # The job's own name, the completed-execution metric, every non-success result, on the first one.
+    assert 'resource.labels.job_name="finops-unit-cost-job"' in threshold["filter"]
+    assert 'metric.type="run.googleapis.com/job/completed_execution_count"' in threshold["filter"]
+    assert 'metric.labels.result!="succeeded"' in threshold["filter"]
+    assert (threshold["comparison"], threshold["thresholdValue"], threshold["duration"]) == ("COMPARISON_GT", 0, "0s")
+    assert alert["enabled"] and alert["notificationChannels"] == []  # bound at apply time
+    workflow = (_BACKEND.parent / ".github/workflows/gcp_finops_unit_cost_job.yml").read_text()
+    assert "finops-unit-cost-job" in workflow  # the job name the alert keys on
+
+
 def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     mod = _load("finops_ruc_tail", _FINOPS / "run_unit_cost.py")

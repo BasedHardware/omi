@@ -285,6 +285,8 @@ settles, one-time rules are applied, or a fresher users snapshot is used; no all
   the date under its own `snapshot_date`; Omi TV's MRR by plan drew those days as holes. The board
   also bridges up to 3 missing days between two books that differ by at most 3%, marked
   "Carried from".
+  A failed execution (after its retry) alerts through
+  `backend/deploy/monitoring/finops-unit-cost-job-failed.alert.json`; bind the team channel when applying.
 
 ## Measured STT invoices (optional, company totals)
 
