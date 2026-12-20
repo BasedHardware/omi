@@ -57,13 +57,7 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 		data["discarded"] = true
 	}
 	applyUserTitle(data, effectiveUserTitle(data["user_title"]))
-	if segments, ok := data[fieldSegments].([]any); ok {
-		revealSegments(segments, partEnds(t), owner, c, now)
-		if err := filterSegments(segments, facts.SuggestableVoices); err != nil {
-			return nil, false, err
-		}
-	}
-	if err := revealManualAssignments(data, reveal); err != nil {
+	if err := PrepareSpeakers(data, partEnds(t), owner, c, now, facts.SuggestableVoices, reveal); err != nil {
 		return nil, false, err
 	}
 	if err := revealMatchScores(data, reveal); err != nil {
@@ -80,6 +74,19 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 		return nil, false, err
 	}
 	return readmodel.Row(titled), true, nil
+}
+
+// PrepareSpeakers applies the grouping, privacy and assignment rules in order
+// to a private copy of the decoded row, before any wire projection.
+func PrepareSpeakers(data map[string]any, ends []int, owner string, c crypt.Codec, now time.Time,
+	suggestable func() (map[string]bool, error), reveal func(any, bool) (any, error)) error {
+	if segments, ok := data[fieldSegments].([]any); ok {
+		revealSegments(segments, ends, owner, c, now)
+		if err := filterSegments(segments, suggestable); err != nil {
+			return err
+		}
+	}
+	return revealManualAssignments(data, reveal)
 }
 
 // partEnds are the transcript's part boundaries while transcript_segments is still the

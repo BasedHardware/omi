@@ -23,6 +23,11 @@ import (
 // Leave the synthetic text uncompressed inside zlib so its encoded size is predictable.
 func sealTestPart(t *testing.T, raw string) []byte {
 	t.Helper()
+	return sealRowPart(t, "row", raw)
+}
+
+func sealRowPart(t *testing.T, id, raw string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	w, err := zlib.NewWriterLevel(&buf, zlib.NoCompression)
 	if err != nil {
@@ -46,7 +51,7 @@ func sealTestPart(t *testing.T, raw string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gcm.Seal(nil, nil, buf.Bytes(), storedcodec.MultipartAAD(ownerID, "row"))
+	return gcm.Seal(nil, nil, buf.Bytes(), storedcodec.MultipartAAD(ownerID, id))
 }
 
 func TestStoredCodecAtomicPart(t *testing.T) {

@@ -495,7 +495,12 @@ def test_capture_refusal_reads_only_privacy_projection(source, monkeypatch, chan
         reads.append((ref.path, fields))
         if ref.path in {PATH, JOB}:
             assert ref.path == PATH
-            assert fields == ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level']
+            assert fields == [
+                'uses_custom_stt',
+                'private_cloud_sync_enabled',
+                'data_protection_level',
+                repair.RETAINED_AT,
+            ]
         return original(ref, *args, **kwargs)
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
@@ -610,4 +615,26 @@ def test_cli_dry_run_only_writes_explicit_private_cursor(source, monkeypatch, tm
     assert len(writes) == int(next_file)
     assert list(tmp_path.iterdir()) == ([tmp_path / 'next.json'] if next_file else [])
     assert all(secret not in json.dumps(report) for secret in (UID, CID))
+    assert no_writes(source[1])
+
+
+@pytest.mark.parametrize('received', [False, True])
+def test_retained_capture_refused_before_storage_and_after_proof(source, monkeypatch, received):
+    row = source[1].rows[PATH]
+    row['server_batch_audio_received'] = received
+    if not received:
+        repair.list_audio_chunks.return_value = []
+    approved = plan(source)
+    original = repair.retained_proof
+
+    def racing(*args):
+        proof = original(*args)
+        row[repair.RETAINED_AT] = NOW
+        return proof
+
+    monkeypatch.setattr(repair, 'retained_proof', racing)
+    assert apply(source, approved) == {'not_candidate': 1}
+    repair.list_audio_chunks.reset_mock()
+    assert repair.summary(plan(source))['dispositions'] == {'not_candidate': 1}
+    repair.list_audio_chunks.assert_not_called()
     assert no_writes(source[1])

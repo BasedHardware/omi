@@ -3,6 +3,16 @@ name: Release Eligibility
 on:
   push:
     branches: [main]
+  # Pull requests only get the check reported: the job below is skipped on
+  # them, which GitHub counts as passing a required check, so requiring
+  # "Release Eligibility" in the ruleset cannot block every PR. The verdict
+  # runs in the merge group and on the main push (lead decision 2026-12-19).
+  pull_request:
+  # Merge groups run the same verdict on the exact group commit, so a group
+  # that would turn main red is ejected before it lands (David 2026-12-19,
+  # ANX event:ev-c939df02e00757f5d8bd). Admission still reads only push runs.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +27,7 @@ env:
 jobs:
   release-eligibility:
     name: Release Eligibility
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact SHA
@@ -27,12 +38,29 @@ jobs:
 
       - name: Resolve deterministic-check range
         id: range
+        env:
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
           proof_ref="$GITHUB_REF"
           if [[ "${{ github.event_name }}" == "push" ]]; then
             echo "before=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
             echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            # The event base SHA is the previous queue entry, and HEADGREEN
+            # merges every entry ahead of this one on this run's verdict, so
+            # check everything since the queue left the base branch (as
+            # .github/actions/ci-tier/merge_group_changed_files.sh does).
+            head="${{ github.event.merge_group.head_sha }}"
+            [[ "$(git rev-parse --verify HEAD)" == "$head" ]]
+            branch="${MERGE_GROUP_BASE_REF#refs/heads/}"
+            [[ -n "$branch" ]]
+            git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            group_base="$(git merge-base "refs/remotes/origin/$branch" "$head")"
+            echo "before=$group_base" >> "$GITHUB_OUTPUT"
+            echo "after=$head" >> "$GITHUB_OUTPUT"
+            # The queue ref is not main; use the SHA-bound evidence mode.
+            proof_ref="refs/heads/ci-evidence/$head"
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/release/?* ]]; then
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             head="$(git rev-parse --verify HEAD)"

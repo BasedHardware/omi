@@ -1411,16 +1411,16 @@ the documented lowercase words select a mode (`on`, `true`, `yes`, `enabled`,
 in every capture-coverage mode, so a typo disables the merge and never enables
 it.
 
-For an owner listed in `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS` (owner tags
-`sha256(uid)[:12]` or `*`; default empty), a pending live bridge whose assignment
-is refused with `v3_custody` (claims plus audio or deletion custody on either row)
-keeps the source as its own conversation
-and logs `event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment
-already does without an explicit target. Re-raising kept the projection follow-up
-and its enrichment retrying forever (#28140). The marker is not cleared, so a later
-bridge still retries the merge. Unlisted owners keep the raise. Pilot order: the
-blocked paid owners, then about 20 accounts checked on Home, then the fleet. A
-Dec 13 read-only measure found no second summaries, tasks, pushes or exports: the
+For an owner listed in `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS` (tags `sha256(uid)[:12]`,
+`pct:<N>` for `int(sha256(uid)[:8], 16) % 100 < N` (malformed admits no one), or `*`;
+default empty), a pending live bridge refused with `v3_custody` (claims plus audio or
+deletion custody on either row) keeps the source as its own conversation and logs
+`event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment already does
+without an explicit target. Re-raising kept the projection follow-up and its enrichment
+retrying forever (#28140). The marker is not cleared, so a later bridge still retries the
+merge. Unlisted owners keep the raise. Pilot order: the blocked paid owners, about 20
+accounts checked on Home, a `pct:5` hash cohort, then the fleet. A Dec 13 read-only
+measure found no second summaries, tasks, pushes or exports: the
 sources are v3 recordings (no-model path) and the 72 h age gate parks old ones.
 
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
@@ -1491,10 +1491,10 @@ group skips admission entirely. Rollout order: [released batch speech stays tran
 
 ### One-shot phone WAL sample
 
-`BATCH_WAL_PAIR_SAMPLE_ENABLED` is a live policy switch, off by default. Only literal `true` permits
-[one sample](changes/2026-12-18-wal-pair-sample.md) on one Python production owner drain and database.
-The drain checks it at each step and before comparison, including for previously admitted jobs. Creating
-`batch_pipeline_prod_maintenance/wal_pairs_sca9818` permanently spends the activation. Never delete or reset it.
-To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document.
-A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`.
-Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
+`BATCH_WAL_PAIR_SAMPLE_ENABLED` is a live policy switch, off by default. Only literal `true` permits [one sample](changes/2026-12-18-wal-pair-sample.md) on one Python production owner drain and database.
+The drain checks it at each step and before comparison, including for previously admitted jobs. Creating `batch_pipeline_prod_maintenance/wal_pairs_sca9818` permanently spends the activation. Never delete or reset it.
+To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document. A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`. Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
+
+## Held audio replay acknowledgement
+
+GET leaves custody unchanged. The optional [failure counts](changes/2026-12-19-held-replay.md) on manifest reads carry no identifiers. POST persists the conversation, then validates every job in one transaction before releasing holds. A competing settlement returns 409. Keep the exact request until success covers every ID. Replaying a fully linked set returns its original conversation.

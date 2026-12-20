@@ -30,7 +30,6 @@ if __package__ in (None, ''):
 from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
     CONTACT_POINTS_PATH,
-    CENSUS_INFO_UID,
     POLICIES_PATH,
     REDIS_PAGER_UID,
     REDIS_CONTACT_UID,
@@ -40,7 +39,6 @@ from scripts.redis_pager_route import (  # noqa: E402
     QUEUE_PUBLISH_PATH,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
-    census_info_contact_error,
     queue_contact_error,
     TELEGRAM_RECEIVER as RECEIVER,
     redis_contact_error,
@@ -631,9 +629,6 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
-    if CENSUS_INFO_UID in bulk_desired:
-        if error := census_info_contact_error(contacts):
-            raise ValueError(error)
     queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
     desired_phone_uids = {
         uid

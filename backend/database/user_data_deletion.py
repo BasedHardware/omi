@@ -33,6 +33,7 @@ from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
 from database.apps import (
     apps_collection,
+    invalidate_popular_apps_cache_db,
     invalidate_public_approved_apps_cache,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     search_apps_db,
@@ -141,10 +142,13 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     purge_plugin_user_state(uid, data_plane)
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
+    deleted_popular = False
     for app in search_apps_db(uid, my_apps=True):
         app_id = app.get('id')
         if not isinstance(app_id, str) or not app_id:
             raise ValueError('creator-owned app missing id during account deletion')
+        if app.get('is_popular'):
+            deleted_popular = True
         app_ref = client.collection(apps_collection).document(app_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
@@ -157,6 +161,8 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
     try:
         invalidate_public_approved_apps_cache()
+        if deleted_popular:
+            invalidate_popular_apps_cache_db()
     except Exception as e:
         logger.warning(f"Public app catalog invalidation failed during account deletion: {e}")
     atomic_root = account_authority_writer_enabled()

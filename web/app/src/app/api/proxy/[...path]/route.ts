@@ -64,6 +64,15 @@ async function handleRequest(request: Request) {
       Authorization: authHeader,
     };
 
+    if (
+      request.method === 'GET' &&
+      /^v1\/conversations\/[^/]+$/.test(path) &&
+      !requestUrl.searchParams.has('status_poll') &&
+      request.headers.get('X-Omi-Recording-Detail') === '1'
+    ) {
+      headers['X-Omi-Recording-Detail'] = '1';
+    }
+
     // Forward custom headers for FCM token registration and create retries
     const appPlatform = request.headers.get('X-App-Platform');
     const deviceIdHash = request.headers.get('X-Device-Id-Hash');

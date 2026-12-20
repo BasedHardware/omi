@@ -838,7 +838,7 @@ FIELD_SITES = {
         (
             '_oauth_completion_status',
             'status',
-            "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
+            "'under-review' if is_public and (not current.get('approved')) else 'approved'",
             ('status',),
         ),
         ('apply_versioned_app_review', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
@@ -2041,6 +2041,8 @@ FIELD_SITES = {
         # Dark quiet-check retirement names the orphan-repair exit; it does
         # not terminalize the capture or create another arm site.
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('exit', 'reason', 'status')),
+        # A retained capture retires the quiet job and returns a reason.
+        ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
@@ -2494,6 +2496,12 @@ FIELD_SITES = {
                 'status',
                 'updated_at',
             ),
+        ),
+        (
+            'run_canonical_memory_outbox_worker_tick.process_one',
+            'status',
+            'prior if prior in _DUE_STATUSES else MemoryOutboxStatus.pending.value',
+            ('available_at', 'lease_expires_at', 'lease_owner', 'status', 'updated_at'),
         ),
     ],
     'database/memory_vector_metadata.py': [

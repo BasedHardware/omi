@@ -51,7 +51,7 @@ def _base_sub(**overrides):
     return sub
 
 
-def _future_schedule(discounts):
+def _future_schedule(discounts) -> dict:
     return {
         'id': 'sub_sched_1',
         'phases': [
@@ -74,6 +74,7 @@ def cancel_world(monkeypatch):
     mocks = SimpleNamespace(
         client=TestClient(app),
         retrieve=Mock(),
+        discovery=Mock(return_value=(set(), True)),
         schedule_retrieve=Mock(),
         schedule_release=Mock(),
         schedule_modify=Mock(),
@@ -87,6 +88,8 @@ def cancel_world(monkeypatch):
         'get_user_subscription',
         Mock(return_value=payment.Subscription(stripe_subscription_id='sub_active_1')),
     )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_1')
+    monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', mocks.discovery)
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', Mock(return_value={'revision': 'rev_1'}))
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', mocks.update)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', mocks.clear)
@@ -266,7 +269,7 @@ def test_cancel_moves_prepaid_year_ahead_of_paid_gap(cancel_world, status, promo
     current = {'start_date': STARTED, 'end_date': start, 'items': [{'price': 'price_current'}]}
     if status == 'trialing':
         current['trial_end'] = start
-    gap = {'start_date': start, 'end_date': start + 60 * DAY, 'items': [{'price': 'price_paid'}]}
+    gap: dict = {'start_date': start, 'end_date': start + 60 * DAY, 'items': [{'price': 'price_paid'}]}
     if promo:
         gap['discounts'] = [{'coupon': 'SAVE20'}]
     prepaid = {
@@ -379,3 +382,37 @@ def test_lost_cancel_response_never_detaches_schedule(cancel_world, outcome):
     else:
         assert response.status_code == 503
         cancel_world.update.assert_not_called()
+
+
+@pytest.mark.parametrize('prepaid', [False, True])
+def test_discovered_schedule_is_protected_before_stored_cancellation(cancel_world, prepaid):
+    stored = _base_sub()
+    extra = _base_sub(id='sub_extra', schedule='sub_sched_1')
+    cancel_world.discovery.return_value = ({stored['id'], extra['id']}, True)
+    cancel_world.retrieve.side_effect = [stored, extra]
+    coupon = PREPAID_YEAR_COUPON if prepaid else 'SAVE20'
+    schedule = _future_schedule([{'discount': {'id': 'di_extra', 'coupon': coupon}}])
+    cancel_world.schedule_retrieve.return_value = schedule
+    retained = schedule['phases'] if prepaid else schedule['phases'][:1]
+    cancel_world.schedule_modify.return_value = {'end_behavior': 'cancel', 'phases': retained}
+
+    def cancel_stored(sid, **params):
+        cancel_world.schedule_modify.assert_called_once()
+        return {**stored, **params}
+
+    cancel_world.modify.side_effect = cancel_stored
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 200
+    assert cancel_world.schedule_modify.call_args.args == ('sub_sched_1',)
+    assert cancel_world.schedule_modify.call_args.kwargs['end_behavior'] == 'cancel'
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_called_once_with(stored['id'], cancel_at_period_end=True)
+    cancel_world.update.assert_called_once_with(
+        'uid_contract', stored['id'], cancel_at_period_end=True, expected_revision='rev_1'
+    )
+    if prepaid:
+        assert 'prepaid year' in response.json()['message']
+        assert 'X-Omi-Cancel-Warning' not in response.headers
+    else:
+        assert response.headers['X-Omi-Cancel-Warning'] == 'upcoming_discount_forfeited'

@@ -1,3 +1,0 @@
-{
-  "change": "Fixed Rewind getting stuck loading while scrubbing during live capture, task chat Stop being ignored while a turn was starting, and Gmail, Calendar and Apple Notes imports reporting success when no memories could be saved"
-}

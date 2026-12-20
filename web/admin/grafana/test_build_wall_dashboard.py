@@ -324,6 +324,10 @@ class WallV2Contract(unittest.TestCase):
             self.assertEqual(result[idle]["frames"], [{}], mode)  # no fields: no legend entries
             self.assertEqual(len(next(iter(result[active]["frames"][0].values()))), len(golden["input"][mode]))
         ledger = golden["panel"]["ledger"]["B"]["frames"][0]
+        self.assertEqual(ledger["Replicate (memo)"], [78.19, None, None, 78.19, 78.19, 78.19, 78.19])
+        self.assertEqual(ledger["xAI (memo)"], [0, 0, None, 12, 0, 0, 0])
+        self.assertEqual(ledger["Anthropic seats (memo)"], [0, 0, None, 23, 0, 0, 0])
+        self.assertEqual(ledger["Coding plans (memo)"][0], 1.92)
         self.assertEqual(ledger["GCP"][2], None)  # the old-method day stays a gap, not $0
         self.assertEqual(ledger["GCP"][0], 2200)  # usage 900 + fixed 1300
         self.assertEqual(ledger["Product SaaS & PostHog"][0], 80)
@@ -398,9 +402,12 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(styled["Cash revenue"]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         for name in ("Vertex/Gemini pay-go", "Soniox", "Modulate", "Stripe fees (subs)", "Pinecone",
                      "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)",
+                     "Replicate (memo)", "xAI (memo)", "Anthropic seats (memo)",
                      "Coding plans (memo)", "Engineering tooling (memo)", "One-time GCP (memo)"):
             self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
             self.assertEqual(styled[name]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        for name in ("Replicate (memo)", "xAI (memo)", "Anthropic seats (memo)", "Coding plans (memo)"):
+            self.assertEqual(styled[name]["decimals"], 2)
         from build_wall_dashboard import help_texts
         ledger_text = help_texts()["costHelp"][0]
         for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS,

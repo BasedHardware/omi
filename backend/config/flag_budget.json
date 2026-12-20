@@ -31,6 +31,11 @@
       "review_by": "2027-01-15",
       "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
     },
+    "BATCH_WORKER_SPLIT_LOGGING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-3664 ship-on kill switch for batch worker stdout/stderr log split (~4 GiB/day Cloud Logging); rollback Helm worker.splitLoggingEnabled=false"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -707,11 +712,6 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
-    },
-    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
-      "owner": "Goal: Margin",
-      "review_by": "2027-01-14",
-      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",
