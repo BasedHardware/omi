@@ -27,7 +27,10 @@ if [[ "$(git rev-parse HEAD)" != "$head" ]]; then
   echo "::error::checkout does not match the merge-group head SHA"
   exit 1
 fi
-git fetch --no-tags --filter=blob:none origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+# The job's fetch-depth 0 checkout (and its recovery) already fetched every
+# branch head, so origin/$branch is the live base ref. Never re-fetch it here:
+# a transient github.com outage turned that redundant fetch into a step
+# timeout on a clean commit (run 50423874951 attempt 1).
 group_base="$(git merge-base "refs/remotes/origin/$branch" "$head")"
 "$(git rev-parse --show-toplevel)/scripts/changed-files" --null "$group_base" "$head" > "$out"
 echo "Merge group $head left $branch at $group_base."
