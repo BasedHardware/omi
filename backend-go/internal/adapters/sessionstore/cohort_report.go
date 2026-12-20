@@ -34,12 +34,20 @@ type CohortRow struct {
 
 var cohortRevision = regexp.MustCompile("^[0-9a-f]{40}$")
 
+// CohortSnapshot keeps the query result and its erasure evidence together.
+// DeletedObligations must cover the entire window in the same database snapshot.
+// The current SQL only sees survivors, so it leaves this nil even for balanced rows.
+type CohortSnapshot struct {
+	Rows               []CohortRow
+	DeletedObligations *int64
+}
+
 // ReadSummaryCohort observes one snapshot. Even on success the only exit
 // from this transaction is rollback, before any output can be published.
-func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (report []CohortRow, err error) {
+func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (report CohortSnapshot, err error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
 	defer func() {
 		cleanup, cancel := pg.Cleanup(ctx, 3*time.Second)
@@ -47,24 +55,24 @@ func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (re
 		err = errors.Join(err, tx.Rollback(cleanup))
 	}()
 	if _, err = tx.Exec(ctx, "SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '2s'"); err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
 	rows, err := tx.Query(ctx, cohortSQL, start)
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
-	report, err = pgx.CollectRows(rows, pgx.RowToStructByPos[CohortRow])
+	report.Rows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[CohortRow])
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
-	for i := range report {
-		r := &report[i]
+	for i := range report.Rows {
+		r := &report.Rows[i]
 		r.Cutoff = r.Cutoff.UTC()
 		if r.Kind != "external_upload" && r.Kind != "native_record" && r.Kind != "wal" {
-			return nil, errors.New("invalid cohort kind")
+			return CohortSnapshot{}, errors.New("invalid cohort kind")
 		}
 		if r.Revision != nil && !cohortRevision.MatchString(*r.Revision) {
-			return nil, errors.New("invalid cohort revision")
+			return CohortSnapshot{}, errors.New("invalid cohort revision")
 		}
 	}
 	return report, nil

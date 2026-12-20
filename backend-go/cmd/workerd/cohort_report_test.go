@@ -137,7 +137,27 @@ func TestCohortReport(t *testing.T) {
 		('private-owner','private-gap','private-other',1,2,$1,NULL,NULL,NULL,NULL)`, start); err != nil {
 		t.Fatal(err)
 	}
-	if err := report(); err != nil {
+	if err := report(); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
+		t.Fatalf("unverified report: %v %s", err, &out)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+	conn.Release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the output contract is exercised with synthetic evidence. The
+	// production query cannot prove zero deletions yet.
+	deleted := int64(1)
+	snapshot.DeletedObligations = &deleted
+	if err := writeSummaryCohort(&out, snapshot); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
+		t.Fatalf("deleted obligation: %v %s", err, &out)
+	}
+	deleted = 0
+	if err := writeSummaryCohort(&out, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	var rows []map[string]any
@@ -237,14 +257,22 @@ func TestCohortErasureGap(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Release()
-			rows, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+			snapshot, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+			conn.Release()
+			rows := snapshot.Rows
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("surviving groups=%d err=%v", len(rows), err)
 			}
 			r := rows[0]
 			if r.Eligible != 1 || r.OnTime != 1 || r.Late+r.Pending+r.Terminal+r.Unobserved != 0 {
 				t.Fatalf("expected only the on-time survivor, got %+v", r)
+			}
+			var out bytes.Buffer
+			err = runSummaryCohort(ctx, []string{start.Format(time.RFC3339)}, func(key string) (string, bool) {
+				return pool.Config().ConnString(), key == "DATABASE_URL"
+			}, &out)
+			if err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
+				t.Fatalf("purged cohort: %v %s", err, &out)
 			}
 		})
 	}

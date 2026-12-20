@@ -101,7 +101,12 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 
 ## Release only — one Go Batch summary cohort (SCA-7612)
 
-Only Release may dispatch this report through the protected prod environment.
+**Dispatch is blocked.** The pinned query cannot prove that no obligations
+were deleted. Every otherwise successful read therefore returns `cohort unknown`
+with a nonzero exit and empty stdout, even when all groups balance. Do not
+dispatch until same-snapshot deletion coverage is implemented and verified.
+
+Once coverage is available, only Release may dispatch through the protected prod environment.
 Merging the command alone does not enable measurement. Follow the rollout
 lead's December 19 decision for this readback, even if other SQL access exists.
 
@@ -111,7 +116,7 @@ lead's December 19 decision for this readback, even if other SQL access exists.
    Python consumers handle the outbox marker and report the first durable commit
    before installing enabled workerd. Confirm both ready replicas serve the
    admitted report image with intake measurement enabled, the projected
-   `omi_image_revision` and the delivery receiver working. The #29311 chart
+   `omi_image_revision` and the delivery receiver working. The workerd chart
    renders the `summary-cohort` Downward API volume only for enabled intake
    with `intake.summaryCohort=true`. The workflow refuses earlier or disabled
    deployments. The volume cannot attest to migration 015. Verify the migration
@@ -155,8 +160,10 @@ this change. There are no report data writes to undo.
 
 ### Erasure coverage
 
-**HOLD. No complete source has been verified.** Release must supply independent
-aggregate evidence that no session rows disappeared from just before S through
+**HOLD. No complete source has been verified.** The reader must obtain a
+verified zero count of deleted obligations for this cohort from the same
+snapshot as the report. Missing coverage and nonzero counts block output.
+Release must also verify aggregate evidence that no session rows disappeared from just before S through
 the database cutoff. Cover direct conversation and account purges and the
 `queue_erase_tenant` foreign-key cascade. Check that the evidence covers the
 serving database, both endpoints and the entire interval without gaps, resets
@@ -164,7 +171,8 @@ or unaccounted reporting lag. Hold on any delete that could affect the cohort.
 Never interrupt erasure or preserve deleted content for this check.
 
 `TestCohortErasureGap` starts with two obligations. After either purge path,
-only one on-time row remains and all five counts reconcile to one.
+only one on-time row remains and all five counts reconcile to one. The
+command rejects that partial result without writing any JSON.
 `omi_session_privacy_oldest_pending_purge_age_seconds` reads zero after
 completion and cannot rule out removals between samples.
 

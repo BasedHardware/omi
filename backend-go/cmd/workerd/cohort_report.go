@@ -61,10 +61,14 @@ func runSummaryCohort(ctx context.Context, args []string, lookup lookupEnv, out 
 		}
 		return errors.New("cohort unavailable")
 	}
-	if len(report) == 0 {
+	return writeSummaryCohort(out, report)
+}
+
+func writeSummaryCohort(out io.Writer, report sessionstore.CohortSnapshot) error {
+	if len(report.Rows) == 0 || report.DeletedObligations == nil || *report.DeletedObligations != 0 {
 		return errors.New("cohort unknown")
 	}
-	if err = json.NewEncoder(out).Encode(report); err != nil {
+	if err = json.NewEncoder(out).Encode(report.Rows); err != nil {
 		return errors.New("cohort output failed")
 	}
 	return nil

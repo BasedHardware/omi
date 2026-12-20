@@ -161,16 +161,13 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("helm"), "requires Helm for the real Deployment template")
     def test_serving_chart_requires_enabled_measurement(self):
         chart = ROOT / "backend-go/deploy/workerd"
-        # The report may land first. Until #29311 supplies the projection,
-        # even an intake-enabled serving Deployment must fail closed.
-        default_on = yaml.safe_load((chart / "values.yaml").read_text())["intake"].get("summaryCohort", False)
         intake = dict(enabled=True, loadBalancerIP="172.16.160.90", tlsSecret="fixture-tls", edgeSecret="fixture-edge",
                       bucket="based-hardware-batch-pipeline-staging", namespace="batch_pipeline_prod",
                       computeAudience="https://fixture.example", computeSubject="123456", privacySubject="654321",
                       summaryQueue="projects/based-hardware/locations/us-central1/queues/enrichment",
                       summaryHandler="https://fixture.example/summary",
                       summaryInvoker="fixture@based-hardware.iam.gserviceaccount.com")
-        for values, allowed in ((intake, default_on), (dict(intake, summaryCohort=False), False), ({}, False)):
+        for values, allowed in ((intake, True), (dict(intake, summaryCohort=False), False), ({}, False)):
             with self.subTest(intake=bool(values), allowed=allowed):
                 rendered = subprocess.run(
                     ["helm", "template", "prod-omi-workerd", str(chart), "--namespace", "prod-omi-backend",
