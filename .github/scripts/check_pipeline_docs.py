@@ -116,9 +116,9 @@ def budget_errors(path: str, data: bytes, budget: tuple[int, int]) -> list[str]:
     lines, size = measure(data)
     errors = []
     if lines > max_lines:
-        errors.append(f"{path}: {lines} lines exceeds budget of {max_lines}. {BUDGET_HINT}")
+        errors.append(f"{path}: {lines} lines exceeds budget of {max_lines} by {lines - max_lines}. {BUDGET_HINT}")
     if size > max_bytes:
-        errors.append(f"{path}: {size} bytes exceeds budget of {max_bytes}. {BUDGET_HINT}")
+        errors.append(f"{path}: {size} bytes exceeds budget of {max_bytes} by {size - max_bytes}. {BUDGET_HINT}")
     return errors
 
 
@@ -278,7 +278,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     size = (root / INDEX).stat().st_size
     print(f"pipeline docs: index {size} bytes (cap {INDEX_BUDGET[1]}), {len(TOPIC_BUDGETS)} topic docs within budget")
+    print(f"pipeline docs: least headroom {tightest_headroom(root)}")
     return 0
+
+
+def tightest_headroom(root: Path) -> str:
+    """The topic doc closest to its byte cap: a merge from main can add more than this."""
+    name = min(TOPIC_BUDGETS, key=lambda n: TOPIC_BUDGETS[n][1] - (root / TOPIC_DIR / n).stat().st_size)
+    left = TOPIC_BUDGETS[name][1] - (root / TOPIC_DIR / name).stat().st_size
+    return f"{TOPIC_DIR}/{name} has {left} bytes left of {TOPIC_BUDGETS[name][1]}"
 
 
 if __name__ == "__main__":
