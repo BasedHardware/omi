@@ -84,6 +84,7 @@ from services.conversation_keyframes import ensure_conversation_keyframe_job, re
 
 from utils.retrieval.frame_request_authority import resolve_frame_request_authority
 from utils.observability.fallback import record_fallback
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.live import register_recording, reserve_recording
 
 logger = logging.getLogger(__name__)
@@ -465,6 +466,27 @@ async def _finalize_admitted_conversation(
             await warm_rollout_cohorts(uid)
             if not silent_backfill and not historical_tier.is_historical(conversation):
                 _maybe_start_shadow(uid, conversation)
+        # Processing decides discard/revival. Register the retained snapshot
+        # once, before the coordinator can write its result.
+        registered = False
+
+        def registration_refused():
+            RECORD_REGISTER_REFUSED.inc()
+            logger.warning('event=register_refused owner=batch_live_v1')
+            raise ConversationFinalizationError('record_registration_refused')
+
+        def register_retained(result):
+            nonlocal registered, stage
+            if registered or not _record_registration_required(
+                {**conversation_data, 'discarded': getattr(result, 'discarded', False)}
+            ):
+                return
+            stage = 'record_registration'
+            if not register_recording(uid, {**conversation_data, **result.model_dump()}):
+                registration_refused()
+            registered = True
+            stage = 'processing'
+
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
         derived_disposition: list[DerivedEffectsDisposition] = [DerivedEffectsDisposition.RUN]
@@ -485,6 +507,7 @@ async def _finalize_admitted_conversation(
                     user_kept=bool(conversation_data.get('sync_relevance_user_kept')),
                     recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
                     defer_derived_effects=True,
+                    before_persist=register_retained,
                     finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
                     recovery_final_attempt=final_attempt or recovery_minimum_terminal_enabled(),
                     persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
@@ -521,19 +544,14 @@ async def _finalize_admitted_conversation(
             )
             return ConversationFinalizationDisposition.fenced
 
-        # Producer rollback never abandons an already reserved retained recording.
-        # Persist its obligation before the finalization job can complete.
-        # Processing may have persisted a discard or revival after the initial read.
-        # Preserve that result while retaining the raw archive/producer metadata.
+        # Completed replays skip the coordinator but still owe registration.
         conversation_discarded = bool(getattr(conversation, 'discarded', False))
-        if _record_registration_required({**conversation_data, 'discarded': conversation_discarded}):
+        if not registered and _record_registration_required({**conversation_data, 'discarded': conversation_discarded}):
             stage = 'record_registration'
             if not await run_blocking(
                 db_executor, register_recording, uid, {**conversation_data, **conversation.model_dump()}
             ):
-                RECORD_REGISTER_REFUSED.inc()
-                logger.warning('event=register_refused owner=batch_live_v1')
-                raise ConversationFinalizationError('record_registration_refused')
+                registration_refused()
 
         # Ownership fence before any canonical side effect.  The lifecycle
         # transaction re-reads the durable conversation together with the job
@@ -812,6 +830,12 @@ async def _finalize_admitted_conversation(
             and isinstance(error.__cause__, Exception)
             else error
         )
+        if isinstance(source_error, BatchPrivacyBlocked):
+            raise source_error
+        if isinstance(source_error, ConversationFinalizationError) and isinstance(
+            source_error.__cause__, BatchPrivacyBlocked
+        ):
+            raise source_error.__cause__
         reason = classify_finalization_failure(source_error)
         record_finalization_failure(reason)
         # WARNING, not ERROR: this fires on every failed attempt, including
