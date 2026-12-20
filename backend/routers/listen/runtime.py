@@ -459,12 +459,7 @@ class ListenSessionRuntime:
             self._routing_cohort = RoutingCohort(arm)
 
     def _record_session_transcript_outcome(self) -> None:
-        """Count outcomes once per socket at teardown after STT initialization.
-
-        Pre-supervisor failures never reach teardown. Each reconnect stands alone,
-        since it cannot see the previous socket's transcripts. Custom STT is client
-        owned and LEP1 batch sessions report only transport outcomes.
-        """
+        """Count each supervised socket once, including reconnects. Custom STT is client owned."""
         if getattr(self, '_session_transcript_outcome_recorded', False):
             return
         self._session_transcript_outcome_recorded = True
