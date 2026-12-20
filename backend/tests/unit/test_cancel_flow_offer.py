@@ -515,6 +515,8 @@ def client(monkeypatch):
     )
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
     monkeypatch.setattr(router.omi_flags, 'resolve', ON)
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', lambda uid, customers: (set(), True))
     monkeypatch.setattr(router.users_db, 'stripe_renewal_state', lambda uid: {'revision': 'initial'})
     monkeypatch.setattr(router.users_db, 'set_stripe_renewal_state', lambda *a, **kw: True)
     with TestClient(app) as http:
