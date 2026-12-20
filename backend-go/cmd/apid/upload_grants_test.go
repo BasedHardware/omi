@@ -149,13 +149,13 @@ func uploadLogin(t *testing.T) (loginUploads, *batch) {
 	t.Setenv("APID_DATABASE_URL", u.String())
 	open := func() (*batch, error) {
 		b := &batch{uploadObjects: f.objects}
-		err := b.openUploads(ctx)
+		openErr := b.openUploads(ctx)
 		t.Cleanup(func() {
 			if closeErr := b.close(); closeErr != nil {
 				t.Error(closeErr)
 			}
 		})
-		return b, err
+		return b, openErr
 	}
 	if _, err = f.admin.Exec(ctx, readerGrants(t, role, database, "public")); err != nil {
 		t.Fatal(err)
