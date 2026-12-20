@@ -317,6 +317,20 @@ def test_switch_off_during_proof_prevents_commit(source, monkeypatch):
     assert no_writes(source[1])
 
 
+def test_delete_empty_relists_storage_inside_the_delete_guard(source, monkeypatch):
+    source[1].rows[PATH]['server_batch_audio_received'] = False
+    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: [])
+    result = plan(source)
+    assert result['entries'][0]['disposition'] == 'delete_empty'
+    listings = iter([[], [{'path': 'chunks/late.bin', 'timestamp': 100.0, 'size': 1}]])
+    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: next(listings))
+    raw_delete = Mock(side_effect=AssertionError('no GCS delete'))
+    monkeypatch.setattr(storage, 'delete_conversation_audio_files', raw_delete)
+    assert apply(source, result) == {'state_changed': 1}
+    assert PATH in source[1].rows
+    raw_delete.assert_not_called()
+
+
 def test_delete_empty_late_token_or_job_cannot_cross_guard(source, monkeypatch):
     source[1].rows[PATH]['server_batch_audio_received'] = False
     monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: [])
