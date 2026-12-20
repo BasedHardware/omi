@@ -37,27 +37,55 @@ func (s Store) Paid(id string) (bool, error) {
 	return raw != "", err
 }
 
+// reviewScript merges one review into the TTL'd copy of plugins_data/{id}/reviews. A missing
+// key is never created: a blob holding only this reviewer would read as the whole set.
 const reviewScript = `
 local raw = redis.call('GET',KEYS[1])
+if not raw then return 0 end
 local reviews = {}
-if raw then
- local ok, decoded = pcall(cjson.decode,raw)
- if ok and type(decoded)=='table' then reviews=decoded end
-end
+local ok, decoded = pcall(cjson.decode,raw)
+if ok and type(decoded)=='table' then reviews=decoded end
 reviews[ARGV[1]]=cjson.decode(ARGV[2])
-redis.call('SET',KEYS[1],cjson.encode(reviews))
+redis.call('SET',KEYS[1],cjson.encode(reviews),'EX',ARGV[3])
 return 1`
+
+// ReviewsTTL bounds the review copy; Python's APP_REVIEWS_TTL_SECONDS is the same.
+const ReviewsTTL = "21600"
 
 func reviewKey(id string) string { return "plugins:" + id + ":reviews" }
 
-// Reviews reads the persistent JSON mirror, including score-only entries.
+// Reviews reads the cached review set, including score-only entries. A missing key is
+// unknown, not empty: it is rebuilt from Firestore and cached, an empty set included.
 func (s Store) Reviews(id string) (map[string]map[string]any, error) {
 	raw, _, err := s.Command("GET", reviewKey(id))
+	if err != nil {
+		return nil, err
+	}
+	if raw == "" {
+		all, _, err := s.fillReviews(id)
+		return all, err
+	}
 	var all map[string]record
-	if raw != "" && json.Unmarshal([]byte(raw), &all) != nil {
+	if json.Unmarshal([]byte(raw), &all) != nil {
 		all = nil
 	}
-	return all, err
+	return all, nil
+}
+
+// fillReviews reads Firestore and stores the snapshot unless a writer got there first;
+// stored reports whether this call stored it.
+func (s Store) fillReviews(id string) (all map[string]record, stored bool, err error) {
+	if all, err = s.FindReviews(id); err != nil {
+		return nil, false, err
+	}
+	b := []byte("{}")
+	if len(all) > 0 {
+		if b, err = json.Marshal(all); err != nil {
+			return nil, false, err
+		}
+	}
+	reply, _, err := s.Command("SET", reviewKey(id), string(b), "EX", ReviewsTTL, "NX")
+	return all, reply == "OK", err
 }
 
 // SaveReview commits Firestore first and strictly propagates mirror errors.
@@ -74,7 +102,21 @@ func (s Store) SaveReview(id, uid string, old, data record) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = s.Command("EVAL", reviewScript, "1", reviewKey(id), uid, string(b))
+	merge := func() (int64, error) {
+		_, n, evalErr := s.Command("EVAL", reviewScript, "1", reviewKey(id), uid, string(b), ReviewsTTL)
+		return n, evalErr
+	}
+	n, err := merge()
+	if err != nil || n == 1 {
+		return err
+	}
+	// No cached set: rebuild it from Firestore, which already holds this row. A writer that
+	// filled it first wins the NX, and this review merges into theirs.
+	_, stored, err := s.fillReviews(id)
+	if err != nil || stored {
+		return err
+	}
+	_, err = merge()
 	return err
 }
 

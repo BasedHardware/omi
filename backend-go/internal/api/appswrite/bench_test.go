@@ -125,6 +125,16 @@ func withPorts(t *testing.T, p Ports) bench {
 					return nil, e
 				}
 				return rows[0].Data(), nil
+			}, FindReviews: func(id string) (map[string]data, error) {
+				rows, e := db.Raw.Collection("plugins_data").Doc(id).Collection("reviews").Documents(ctx).GetAll()
+				if e != nil {
+					return nil, e
+				}
+				all := make(map[string]data, len(rows))
+				for _, row := range rows {
+					all[row.Ref.ID] = row.Data()
+				}
+				return all, nil
 			}}
 	}
 	kit := apitest.Open(t, Unit(p), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})

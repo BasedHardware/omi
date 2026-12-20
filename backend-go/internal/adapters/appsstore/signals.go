@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -54,11 +55,63 @@ func (s *Store) reviews(ctx context.Context, ids []string) (map[string][]rules.R
 	}
 	reviews := make(map[string][]rules.ReviewEntry, len(ids))
 	for i, id := range ids {
-		if !values[i].Nil {
-			reviews[id] = reviewEntries(values[i].Str)
+		entries := reviewEntries(values[i].Str)
+		if values[i].Nil {
+			// The key is a TTL'd copy of plugins_data/{id}/reviews; a missing one is unknown, not empty.
+			if entries, err = s.loadReviews(ctx, id); err != nil {
+				return nil, err
+			}
+		}
+		if len(entries) > 0 || !values[i].Nil {
+			reviews[id] = entries
 		}
 	}
 	return reviews, nil
+}
+
+// reviewsTTL matches Python's APP_REVIEWS_TTL_SECONDS.
+const reviewsTTL = 6 * time.Hour
+
+// loadReviews reads one app's reviews in document-id order, as Python's rebuild does, and
+// caches them unless a writer filled the key first. An app with no reviews is cached as {}
+// so catalog builds do not re-read it. A failed cache write is counted, not returned.
+func (s *Store) loadReviews(ctx context.Context, id string) ([]rules.ReviewEntry, error) {
+	parent, err := docstore.Doc(appsCollection, id)
+	if err != nil {
+		return nil, err
+	}
+	var entries []rules.ReviewEntry
+	stored := map[string]any{}
+	for after := ""; ; {
+		rows, scanErr := s.docs.ScanGlobalChildren(ctx, parent, docstore.GroupScan{
+			Collection: "reviews", AfterPath: after, Limit: keysPerRead,
+			Fields: []string{"score", "review", "username", "response", "rated_at", "updated_at", "responded_at", "uid"},
+		})
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		for _, row := range rows {
+			reviewer := path.Base(row.Path)
+			fields, isObject := pythonForm(row.Fields).(map[string]any)
+			if !isObject {
+				fields = nil
+			}
+			entries = append(entries, rules.ReviewEntry{Reviewer: reviewer, Fields: fields})
+			stored[reviewer] = fields
+		}
+		if len(rows) < keysPerRead {
+			break
+		}
+		after = rows[len(rows)-1].Path
+	}
+	b, err := json.Marshal(stored)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.redis.SetNX(ctx, "plugins:"+id+":reviews", string(b), reviewsTTL); err != nil {
+		s.cacheWriteFailures.Add(1)
+	}
+	return entries, nil
 }
 
 // many reads one key per id with MGET, a bounded batch at a time, and returns the replies

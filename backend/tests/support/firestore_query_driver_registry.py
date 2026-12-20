@@ -297,7 +297,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': '56e079e58968a88affb07d1bd439f51170bce2289b581f97d0ed7a6bd43b1306',
+    'database.user_data_deletion.purge_user_subtree': '8d48896e96fb08e46cd944413de50bc2a56ad5fd7996f45ec9ab4956bb0eb9d3',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'b33ce45e243c19c714fe841922d68b681afe67a2d4d2d5e40bd78a1cd6ac46cf',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -1040,6 +1040,7 @@ _add(DriverEntry('database.apps.get_app_chat_message_sent_usage_count_db', base=
 _add(DriverEntry('database.apps.get_app_memory_created_integration_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_memory_prompt_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_usage_count_db', base={'app_id': 'app-1'}))
+_add(DriverEntry('database.apps.get_app_reviews_from_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_usage_history_db', base={'app_id': 'app-1'}))
 _add(
     DriverEntry(

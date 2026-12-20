@@ -651,6 +651,42 @@ def set_app_review_in_db(app_id: str, uid: str, review: Dict[str, Any]) -> None:
     app_ref.set(review)
 
 
+def get_app_reviews_from_db(app_id: str) -> Dict[str, Dict[str, Any]]:
+    """Every review of one app, keyed by reviewer uid: the source the Redis copy is rebuilt from."""
+    reviews = db.collection(apps_collection).document(app_id).collection('reviews').stream()
+    return {doc.id: _typed_doc(doc) for doc in reviews}
+
+
+_REVIEW_LOOKUP_BATCH = 300
+
+
+def reviewed_app_ids_by_uid(uid: str, client: Any) -> List[str]:
+    """Ids of the marketplace apps this user has reviewed.
+
+    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}), so this
+    reads that one document per app instead of a collection-group query, which would
+    need an index and would also match Dream's unrelated `reviews` subcollections.
+    """
+    reviewed: List[str] = []
+    app_refs = list(client.collection(apps_collection).list_documents())
+    for start in range(0, len(app_refs), _REVIEW_LOOKUP_BATCH):
+        review_refs = [
+            ref.collection('reviews').document(uid) for ref in app_refs[start : start + _REVIEW_LOOKUP_BATCH]
+        ]
+        reviewed.extend(
+            snapshot.reference.parent.parent.id for snapshot in client.get_all(review_refs) if snapshot.exists
+        )
+    return reviewed
+
+
+def delete_reviews_by_uid(uid: str, app_ids: List[str], client: Any) -> None:
+    for start in range(0, len(app_ids), _REVIEW_LOOKUP_BATCH):
+        batch = client.batch()
+        for app_id in app_ids[start : start + _REVIEW_LOOKUP_BATCH]:
+            batch.delete(client.collection(apps_collection).document(app_id).collection('reviews').document(uid))
+        batch.commit()
+
+
 # ********************************
 # ************ TESTER ************
 # ********************************

@@ -345,27 +345,96 @@ def set_app_money_made_cache(app_id: str, money: Dict[str, Any]) -> None:
 # write as a single atomic script instead, mirroring the rate-limit scripts
 # below. A legacy (pre-JSON) value that cjson can't parse is treated as empty
 # rather than raising, matching the fail-open behavior of the Python reader.
+#
+# The key is a TTL'd copy of plugins_data/{app_id}/reviews. A missing key is
+# never created here: a blob holding only this reviewer would read as the whole
+# set and hide every other review. The caller rebuilds it from Firestore.
+APP_REVIEWS_TTL_SECONDS = 6 * 60 * 60
+
 _SET_APP_REVIEW_CACHE_LUA = r.register_script("""
 local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
 local reviews = {}
-if raw then
-    local ok, decoded = pcall(cjson.decode, raw)
-    if ok and type(decoded) == 'table' then
-        reviews = decoded
-    end
+local ok, decoded = pcall(cjson.decode, raw)
+if ok and type(decoded) == 'table' then
+    reviews = decoded
 end
 reviews[ARGV[1]] = cjson.decode(ARGV[2])
-redis.call('SET', KEYS[1], cjson.encode(reviews))
+redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[3])
+return 1
+""")
+
+# Account erasure: drop one reviewer. A missing key stays missing; an emptied map is deleted.
+_REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
+local ok, reviews = pcall(cjson.decode, raw)
+if not ok or type(reviews) ~= 'table' then
+    redis.call('DEL', KEYS[1])
+    return 1
+end
+reviews[ARGV[1]] = nil
+if next(reviews) == nil then
+    redis.call('DEL', KEYS[1])
+else
+    redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[2])
+end
 return 1
 """)
 
 
-def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> None:
-    # Strict by design: this is the read model for app reviews (incremental
-    # GET+merge+SET, no TTL, nothing rebuilds it from Firestore), so a skipped
-    # write would permanently drop a review. Fail-open requires a rebuild path.
-    key = f'plugins:{app_id}:reviews'
-    _SET_APP_REVIEW_CACHE_LUA(keys=[key], args=[uid, _serialize_cache_value(data)])
+def _app_reviews_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews'
+
+
+def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
+    """Merge one review into the cached set. Returns 0, writing nothing, when the key is missing.
+
+    Strict by design: a skipped merge into a present key would drop a review
+    until the key expires, so errors propagate.
+    """
+    return int(
+        _SET_APP_REVIEW_CACHE_LUA(
+            keys=[_app_reviews_key(app_id)], args=[uid, _serialize_cache_value(data), APP_REVIEWS_TTL_SECONDS]
+        )
+    )
+
+
+def fill_app_reviews_cache(app_id: str, reviews: Dict[str, Any]) -> bool:
+    """Store a full Firestore snapshot, only if no writer got there first. True when stored."""
+    return bool(r.set(_app_reviews_key(app_id), _serialize_cache_value(reviews), ex=APP_REVIEWS_TTL_SECONDS, nx=True))
+
+
+def remove_app_review_uid(app_id: str, uid: str) -> None:
+    _REMOVE_APP_REVIEW_UID_LUA(keys=[_app_reviews_key(app_id)], args=[uid, APP_REVIEWS_TTL_SECONDS])
+
+
+def get_app_reviews_or_none(app_id: str) -> Optional[Dict[str, Any]]:
+    """The cached review set, or None when the key is missing (unknown, not empty)."""
+    raw = r.get(_app_reviews_key(app_id))
+    if raw is None:
+        return None
+    loaded = _deserialize_cache_value(raw)
+    return cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+
+
+def get_apps_reviews_or_none(app_ids: List[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Like get_apps_reviews, but a missing key maps to None."""
+    if not app_ids:
+        return {}
+    values = r.mget([_app_reviews_key(app_id) for app_id in app_ids]) or [None] * len(app_ids)
+    result: Dict[str, Optional[Dict[str, Any]]] = {}
+    for app_id, raw in zip(app_ids, values):
+        if raw is None:
+            result[app_id] = None
+            continue
+        loaded = _deserialize_cache_value(raw)
+        result[app_id] = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+    return result
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:

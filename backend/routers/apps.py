@@ -105,7 +105,6 @@ from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
-    get_specific_user_review,
     increase_app_installs_count,
     decrease_app_installs_count,
     enable_app,
@@ -117,9 +116,10 @@ from database.redis_db import (
     add_conversation_summary_app_id,
     remove_conversation_summary_app_id,
     get_apps_installs_count,
-    get_apps_reviews,
 )
 from utils.apps import (
+    get_apps_reviews,
+    get_specific_user_review,
     active_app_creator_records,
     get_available_apps,
     get_available_app_by_id,

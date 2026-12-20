@@ -1,7 +1,9 @@
 package appswritestore
 
 import (
+	"maps"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,5 +45,74 @@ func TestConcurrentMembership(t *testing.T) {
 func TestVisibility(t *testing.T) {
 	if visible(record{"private": true}, false) || !visible(record{"private": true}, true) || visible(record{"external_integration": record{"mcp_server_url": "url"}}, true) {
 		t.Fatal("visibility")
+	}
+}
+
+// memTx is an in-memory Tx: enough for SaveReview's fenced lookup and review write.
+type memTx map[string]record
+
+func (m memTx) Get(path ...string) (record, error)    { return m[strings.Join(path, "/")], nil }
+func (m memTx) Create(r record, path ...string) error { m[strings.Join(path, "/")] = r; return nil }
+func (m memTx) Set(r record, path ...string) error    { m[strings.Join(path, "/")] = r; return nil }
+func (m memTx) Update(r record, path ...string) error {
+	maps.Copy(m[strings.Join(path, "/")], r)
+	return nil
+}
+func (m memTx) Delete(path ...string) error { delete(m, strings.Join(path, "/")); return nil }
+
+func reviewStore(t *testing.T, uid string, docs memTx) Store {
+	client := redistest.Open(t, os.Getenv)
+	return Store{UID: uid, Run: func(fn func(Tx) error) error { return fn(docs) },
+		Command: func(args ...string) (string, int64, error) {
+			v, e := client.Do(t.Context(), args...)
+			return v.Str, v.Int, e
+		},
+		FindReviews: func(id string) (map[string]record, error) {
+			all := map[string]record{}
+			for path, doc := range docs {
+				if reviewer, found := strings.CutPrefix(path, apps+"/"+id+"/reviews/"); found {
+					all[reviewer] = doc
+				}
+			}
+			return all, nil
+		}}
+}
+
+func TestSaveReviewOnAMissingKeyStoresTheFullSet(t *testing.T) {
+	id := redistest.Unique(t, "app")
+	app := record{"id": id, "uid": "owner", "private": false}
+	docs := memTx{apps + "/" + id: app, apps + "/" + id + "/reviews/other": {"score": 2.0, "uid": "other"}}
+	s := reviewStore(t, redistest.Unique(t, "uid"), docs)
+
+	if err := s.SaveReview(id, s.UID, app, record{"score": 4.0, "uid": s.UID}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Reviews(id)
+	if err != nil || len(all) != 2 || all["other"]["score"] != 2.0 || all[s.UID]["score"] != 4.0 {
+		t.Fatal(all, err)
+	}
+	if _, ttl, err := s.Command("TTL", reviewKey(id)); err != nil || ttl <= 0 || ttl > 21600 {
+		t.Fatal(ttl, err)
+	}
+}
+
+func TestReviewsOnAMissingKeyReadFirestore(t *testing.T) {
+	id := redistest.Unique(t, "app")
+	docs := memTx{apps + "/" + id + "/reviews/other": {"score": 2.0, "uid": "other"}}
+	s := reviewStore(t, redistest.Unique(t, "uid"), docs)
+
+	all, err := s.Reviews(id)
+	if err != nil || len(all) != 1 || all["other"]["score"] != 2.0 {
+		t.Fatal(all, err)
+	}
+	if raw, _, err := s.Command("GET", reviewKey(id)); err != nil || raw == "" {
+		t.Fatal("the Firestore snapshot was not cached", err)
+	}
+	empty := redistest.Unique(t, "app")
+	if all, err := s.Reviews(empty); err != nil || len(all) != 0 {
+		t.Fatal(all, err)
+	}
+	if raw, _, err := s.Command("GET", reviewKey(empty)); err != nil || raw != "{}" {
+		t.Fatal(raw, err)
 	}
 }
