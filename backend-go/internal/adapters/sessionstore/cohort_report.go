@@ -15,6 +15,9 @@ import (
 //go:embed summary_cohort.sql
 var cohortSQL string
 
+//go:embed summary_cohort_deletions.sql
+var cohortDeletionsSQL string
+
 // CohortRow contains only the aggregate columns of the reviewed query.
 // A null revision preserves missing coverage for Pipeline's decision.
 type CohortRow struct {
@@ -35,8 +38,10 @@ type CohortRow struct {
 var cohortRevision = regexp.MustCompile("^[0-9a-f]{40}$")
 
 // CohortSnapshot keeps the query result and its erasure evidence together.
-// DeletedObligations must cover the entire window in the same database snapshot.
-// The current SQL only sees survivors, so it leaves this nil even for balanced rows.
+// DeletedObligations is the `deleted_in_window` count: sessions deleted in the
+// window, from migration 020's identifier-free counter, read by one fixed
+// statement in the same snapshot after the cohort rows. It is nil only when
+// that read failed, which must be treated as unknown.
 type CohortSnapshot struct {
 	Rows               []CohortRow
 	DeletedObligations *int64
@@ -45,7 +50,9 @@ type CohortSnapshot struct {
 // ReadSummaryCohort observes one snapshot. Even on success the only exit
 // from this transaction is rollback, before any output can be published.
 func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (report CohortSnapshot, err error) {
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	// One snapshot for both reads. A delete that commits after the first
+	// statement is invisible to the second, so rows and counter cannot disagree.
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return CohortSnapshot{}, err
 	}
@@ -75,5 +82,10 @@ func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (re
 			return CohortSnapshot{}, errors.New("invalid cohort revision")
 		}
 	}
+	var deleted int64
+	if err = tx.QueryRow(ctx, cohortDeletionsSQL, start).Scan(&deleted); err != nil {
+		return CohortSnapshot{}, err
+	}
+	report.DeletedObligations = &deleted
 	return report, nil
 }
