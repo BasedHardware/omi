@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
@@ -135,9 +136,8 @@ func (c *custodySession) audio(ctx context.Context, run pushd.CustodyRun) error 
 		return nil
 	}
 	if cid := run.ConversationID; cid != "" {
-		if err := c.beforeAppend(ctx, cid); err != nil {
-			return err
-		}
+		c.begin(ctx, cid)
+		c.renew(ctx, cid)
 		if c.blocked[cid] {
 			return nil
 		}
@@ -261,7 +261,7 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 			c.retained = c.retained[1:]
 			continue
 		}
-		if allowed, _ := c.renew(ctx, w.ConversationID); !allowed {
+		if w.ConversationID != "" && !c.renew(ctx, w.ConversationID) {
 			if c.blocked[w.ConversationID] {
 				continue
 			}
@@ -287,17 +287,6 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 // outcome: latched, never rerun, its token held.
 func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) error {
 	w := sealed.Window()
-	// Regional reservations and pinned replays can precede or skip media creation.
-	writer, direct := c.writer.(pushdcustody.Writer)
-	if cid := w.ConversationID; cid != "" && (!direct || writer.RegionalBucket != "") {
-		if err := c.checkRetention(ctx, cid); err != nil {
-			return err
-		}
-		if c.blocked[cid] {
-			c.retained = c.retained[1:]
-			return nil
-		}
-	}
 	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, sealed)
 	switch {
 	case err == nil:
@@ -311,13 +300,6 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 			c.m.custodyTokens.WithLabelValues("late_append", "ok").Inc()
 		}
 		return c.ackCommitted(ctx, w.ConversationID, receipt)
-	case errors.Is(err, pushdcustody.ErrStorage):
-		// A failed erase overrides even a joined deletion or fencing signal.
-		break
-	case errors.Is(err, pushdowner.ErrRetained):
-		c.retained = c.retained[1:]
-		c.blockRetention(w.ConversationID)
-		return nil
 	case errors.Is(err, pushdcustody.ErrDeleted), errors.Is(err, pushdowner.ErrConversationDeleted):
 		c.retained = c.retained[1:]
 		c.deleted[w.ConversationID] = true
@@ -329,14 +311,15 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 		c.discard()
 		c.m.custodyWindows.WithLabelValues("fenced").Inc()
 		return errCustodyFenced
+	default:
+		c.unresolved = true
+		if w.ConversationID != "" {
+			c.hold(w.ConversationID)
+		}
+		c.m.custodyWindows.WithLabelValues("unresolved").Inc()
+		c.log.Warn("pushd custody commit outcome unknown", "error_type", errorType(err))
+		return errCustodyUnresolved
 	}
-	c.unresolved = true
-	if w.ConversationID != "" {
-		c.hold(w.ConversationID)
-	}
-	c.m.custodyWindows.WithLabelValues("unresolved").Inc()
-	c.log.Warn("pushd custody commit outcome unknown", "error_type", errorType(err))
-	return errCustodyUnresolved
 }
 
 // ackCommitted persists linked audio's marker before sending 203. Both the
@@ -349,9 +332,6 @@ func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt p
 		c.markDebt(ctx)
 		if c.fenced {
 			return errCustodyFenced
-		}
-		if c.blocked[cid] {
-			return nil
 		}
 		if c.owed[cid] {
 			c.requestClose(cid)
@@ -381,7 +361,7 @@ func (c *custodySession) markDebt(ctx context.Context) {
 	}
 	cids := slices.Sorted(maps.Keys(c.owed))
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
-	retained, err := c.debt.Mark(call, c.uid, cids)
+	err := c.debt.Mark(call, c.uid, cids)
 	cancel()
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		// The owner is being deleted: like a fenced commit, nothing more is written and the
@@ -396,11 +376,27 @@ func (c *custodySession) markDebt(ctx context.Context) {
 		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))
 		return
 	}
-	for _, cid := range retained {
-		c.blockRetention(cid)
-	}
-	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids) - len(retained)))
+	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids)))
 	clear(c.owed)
+}
+
+// stopRetained retires only local obligations. The stored token belongs to
+// the retained capture and must not be cleared, failed or abandoned.
+func (c *custodySession) stopRetained(cid string, err error) bool {
+	if !errors.Is(err, pushdrecord.ErrRetained) {
+		return false
+	}
+	c.blocked[cid] = true
+	delete(c.owed, cid)
+	delete(c.minted, cid)
+	for ref := range c.pendingClears {
+		if ref.cid == cid {
+			delete(c.pendingClears, ref)
+		}
+	}
+	c.forgetLease(cid)
+	c.retire(cid)
+	return true
 }
 
 // begin is begin_recording: the exact candidate is kept before dispatch, so a lost response
@@ -453,23 +449,20 @@ func (c *custodySession) begin(ctx context.Context, cid string) {
 
 // renew is renew_recording: on frame-bearing batches only, at most every half lease. A
 // failure holds the window only while the lease serves for this uid.
-func (c *custodySession) renew(ctx context.Context, cid string) (allowed, checked bool) {
-	if cid == "" {
-		return true, false
-	}
+func (c *custodySession) renew(ctx context.Context, cid string) bool {
 	lease := c.tokens.Lease(c.uid)
 	if !lease.Active || c.minted[cid] == "" || c.failed[cid] || !c.registered[cid] {
-		return !c.renewFailed[cid], false
+		return !c.renewFailed[cid]
 	}
 	now := c.now()
 	if last, ok := c.renewedAt[cid]; ok && now.Sub(last) < lease.Duration/2 {
-		return !c.renewFailed[cid], false
+		return !c.renewFailed[cid]
 	}
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 	late, err := c.tokens.Renew(call, c.uid, cid, c.minted[cid])
 	cancel()
 	if c.stopRetained(cid, err) {
-		return false, false
+		return false
 	}
 	if err != nil {
 		if !lease.Serving {
@@ -477,20 +470,20 @@ func (c *custodySession) renew(ctx context.Context, cid string) (allowed, checke
 			half := lease.Duration / 2
 			c.renewedAt[cid] = c.now().Add(-half + min(shadowRenewalRetry, half))
 			c.m.custodyTokens.WithLabelValues("renew", "error_shadow").Inc()
-			return !c.renewFailed[cid], false
+			return !c.renewFailed[cid]
 		}
 		c.renewFailed[cid] = true
 		c.m.custodyTokens.WithLabelValues("renew", "error").Inc()
-		return false, false
+		return false
 	}
 	c.m.custodyTokens.WithLabelValues("renew", "ok").Inc()
 	if !c.registered[cid] || c.failed[cid] {
-		return !lease.Serving && !c.renewFailed[cid], false
+		return !lease.Serving && !c.renewFailed[cid]
 	}
 	if late {
 		c.lateAppends[cid] = true
 	}
 	c.renewedAt[cid] = now
 	delete(c.renewFailed, cid)
-	return true, true
+	return true
 }

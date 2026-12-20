@@ -1566,7 +1566,7 @@ def test_retained_completed_recording_stops_before_resume_or_listing(monkeypatch
     assert asyncio.run(live.admit_recording(store, pending, now=NOW)) == {'outcome': 'go_held'}
 
 
-@pytest.mark.parametrize('reason', ['epoch_sealed', 'store', 'retained'])
+@pytest.mark.parametrize('reason', ['epoch_sealed', 'store'])
 def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record, monkeypatch, reason):
     import httpx
 
@@ -1576,18 +1576,12 @@ def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record
     monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
 
     def reject(request):
-        if reason == 'retained':
-            external_record.rows[TARGET]['retained_without_transcription_at'] = None
-            return httpx.Response(403, headers={'X-Omi-Session-Rejection': reason})
         return httpx.Response(503, headers={'X-Omi-Session-Rejection': reason})
 
     with httpx.Client(transport=httpx.MockTransport(reject)) as client:
         monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
         result = external_submit(external_record)
-    if reason == 'retained':
-        assert result == {'outcome': 'go_held'}
-        assert external_record.rows[FENCE] and go_native_record.MARKER in external_record.rows[JOB]
-    elif reason == 'epoch_sealed':
+    if reason == 'epoch_sealed':
         assert result is None and not external_record.rows[FENCE]
         assert go_native_record.MARKER not in external_record.rows[JOB]
     else:

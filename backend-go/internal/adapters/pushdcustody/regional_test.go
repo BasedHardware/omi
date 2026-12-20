@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // Python cohort_bucket with salt canonical-regional-raw-live and 64 bits
@@ -129,33 +128,5 @@ func TestRegionalFramesRequireConsistentGap(t *testing.T) {
 	win.Frames[1].Start -= 2
 	if validTimeline(win) {
 		t.Fatal("accepted overlap")
-	}
-}
-
-func TestPublicationChecksBothPendingGenerations(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	b := docstoretest.Open(t)
-	_, w := writer(t, &fence{docs: b.Store})
-	w.RegionalBucket, w.RegionalPercent = "regional", 100
-	receipt := pushd.Receipt{Bucket: "regional", Path: "raw-live/u/a/m.bin", Generation: "17", ManifestPath: "audio-outbox/u/a/m.bin", ManifestGeneration: "19", ConversationID: "a"}
-	r, err := w.reserve(ctx, "u", "a", receipt.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{pushd.CustodyEraseKey("regional", receipt.Path, "17"), pushd.CustodyEraseKey("regional", receipt.ManifestPath, "19")} {
-		ref := b.Raw.Doc("custody_erase_owners/u/pending_custody_erases/" + key)
-		if _, err = ref.Set(ctx, map[string]any{"generation": int64(17)}); err != nil {
-			t.Fatal(err)
-		}
-		if err = w.publish(ctx, "u", r, receipt); !errors.Is(err, ErrCollision) {
-			t.Fatalf("published pending generation: %v", err)
-		}
-		if _, err = ref.Delete(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = w.publish(ctx, "u", r, receipt); err != nil {
-		t.Fatal(err)
 	}
 }

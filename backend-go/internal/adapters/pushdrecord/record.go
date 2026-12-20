@@ -25,7 +25,7 @@ var (
 	ErrCapacity = errors.New("pushdrecord: record upload session budget exceeded")
 	// ErrToken means the requested token cannot be used by this producer.
 	ErrToken = errors.New("pushdrecord: producer token is invalid or currently unavailable")
-	// ErrRetained forbids audio custody as well as metadata transitions.
+	// ErrRetained stops token transitions and seal for a retained capture.
 	ErrRetained = errors.New("pushdrecord: capture retained without transcription")
 	// ErrRecord means the conversation cannot admit a custody transition.
 	ErrRecord = errors.New("pushdrecord: record unavailable")
@@ -197,26 +197,6 @@ func truthy(value any) bool {
 	default:
 		return true
 	}
-}
-
-// CheckRetention checks a cached registration or buffered window without
-// extending a lease or changing the producer token. Storage still fences
-// conversation deletion and legal holds independently.
-func (s Store) CheckRetention(ctx context.Context, uid, cid string) error {
-	ref, err := docstore.Doc("users", uid, "conversations", cid)
-	if err != nil {
-		return err
-	}
-	return s.Docs.FencedRead(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
-		var fields row
-		if _, err := tx.Get(ref, &fields); err != nil {
-			return err
-		}
-		if _, marked := fields["retained_without_transcription_at"]; marked {
-			return ErrRetained
-		}
-		return nil
-	})
 }
 
 // Begin persists custody before any linked frame can be buffered.

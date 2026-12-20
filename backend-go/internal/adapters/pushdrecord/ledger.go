@@ -9,7 +9,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Standalone fallback when the combined seal and ledger transaction fails.
+// Python observes the first admission (and sticky failure) after the seal
+// transaction commits. A ledger outage cannot revoke a committed seal.
 func (s Store) observeLedger(ctx context.Context, event Observation) {
 	if s.Config.LedgerTTL <= 0 {
 		return
@@ -20,28 +21,23 @@ func (s Store) observeLedger(ctx context.Context, event Observation) {
 		if fields == nil {
 			return nil
 		}
-		return s.writeLedger(tx, event)
+		_, profile, err := readRow(tx, "users", event.UID)
+		if err != nil || profile == nil {
+			return err
+		}
+		ref, current, err := readRow(tx, "users", event.UID, "pipeline_ledger", event.CID)
+		if err != nil {
+			return err
+		}
+		next := ledgerTransition(current, event, s.Clock.Now(), s.Config.LedgerTTL)
+		if next == nil {
+			return nil
+		}
+		return tx.Set(ref, next)
 	})
 	if err != nil && s.Config.ObserveLedgerFailure != nil {
 		s.Config.ObserveLedgerFailure()
 	}
-}
-
-// Call after all seal reads and before staging any conversation or wake writes.
-func (s Store) writeLedger(tx *docstore.Tx, event Observation) error {
-	_, profile, err := readRow(tx, "users", event.UID)
-	if err != nil || profile == nil {
-		return err
-	}
-	ref, current, err := readRow(tx, "users", event.UID, "pipeline_ledger", event.CID)
-	if err != nil {
-		return err
-	}
-	next := ledgerTransition(current, event, s.Clock.Now(), s.Config.LedgerTTL)
-	if next == nil {
-		return nil
-	}
-	return tx.Set(ref, next)
 }
 
 func ledgerTransition(current row, event Observation, stamp time.Time, ttl time.Duration) row {

@@ -1,6 +1,5 @@
 """A failed two-object write stays on its reserved route across rollback."""
 
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -154,22 +153,7 @@ def test_route_transactions_keep_the_first_destination_and_respect_conversation_
     with pytest.raises(ValueError, match='protection changed'):
         raw_live_route_writes.reserve(uid, cid, path + '.enc', lambda: 'private')
 
-    receipt = {
-        'bucket': 'regional',
-        'path': path,
-        'generation': '17',
-        'manifest_path': 'audio-outbox/owner/conversation/pack.bin',
-        'manifest_generation': '19',
-    }
-    for prefix in ('', 'manifest_'):
-        blocked = {**receipt, prefix + 'generation': '20'}
-        identity = (blocked['bucket'], blocked[prefix + 'path'], blocked[prefix + 'generation'])
-        key = hashlib.sha256('\x00'.join(identity).encode()).hexdigest()
-        pending = client.document(f'custody_erase_owners/{uid}/pending_custody_erases/{key}')
-        pending.create({})
-        with pytest.raises(ValueError, match='pending erasure'):
-            raw_live_route_writes.publish(uid, cid, blocked)
-
+    receipt = {'bucket': 'regional', 'path': path, 'generation': '17'}
     raw_live_route_writes.publish(uid, cid, receipt)
     raw_live_route_writes.publish(uid, cid, receipt)
     assert raw_live_route_writes.reserve(uid, cid, path, lambda: 'private')['receipt'] == receipt

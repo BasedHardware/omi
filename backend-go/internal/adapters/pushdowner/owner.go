@@ -16,8 +16,6 @@ import (
 
 // Errors a caller can match with errors.Is. docstore.ErrOwnerDeleting is returned as is.
 var (
-	// ErrRetained stops this capture before media creation.
-	ErrRetained = errors.New("pushdowner: retained capture")
 	// ErrDestructiveOperation means a running legal-hold deletion gate owns the account.
 	ErrDestructiveOperation = errors.New("pushdowner: a destructive operation owns the account")
 	// ErrConversationDeleted means the conversation has a deletion tombstone.
@@ -95,25 +93,6 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 	return owner
 }
 
-// CheckMedia shares the owner snapshot between retention and all pre-write
-// authorities. A refusal needs only the owner and conversation reads.
-func (s Store) CheckMedia(ctx context.Context, uid, cid string) error {
-	ref, err := docstore.Doc("users", uid, "conversations", cid)
-	if err != nil {
-		return err
-	}
-	return s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
-		var fields map[string]any
-		if _, readErr := tx.Get(ref, &fields); readErr != nil {
-			return readErr
-		}
-		if _, marked := fields["retained_without_transcription_at"]; marked {
-			return ErrRetained
-		}
-		return s.checkWrite(tx, uid, cid)
-	})
-}
-
 // CheckWrite is the pre-write fence of archive_capture_bytes: the account deletion marker
 // and legal-hold deletion gate (external_write_fence), then the conversation's tombstone
 // when it has one. Any refusal or unreadable authority is an error.
@@ -152,7 +131,7 @@ func (s Store) checkWrite(tx *docstore.Tx, uid, conversationID string) error {
 
 // CheckCommitted is the post-write re-check. It reports true when the conversation was
 // tombstoned or a rival legal-hold deletion gate became active during the upload, so the
-// writer withholds the receipt and checks scoped erase authority. It returns an error when the account began
+// writer erases the exact generation it created, and an error when the account began
 // deletion or the authority cannot be read: either way no receipt is issued.
 func (s Store) CheckCommitted(ctx context.Context, uid, conversationID string) (bool, error) {
 	err := s.CheckWrite(ctx, uid, conversationID)

@@ -1290,10 +1290,6 @@ async def route(
                 record=record,
                 send_by=send_deadline(lease_until),
             )
-        except go_session.AdmissionRetained:
-            # Keep the claim in place even if the marker arrived after the initial read.
-            _observe('held_retained', content)
-            return {'outcome': 'go_held'}
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
             result = await run_blocking(

@@ -317,12 +317,7 @@ func (e batchComputeEndpoint) batchGrantHandler(check func(batchGPUCompute, cont
 		}
 		ctx := r.Context()
 		allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
-		first := ""
-		if values := r.Header.Values("X-Omi-First-GPU-Check"); r.URL.Path == batchComputePath+"recheck" && len(values) == 1 {
-			first = values[0]
-		}
-		for i, lease := range leases {
-			lease.FirstGPUCheck = len(first) == len(leases) && strings.Trim(first, "01") == "" && first[i] == '1'
+		for _, lease := range leases {
 			grant, err := check(e.compute, ctx, lease)
 			if err != nil {
 				continue // Missing decisions fail closed. Preserve grants already sealed.

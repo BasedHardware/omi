@@ -35,18 +35,6 @@
   },
   "budgets": [
     {
-      "collection": "pending_custody_erases",
-      "owner": "Goal: Margin / SCA-9678",
-      "unit": "one exact object generation through one stall, one discovery and one successful retry",
-      "reads_per_unit_budget": 6,
-      "writes_per_unit_budget": 2,
-      "reads_per_day_budget": 6000,
-      "basis": "measured",
-      "source": "backend-go/internal/adapters/pushdcustody/README.md, M1 emulator. Stage and claim read twice, discovery returns one row, retry reads three times. Fresh regional publication reads one key per generation. Planning only at 1000 generation attempts/day, including retries. Count empty queries separately. Cost-owner approval pending.",
-      "retention": "Keep through confirmed absence of the exact generation. Settlement deletes the row transactionally. No expiry or automatic consumer.",
-      "reviewed": "2026-12-20"
-    },
-    {
       "collection": "affiliate_payout_claims",
       "owner": "Omi Admin / Finance",
       "unit": "one payout queue refresh or one transfer submission",

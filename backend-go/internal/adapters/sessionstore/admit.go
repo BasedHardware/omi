@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -147,12 +148,20 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		return nil, false, validationErr
 	}
 	details.Kind = kind
+	var out admittedUpload
 	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
 	if planErr != nil {
 		return nil, false, planErr
 	}
 	uid := a.Tenant()
-	out, err := s.commitUpload(ctx, a, handle, chunks, details, plan)
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
+		if err == nil {
+			err = s.fence(ctx, tx, handle, details.AcceptBy)
+		}
+		return err
+	})
 	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, []string{handle})
 	}

@@ -149,7 +149,7 @@ Before external cohort checks the caller waits up to 1.25 seconds for a shared c
 With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
-Presence of `retained_without_transcription_at` blocks native admission even for a null or false value. Workerd returns HTTP 403 with `X-Omi-Session-Rejection: retained`. Python keeps the claim and skips fallback.
+Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication, Finish promotion and summary check the conversation again. Storage may still accept audio between checks.
 
 ### Batch projection summary custody
 

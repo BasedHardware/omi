@@ -21,20 +21,6 @@ type custodyCollector struct {
 	paid, missing *prometheus.Desc
 }
 
-func registerCustodyMetrics(registry *prometheus.Registry, store *sessionstore.Store) (*custodyCollector, *prometheus.CounterVec) {
-	custody := newCustodyCollector(store, clock.System{})
-	registry.MustRegister(custody)
-	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_go_batch_custody_failures_total",
-		Help: "External Go Batch custody failures observed by workerd.",
-	}, []string{"reason"})
-	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
-		custodyFailures.WithLabelValues(reason)
-	}
-	registry.MustRegister(custodyFailures)
-	return custody, custodyFailures
-}
-
 func newCustodyCollector(s *sessionstore.Store, c clock.Clock) *custodyCollector {
 	return &custodyCollector{store: s, clock: c,
 		paid:    prometheus.NewDesc("omi_go_batch_paid_unprocessed_owners_over_24h", "Owners with an unexpired paid plan at intake and pending or reserved audio older than 24 hours.", nil, nil),

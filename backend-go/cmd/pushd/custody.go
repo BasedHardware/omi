@@ -48,7 +48,7 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 	if err != nil {
 		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody token firestore: %w", err), docs.Close())
 	}
-	// The debt marker has its own client too: one owner read plus one per distinct conversation per
+	// The debt marker has its own client too: one deletion-marker read per Mark, which is per
 	// committed window (op custody_debt_<kind>). Python's mark_many reads nothing.
 	debtDocs, err := docstore.Open(ctx, a.firestore, prefixedAccounting(m, "custody_debt_"))
 	if err != nil {
@@ -70,7 +70,7 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 
 // custodyAccounting counts the owner fence's Firestore reads in
 // omi_pushd_firestore_reads_total{op="custody_<kind>"}: the reads-per-committed-window figure
-// includes four three-read fences and, on direct media, one retention read.
+// the custody owner pinned at 12 (four fence checks of three reads each).
 func custodyAccounting(m *metrics) docstore.Accounting { return prefixedAccounting(m, "custody_") }
 
 // custodyTokenAccounting counts the C2 producer-token transactions' reads and writes under

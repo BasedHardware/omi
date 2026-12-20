@@ -102,9 +102,9 @@ func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 // TestIntegratedCustodyReadsPerWindowAndRelease drives a custody session on the real C1, C2,
 // fence and writer against the Firestore emulator.
 //
-//   - Thirteen fence reads per window. Check account deletion, the legal-hold gate
-//     and the tombstone before and after each upload. The first
-//     check also reads retention. Token and debt reads are metered separately.
+//   - Fence reads per committed window: 12, the owner's ceiling (four fence checks of three
+//     reads each: deletion marker, legal-hold gate, tombstone, before and after the media and
+//     the manifest). C2's token reads are metered apart (custody_token_*), per conversation.
 //   - Row 1 and release: the token registers before buffering; after the tail the exact token
 //     is cleared, the inventory marker removed and the record sealed.
 //   - Rows 5 and 9: an unknown commit outcome holds the token; once the socket has settled,
@@ -162,10 +162,10 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	fenceReads, tokenReads, debtReads := custodyReads(t, m)
 	committed := value(m.custodyWindows.WithLabelValues("committed"))
 	t.Logf("C3 harness (integrated): %.1f fence reads and %.1f debt reads per committed window (%v and %v reads, %v windows, %d GCS creates); "+
-		"%v token reads including retention checks", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, inserts.Load(), tokenReads)
-	if committed != windows || inserts.Load() != 2*windows || fenceReads != 13*windows || debtReads != 2*windows {
+		"%v token reads for one begin", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, inserts.Load(), tokenReads)
+	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows || debtReads != windows {
 		t.Fatalf("committed %v windows, %d creates, %v fence and %v debt reads; want %d, %d, %d, %d",
-			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 13*windows, 2*windows)
+			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 12*windows, windows)
 	}
 	token := c.minted["c"]
 	held := rowOf(t, raw, "c")

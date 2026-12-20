@@ -32,16 +32,10 @@ type fence struct {
 	mu          sync.Mutex
 	writeErr    error
 	tombstoned  bool
-	deleteAt    int
 	commitErr   error
 	writes      int
 	commitCheck int
 }
-
-func (*fence) BeginErase(context.Context, string, pushd.CustodyErase) error       { return nil }
-func (*fence) CheckReusable(context.Context, string, pushd.CustodyErase) error    { return nil }
-func (*fence) StageErase(context.Context, string, pushd.CustodyErase, bool) error { return nil }
-func (*fence) ResolveErase(context.Context, string, pushd.CustodyErase) error     { return nil }
 
 type testOwner string
 
@@ -50,10 +44,6 @@ func (testOwner) Err() error       { return nil }
 
 func (f *fence) WithWriteFence(ctx context.Context, uid, _ string, write func(*docstore.Tx) error) error {
 	return f.docs.Fenced(ctx, testOwner(uid), uid, write)
-}
-
-func (f *fence) CheckMedia(ctx context.Context, uid, cid string) error {
-	return f.CheckWrite(ctx, uid, cid)
 }
 
 func (f *fence) CheckWrite(context.Context, string, string) error {
@@ -67,7 +57,7 @@ func (f *fence) CheckCommitted(context.Context, string, string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commitCheck++
-	return f.tombstoned || f.deleteAt == f.commitCheck, f.commitErr
+	return f.tombstoned, f.commitErr
 }
 
 // window is a sealed two-frame window.
@@ -158,27 +148,6 @@ func checkStored(t *testing.T, store *fakeGCS, path, generation string, plain []
 		t.Fatalf("%s: stored bytes or encrypted flag differ", path)
 	}
 	return obj
-}
-
-func TestMediaAndManifestFences(t *testing.T) {
-	for _, encrypted := range []bool{false, true} {
-		for deletedAt, checks := range []int{3, 1, 2, 3} {
-			f := &fence{deleteAt: deletedAt}
-			store, w := writer(t, f)
-			receipt, err := w.Commit(t.Context(), "uid-1", encrypted, window(t, "conv-1"))
-			inserts, deletes, objects := store.counts()
-			if f.writes != 1 || f.commitCheck != checks {
-				t.Fatalf("pre=%d post=%d creates=%d", f.writes, f.commitCheck, inserts)
-			}
-			if deletedAt == 0 {
-				if err != nil || inserts != 2 || objects != 2 || receipt.ManifestGeneration == "" {
-					t.Fatalf("unmarked commit: %v, inserts=%d objects=%d", err, inserts, objects)
-				}
-			} else if !errors.Is(err, ErrDeleted) || receipt.Path != "" || inserts != max(1, deletedAt-1) || deletes != 1 || objects != inserts-1 {
-				t.Fatalf("deletion at %d: %v, inserts=%d deletes=%d objects=%d", deletedAt, err, inserts, deletes, objects)
-			}
-		}
-	}
 }
 
 func TestADeletingOwnerNeverWritesAudio(t *testing.T) {

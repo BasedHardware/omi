@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,117 +25,6 @@ func (f *recordFixture) setRetention(present bool, marker any) {
 	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(f.t.Context(), row); err != nil {
 		f.t.Fatal(err)
 	}
-}
-
-func TestRetainedNativeAdmissionAndGrant(t *testing.T) {
-	f := openRecordFixture(t, nil)
-	wire := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}
-	for _, value := range []any{nil, false, "bad", time.Unix(9999, 0)} {
-		f.setRetention(true, value)
-		if code := f.admit(wire); code != http.StatusForbidden || f.count("SELECT count(*) FROM sessions") != 0 {
-			t.Fatalf("marked admission %d", code)
-		}
-	}
-	f.setRetention(false, nil)
-	if f.admit(wire) != http.StatusOK {
-		t.Fatal("unmarked refused")
-	}
-	f.setRetention(true, false)
-	if f.admit(wire) != http.StatusForbidden || f.count("SELECT count(*) FROM session_chunks") != 1 {
-		t.Fatal("replay changed custody")
-	}
-	// Same bytes and capture time, but the retry supplies an unmarked target.
-	// The persisted chunk still belongs to the retained recording.
-	replay := recordAdmission(f.audio, wire)
-	replay.Chunks[0].Meta.ConversationID = "different"
-	if got := f.post(f.uid, replay); got != http.StatusForbidden {
-		t.Fatalf("canonical replay: %d", got)
-	}
-	leases, err := f.store.Claim(t.Context(), session.GPU, 1, 400, time.Minute)
-	if err != nil || len(leases) != 1 {
-		t.Fatalf("claim: %v", err)
-	}
-	held := leases[0]
-	f.scope(func(a queue.Admitting) error {
-		granted, err := f.store.Authorize(t.Context(), a, held.Chunk.Key, held.Reservation())
-		if granted {
-			t.Fatal("authorized retained recording")
-		}
-		return err
-	})
-}
-
-func TestRetainedWhileGrantWaitsForChunk(t *testing.T) {
-	f := openRecordFixture(t, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
-		t.Fatal("admit")
-	}
-	leases, err := f.store.Claim(ctx, session.GPU, 1, 400, time.Minute)
-	if err != nil || len(leases) != 1 {
-		t.Fatalf("claim: %v", err)
-	}
-	h := leases[0]
-	tx, err := f.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	defer func() {
-		if !released {
-			if rollbackErr := tx.Rollback(t.Context()); rollbackErr != nil {
-				t.Error(rollbackErr)
-			}
-		}
-	}()
-	if _, err = tx.Exec(ctx, "SELECT 1 FROM session_chunks WHERE uid=$1 FOR UPDATE", f.uid); err != nil {
-		t.Fatal(err)
-	}
-	f.scope(func(a queue.Admitting) error {
-		result := make(chan error, 1)
-		go func() {
-			ok, grantErr := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation())
-			if ok {
-				grantErr = errors.New("granted after retention")
-			}
-			result <- grantErr
-		}()
-		for {
-			var blocked bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
-				WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
-				return err
-			}
-			if blocked {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		f.setRetention(true, nil)
-		released = true
-		if err := tx.Rollback(ctx); err != nil {
-			return err
-		}
-		return <-result
-	})
-	if f.count("SELECT count(*) FROM session_chunks WHERE authorized_at IS NOT NULL") != 0 {
-		t.Fatal("refused grant left a paid reservation")
-	}
-	// An unmarked retry can still win exactly once. A later marker vetoes dispatch.
-	f.setRetention(false, nil)
-	f.scope(func(a queue.Admitting) error {
-		for _, want := range []bool{true, false} {
-			if ok, err := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation()); err != nil || ok != want {
-				t.Fatalf("retry: %t %v", ok, err)
-			}
-		}
-		f.setRetention(true, false)
-		if ok, err := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); err != nil || ok {
-			t.Fatalf("dispatch: %t %v", ok, err)
-		}
-		return nil
-	})
 }
 
 func TestRetainedNativePublicationAndPromotion(t *testing.T) {
