@@ -104,8 +104,12 @@ def barrier_retry_delay(age_seconds: float) -> int:
 # partial-continuation failures keep the 60 s retry. The ceiling bounds both a
 # late tail that lands without a seal wake and the residual defer after the
 # kill switch is turned off to 15 minutes.
+# Serving off (SCA-7495): the drain only resumes or routes to Go; a row Go cannot
+# take stays record_pending until serving returns, so it backs off like a refusal.
+PYTHON_SERVING_OFF = 'python batch serving off'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
+        PYTHON_SERVING_OFF,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',

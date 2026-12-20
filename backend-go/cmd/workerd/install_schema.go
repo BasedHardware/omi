@@ -162,7 +162,8 @@ func manualOnly(name string) bool {
 		"006_session_progress.sql",
 		"008_engine_seal.sql",
 		"009_session_record_kind.sql",
-		"011_audio_reservations.sql":
+		"011_audio_reservations.sql",
+		"014_soniox_staging.sql":
 		return true
 	}
 	return false

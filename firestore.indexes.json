@@ -309,6 +309,72 @@
       ]
     },
     {
+      "collectionGroup": "conversations",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "retained_without_transcription_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "conversations",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "finished_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "retained_without_transcription_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "conversations",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "record_audio_closed",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "finished_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "retained_without_transcription_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "memory_outbox",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
@@ -7389,6 +7455,52 @@
       ]
     },
     {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "projection_binding.target_conversation_id",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "projection_binding.target_conversation_id",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "llm_gateway_attempts",
       "fieldPath": "keyed_notes_result",
       "ttl": false,
@@ -7889,6 +8001,282 @@
     {
       "collectionGroup": "batch_pipeline_prod_jobs",
       "fieldPath": "policy_parts",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "audio_lid",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "audio_uri",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "capture_coverage_runs",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "capture_source_conversation_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "claim_token",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "client_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "journal_generation",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "language_receipt_enabled",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "lease_token",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "live_receipt_overlap_samples",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "live_receipt_proof",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "projection_binding",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "receipt_clock_group",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "repair_lineage",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "silence_disposition",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "source_alias_of",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "source_conversation_ids",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "source_reuse_key",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "terminal_disposition",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "timing_store",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "transcription_preferences",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "unit_kind",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "audio_lid",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "audio_uri",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "capture_coverage_runs",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "capture_source_conversation_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "claim_token",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "client_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "journal_generation",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "language_receipt_enabled",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "lease_token",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "live_receipt_overlap_samples",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "live_receipt_proof",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "projection_binding",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "receipt_clock_group",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "repair_lineage",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "silence_disposition",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "source_alias_of",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "source_conversation_ids",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "source_reuse_key",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "terminal_disposition",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "timing_store",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "transcription_preferences",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "fieldPath": "unit_kind",
       "ttl": false,
       "indexes": []
     },

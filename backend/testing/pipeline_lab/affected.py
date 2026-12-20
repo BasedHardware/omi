@@ -91,6 +91,7 @@ PRODUCT_SCOPE: dict[str, tuple[str, ...]] = {
         'backend/config/prerecorded_language.py',
         'backend/config/refactor_modes.py',
         'backend/config/refactor_switches.py',
+        'backend/config/flag_evaluations.py',
         'backend/config/stt_*.py',
         'backend/config/live_stt_gpu_fleet.py',
         'backend/models/speaker_label_provenance.py',

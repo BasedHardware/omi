@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import database.action_items as action_items_db
 import database.candidates as candidates_db
@@ -256,7 +256,12 @@ def _accept_candidate(uid: str, candidate: CandidateRecord, *, account_generatio
         task_id = receipt.task_id
     if not task_id:
         raise HTTPException(status_code=409, detail='Accepted staged Candidate has no task')
-    return action_items_db.get_action_item(uid, task_id) or {
+    task = action_items_db.get_action_item(uid, task_id)
+    if task and task.get('deleted', False):
+        raise HTTPException(status_code=404, detail='Action item not found')
+    if task and task.get('is_locked', False):
+        raise HTTPException(status_code=402, detail='A paid plan is required to access this action item.')
+    return task or {
         'id': task_id,
         'candidate_id': candidate.candidate_id,
     }
@@ -275,6 +280,13 @@ class CreateStagedTaskRequest(BaseModel):
 class BatchScoreEntry(BaseModel):
     id: str = Field(..., min_length=1)
     relevance_score: int = Field(..., ge=0, le=1000)
+
+    @field_validator('id')
+    @classmethod
+    def validate_document_id(cls, value: str) -> str:
+        if '/' in value:
+            raise ValueError('id must be a single document ID')
+        return value
 
 
 class BatchUpdateScoresRequest(BaseModel):

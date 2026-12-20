@@ -1271,6 +1271,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     handle = 'bp_go_' + 'b' * 64
     if kind.startswith('go'):
         receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle, 'engine_epoch': 1}
+        receipt.update(record_content_id=case.canonical[3:], privacy_generation=0)
         monkeypatch.setattr(
             live_upload.go_session,
             'status',

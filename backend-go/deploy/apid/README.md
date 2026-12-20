@@ -403,6 +403,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | D1 | none | 1 | plain conversation detail reads below P2, with Python guards (#28744) |
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
+| sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -664,10 +665,36 @@ the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. T
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
 
+### Sync upload
+
+David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
+`#28956`). `values-prod.yaml` stays on D1 with upload unloaded after apid-install failed
+the staging lifecycle check even at weight zero (run 50601961211). Keep upload traffic at zero.
+`backend/deploy/runtime_env/prod.overlay.yaml` still sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
+on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
+leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
+headers and unknown or large bodies to the direct incumbent. It considers only ordinary
+targetless requests up to 64 MiB from established external owners. An unlinked scratch
+file preserves the wire for a single handoff before staging. No retry to Python follows
+a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
+
+Rollout order (Release; verify before queueing/merging this PR — do NOT set `DEPLOY_AFTER: workerd` on a PR with no `workerd` files, or `omi-deployer` holds `backend-sync` waiting for `workerd` to serve a SHA it never builds):
+1. Verify `SERVING: prod-omi-workerd` already includes `#28956` (`POST /internal/batch/session-receipt` live) before merging/deploying `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`.
+2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so existing Secret Manager key `go-batch-session-uid-allowlist` is mapped to `GO_BATCH_SESSION_UID_ALLOWLIST` in `prod-omi-backend-secrets` before `apid-install`.
+3. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
+4. Verify direct origin reachability, SQL admission rights, staging bucket lifecycle and object access as `apid-runtime`,
+   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then restore
+   the `wave_plan.py values --wave sync-upload` overlay in a reviewed PR before running
+   `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
+5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+   Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
+   `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
+
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/sync-upload.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
    Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.

@@ -31,6 +31,11 @@
       "review_by": "2027-01-15",
       "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
     },
+    "BATCH_WORKER_SPLIT_LOGGING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-3664 ship-on kill switch for batch worker stdout/stderr log split (~4 GiB/day Cloud Logging); rollback Helm worker.splitLoggingEnabled=false"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -523,6 +528,11 @@
     "BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-01-18",
+      "reason": "SCA-7495: keeps Python batch artifact cleanup and the Go-only Record drain running on backend-integration after the CR-2 serving-off flip; retire with the Python batch pipeline."
+    },
     "BATCH_PIPELINE_SERVING_ENABLED": {
       "seeded": "2026-10-25"
     },
@@ -579,6 +589,11 @@
     },
     "BATCH_PIPELINE_UNIT_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_PYTHON_INTAKE_REFUSE": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2026-12-20",
+      "reason": "Go cutover: stops the Python batch intake paths that have no Go route so BATCH_PIPELINE_SERVING_ENABLED can be turned off; retire with the Python batch pipeline."
     },
     "BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED": {
       "owner": "margin / SCA-1800",
@@ -697,11 +712,6 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
-    },
-    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
-      "owner": "Goal: Margin",
-      "review_by": "2027-01-14",
-      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",

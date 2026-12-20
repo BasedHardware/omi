@@ -95,6 +95,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
+| Each Soniox file and transcription path is durable in `soniox_staging` before cleanup is armed; a pass that never releases is swept every 30 s. | `TestSonioxStagingIsDurableBeforeCleanup`, `TestSonioxSweepRemovesStrandedCopies` in speech |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 | A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
@@ -306,20 +307,3 @@ the listener's acceptance and acknowledgement conditions.
 
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
-
-## Offline ordinary-finalization replay
-
-The oracle invokes the test-only `TestOrdinarySyncReplay` entry point from a
-`go test -c ./cmd/workerd` binary. Set `OMI_ORDINARY_SYNC_REPLAY=1` in that
-process and invoke only that test. Its stdin JSON contains `Project`, `Origin`,
-`Key`, `Owner`, and `Conversation`. The oracle seeds the synthetic
-`sync_update` admission and its conversation in the same `demo-sync-replay-*`
-Firestore emulator project before invoking the test.
-
-The emulator address, disposable Postgres URL and synthetic provider origin
-must use numeric IPv4 loopback addresses with explicit ports. Postgres requires
-`sslmode=disable`. The HTTP origin serves the local reference, fake gateway and
-integration recipient. The test emits `ORDINARY_SYNC_RESULT` and
-`ORDINARY_SYNC_CAUSE` as separate lines using the registered queue vocabulary.
-The oracle reads the resulting state and effects from the emulator. This entry
-point is absent from the serving binary and its HTTP routes.

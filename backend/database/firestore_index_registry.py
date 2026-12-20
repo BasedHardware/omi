@@ -15,7 +15,11 @@ from database.mcp_read_queries import (
 from database.review_queries import REVIEW_QUERY_SPECS
 from database.home_feed_queries import CONVERSATIONS as HOME_FEED_CONVERSATIONS
 from database.sync_pipeline_indexes import SYNC_PIPELINE_INDEX_REQUIREMENTS
-from database.batch_pipeline_indexes import BATCH_PIPELINE_INDEX_REQUIREMENTS
+from database.batch_pipeline_indexes import (
+    BATCH_PIPELINE_INDEX_REQUIREMENTS,
+    BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
+    BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
+)
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
 from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
 from .firestore_query_types import (
@@ -322,7 +326,7 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('status'), _asc('finished_at'), _asc('__name__')),
     ),
     # Several conversations.py serving reads filter by `status` alone and sort by
-    # `created_at` descending (get_in_progress_conversation, get_action_items,
+    # `created_at` descending (get_in_progress_conversation,
     # get_last_completed_conversation, and explicit `GET /v1/conversations`
     # calls with include_discarded=True). Production has this index only because
     # it was created by hand; a fresh self-host 400s with FailedPrecondition the
@@ -2136,13 +2140,7 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('transcript_parts', 'blob'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
-    # Lease observations are projected from an existing owner index.
-    ('batch_pipeline_prod_jobs', 'packing_observation'),
-    ('batch_pipeline_dev_jobs', 'packing_observation'),
-    # Read by document ID or projection only. Keep projection_binding indexed for
-    # enrichment redrive's equality filter on projection_binding.target_conversation_id.
-    ('batch_pipeline_prod_jobs', 'policy'),
-    ('batch_pipeline_prod_jobs', 'policy_parts'),
+    *BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
     ('batch_pipeline_prod_results', 'projection'),
     # SCA-6847: conversation payloads are read by document ID or field mask only; no query filters,
     # orders, or aggregates on them. Keep structured.category (category filters + composite),
@@ -2247,6 +2245,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement(
         'task_recurrence_inbox_status_group_ascending', 'task_recurrence_inbox', 'status', ('ASCENDING',)
     ),
+    *BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 
 _FIELD_MODES = {'ASCENDING', 'DESCENDING', 'CONTAINS'}

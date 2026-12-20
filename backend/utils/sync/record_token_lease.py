@@ -199,6 +199,11 @@ async def archive(fn: Archive, uid: str, paths: list[str], metadata: dict[str, A
     return archived
 
 
+def upload_session(uid: str, cid: str) -> str | None:
+    state = _upload.get()
+    return state.get('session') if state and owns_upload(uid, cid) else None
+
+
 def owns_upload(uid: str, cid: str) -> bool:
     state = _upload.get()
     return bool(state and state.get('session') and (state.get('uid'), state.get('cid')) == (uid, cid))

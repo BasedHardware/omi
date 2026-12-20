@@ -138,9 +138,13 @@ async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
             raise OSError('unavailable')
         return [30] * 90, [1] * 90
 
+    clock = MagicMock()
+    clock.time.return_value = 0
+    monkeypatch.setattr(admission, 'time', clock)
     ticks = iter(range(4))
 
     async def tick(delay):
+        clock.time.return_value += delay
         index = next(ticks)
         assert len(calls) == index
         if index == 1:
@@ -156,3 +160,74 @@ async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
         await admission.refresh()
     assert [call[1:] for call in calls] == [(30, 1), (0, 0), (0, 0)]
     assert calls[0][0] == calls[1][0] != calls[2][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('wake', [919.9997, 930.002])
+async def test_refresh_preserves_closed_ticks_and_never_backfills(redis_client, monkeypatch, wake):
+    # Both workers have reported through tick 91. A timer can fire just
+    # before 920, or the event loop can stall through all of tick 92.
+    for tick in range(1, 92):
+        redis_client.hset(f'gateway:flex:v2:prod:{tick}', mapping={'a': '10 0', 'b': '10 0'})
+    gate = admission.Gate(attempts=30, fallbacks=1)
+    monkeypatch.setattr(admission, 'gate', gate)
+    monkeypatch.setattr(admission, 'uuid4', lambda: MagicMock(hex='a'))
+    clock = MagicMock()
+    clock.time.return_value = 910.002
+    clock.monotonic.return_value = 910.002
+    monkeypatch.setattr(admission, 'time', clock)
+
+    async def sleep(delay):
+        if gate.updated is not None:
+            raise StopAsyncIteration
+        if clock.time.return_value == 910.002:
+            clock.time.return_value = wake
+        else:
+            assert 0.0003 <= delay < 0.01
+            clock.time.return_value += delay
+        clock.monotonic.return_value = clock.time.return_value
+
+    monkeypatch.setattr(admission, 'asyncio', MagicMock(sleep=sleep))
+    with pytest.raises(StopAsyncIteration):
+        await admission.refresh()
+    assert redis_client.hget('gateway:flex:v2:prod:91', 'a') == b'10 0'
+    if wake < 920:
+        assert redis_client.hget('gateway:flex:v2:prod:92', 'a') == b'30 1'
+        assert admission.SAMPLES.labels('60', 'attempt')._value.get() == 120
+        assert admission.SAMPLES.labels('900', 'attempt')._value.get() == 1800
+        assert gate.healthy_since is not None
+    else:
+        assert not redis_client.exists('gateway:flex:v2:prod:92')
+        assert redis_client.hget('gateway:flex:v2:prod:93', 'a') == b'30 1'
+        assert gate.healthy_since is None
+    assert not gate.allows()
+
+
+@pytest.mark.parametrize(
+    'tick, field, result',
+    [
+        (0, None, 'missing_anchor'),
+        (0, 'a', 'missing_reporter'),
+        (50, None, 'missing_tick'),
+        (50, 'b', 'membership_change'),
+    ],
+)
+def test_incomplete_coverage_reports_reason_and_clears_windows(redis_client, tick, field, result):
+    for index in range(91):
+        redis_client.hset(f'gateway:flex:v2:prod:{index}', mapping={'a': '10 0', 'b': '10 0'})
+    gate = admission.Gate()
+    gate.observe(*admission.exchange('a', 91, 10, 0), now=910)
+    assert gate.healthy_since == 910
+    redis_client.hset('gateway:flex:v2:prod:91', 'b', '10 0')
+    key = f'gateway:flex:v2:prod:{tick + 1}'
+    if field:
+        redis_client.hdel(key, field)
+    else:
+        redis_client.delete(key)
+    counter = admission.COVERAGE.labels(result)
+    before = counter._value.get()
+    gate.observe(*admission.exchange('a', 92, 10, 0), now=920)
+    assert counter._value.get() == before + 1
+    assert gate.healthy_since is None
+    for seconds in ('60', '900'):
+        assert admission.SAMPLES.labels(seconds, 'attempt')._value.get() == 0

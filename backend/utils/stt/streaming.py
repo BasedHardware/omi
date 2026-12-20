@@ -1870,33 +1870,33 @@ class SafeModulateSocket(STTSocket):
     async def _drain_and_close(self) -> None:
         try:
             await asyncio.sleep(0)
-            _EOS_SENTINEL = b'__EOS__'
-            try:
-                self._send_queue.put_nowait(_EOS_SENTINEL)
+            try:  # An unsent tail latches dead so the caller replays it.
+                self._send_queue.put_nowait(b'__EOS__')
             except asyncio.QueueFull:
-                pass
+                self._mark_dead('send queue full while draining', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
+                self._send_task.cancel()
             try:
                 await asyncio.wait_for(self._send_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except asyncio.TimeoutError:  # wait_for cancelled the send loop with audio unsent.
+                self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
+            except asyncio.CancelledError:
                 pass
             try:
-                await asyncio.wait_for(self._done_event.wait(), timeout=60)
+                if not self._dead:  # No EOS reached Modulate, so no done frame is coming.
+                    await asyncio.wait_for(self._done_event.wait(), timeout=60)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 logger.warning('Modulate drain timed out waiting for done message')
                 self._done_timed_out = True
-                if self._prev_partial_text:
-                    self._flush_partial()
-        except Exception:
-            pass
-        if self._prev_partial_text:
-            self._flush_partial()
-        self._recv_task.cancel()
-        try:
-            await self._ws.close()
-        except Exception:
-            pass
+            if self._prev_partial_text:
+                self._flush_partial()
         finally:
-            self._record_spend_close()
+            self._recv_task.cancel()
+            try:
+                await self._ws.close()
+            except Exception:
+                pass
+            finally:
+                self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         # A terminal provider duration has no verified billing semantics here.
@@ -2186,6 +2186,7 @@ async def process_audio_modulate(
 # --- Parakeet (self-hosted, opt-in) ---------------------------------------------------------------
 PARAKEET_WINDOW_SECONDS = float(os.getenv('PARAKEET_WINDOW_SECONDS', '6.0'))
 PARAKEET_WS_CONNECT_TIMEOUT = float(os.getenv('PARAKEET_WS_CONNECT_TIMEOUT', '10.0'))
+PARAKEET_WS_DRAIN_TIMEOUT = 10.0  # Queued audio + "finalize"; the 5s flush + 10s receiver grace get 20s more.
 
 
 def _pcm16_to_wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
@@ -2472,6 +2473,7 @@ class ParakeetWebSocketSocket(STTSocket):
         self._receiver_task: Optional[asyncio.Task[None]] = None
         self._connected_event = asyncio.Event()
         self._startup_event = asyncio.Event()
+        self._finalize_sent = asyncio.Event()
         self._startup_failure_reason = 'provider_5xx'
 
     async def start(self) -> None:
@@ -2536,19 +2538,28 @@ class ParakeetWebSocketSocket(STTSocket):
         return self._dead_reason
 
     async def drain_and_close(self) -> None:
-        if self._connected_event.is_set():
-            await self._send_queue.put(None)
+        sender = self._sender_task
+        if self._connected_event.is_set() and not self._dead and sender and not sender.done():
+            try:
+                self._send_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                self._mark_dead('parakeet ws send queue full while draining')
         self._closed = True
-        if self._sender_task and not self._sender_task.done():
-            try:
-                await asyncio.wait_for(self._sender_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                self._cancel_task(self._sender_task)
-        if self._receiver_task and not self._receiver_task.done():
-            try:
-                await asyncio.wait_for(self._receiver_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                self._cancel_task(self._receiver_task)
+        try:
+            if sender and not sender.done():
+                sent = asyncio.ensure_future(self._finalize_sent.wait())
+                try:  # A slow receiver must not eat the audio drain window.
+                    await asyncio.wait({sender, sent}, timeout=PARAKEET_WS_DRAIN_TIMEOUT, return_when='FIRST_COMPLETED')
+                finally:
+                    sent.cancel()
+                if self._finalize_sent.is_set():
+                    await asyncio.wait({sender}, timeout=20)
+                self._cancel_task(sender)  # Closes the provider socket, which ends the receiver.
+            if self._receiver_task and not self._receiver_task.done():
+                await asyncio.wait({self._receiver_task}, timeout=10)
+        finally:
+            for task in (sender, self._receiver_task):
+                self._cancel_task(task)
 
     def _mark_dead(self, reason: str) -> None:
         self._dead = True
@@ -2556,7 +2567,15 @@ class ParakeetWebSocketSocket(STTSocket):
 
     def _cancel_task(self, task: Optional[asyncio.Task[None]]) -> None:
         if task and not task.done():
+            self._latch_unflushed_tail()
             task.cancel()
+
+    def _latch_unflushed_tail(self) -> None:
+        # Flushed only once the receiver ended on its own after finalize; otherwise the caller must replay.
+        receiver = self._receiver_task
+        flushed = self._finalize_sent.is_set() and receiver is not None and receiver.done() and not receiver.cancelled()
+        if not flushed and not self._dead:
+            self._mark_dead('parakeet ws drain ended before the provider flushed the tail')
 
     def _queue_finalize_nowait(self) -> None:
         if self._closed:
@@ -2588,6 +2607,7 @@ class ParakeetWebSocketSocket(STTSocket):
                         data = await asyncio.wait_for(self._send_queue.get(), timeout=0.1)
                         if data is None:
                             await ws.send("finalize")
+                            self._finalize_sent.set()
                             await asyncio.sleep(5)
                             break
                         await ws.send(data)
@@ -2603,6 +2623,7 @@ class ParakeetWebSocketSocket(STTSocket):
                     try:
                         await asyncio.wait_for(self._receiver_task, timeout=10)
                     except (asyncio.TimeoutError, asyncio.CancelledError):
+                        self._latch_unflushed_tail()  # wait_for already cancelled the receiver.
                         self._cancel_task(self._receiver_task)
 
         except Exception as e:

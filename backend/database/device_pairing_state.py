@@ -71,6 +71,35 @@ def _bound_paired_pendants(pendants: dict[str, dict[str, Any]], keep_hash: str) 
     return {keep_hash: pendants[keep_hash], **dict(others[: _MAX_PAIRED_PENDANTS - 1])}
 
 
+def _has_prior_non_untrusted_conversation(user_ref: Any) -> bool:
+    docs = user_ref.collection('conversations').select(['capture_time_trust']).limit(5).stream()
+    for doc in docs:
+        data = doc.to_dict() if callable(getattr(doc, 'to_dict', None)) else None
+        if isinstance(data, Mapping) and data.get('capture_time_trust') != 'untrusted':
+            return True
+    return False
+
+
+def _stamp_first_pairing_seen(client: Any, user_ref: Any, now_utc: datetime) -> datetime:
+    @transactional
+    def _stamp(transaction):
+        snap = user_ref.get(transaction=transaction)
+        exists = bool(getattr(snap, 'exists', False))
+        raw = snap.to_dict() if exists else None
+        user_data = raw if isinstance(raw, Mapping) else {}
+        existing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
+        if existing_seen is not None:
+            return existing_seen
+        updates = {'first_pairing_seen_at': now_utc}
+        if exists:
+            transaction.update(user_ref, updates)
+        else:
+            transaction.set(user_ref, updates, merge=True)
+        return now_utc
+
+    return run_transactional(client, _stamp, transient=True)
+
+
 def get_or_update_device_pairing_state(
     uid: str,
     device_key: str,
@@ -91,11 +120,30 @@ def get_or_update_device_pairing_state(
         user_data = raw if isinstance(raw, Mapping) else {}
         previously_paired, device_first, earliest, doc_created_at = _extract_pairing_state(user_data, device_hash)
         account_created = _resolve_account_created_at(uid, doc_created_at)
+        existing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
+
+        if previously_paired or earliest is not None:
+            is_first_time_buyer = False
+            first_pairing_seen_at = _iso_utc(existing_seen)
+        elif existing_seen is not None:
+            is_first_time_buyer = True
+            first_pairing_seen_at = _iso_utc(existing_seen)
+        elif _has_prior_non_untrusted_conversation(user_ref):
+            is_first_time_buyer = False
+            first_pairing_seen_at = None
+        else:
+            now_utc = utc_datetime(now) or datetime.now(timezone.utc)
+            persisted_seen = _stamp_first_pairing_seen(client, user_ref, now_utc)
+            is_first_time_buyer = True
+            first_pairing_seen_at = _iso_utc(persisted_seen)
+
         return {
             'previously_paired': previously_paired,
             'first_paired_at': _iso_utc(device_first),
             'first_device_paired_at': _iso_utc(earliest),
             'account_created_at': _iso_utc(account_created),
+            'is_first_time_buyer': is_first_time_buyer,
+            'first_pairing_seen_at': first_pairing_seen_at,
         }
 
     now_utc = utc_datetime(now) or datetime.now(timezone.utc)
@@ -111,6 +159,7 @@ def get_or_update_device_pairing_state(
             user_data, device_hash
         )
         account_created = _resolve_account_created_at(uid, doc_created_at)
+        existing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
         device_first = prior_device_first or now_utc
         earliest_first = min(prior_earliest, device_first) if prior_earliest is not None else device_first
 
@@ -145,6 +194,8 @@ def get_or_update_device_pairing_state(
             'first_paired_at': _iso_utc(device_first),
             'first_device_paired_at': _iso_utc(earliest_first),
             'account_created_at': _iso_utc(account_created),
+            'is_first_time_buyer': False,
+            'first_pairing_seen_at': _iso_utc(existing_seen),
         }
 
     return run_transactional(client, _mark, transient=True)

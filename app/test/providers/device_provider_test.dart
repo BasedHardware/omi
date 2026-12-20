@@ -13,6 +13,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/firmware_update_battery.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
@@ -137,6 +138,36 @@ void main() {
       expect(await syncs.getMissingWals(), firmware == '3.0.21' ? isNot(contains(phantom)) : contains(phantom));
     });
   }
+
+  test('a connected pendant is this account\'s saved one on the next launch, as Device Settings reads it', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'cold-user'});
+    await SharedPreferencesUtil.init();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+    final session = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+    addTearDown(session.dispose);
+    await session.setConnectedDevice(BtDevice(
+        id: 'cold-pendant',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        locator: DeviceLocator.bluetooth(deviceId: 'cold-pendant')));
+
+    final relaunched = DeviceProvider();
+    addTearDown(relaunched.dispose);
+    expect(relaunched.pairedDevice, isNull);
+    final saved = SharedPreferencesUtil().accountBtDevice?.device;
+    expect(saved?.id, 'cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.toJson(), saved?.toJson());
+
+    await SharedPreferencesUtil().btDeviceForget('cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.id, isEmpty);
+    expect(SharedPreferencesUtil().accountBtDevice, isNull);
+  });
 
   test('missing transport cannot publish persisted metadata as a fresh DIS observation', () async {
     final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);

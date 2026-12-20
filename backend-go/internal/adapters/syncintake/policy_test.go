@@ -3,6 +3,7 @@ package syncintake
 import (
 	"errors"
 	"testing"
+	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -44,5 +45,25 @@ func TestResolveTargetMergedDonor(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRecheckComparesCustody: the pre-SQL fence refuses any custody change
+// since the pre-staging read, but policy and plan facts are read fresh.
+func TestRecheckComparesCustody(t *testing.T) {
+	auth := authority{epoch: 2, generation: 1, language: "multi", target: "c", restrictUntil: time.Unix(1, 0), unlimited: true}
+	if !(authority{epoch: 2, generation: 1, language: "multi", target: "c", planOK: true}).same(auth) {
+		t.Fatal("policy and plan facts are not custody")
+	}
+	for name, next := range map[string]authority{
+		"generation": {epoch: 2, generation: 2, language: "multi", target: "c"},
+		"epoch":      {epoch: 3, generation: 1, language: "multi", target: "c"},
+		"target":     {epoch: 2, generation: 1, language: "multi", target: "d"},
+		"language":   {epoch: 2, generation: 1, language: "en", target: "c"},
+		"handback":   {epoch: 2, generation: 1, language: "multi", target: "c", handback: true},
+	} {
+		if next.same(auth) {
+			t.Errorf("%s change must fail the recheck", name)
+		}
 	}
 }

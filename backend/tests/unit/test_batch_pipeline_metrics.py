@@ -877,6 +877,64 @@ def test_gpu_fallback_bounds_only_queue_queries_and_failed_samples_expire(monkey
     assert _deep_oldest_age(registry) == 0
 
 
+def test_worker_retry_and_lifecycle_cadences_leave_claimable_capacity_fresh(monkeypatch):
+    from database import lifecycle_metrics_queries as lifecycle
+    from utils.batch_pipeline import metrics as module
+
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    registry = CollectorRegistry()
+    census = Mock(token='lease')
+    sampler = QueueMetrics(
+        registry,
+        capacity_sampling=True,
+        claimable_leader=census,
+        oldest_min_refresh_seconds=30,
+        retry_min_refresh_seconds=90,
+        lifecycle_refresh_seconds=480,
+    )
+    monkeypatch.setattr(sampler.claimable, 'refresh', Mock())
+    monkeypatch.setattr(sampler, 'refresh_timeliness', Mock())
+    monkeypatch.setattr(sampler, 'refresh_projection', Mock())
+    monkeypatch.setattr(sampler, '_refresh_live_ready', Mock())
+    for query in ('record_pending', 'nojob', 'provider_stage'):
+        monkeypatch.setattr(lifecycle, query, Mock(return_value={}))
+    monkeypatch.setattr(lifecycle, 'vendor_held', Mock(return_value=({}, 0, False)))
+    store = Mock(spec=module.FirestoreStore)
+    store.client, store.namespace = Mock(), 'synthetic'
+    store.oldest.return_value = None
+    store.oldest_retry.return_value = 50
+    store.ready_for_capacity.return_value = 7
+    counts = {priority: {} for priority in module.claimable_ready.PRIORITIES}
+    sampler.claimable.generation = module._Census(sampler.claimable.epoch, 100, 100, 'lease', counts)
+    scope = {'worker_release': 'unscoped', 'namespace': 'unscoped'}
+    ready = dict(scope, priority='fresh')
+    retry = 'omi_batch_pipeline_retry_age_seconds'
+    claimable = 'omi_batch_pipeline_claimable_refreshed_at_seconds'
+
+    sampler.refresh(store, clock[0])
+    assert registry.get_sample_value(retry, ready) == 50
+    store.oldest_retry.side_effect = TimeoutError('synthetic')
+    for tick in range(115, 281, 15):
+        clock[0] = tick
+        sampler.refresh(store, tick)
+        assert tick - registry.get_sample_value(claimable, scope) < 60
+    assert store.ready_for_capacity.call_count == 7 * 3
+    assert store.oldest_retry.call_count == len(Priority) + 2
+    assert registry.get_sample_value(retry, ready) is None
+
+    for tick in (400, 565):
+        clock[0] = tick
+        sampler.refresh(store, tick)
+    for query in (lifecycle.record_pending, lifecycle.nojob, lifecycle.provider_stage, lifecycle.vendor_held):
+        assert query.call_count == 1
+    clock[0] = 595
+    sampler.refresh(store, clock[0])
+    for query in (lifecycle.record_pending, lifecycle.nojob, lifecycle.provider_stage, lifecycle.vendor_held):
+        assert query.call_count == 2
+
+
 def test_capacity_expiry_does_not_borrow_a_successful_age_sample_clock(monkeypatch):
     from utils.batch_pipeline import metrics as module
     from unittest.mock import Mock
@@ -959,15 +1017,15 @@ def test_queue_refresh_feeds_the_vendor_held_and_provider_stage_gauges(monkeypat
     assert registry.get_sample_value('omi_batch_pipeline_provider_stage_units', labels) == 300
     assert registry.get_sample_value('omi_batch_pipeline_provider_stage_oldest_age_seconds', labels) == 86400.0
     # A stalled sampler expires instead of exporting a frozen stock.
-    clock[0] = 100.0 + 2 * module.VENDOR_HELD_REFRESH_SECONDS + 61
+    clock[0] = 100.0 + 2 * module.DEFAULT_REFRESH_SECONDS + 61
     assert registry.get_sample_value('omi_batch_pipeline_provider_stage_units', labels) is None
     # A failed read keeps the last held values and publishes no synthetic zero.
     held.side_effect = TimeoutError('synthetic')
     stage.return_value = {'provider_pending': (301, 86700.0), 'provider_running': (0, 0.0)}
-    sampler.refresh(store, 100.0 + module.VENDOR_HELD_REFRESH_SECONDS + 1)
+    sampler.refresh(store, 100.0 + module.DEFAULT_REFRESH_SECONDS + 1)
     assert REGISTRY.get_sample_value('omi_batch_pipeline_vendor_held_units', {'reason': 'funds_refusal'}) == 7
     # ...and does not stop the provider-stage sample.
-    clock[0] = 100.0 + module.VENDOR_HELD_REFRESH_SECONDS + 1
+    clock[0] = 100.0 + module.DEFAULT_REFRESH_SECONDS + 1
     assert registry.get_sample_value('omi_batch_pipeline_provider_stage_units', labels) == 301
 
 

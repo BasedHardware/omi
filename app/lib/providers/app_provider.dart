@@ -1029,7 +1029,8 @@ class AppProvider extends BaseProvider {
       }
     }
 
-    if (loadingIndex != -1) {
+    // A catalog refresh can shrink appLoading while the toggle is in flight.
+    if (loadingIndex >= 0 && loadingIndex < appLoading.length) {
       appLoading[loadingIndex] = false;
     }
 

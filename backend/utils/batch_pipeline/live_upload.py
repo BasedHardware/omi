@@ -24,6 +24,7 @@ from config.batch_pipeline import (
     known_unsupported_batch_language,
     record_capture_eligible,
 )
+from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
@@ -58,7 +59,7 @@ from utils.batch_pipeline.live import OWNER, record_identity
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import go_session, go_session_intake
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.batch_pipeline import record_wal_packet_diff
@@ -383,8 +384,8 @@ async def _language_exclusion(store, uid, conversation):
 
 
 async def _external_replay(store, pin, uid, cid, content_id, paths, source, device, session, claims, recovery):
-    """Read existing custody only. A miss must never reach archive, alias, handoff or Go admission."""
-    content, _ = record_identity(uid, cid)
+    """Replay prior custody or bind a byte-identical WAL to completed native Go work."""
+    content, segment = record_identity(uid, cid)
     job = 'bp_' + content
 
     def read(tx):
@@ -424,20 +425,30 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
                 return None
             # Polling durable_status can redrive work. Only read a completed canonical receipt.
             alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
-        return prior, generation, revision, bool(row.get('record_wal_handoff_present')), alias
+        held = bool(row.get('record_wal_handoff_present'))
+        native = None
+        if not prior and not held and not recovery and record_wal_route_enabled():
+            native = go_record_wal.completed_native(tx, uid, cid, content, segment, row, generation, pin)
+        return prior, generation, revision, held, alias, native
 
     first = await run_blocking(db_executor, store.run_read_only, read)
     if first is None:
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
-    prior, generation, revision, held, alias = first
+    prior, generation, revision, held, alias, native = first
     status = None
     if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
     if prior.get('engine') == 'go':
         handle = prior.get('job_id')
+        # A projected sync receipt identifies the file bundle, not this live recording.
+        if prior.get('record_content_id') != content or prior.get('privacy_generation') != generation:
+            return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
         if prior.get('status') == 'go_session_receipt' and isinstance(handle, str) and go_session.is_handle(handle):
             status = await run_blocking(sync_executor, go_session.status, uid, handle)
-            if status and (status.get('job_id') != handle or status.get('total_files') != len(paths)):
+            if status and (
+                status.get('job_id') != handle
+                or status.get('total_files') != prior.get('native_unit_count', len(paths))
+            ):
                 status = None
     elif prior:
         if (
@@ -461,6 +472,45 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
                     tx, uid, cid, files, generation, revision, source, device
                 ),
             )
+    elif native:
+        handle = native[0]
+        count = await run_blocking(sync_executor, go_record_wal.native_unit_count, uid, paths, handle)
+        if count:
+            status = await run_blocking(sync_executor, go_session.status, uid, handle)
+            if (
+                not status
+                or status.get('job_id') != handle
+                or status.get('status') != 'completed'
+                or status.get('failed_segments') != 0
+                or status.get('total_files') != count
+            ):
+                return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
+
+            def bind(tx):
+                # Preserve the original content lookup through lost replies and epoch handback.
+                if read(tx) != first:
+                    return False
+                tx.put(
+                    'content',
+                    f'{uid}/{content_id}',
+                    {
+                        'engine': 'go',
+                        'engine_epoch': pin.epoch,
+                        'job_id': handle,
+                        'status': 'go_session_receipt',
+                        'record_content_id': content,
+                        'upload_revision': revision,
+                        'native_unit_count': count,
+                        'privacy_generation': generation,
+                        'expires_at': datetime.now(timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS),
+                    },
+                )
+                return True
+
+            if not await run_blocking(db_executor, store.run, bind):
+                return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            receipt_replayed()
+            return start_response(status)
     if status and status.get('status') in ('queued', 'processing', 'completed'):
         # Status/proof can span several reads. Discard it if deletion, repin,
         # revision or the exact content receipt changed while it was in flight.

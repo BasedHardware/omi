@@ -158,6 +158,13 @@ fi
 echo "Selected $selected_count backend unit test file(s)${shard_note}: $reason"
 export BACKEND_FAST_UNIT_WARN_SECONDS="0.1"
 export BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"
+# Every event but pull_request (BACKEND_UNIT_TIMING_ENFORCE=0 from the workflow):
+# report CPU overruns as warnings instead of failing; test.sh does the same for
+# the per-file wall. pull_request runs keep both limits.
+if [ "${BACKEND_UNIT_TIMING_ENFORCE:-1}" = "0" ]; then
+  export BACKEND_FAST_UNIT_FAIL_SECONDS="inf"
+  echo "Backend unit timing guards report only on this run (BACKEND_UNIT_TIMING_ENFORCE=0); pull_request runs enforce them."
+fi
 export BACKEND_PYTEST_FILE_ISOLATION="1"
 export BACKEND_PYTEST_MARK_EXPR="not integration and not slow"
 export BACKEND_PYTEST_XDIST="auto"

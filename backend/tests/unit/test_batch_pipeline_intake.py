@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.policy import ProjectionPolicy
-from database.batch_engine_pin import EnginePin
+from database.batch_engine_pin import EnginePin, GoCohortRefused
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_store import FirestoreStore, Store
@@ -40,6 +40,19 @@ from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
+
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
 
 NAMESPACE = 'batch_pipeline_test_intake'
 
@@ -1078,7 +1091,8 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'result', ['complete', 'empty', 'draining', 'pages', 'replay', 'cancelled', 'repinned', 'unavailable']
+    'result',
+    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
 )
 async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
@@ -1090,6 +1104,11 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     handle = 'bp_go_' + 'a' * 64
     calls = []
     monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
+
+    check = Mock(side_effect=go_session_intake.BatchPrivacyBlocked('conversation_deleted'))
+    if result == 'deleted_target':
+        args['conversation_id'] = 'target'
+        monkeypatch.setattr(go_session_intake, 'check_replay_target', check)
 
     def park(store, uid):
         store.rows[owner]['batch_engine'] = 'to_python'
@@ -1103,7 +1122,7 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
         if result == 'unavailable':
             raise go_session.GoAdmissionUnavailable('lost response')
         if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'cancelled'):
+            if result in ('replay', 'deleted_target', 'cancelled'):
                 status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
                 store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
             return EnginePin('to_python', epoch)
@@ -1123,15 +1142,20 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
     monkeypatch.setattr(artifacts, 'stage_audio', stage)
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     response = await intake.accept_upload(**args, decode=decode)
     assert response is not None
-    assert batch_rollout.python_intake_error._value.get() == errors + int(response.status_code == 503)
+    assert python_intake_errors() == errors + int(response.status_code == 503)
     decode.assert_called_once()
     stage.assert_called_once()
     classify.assert_called_once()
     assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
     assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    if result == 'deleted_target':
+        assert response.status_code == 409
+        check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
+        status.assert_not_called()
+        return
     if result in ('complete', 'empty', 'replay', 'cancelled'):
         assert response.status_code == 202
         body = json.loads(bytes(response.body))
@@ -1158,3 +1182,149 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
             '-',
         )
     assert status.call_count == (2 if result == 'replay' else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('generation', [None, 0, 17])
+async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch, generation):
+    from utils.batch_pipeline import go_backfill
+
+    store, *_ = vad_intake
+    content = 'a' * 64
+    monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'on')
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    for module in (go_backfill, go_session_intake):
+        monkeypatch.setattr(module, 'external_session_cohort_contains', lambda uid: True)
+        monkeypatch.setattr(module, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, '_refuse_denied_recording_policy', lambda user: None)
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', lambda *args, **kw: EnginePin('to_go', 5))
+    kwargs = upload_arguments()
+    kwargs.update(content_id=content, job_id=content[:32], routing_pin=EnginePin(), decode=one_unit, vendor_table=False)
+    if generation is not None:
+        store.generation = generation
+        store.claim_token = 'b' * 32
+        store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
+        kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
+    else:
+        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial'))
+    durable = {'content_id': content, 'found': False}
+    sends = []
+
+    def call(method, path, uid, *args, **kwargs):
+        if method == 'GET':
+            assert path.endswith(content)
+            return durable.copy()
+        body = json.loads(args[0])
+        sends.append(body)
+        durable.update(found=True, job_id='bp_go_' + body['chunk_keys'][0], segments=1)
+        raise TimeoutError('synthetic lost reply')
+
+    monkeypatch.setattr(go_session, '_call', call)
+    first = await intake.accept_upload(**kwargs)
+    assert first.status_code == 503 and len(sends) == 1
+    [sent] = sends
+    assert sent['content_id'] == content and sent['lane'] == 'backfill'
+    meta = sent['chunks'][0]['meta']
+    assert meta['fresh'] is False and meta['engine_epoch'] == 5
+    if generation is None:
+        assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+    else:
+        assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
+    kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))
+    replay = await intake.accept_upload(**kwargs)
+    assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
+    assert len(sends) == 1 and not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.parametrize('flag', [None, 'off', 'true', 'ON'])
+def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
+    from utils.batch_pipeline import go_backfill
+
+    monkeypatch.setattr(go_backfill, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    if flag is None:
+        monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
+    else:
+        monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', flag)
+    source = go_backfill.Backfill('a' * 64, generation=0)
+    assert not source.enabled('synthetic-owner')
+    assert go_session_intake._submit_admitted('synthetic-owner', None, 1, 'backfill', {'backfill': source}) is None
+
+
+@pytest.mark.parametrize('cause', list(batch_rollout.RefusalCause))
+async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake, monkeypatch, cause):
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    refusal = Mock(side_effect=GoCohortRefused('synthetic-private-detail', cause=cause))
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', refusal)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: one_unit(60))
+    counter = batch_rollout.python_intake('ok', 'other', cause)
+    before = counter._value.get()
+    response = await intake.accept_upload(**upload_arguments(), routing_pin=EnginePin())
+    assert response is not None and response.status_code == 202
+    refusal.assert_called_once()
+    assert counter._value.get() == before + 1
+
+
+@pytest.mark.parametrize('race', ['none', 'charge', 'token', 'marker', 'revision', 'missing', 'ambiguous'])
+def test_native_rollback_adopts_only_exact_unbilled_submission(cohort, monkeypatch, race):
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    store = MemoryStore()
+    uid, cid = 'synthetic-owner', 'capture'
+    content, segment = record_identity(uid, cid)
+    works, binding = proposal(segment=segment)
+    works = [replace(works[0], conversation_id=cid)]
+    binding = replace(
+        binding,
+        content_id=content,
+        record_origin=True,
+        native_record=True,
+        target_conversation_id=cid,
+        privacy_generation=0,
+    )
+    store.rows['conversations', f'{uid}/{cid}'] = {
+        'status': 'completed',
+        'record_lane_owner': 'batch_live_v1',
+        'record_audio_closed': True,
+        'record_upload_revision': 2 if race == 'revision' else 1,
+    }
+    receipt = {
+        'engine': 'go',
+        'kind': 'native_record',
+        'claim_token': 'a',
+        'job_id': 'handle',
+        'submit_state': 'ambiguous' if race == 'ambiguous' else 'submitted',
+        'upload_revision': 1,
+        'server_batch_only': True,
+    }
+    key = ('content', f'{uid}/{content}')
+    store.rows[key] = dict(receipt)
+    if race == 'charge':
+        store.rows[key]['usage_committed_at'] = 100
+    if race == 'token':
+        store.rows[key]['claim_token'] = 'b'
+    if race == 'missing':
+        del store.rows[key]
+    store.rows['jobs', segment] = {
+        'state': 'record_pending',
+        'owner_id': uid,
+        'conversation_id': cid,
+        'record_content_id': content,
+        'privacy_generation': 0,
+        'owner_key': owner_key(uid),
+        'go_native_record': {'claim_token': 'b' if race == 'marker' else 'a', 'handle': 'handle'},
+    }
+    before = store.rows.get(key, {}).copy()
+    outcome = admit(store, works, binding, 100, namespace=NAMESPACE, record_handback=receipt)
+    if race == 'none':
+        assert outcome['outcome'] == 'batch'
+        assert store.rows[key]['job_id'] == binding.job_id
+        assert 'go_native_record' not in store.rows['jobs', segment]
+    else:
+        assert outcome['outcome'] == 'busy'
+        assert store.rows.get(key, {}) == before
+        assert store.rows['jobs', segment]['state'] == 'record_pending'

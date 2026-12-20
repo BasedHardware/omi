@@ -20,6 +20,8 @@ import (
 
 // Config is the shell's typed configuration. The binary fills it in once.
 type Config struct {
+	// UploadProxy keeps excluded multipart requests on their incumbent service.
+	UploadProxy *UploadProxy
 	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics on
 	// a second listener, so metrics are never on the public one. Serve needs both; one
 	// address for both fails at the second listen.
@@ -35,6 +37,10 @@ type Config struct {
 	MaxSeries int
 	// LogSalt keys the tenant hash in the request log line. At least 16 bytes.
 	LogSalt []byte
+	// QuietSuccess skips the request log line for a request that ended below 400 with no
+	// panic stack, no undeclared reason and no failure after the status was sent (a body
+	// write or a stream error). The metrics still observe every request.
+	QuietSuccess bool
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.
 	DrainDelay time.Duration
