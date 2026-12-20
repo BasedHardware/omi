@@ -108,8 +108,9 @@ func readConfig(env lookupEnv) (config, error) {
 		Lanes:             desktopLanes(), ClientPlatforms: clientPlatforms(), BYOKProviders: byokProviders(), RejectForwardedKeys: true,
 	}
 	cfg.store = gatewaystore.Config{
-		Secret:    orDefault(get("LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET"), get("ENCRYPTION_SECRET")),
-		Secondary: get("LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET"), Plans: plans(),
+		DisableAttemptTTL: oneOf(strings.ToLower(strings.TrimSpace(get("LLM_GATEWAY_ATTEMPTS_TTL"))), "0", "false", "no", "off", "disabled"),
+		Secret:            orDefault(get("LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET"), get("ENCRYPTION_SECRET")),
+		Secondary:         get("LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET"), Plans: plans(),
 	}
 	maxBytes, err := positive("OPENAI_MAX_RESPONSE_BYTES", get("OPENAI_MAX_RESPONSE_BYTES"), gatewayproviders.DefaultMaxResponseBytes)
 	if err != nil {

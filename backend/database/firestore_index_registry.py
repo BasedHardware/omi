@@ -2140,6 +2140,11 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('transcript_parts', 'blob'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
+    # Route lookups use document ID, conversation_id (erase) or published_for (discovery).
+    # Playback projects path/receipt. No filter or sort uses these fields or receipt descendants.
+    ('raw_live_routes', 'bucket'),
+    ('raw_live_routes', 'path'),
+    ('raw_live_routes', 'receipt'),
     *BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
     ('batch_pipeline_prod_results', 'projection'),
     # SCA-6847: conversation payloads are read by document ID or field mask only; no query filters,
