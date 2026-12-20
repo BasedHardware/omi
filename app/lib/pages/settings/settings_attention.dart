@@ -13,10 +13,9 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
-import 'package:omi/pages/conversations/recording_blocks.dart' show retryableFailureIds;
+import 'package:omi/pages/conversations/recording_blocks.dart' show failedRecordings;
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -69,18 +68,21 @@ class SettingsAttentionBuilder extends StatelessWidget {
           for (final c in p?.conversations ?? const <ServerConversation>[])
             if (needsRetryInActivity(c)) c.id,
         ].join(','));
-    final failedRecordings = context.select<SyncProvider?, List<String>>(
-        (p) => p == null ? const [] : retryableFailureIds(p.derivedWals, SharedPreferencesUtil().uid));
+    FailedRecordings failedOnPhone(SyncProvider? p) =>
+        p == null ? FailedRecordings.none : failedRecordings(p.derivedWals, pending.owner);
+    context.select<SyncProvider?, FailedRecordings>(failedOnPhone);
+    final sync = Provider.of<SyncProvider?>(context, listen: false);
     final onlyOnPhone = context
         .select<LocalRecordingsProvider?, bool>((provider) => provider?.recordings.any((r) => !r.isBusy) == true);
     final firmware = context.select<DeviceProvider?, bool>((d) => d?.havingNewFirmware == true);
     return ListenableBuilder(
       listenable: Listenable.merge([pending, pending.failedConversationsSeen, update]),
       builder: (context, _) {
+        // Recordings are read here too: an account switch resets the store without a sync change.
         // A failure Activity lists under its attention row, or not at all once dismissed, does not
         // keep the dot lit.
         final hidden = failedIds.isEmpty ? const <String>{} : pending.attentionConversationIds;
-        final failedUnseen = pending.hasUnseenFailedRecording(failedRecordings) ||
+        final failedUnseen = pending.hasUnseenFailedRecording(failedOnPhone(sync)) ||
             (failedIds.isNotEmpty &&
                 pending.hasUnseenFailedConversation(failedIds.split(',').where((id) => !hidden.contains(id))));
         final attention = settingsAttention(

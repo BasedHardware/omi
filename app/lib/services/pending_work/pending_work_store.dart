@@ -7,6 +7,20 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 
+/// The failed recordings on this phone that [owner] can retry. The same instance comes back until
+/// the list changes, so what was read from it can be kept.
+@immutable
+class FailedRecordings {
+  const FailedRecordings(this.owner, this.ids);
+
+  static const none = FailedRecordings('', []);
+
+  final String owner;
+
+  /// One id per file, safe to store: no path, device or time.
+  final List<String> ids;
+}
+
 /// The server's view of pending work and of work it gave up on, for the device catch-up card and the
 /// bell. One shared instance; tests build their own with fakes.
 ///
@@ -81,6 +95,7 @@ class PendingWorkStore extends ChangeNotifier {
     _dismissedSet = {};
     _seenRecordingsOwner = null;
     _seenRecordingsSet = {};
+    _unseenRecordings = null;
     failedConversationsSeen.value++;
     _pendingAnswered = false;
     notifyListeners();
@@ -140,6 +155,12 @@ class PendingWorkStore extends ChangeNotifier {
   final Map<String, String?> _acceptedOperations = {};
   final Set<String> _retrying = {};
   int _session = 0;
+
+  /// The signed-in account, empty when signed out.
+  String get owner => _currentUid();
+
+  /// Changes on every sign-out or account switch, also back to the same account.
+  int get session => _session;
   int _attentionRevision = 0;
 
   /// Lights the Activity row next to new recaps. Server read state, so the phone and the Mac agree.
@@ -179,20 +200,35 @@ class PendingWorkStore extends ChangeNotifier {
     return _seenRecordingsSet;
   }
 
-  bool hasUnseenFailedRecording(Iterable<String> failedIds) =>
-      failedIds.isNotEmpty && !_seenRecordings.containsAll(failedIds);
+  /// The last answer, for the list and the seen set it was read from.
+  (FailedRecordings, Set<String>, bool)? _unseenRecordings;
+
+  /// Test-only: ids compared with the seen set. Sync notifies far more often than the list changes.
+  @visibleForTesting
+  static int recordingIdsCheckedForTesting = 0;
+
+  bool hasUnseenFailedRecording(FailedRecordings failed) {
+    if (failed.ids.isEmpty || failed.owner.isEmpty || failed.owner != owner) return false;
+    final seen = _seenRecordings;
+    final last = _unseenRecordings;
+    if (last != null && identical(last.$1, failed) && identical(last.$2, seen)) return last.$3;
+    final unseen = failed.ids.any((id) {
+      recordingIdsCheckedForTesting++;
+      return !seen.contains(id);
+    });
+    _unseenRecordings = (failed, seen, unseen);
+    return unseen;
+  }
 
   /// [listed] is every failed recording Activity shows now: all of them are kept, and older ids
-  /// only up to the cap, so a long list cannot light the dot again after a relaunch.
-  void markFailedRecordingsSeen(Iterable<String> listed) {
-    if (!hasUnseenFailedRecording(listed)) return;
-    final older = _seenRecordings.difference(listed.toSet()).toList();
+  /// only up to the cap, so a long list cannot light the dot again after a relaunch. Shown in an
+  /// earlier [session], or to another account, it is dropped.
+  void markFailedRecordingsSeen(FailedRecordings listed, {required int session}) {
+    if (session != _session || !hasUnseenFailedRecording(listed)) return;
+    final older = _seenRecordings.difference(listed.ids.toSet()).toList();
     final dropped = older.length - _maxSeenRecordings;
-    _seenRecordingsSet = {...older.skip(dropped > 0 ? dropped : 0), ...listed};
-    final owner = _seenRecordingsOwner!;
-    if (owner.isNotEmpty) {
-      SharedPreferencesUtil().saveStringList('$_seenRecordingsKey.$owner', _seenRecordingsSet.toList());
-    }
+    _seenRecordingsSet = {...older.skip(dropped > 0 ? dropped : 0), ...listed.ids};
+    SharedPreferencesUtil().saveStringList('$_seenRecordingsKey.${listed.owner}', _seenRecordingsSet.toList());
     failedConversationsSeen.value++;
   }
 

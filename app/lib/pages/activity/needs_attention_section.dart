@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/activity/seen_on_screen.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
@@ -106,6 +107,8 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
         final l = context.l10n;
         final dates = OmiDateFormat.of(context);
         final recordings = NeedsAttentionSection._recordingCount(sync);
+        final failed = recordings == 0 ? FailedRecordings.none : failedRecordings(sync!.derivedWals, store.owner);
+        final session = store.session;
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
         final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
@@ -174,13 +177,18 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                   if (recordings > 0) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty)
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
-                    _AttentionRow(
-                      key: const Key('activity_attention_recordings'),
-                      title: l.syncCardNeedsAttention(recordings),
-                      subtitle: l.syncDetailsTitle,
-                      busy: false,
-                      onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync!),
+                    SeenOnScreen(
+                      onSeen: store.hasUnseenFailedRecording(failed)
+                          ? () => store.markFailedRecordingsSeen(failed, session: session)
+                          : null,
+                      child: _AttentionRow(
+                        key: const Key('activity_attention_recordings'),
+                        title: l.syncCardNeedsAttention(recordings),
+                        subtitle: l.syncDetailsTitle,
+                        busy: false,
+                        onRetry: null,
+                        onTap: () => openOfflineSyncDetails(context, sync!),
+                      ),
                     ),
                   ],
                   if (acute != null) ...[

@@ -1,6 +1,8 @@
 // A failed recording the owner can retry lights Home's gear and the Activity log row until Activity
 // log has shown it. Holds, waits, pauses, backups and files no retry can help stay quiet.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -49,6 +51,8 @@ int _start = 1766000000;
 
 Wal _wal({
   String? owner = 'owner-a',
+  int? start,
+  String? path = '',
   int tries = walMaxAutoRetries,
   WalStatus status = WalStatus.miss,
   bool hold = false,
@@ -57,13 +61,13 @@ Wal _wal({
   String? conversationId,
 }) =>
     Wal(
-      timerStart: _start += 600,
+      timerStart: start ?? (_start += 600),
       codec: BleAudioCodec.opus,
       seconds: 60,
       status: status,
       storage: WalStorage.disk,
       device: 'omi',
-      filePath: 'audio_$_start.bin',
+      filePath: path == '' ? 'audio_$_start.bin' : path,
       ownerUid: owner,
       retryCount: tries,
       holdForUser: hold,
@@ -72,9 +76,23 @@ Wal _wal({
       conversationId: conversationId,
     );
 
-PendingWorkStore _store() => PendingWorkStore(
+/// [above] server rows sit over the recordings row in Activity log, which pushes it off screen.
+PendingWorkStore _store({int above = 0, Future<void>? loaded}) => PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
+      loadAttention: () async {
+        await loaded;
+        return ApiSuccess(AttentionItemsPage(enabled: true, unseenCount: 0, items: [
+          for (var i = 0; i < above; i++)
+            AttentionItem(
+              id: 'server-$i',
+              kind: 'conversation_summary_failed',
+              title: 'Server $i',
+              retryable: false,
+              seen: true,
+              retryState: AttentionRetryState.none,
+            ),
+        ]));
+      },
     );
 
 void main() {
@@ -250,6 +268,128 @@ void main() {
     expectLit(tester, lit: false);
   });
 
+  List<String>? saved(String uid) => SharedPreferencesUtil().getStringList('seenFailedRecordings.$uid');
+
+  testWidgets('another account or signing out drops the dot at once, with no sync tick', (tester) async {
+    for (final next in ['owner-b', '']) {
+      SharedPreferencesUtil().uid = 'owner-a';
+      final store = _store();
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, _Sync([_wal()]), store);
+      expectLit(tester, lit: true);
+      SharedPreferencesUtil().uid = next;
+      store.reset();
+      await tester.pump();
+      expectLit(tester, lit: false, reason: 'now "$next"');
+    }
+  });
+
+  testWidgets('signed out, a file without an owner is nobody\'s failure', (tester) async {
+    SharedPreferencesUtil().uid = '';
+    await pump(tester, _Sync([_wal(owner: null), _wal(owner: 'legacy')]), _store());
+    expectLit(tester, lit: false);
+  });
+
+  testWidgets('an account switch between the frame and the acknowledgment writes to neither account', (tester) async {
+    final loaded = Completer<void>();
+    final store = _store(loaded: loaded.future);
+    final sync = _Sync([_wal(), _wal(owner: null)]);
+    await pump(tester, sync, store);
+    await tester.tap(find.byType(SettingsGearButton));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(saved('owner-a'), isEmpty, reason: 'still loading');
+    // Runs in the frame that first draws the row, ahead of the acknowledgment that frame queues.
+    loaded.complete();
+    await tester.idle();
+    WidgetsBinding.instance.addPostFrameCallback((_) => SharedPreferencesUtil().uid = 'owner-b');
+    await tester.pump();
+    expect(find.byKey(const Key('activity_attention_recordings')), findsOneWidget);
+    expect(saved('owner-a'), isEmpty);
+    expect(saved('owner-b'), isEmpty);
+    await tester.pumpAndSettle();
+    expect(saved('owner-b'), isEmpty);
+  });
+
+  testWidgets('a second file of the same device and second is its own failure, also after a relaunch', (tester) async {
+    for (final (first, second) in [('audio_one.bin', 'audio_two.bin'), ('audio_one.bin', null)]) {
+      SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
+      await SharedPreferencesUtil.init();
+      final seen = _wal(start: 1767000000, path: first);
+      final other = _wal(start: 1767000000, path: second, tries: 0);
+      expect(seen.id, other.id);
+      final sync = _Sync([seen, other]);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, sync, _store());
+      await inspect(tester);
+      expectLit(tester, lit: false);
+
+      seen.status = WalStatus.synced;
+      other.retryCount = walMaxAutoRetries;
+      sync.tick();
+      await tester.pump();
+      expectLit(tester, lit: true, reason: 'the second file, $second');
+
+      await inspect(tester);
+      // The same file read back from the ledger, as a relaunch does.
+      final reread = _Sync([for (final w in sync.allWals) Wal.fromJson(w.toJson())..retryCount = w.retryCount]);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, reread, _store());
+      expectLit(tester, lit: false, reason: 'relaunch, $second');
+      expect(saved('owner-a'), everyElement(isNot(anyOf(contains('audio'), contains('1767000000')))));
+    }
+  });
+
+  final row = find.byKey(const Key('activity_attention_recordings'), skipOffstage: false);
+
+  testWidgets('a recording below the fold stays unseen until it is scrolled into view', (tester) async {
+    await pump(tester, _Sync([_wal()]), _store(above: 25));
+    await tester.tap(find.byType(SettingsGearButton));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(row).dy, greaterThan(600));
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expectLit(tester, lit: true, reason: 'never on screen');
+
+    await tester.tap(find.byType(SettingsGearButton));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(row, 300, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expectLit(tester, lit: false, reason: 'scrolled into view');
+  });
+
+  testWidgets('a failure under another page counts once Activity log is uncovered', (tester) async {
+    final sync = _Sync([_wal()]);
+    await pump(tester, sync, _store());
+    await tester.tap(find.byType(SettingsGearButton));
+    await tester.pumpAndSettle();
+    final first = saved('owner-a');
+    expect(first, hasLength(1));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    for (final (index, cover) in [
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))),
+      DialogRoute<void>(context: navigator.context, builder: (_) => const Text('cover')),
+    ].indexed) {
+      unawaited(navigator.push<void>(cover));
+      await tester.pumpAndSettle();
+      sync.replace([...sync.allWals, _wal()]);
+      await tester.pumpAndSettle();
+      expect(saved('owner-a'), hasLength(index + 1), reason: 'covered');
+      navigator.pop();
+      await tester.pump();
+      if (cover is MaterialPageRoute) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(saved('owner-a'), hasLength(index + 1), reason: 'still sliding away');
+      }
+      await tester.pumpAndSettle();
+      expect(saved('owner-a'), hasLength(index + 2), reason: 'uncovered');
+    }
+  });
+
   testWidgets('sync ticks with the same failures do not rebuild the dot', (tester) async {
     final moving = _wal(tries: 0);
     final sync = _Sync([_wal(), moving]);
@@ -263,15 +403,60 @@ void main() {
     expect(builds, before);
   });
 
+  testWidgets('sync ticks on Activity log do not read a long seen list again', (tester) async {
+    final moving = _wal(tries: 0);
+    final sync = _Sync([for (var i = 0; i < 800; i++) _wal(), moving]);
+    await pump(tester, sync, _store());
+    await inspect(tester);
+    await tester.tap(find.byType(SettingsGearButton));
+    await tester.pumpAndSettle();
+    expect(saved('owner-a'), hasLength(800));
+
+    PendingWorkStore.recordingIdsCheckedForTesting = 0;
+    for (var i = 1; i <= 5; i++) {
+      moving.syncSpeedKBps = i.toDouble();
+      sync.tick();
+      await tester.pump();
+    }
+    // A recording that is not failed changes the inventory, not the failures.
+    moving.status = WalStatus.synced;
+    sync.tick();
+    await tester.pump();
+    expect(PendingWorkStore.recordingIdsCheckedForTesting, 0);
+
+    sync.replace([...sync.allWals, _wal()]);
+    await tester.pumpAndSettle();
+    expect(saved('owner-a'), hasLength(801));
+    expect(PendingWorkStore.recordingIdsCheckedForTesting, inInclusiveRange(1, 2 * 801));
+  });
+
   test('every listed failure is kept past the cap, so a long list stays seen after a relaunch', () {
-    final listed = [for (var i = 0; i < 800; i++) 'new-$i'];
-    final store = _store()
-      ..markFailedRecordingsSeen([for (var i = 0; i < 800; i++) 'old-$i'])
-      ..markFailedRecordingsSeen(listed);
+    FailedRecordings list(Iterable<String> ids, {String owner = 'owner-a'}) => FailedRecordings(owner, [...ids]);
+    final old = list([for (var i = 0; i < 800; i++) 'old-$i']);
+    final listed = list([for (var i = 0; i < 800; i++) 'new-$i']);
+    final store = _store();
+    store
+      ..markFailedRecordingsSeen(old, session: store.session)
+      ..markFailedRecordingsSeen(listed, session: store.session);
     expect(store.hasUnseenFailedRecording(listed), isFalse);
     final relaunched = _store();
     expect(relaunched.hasUnseenFailedRecording(listed), isFalse);
-    expect(relaunched.hasUnseenFailedRecording(['old-799']), isFalse);
-    expect(relaunched.hasUnseenFailedRecording(['old-0']), isTrue, reason: 'older ids are capped');
+    expect(relaunched.hasUnseenFailedRecording(list(['old-799'])), isFalse);
+    expect(relaunched.hasUnseenFailedRecording(list(['old-0'])), isTrue, reason: 'older ids are capped');
+  });
+
+  test('an acknowledgment from an earlier session or another account is dropped', () {
+    final store = _store();
+    const shown = FailedRecordings('owner-a', ['a']);
+    final session = store.session;
+    store.reset();
+    store.markFailedRecordingsSeen(shown, session: session);
+    expect(store.hasUnseenFailedRecording(shown), isTrue, reason: 'signed out and in again since');
+    SharedPreferencesUtil().uid = 'owner-b';
+    store.markFailedRecordingsSeen(shown, session: store.session);
+    expect([...?saved('owner-a'), ...?saved('owner-b')], isEmpty);
+    SharedPreferencesUtil().uid = 'owner-a';
+    store.markFailedRecordingsSeen(shown, session: store.session);
+    expect(saved('owner-a'), ['a']);
   });
 }

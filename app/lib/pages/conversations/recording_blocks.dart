@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
+import 'package:crypto/crypto.dart';
+
+import 'package:omi/services/pending_work/pending_work_store.dart' show FailedRecordings;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -169,19 +174,34 @@ bool _ownerCanRetry(Wal w, String uid) {
   return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
 }
 
-final _retryableFailureIds = Expando<(int, String, List<String>)>();
+final _failedRecordings = Expando<(int, FailedRecordings)>();
+final _failedFileIds = Expando<(String, String)>();
 
-/// Ids of the failed recordings [uid] can retry: what the Settings dot points to and Activity log
-/// marks seen. Reads only the failures, and only after a recording changed.
-List<String> retryableFailureIds(WalDerivedViews views, String uid) {
-  final cached = _retryableFailureIds[views];
-  if (cached != null && cached.$1 == views.recordingRevision && cached.$2 == uid) return cached.$3;
+/// Names the file, not the recording: two files can share [Wal.id]. A file is stored under its
+/// basename ([Wal.getFilePath]); a row without one falls back to its generated name and file number.
+String _failedFileId(Wal w) {
+  final name = (w.filePath ?? '').isEmpty ? '${w.fileBasename}#${w.fileNum}' : w.fileBasename;
+  final known = _failedFileIds[w];
+  if (known != null && known.$1 == name) return known.$2;
+  final id = sha256.convert(utf8.encode(name)).toString();
+  _failedFileIds[w] = (name, id);
+  return id;
+}
+
+/// The failed recordings [uid] can retry: what the Settings dot points to and Activity log marks
+/// seen. Reads only the failures, and only after a recording changed.
+FailedRecordings failedRecordings(WalDerivedViews views, String uid) {
+  if (uid.isEmpty) return FailedRecordings.none;
+  final last = _failedRecordings[views];
+  final sameOwner = last != null && last.$2.owner == uid;
+  if (sameOwner && last.$1 == views.recordingRevision) return last.$2;
   final ids = [
     for (final w in views.retryable)
-      if (_ownerCanRetry(w, uid)) w.id,
+      if (_ownerCanRetry(w, uid)) _failedFileId(w),
   ];
-  _retryableFailureIds[views] = (views.recordingRevision, uid, ids);
-  return ids;
+  final failed = sameOwner && listEquals(last.$2.ids, ids) ? last.$2 : FailedRecordings(uid, ids);
+  _failedRecordings[views] = (views.recordingRevision, failed);
+  return failed;
 }
 
 /// The multi-file list and its details sheet share one set of Pending rows. Even a waiting

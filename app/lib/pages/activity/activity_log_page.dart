@@ -10,14 +10,12 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/http/api/conversations.dart' show ReprocessResult;
 import 'package:omi/backend/http/api/review.dart' as review_api;
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/pages/activity/change_batches.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
-import 'package:omi/pages/conversations/recording_blocks.dart' show retryableFailureIds;
 import 'package:omi/pages/conversations/widgets/capture_continuity_dogfood_banner.dart';
 import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -263,16 +261,6 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
         if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) _pendingWork.markFailedConversationsSeen(ids);
       });
     }
-    final sync = context.watch<SyncProvider?>();
-    final failedRecordings =
-        sync == null ? const <String>[] : retryableFailureIds(sync.derivedWals, SharedPreferencesUtil().uid);
-    if (!_loading && _pendingWork.hasUnseenFailedRecording(failedRecordings)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
-          _pendingWork.markFailedRecordingsSeen(failedRecordings);
-        }
-      });
-    }
     final processingCandidates = <ServerConversation>[
       ...search.where((conversation) => conversation.isAdmittedForTranscription),
       ...?provider?.processingConversations,
@@ -290,7 +278,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     final hasWaitingRecordings = context.select<UsageProvider?, bool>(ProcessingBacklogChoiceCard.hasContent);
     final hasHistory = hasWaitingRecordings ||
         processing.isNotEmpty ||
-        NeedsAttentionSection.hasContent(_pendingWork, sync, _captureMonitor, failures) ||
+        NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures) ||
         OnThisPhoneSection.hasContent(context.watch<LocalRecordingsProvider?>());
     final batches = batchChanges(_changes, partialFrom: _changesStoppedAt);
 
