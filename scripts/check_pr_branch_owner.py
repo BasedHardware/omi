@@ -30,7 +30,6 @@ import time
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
-ZERO_SHA = "0" * 40
 DEFAULT_BRANCHES = {"main", "master"}
 GH_TIMEOUT_S = 2.0
 OVERRIDE_ENV = "OMI_ALLOW_FOREIGN_PR_PUSH"
@@ -197,7 +196,11 @@ def main(argv: Sequence[str]) -> int:
             log_path = Path(common).resolve() / "omi-pr-owner-override.log"
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return check(remote_url, stdin_text, os.environ, log_path=log_path)
+    try:
+        return check(remote_url, stdin_text, os.environ, log_path=log_path)
+    except Exception as error:  # A guard bug must never lock a push out.
+        print(f"warning: PR owner guard failed ({error!r}); allowing the push.", file=sys.stderr)
+        return 0
 
 
 if __name__ == "__main__":

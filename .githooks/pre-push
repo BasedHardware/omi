@@ -8,18 +8,11 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 HOOK_NAME="$(basename "$0")"
 if [ "$HOOK_NAME" = "pre-push" ]; then
-  # One owner per open PR branch: refuse a push onto a queued, frozen or
-  # foreign-owned PR before the suite runs. The guard fails open without gh or
-  # network. Git's ref lines arrive once on stdin, so replay them to the suite.
-  PUSH_LINES="$(cat)"
-  if [ -f "$ROOT/scripts/check_pr_branch_owner.py" ] && command -v python3 >/dev/null 2>&1; then
-    printf '%s\n' "$PUSH_LINES" | python3 "$ROOT/scripts/check_pr_branch_owner.py" "$@"
-  fi
   if [ -x "$ROOT/scripts/pre-push-singleflight" ]; then
-    exec "$ROOT/scripts/pre-push-singleflight" "$@" <<<"$PUSH_LINES"
+    exec "$ROOT/scripts/pre-push-singleflight" "$@"
   fi
   # Older worktree branches may predate the single-flight wrapper even though
   # linked worktrees share this dispatcher. Keep their checked-in hook usable.
-  exec "$ROOT/scripts/pre-push" "$@" <<<"$PUSH_LINES"
+  exec "$ROOT/scripts/pre-push" "$@"
 fi
 exec "$ROOT/scripts/$HOOK_NAME" "$@"

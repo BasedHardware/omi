@@ -168,6 +168,24 @@ class Guard(unittest.TestCase):
         finally:
             guard.subprocess.run = original
 
+    def test_guard_crash_fails_open(self):
+        original = guard.check
+
+        def crash(*args, **kwargs):
+            raise RuntimeError("guard bug")
+
+        guard.check = crash
+        try:
+            stdin, sys.stdin = sys.stdin, io.StringIO(push_line("lane/x"))
+            stderr, sys.stderr = sys.stderr, io.StringIO()
+            try:
+                self.assertEqual(guard.main(["hook", "origin", REMOTE]), 0)
+                self.assertIn("allowing the push", sys.stderr.getvalue())
+            finally:
+                sys.stdin, sys.stderr = stdin, stderr
+        finally:
+            guard.check = original
+
     def test_hook_entry_point_fails_open_without_gh(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "PATH": directory}
@@ -180,6 +198,65 @@ class Guard(unittest.TestCase):
                 timeout=20,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class InstalledHook(unittest.TestCase):
+    """The hook `install-git-hooks.sh` writes must reach the guard and replay stdin."""
+
+    def test_installed_hook_runs_guard_then_suite(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            for rel in (
+                "scripts/install-git-hooks.sh",
+                "scripts/pre-push-singleflight",
+                "scripts/dev-harness/_resolve_python.sh",
+                "scripts/check_pr_branch_owner.py",
+            ):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes((repo_root / rel).read_bytes())
+            for rel in ("changed-files", "pre-commit", "pre-push", "pr-preflight"):
+                (root / "scripts" / rel).write_text("#!/usr/bin/env bash\n")
+            suite_stdin = Path(directory) / "suite-stdin"
+            runner = root / ".github/scripts/preflight_runner.py"
+            runner.parent.mkdir(parents=True)
+            runner.write_text(f"import sys\nopen({str(suite_stdin)!r}, 'w').write(sys.stdin.read())\n")
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text(f"#!/bin/sh\ncat <<'EOF'\n{answer(pr(queued=True))}\nEOF\n")
+            gh.chmod(0o755)
+            for path in (root / "scripts").iterdir():
+                path.chmod(0o755)
+
+            git_env = {
+                key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key not in guard.IDENTITY_ENVS
+            }
+            git_env.pop(guard.OVERRIDE_ENV, None)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
+            subprocess.run(["bash", "scripts/install-git-hooks.sh"], cwd=root, check=True, capture_output=True, env=git_env)
+            hook = root / ".git/hooks/pre-push"
+            env = {**git_env, "PATH": f"{bin_dir}{os.pathsep}{git_env['PATH']}", "PYTHON": sys.executable}
+
+            def push(branch, extra=None):
+                return subprocess.run(
+                    [str(hook), "origin", REMOTE],
+                    cwd=root,
+                    input=push_line(branch),
+                    capture_output=True,
+                    text=True,
+                    env={**env, **(extra or {})},
+                    timeout=30,
+                )
+
+            blocked = push("lane/x")
+            self.assertEqual(blocked.returncode, 1, blocked.stderr)
+            self.assertIn("merge queue", blocked.stderr)
+            self.assertFalse(suite_stdin.exists())
+
+            allowed = push("lane/x", {guard.OVERRIDE_ENV: "handoff agreed in SCA-1"})
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(suite_stdin.read_text(), push_line("lane/x"))
 
 
 if __name__ == "__main__":
