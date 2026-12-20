@@ -10,7 +10,7 @@ import yaml
 
 BACKEND = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND))
-from scripts.generate_batch_census_alerts import rules
+from scripts.generate_batch_census_alerts import age_rules, rules
 from scripts.queue_flow_rules import recording_rules
 
 
@@ -59,7 +59,9 @@ def fixture():
     }
     alerts.append(snapshot_alert)
     # Parse every generated Grafana expression as well as executing the replay.
-    other = [{'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules())]
+    other = [
+        {'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules() + age_rules())
+    ]
     groups = recording_rules()['spec']['groups'] + [{'name': 'grafana', 'rules': alerts + other}]
     # Two disjoint producers, one 1-second native drain per second and one
     # 10-second logged drain per second. The merged median lands on 1 second.
@@ -152,19 +154,34 @@ def fixture():
             ],
         },
         {
-            # Even a recent pass has positive age between scans. Live pending
-            # resets only on a nonpositive age, not on every new timestamp.
-            'interval': '1m',
-            'input_series': [{'series': snapshot_series, 'values': '0x9 599x6'}],
-            'alert_rule_test': [
-                {'eval_time': '15m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': []},
-                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]},
+            # One-second samples let the expression test inspect both sides
+            # of the exact 900-second comparison boundary.
+            'interval': '1s',
+            'input_series': [
+                {
+                    'series': snapshot_series,
+                    'values': '0+0x901',
+                }
             ],
-        },
-        {
-            'interval': '1m',
-            'input_series': [{'series': snapshot_series, 'values': '0x9 600x6'}],
-            'alert_rule_test': [{'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': []}],
+            'alert_rule_test': [
+                {
+                    'eval_time': '16m',
+                    'alertname': 'CensusSnapshotBlind',
+                    'exp_alerts': [{'exp_labels': {}}],
+                },
+            ],
+            'promql_expr_test': [
+                {
+                    'eval_time': '15m',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [],
+                },
+                {
+                    'eval_time': '15m1s',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [{'labels': '{}', 'value': 901}],
+                },
+            ],
         },
     ]
     return {'groups': groups}, {

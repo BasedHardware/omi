@@ -698,11 +698,13 @@ def _rendered_rules():
 def test_checked_in_alert_export_matches_the_registry():
     module = _rendered_rules()
     split = json.loads((MONITORING / 'alerts/batch-census.json').read_text())
+    ages = json.loads((MONITORING / 'alerts/batch-census-age.json').read_text())
+    assert ages == module.age_rules()
     combined = json.loads((MONITORING / 'alert-rules.json').read_text())
 
     assert {rule['uid']: rule for rule in split} == {rule['uid']: rule for rule in module.rules()}
     by_uid = {rule['uid']: rule for rule in combined}
-    for rule in split:
+    for rule in split + ages:
         assert by_uid[rule['uid']] == rule
 
 
@@ -715,33 +717,33 @@ def test_snapshot_migration_preserves_live_condition_and_pending():
     assert rule['data'][0]['model']['expr'] == (
         f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{module.CENSUS})) or vector(1e9)'
     )
-    assert rule['data'][1]['model']['expression'] == '$A > 0'
-    assert rule['for'] == '15m' and rule['isPaused'] is False
-    assert rule['labels']['severity'] == 'critical'
-    assert rule['labels']['tier'] == 'page'
-    assert rule['labels']['audience'] == 'human'
-    assert rule['labels']['owner'] == 'batch-pipeline'
-    assert rule['notification_settings'] == {
-        'receiver': 'Omi - Services Alerting (Telegram)',
-        'group_by': ['alertname'],
-        'group_wait': '30s',
-        'group_interval': '5m',
-        'repeat_interval': '4h',
-        'mute_time_intervals': [],
-    }
+    assert rule['data'][1]['model']['expression'] == '$A > 900'
+    assert rule['for'] == '0s' and rule['isPaused'] is False
+    assert rule['labels']['severity'] == 'warning'
+    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+    assert rule['labels']['owner'] == 'goal-pipeline'
+    assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert rule['notification_settings']['group_wait'] == '30s'
+    assert rule['notification_settings']['group_interval'] == '1h'
+    assert rule['notification_settings']['repeat_interval'] == '24h'
+    assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
     assert 'paging_target' not in rule['labels']
 
 
 def test_all_live_age_alarms_keep_their_hold_and_read_directly():
     module = _rendered_rules()
-    ages = {r['uid']: r for r in module.rules() if r['uid'].startswith('omi-census-age-')}
+    ages = {r['uid']: r for r in module.age_rules()}
     assert len(ages) == 27 and ages.keys() == module.reviewed().keys()
+    assert sum(r['labels']['tier'] == 'page' for r in ages.values()) == 12
     for rule in ages.values():
         node = rule['data'][0]
         assert rule['isPaused'] is False and rule['for'] == '10m'
         assert rule['noDataState'] == 'OK' and rule['execErrState'] == 'KeepLast'
         assert node['datasourceUid'] == node['model']['datasource']['uid'] == 'gmp-cloud-run'
         assert node['model']['expr'].count(module.CENSUS[:-1] + ',machine=') == 4
+        human = rule['labels']['tier'] == 'page'
+        assert rule['labels']['audience'] == ('human' if human else 'agent')
+        assert rule['notification_settings']['mute_time_intervals'] == ([] if human else ['omi-tier-silent'])
 
 
 def test_alert_uids_fit_grafana_and_name_their_identity():
@@ -750,19 +752,13 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['labels']['component'] == 'queue-flow':
-            receiver = (
-                'Omi - Goal Pipeline (Telegram)'
-                if rule['uid'] in module.QUEUE_SILENT_UIDS
-                else (
-                    'Omi - Queue flow phone wake'
-                    if rule['labels']['severity'] == 'critical'
-                    else 'Omi - Goal Pipeline (Telegram)'
-                )
-            )
+        if rule['labels']['component'] == 'queue-flow' and rule['labels']['tier'] == 'page':
+            receiver = 'Omi - Queue flow phone wake'
         else:
             receiver = 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['receiver'] == receiver
+        if rule['labels']['tier'] == 'agent':
+            assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent'], rule['uid']
 
 
 def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
@@ -793,7 +789,7 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
         assert labels['tier'] == labels['audience'] == 'agent'
         assert labels['severity'] == 'warning'
         assert 'paging_target' not in labels
-        assert settings['receiver'] == 'Omi - Goal Pipeline (Telegram)'
+        assert settings['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert settings['mute_time_intervals'] == ['omi-tier-silent']
         assert rule['annotations']['owner'] == 'Pipeline'
         assert rule['annotations']['review_by'] == module.QUEUE_SILENT_REVIEW_BY
@@ -815,6 +811,8 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
                 parse_events(payload, now, publisher=QUEUE_PUBLISHER)
 
     blind = by_uid[module.SNAPSHOT_BLIND_UID]
+    assert blind['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert blind['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
     assert blind['notification_settings']['receiver'] != QUEUE_PAGE_RECEIVER
     assert 'paging_target' not in blind['labels']
     assert module.SNAPSHOT_BLIND_UID not in {route_uid for route_uid, _ in QUEUE_ROUTES}

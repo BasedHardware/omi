@@ -47,7 +47,13 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
 
       return decoded is List && !decoded.any(invalid) ? _Decoded([], null) : _Decoded([], 'invalid_schema');
     }
-    if (kind == 'ring_custody') return _decodeRingReferences(decoded);
+    if (kind == 'ring_custody') {
+      if (name.startsWith('legacy_receipts_') &&
+          (name.endsWith('.json') || name.endsWith('.json.tmp') || name.endsWith('.json.recovery.tmp'))) {
+        return _decodeLegacyReceipts(decoded);
+      }
+      return _decodeRingReferences(decoded);
+    }
     if (kind == 'boot_journal') {
       if (decoded is! List) return _Decoded([], 'invalid_schema');
       final events = <Map<String, Object?>>[];
@@ -238,6 +244,39 @@ class RecordingInventoryPreferences {
     }
     return true;
   }
+}
+
+// CV1 without a ring ID stores fingerprint receipts alongside checkpoints.
+// Even expired or foreign receipts count as references during orphan scans.
+_Decoded _decodeLegacyReceipts(Object? root) {
+  Never invalid() => throw const FormatException('unsupported legacy receipt schema');
+  if (root is! Map ||
+      root.keys.any((k) => !const {'version', 'device', 'owner', 'receipts'}.contains(k)) ||
+      root['version'] != LegacyRingReceipts.fileVersion ||
+      root['device'] is! String ||
+      (root['device'] as String).isEmpty ||
+      root['owner'] is! String ||
+      (root['owner'] as String).isEmpty ||
+      root['receipts'] is! List) {
+    invalid();
+  }
+  final rows = <RecordingInventoryRow>[];
+  const fields = {'file', 'bytes', 'frames', 'sha256', 'created', 'start', 'count', 'fps'};
+  for (final raw in root['receipts'] as List) {
+    final receipt = LegacyRingReceipt.fromJson(raw);
+    if (raw is! Map || raw.keys.any((k) => !fields.contains(k)) || receipt == null || receipt.bytes < 0) {
+      invalid();
+    }
+    rows.add(RecordingInventoryRow(
+        status: 'unknown',
+        captureSeconds: null,
+        audioSeconds: null,
+        indexBytes: 0,
+        disk: true,
+        filePath: receipt.file,
+        owner: root['owner'] as String));
+  }
+  return _Decoded(rows, null);
 }
 
 _Decoded _decodeRingReferences(Object? decoded) {

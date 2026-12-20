@@ -14,7 +14,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts import census_age_readers
+from scripts import census_age_retirement
 from scripts.alert_backtest import evaluate, seconds
 from scripts.monitoring_gmp_shadow import (
     GRAFANA_LOCAL_URL,
@@ -203,7 +203,7 @@ def main():
     live = live_rules(json.loads(args.live.read_text()))
     candidate = index_rules(json.loads((MONITORING / 'alert-rules.json').read_text()))
     schedule = json.loads(args.schedule.read_text())
-    ages = census_age_readers.reviewed().keys()
+    ages = census_age_retirement.reviewed().keys()
     if candidate.keys() != baseline.keys() | ages:
         parser.error('expected the original UID set plus the active census age rules')
     changed = [uid for uid, r in candidate.items() if uid in ages or r['data'] != baseline[uid]['data']]

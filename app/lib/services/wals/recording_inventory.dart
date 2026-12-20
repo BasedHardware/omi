@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
+import 'package:omi/services/wals/legacy_ring_receipts.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/batch_recording.dart';
 
@@ -445,6 +446,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
   }
 
+  const ringSources = {
+    'pendant_ring_custody': 'ring_custody',
+    'pendant_ring_custody.quarantine': 'ring_quarantine',
+  };
   for (var i = 0; i < roots.length; i++) {
     final files = <File>[];
     Future<void> reduce(List<File> batch) async {
@@ -463,7 +468,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           continue;
         }
         final name = path.basename(entry.path);
-        final kind = path.basename(path.dirname(entry.path)) == 'pendant_ring_custody' ? 'ring_custody' : _kind(name);
+        final kind = ringSources[path.basename(path.dirname(entry.path))] ?? _kind(name);
         final key = path.normalize(entry.path);
         final modified = stat.modified.microsecondsSinceEpoch, changed = stat.changed.microsecondsSinceEpoch;
         final value = kind == null
@@ -496,7 +501,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           continue;
         }
         if (entry is File && addToBatch(entry)) await drainBatch();
-        if (entry is Directory && path.basename(entry.path) == 'pendant_ring_custody') {
+        if (entry is Directory && ringSources.containsKey(path.basename(entry.path))) {
           await stamp(entry);
           await for (final receipt in entry.list(followLinks: false)) {
             if (receipt is File) {
@@ -616,6 +621,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           receiptScanErrors++;
         }
         result = _Decoded([], null);
+      } else if (meta.kind == 'ring_quarantine') {
+        // A torn record may be the only reference to audio. Fence the archive
+        // and withhold reclaim without interpreting any bytes as custody proof.
+        result = _Decoded([], 'unresolved_quarantine');
       } else if (meta.kind == 'sqlite_companion') {
         // Stamp only. A WAL-mode commit can change just the -wal file.
         result = _Decoded([], null);

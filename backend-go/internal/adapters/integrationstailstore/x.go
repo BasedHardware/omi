@@ -18,16 +18,9 @@ import (
 const stateKey = "x_oauth_state:"
 
 func validDest(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || len(s) > 2048 || strings.ContainsAny(s, "\r\n\t\x00\v\f") {
-		return false
-	}
-	switch u.Scheme {
-	case "omi", "omi-computer", "omi-computer-dev", "https", "http":
-		return true
-	}
-	return false
+	return s == "omi://x/callback" || s == "omi-computer://x/callback" || s == "omi-computer-dev://x/callback"
 }
+
 func random(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)

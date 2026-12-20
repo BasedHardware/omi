@@ -1326,3 +1326,17 @@ async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(
     page = record_partial.page_content(parent['partial_run'])
     assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
     assert pending(source)['state'] == 'record_pending'
+
+
+async def test_paused_partial_counts_only_canonical_coordinator(source, audio, monkeypatch):
+    from database import record_pause_custody as custody
+
+    monkeypatch.setattr(custody, '_submit', lambda fn, *args: fn(*args))
+    source[1].rows[ROW][custody.EXPOSED] = True
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    assert source[1].rows[ROW][custody.SEALED]
+    await audio.drain()
+    await audio.drain()
+    assert pending(source)[custody.OUTCOME] == 'python_fallback_fresh'
+    assert sum(custody.OUTCOME in row for row in source[1].rows.values()) == 1

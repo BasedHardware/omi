@@ -272,7 +272,7 @@ def test_listen_pusher_wire_contract_unavailable_explicit_parakeet_routes_to_mod
 def test_listen_pusher_wire_contract_reconnect_replays_one_durable_finalization(
     client, test_uid, monkeypatch, fake_firestore
 ):
-    """A lost pusher transport replays exactly the same durable request on reconnect."""
+    """Reconnect preserves the durable request and drops the initial rollover's Flex hint."""
 
     async def disconnect_then_ack(peer, frame, websocket):
         if frame.connection == 1:
@@ -302,15 +302,15 @@ def test_listen_pusher_wire_contract_reconnect_replays_one_durable_finalization(
                 finalizations = pusher.wait_for_frames(PUSHER_PROCESS_CONVERSATION, 2)
                 pusher.wait_for_finalization_actions(2)
 
-                # The second observed finalization is a protocol replay, not a new
-                # lifecycle/fanout.  Its durable identity must be byte-for-byte the
-                # same logical request across the real session reconnect.
+                # Only the initial silence rollover can opt into background notes.
+                # Reconnect uses realtime routing with the same job and generation.
                 first, replay = finalizations
                 frame_types = [frame.header_type for frame in pusher.frames]
                 assert frame_types.index(PUSHER_TRANSCRIPT) < frame_types.index(PUSHER_PROCESS_CONVERSATION)
                 _assert_durable_finalization_identity(first.payload, session['conversation_id'])
                 assert replay.connection == 2
-                assert replay.payload == first.payload
+                assert first.payload['background_rollover'] is True
+                assert replay.payload == {k: v for k, v in first.payload.items() if k != 'background_rollover'}
                 jobs, checks = _split_finalization_jobs(fake_firestore, test_uid)
                 assert any(check['conversation_id'] == session['conversation_id'] for check in checks)
                 owner_checks = [check for check in checks if check['conversation_id'] == session['conversation_id']]

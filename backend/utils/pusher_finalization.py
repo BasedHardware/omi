@@ -78,6 +78,7 @@ async def process_conversation_task(
     client_kind: str = 'unknown',
     finalization_result_protocol: int = FINALIZATION_RESULT_PROTOCOL_LEGACY,
     *,
+    background_rollover: bool = False,
     on_result: Callable[[Dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
     """Process a leased conversation job and send a minimal result to listen.
@@ -247,6 +248,7 @@ async def process_conversation_task(
                 finalization_job_id=job_id,
                 dispatch_generation=generation,
                 lease_epoch=lease_epoch,
+                background_structure=background_rollover and not byok_keys,
                 # A retryable app-delivery failure classifies transient: drop it
                 # on exactly the attempt where it would otherwise dead-letter.
                 final_attempt=_attempt_is_terminal(attempt_count, TRANSIENT_PROCESSING_FAILURE),

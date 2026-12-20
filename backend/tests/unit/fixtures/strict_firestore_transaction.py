@@ -153,6 +153,17 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['stripe_checkout_state'],
+                ['subscription', 'stripe_checkout_state'],
+                [
+                    'record_background_stt_exposed',
+                    'record_background_stt_late',
+                    'deleted',
+                    'discarded',
+                    'record_lane_owner',
+                    'record_audio_closed',
+                    'record_audio_partial',
+                ],
                 ['processing_tier'],
                 ['deleted'],
                 ['subscription'],
@@ -195,6 +206,12 @@ class StrictFirestoreDocument:
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
+                [
+                    'uses_custom_stt',
+                    'private_cloud_sync_enabled',
+                    'data_protection_level',
+                    'retained_without_transcription_at',
+                ],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',

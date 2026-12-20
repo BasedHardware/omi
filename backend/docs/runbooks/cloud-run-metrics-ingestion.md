@@ -63,7 +63,7 @@ read-only credential through the approved environment injection for
 `MONITOR_GRAFANA_TOKEN`. Keep exports private.
 
 ```bash
-git show 56d9db9bab98:backend/charts/monitoring/alert-rules.json > before.json
+git show d2865759207e:backend/charts/monitoring/alert-rules.json > before.json
 python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
   --live live.json --schedule schedule.json --start 1797382800 --end 1797469200
 python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
@@ -89,15 +89,21 @@ Compare instance eviction, NoData alerts, live state history and delivery
 separately. This replay estimates condition and hold transitions and cannot
 certify those Grafana behaviors.
 
-#### Dec 19 release hold
+#### Dec 20 release hold
 
-Keep both exporters at 120s. The Dec 18 grouped export had 277 rules, including
-27 active census age rules, 12 page and 15 agent. The draft moves those 27
-in place with unchanged UIDs, 10m holds, thresholds and routes. Compare each
-live definition with the reviewed preimage from `e94f1d96ee20` before applying.
-The 31 source definitions absent from that live export need separate approval
-before any full import. Refresh the live inventory and include independent
-changes on main.
+Keep both exporters at 120s. Use the Dec 20 release at `d2865759207e`
+(run 50580272644) as the reference for the 33 census definitions. Refresh
+the live inventory before replay and check for intervening approvals.
+Require all 33 routes to match. Only input A of the two blind rules should
+change, as described below. The census scope selects 30 generated rules and
+three named warnings. It must leave all 27 age rules untouched.
+
+Only the full cutover includes `alerts/batch-census-age.json`. Check all 27
+live age definitions against the reviewed hashes from `e94f1d96ee20` before
+changing their queries. Keep their UIDs, 10m holds, thresholds and routes
+(12 human pages and 15 muted agent rules). The `result_ready` annotation
+reflects the registry's `provider_intent.settled_at` clock. Check real inputs
+before zero fallback on every evaluation. Never pause the age rules.
 
 On Dec 19 the live `omi-device-wedge-count-cap-prom` and
 `omi-device-wal-backlog-over-cap-prom` rules were configured to page humans.
@@ -135,14 +141,17 @@ failure and acceptance increases were 4.083/45.349 locally and 4/47.436 on
 GMP. These fall on opposite sides of 8.64%. Changing the threshold would
 hide a measurement difference.
 
-The live snapshot condition is **age > 0 for 15m**. A new timestamp that
-still has positive age does not reset pending. Keep that behavior during
-migration. Retain the critical human page to `Omi - Services Alerting (Telegram)`,
-owner `batch-pipeline`, 30s wait, 5m grouping and 4h repeat. SCA-2119 owns
-the separate info contact and age > 900s with zero pending. Preserve the
-contact checks and incident recorder. If Pipeline changes the live route or
-timing first, stop, get explicit joint acceptance, update the candidate and
-replay the new live policy. Never restore a stale policy over a later approval.
+Keep `omi-census-snapshot-blind` active at **age > 900s with zero pending**.
+The direct query scopes the same age calculation to backend-sync. Missing
+input still returns 1e9. Retain the Goal Pipeline agent warning on the shared
+`Omi - Services Alerting (Telegram)` receiver with `omi-tier-silent`, 30s wait,
+1h grouping and 24h repeat. Verify a firing remains silent without Bark
+and record the incident separately. A definition match cannot prove delivery.
+
+For `omi-census-stocks-blind`, keep the unmuted critical human page, 30s wait,
+5m grouping and 4h repeat. The accepted same-pass count correction changes
+input A only. Keep `$A > 0` for 15m and Alerting on missing input. Verify
+the stocks page with an independent human delivery receipt.
 
 Both worker deployments and Cloud Run `backend-integration` had
 `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off` on Dec 19. The promotion scan
@@ -167,7 +176,7 @@ families crossed the doubling and 100/s filters. Compare 2h rates and their
 Require a completed scheduled pass with count, oldest age (including the
 documented −1 sentinel) and an observation timestamp equal to the winning
 snapshot on that replica. A failed sample can retain a recent reading from
-an earlier pass. Confirm the stricter same-pass check with Owners. SCA-9670
+an earlier pass. SCA-9670
 owns the failed aggregations for `batch:committed`,
 `batch:ready_runnable` and `batch_projection:completed`. A fresh snapshot
 alone is insufficient. Keep the companion alarm for a fresh lifecycle leg
@@ -176,15 +185,12 @@ Reconcile the other differences and replacement probe semantics separately.
 
 ### 3. Move readers with both copies still serving
 
-1. Verify the existing SCA-2119 silent contact and Multica incident path,
-   including no Bark wake for snapshot loss. Verify the separate stocks
-   page and normal human delivery paths. Require a completed scheduled
+1. Verify snapshot silence, no Bark wake and the SCA-2119 incident record.
+   Verify stocks and both device pages independently. Require a completed scheduled
    census with 61/61 fresh keys, units, oldest ages and observation clocks,
    snapshot age below 900 seconds and per-stock observations below 1800.
    Test loss and recovery on isolated fixtures. Verify all 27 age rules remain
    active on the same UIDs. Never pause or retire them during this cutover.
-   Require independent receipts for the live human page and staged silent
-   contact. Verifying that contact does not authorize switching the rule.
 2. Use the protected `grafana_dashboard_provisioning.yml` production writer
    on reviewed main with `alert_scope=all`, `scope=full` only after approving
    the full diff. Preserve its backups. Read back split/combined UIDs, both
@@ -226,8 +232,11 @@ can persist through retention. Record revisions, timestamps and readbacks.
 
 ### Rollback at any failed gate
 
-Before removal restore changed reader definitions and recording rules from
-the private backups, respecting provenance. After removal first restore both
+Use the private backups as comparison evidence. For Grafana, submit a
+reviewed forward fix on main that preserves #29363's retirement exclusion,
+the released routes and provenance. The workflow rejects `restore` for
+`alert_scope=all`. Use `alert_operation=apply` on the reviewed fix and
+verify the affected definitions. After removal first restore both
 exporters from the saved deployed revisions using the authorized Helm rollback
 path or the exact archived charts and values. Restore the previous scrape
 configuration with a reviewed stack render retaining PVCs, replica count,

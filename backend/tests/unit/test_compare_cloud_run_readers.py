@@ -47,7 +47,7 @@ def test_chat_comparison_warms_pending_and_preserves_live_phase():
 def test_live_policy_drift_rejected_before_queries():
     rule = RULES['omi-census-snapshot-blind']
     with pytest.raises(replay.Unproven, match='policy drift'):
-        replay.compare(dict(rule, **{'for': '0s'}), rule, 0, 600, 60, 0)
+        replay.compare(dict(rule, **{'for': '15m'}), rule, 0, 600, 60, 0)
 
 
 def test_proxy_empty_result_is_not_a_transport_error(monkeypatch):
@@ -66,10 +66,19 @@ def test_proxy_empty_result_is_not_a_transport_error(monkeypatch):
         replay.read_frames(node, range(0, 60, 60))
 
 
+def test_snapshot_fires_immediately_above_900_and_recovers_on_a_recent_pass():
+    rule = RULES['omi-census-snapshot-blind']
+    ages = {0: {(): [900]}, 60: {(): [901]}, 120: {(): [1]}}
+    rows = list(replay.decisions(rule, range(0, 121, 60), lambda node, ticks: ages))
+    assert not rows[0]['firing'] and not rows[0]['pending']
+    assert rows[1]['firing'] == {()}
+    assert rows[2]['recovered'] == {()}
+
+
 def test_snapshot_route_drift_still_blocks_matching_decisions():
     rule = RULES['omi-census-snapshot-blind']
     old = dict(rule, notification_settings=dict(rule['notification_settings'], receiver='live page'))
-    row = replay.compare(old, rule, 0, 120, 60, 0, lambda node, ticks: {t: {(): [1]} for t in ticks})
+    row = replay.compare(old, rule, 0, 120, 60, 0, lambda node, ticks: {t: {(): [901]} for t in ticks})
     assert row['route_diff'] and not row['firing_diff']
     assert row['before_firing'] == row['after_firing'] == 3
 
@@ -120,7 +129,7 @@ def test_idle_null_matrix_names_failed_chunk_without_reporting_parity(monkeypatc
 def test_control_probes_keep_the_actual_scopes_and_missing_numerators():
     selected = {uid: replay.selectors(r) for uid, r in RULES.items() if replay.selectors(r)}
     assert len(selected) == 11 + 27
-    for uid in replay.census_age_readers.reviewed():
+    for uid in replay.census_age_retirement.reviewed():
         (expr,) = selected[uid]
         assert 'or vector' not in expr and ' < 1800' in expr
     assert all('project_id="based-hardware"' in expr for exprs in selected.values() for expr in exprs)
@@ -173,7 +182,7 @@ def test_chat_reports_both_directions_even_when_firing_totals_match():
 def test_missing_or_paused_age_reader_blocks_removal(tmp_path, monkeypatch, capsys, present):
     uid = 'omi-slo-chat-critical'
     age = 'omi-census-age-test'
-    monkeypatch.setattr(replay.census_age_readers, 'reviewed', lambda: {age: 'reviewed'})
+    monkeypatch.setattr(replay.census_age_retirement, 'reviewed', lambda: {age: 'reviewed'})
     rule = RULES[uid]
     baseline = dict(rule, data=[])
     live = [rule, {'uid': age, 'isPaused': True}] if present else [rule]

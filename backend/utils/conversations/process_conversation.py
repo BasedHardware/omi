@@ -11,7 +11,8 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import PROCESS_CONTEXT
+from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT
+from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
 import time
@@ -96,7 +97,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
-from utils.llm.finalization_notes_operation import notes_input_revision
+from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
@@ -814,7 +815,17 @@ def _get_structured_steps(
                 **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
-            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
+            with (
+                notes_input_revision(getattr(main_conv, 'sync_content_revision', None)),
+                structure_flex.notes_scope(
+                    uid,
+                    getattr(main_conv, 'finished_at', None),
+                    trigger,
+                    outbox=ACCEPT_CONTEXT.get() is not None,
+                    waited=live_recap or user_kept or full_v3_notes,
+                    single_dispatch=notes_operation_active(),
+                ),
+            ):
                 if async_notes:
                     structured = yield from llm_input_dedupe.notes_steps(
                         uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
@@ -3146,11 +3157,9 @@ def _process_conversation_steps(
     # Paid unlimited plans and LLM BYOK stay allowed — this is not the
     # #10962 blanket skip that removed summaries for every custom-STT user.
     #
-    # Funded budget denial already returned above, preserving raw capture and
-    # any display projection. Regular conversations
-    # never consult this gate — they are already bounded by STT credits at
-    # listen connect. Keep that contract at the call site so a stubbed/truthy
-    # helper cannot abort memory/task/goal fan-out.
+    # Funded budget denial already returned above. Regular conversations never consult this gate (STT credits bound
+    # them at listen connect); keep that contract at the call site so a stubbed/truthy helper cannot abort fan-out.
+    # A denied custom-STT row is stored completed and transcript-only, so an admitted `processing` row never strands.
     custom_stt = bool(getattr(conversation, 'uses_custom_stt', False))
     source_token = getattr(getattr(conversation, 'source', None), 'value', getattr(conversation, 'source', None))
     if custom_stt and should_skip_omi_paid_postprocessing(
@@ -3163,13 +3172,15 @@ def _process_conversation_steps(
             uid,
             getattr(conversation, 'id', '?'),
         )
-        if isinstance(conversation, Conversation):
-            try:
-                conversation.status = ConversationStatus.completed
-            except Exception:
-                pass
-        report_persistence(False)
-        return cast(Conversation, conversation)
+        conversation = cast(Conversation, conversation)
+        conversation.status = ConversationStatus.completed
+        if not (conversation.structured.title or '').strip():
+            conversation.structured = build_deferred_structured(conversation)
+        payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+        payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+        persisted = persist_with_fences(payload)
+        report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return conversation
 
     yield
     require_request_budget()

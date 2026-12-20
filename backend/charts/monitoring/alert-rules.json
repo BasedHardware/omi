@@ -32259,7 +32259,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "$A > 0",
+          "expression": "$A > 900",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "refId": "B",
@@ -32313,7 +32313,7 @@
     "updated": "2026-11-14T00:00:00Z",
     "noDataState": "Alerting",
     "execErrState": "KeepLast",
-    "for": "15m",
+    "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.",
@@ -32322,17 +32322,18 @@
       "verification": "Open https://monitor.omi.me/d/omi-batch-stuck-census; compare omi_batch_pipeline_census_registered_stocks with the number of states reporting a fresh observation. Check the scheduled batch-stock-census run and its logs.",
       "safe_next_action": "Fix the census sample (scheduler invocation, Firestore index, query error) before routing the missing stock through a manual count. Never widen the alarm instead of restoring the sample.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline"
     },
     "labels": {
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "batch-pipeline"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
@@ -32341,9 +32342,11 @@
         "alertname"
       ],
       "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -33792,14 +33795,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -33921,14 +33926,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34050,14 +34057,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34179,14 +34188,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34308,14 +34319,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34437,14 +34450,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34568,7 +34583,7 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
@@ -34699,14 +34714,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34828,14 +34845,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34959,7 +34978,7 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
@@ -35090,14 +35109,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35219,14 +35240,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35348,14 +35371,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35477,14 +35502,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35606,14 +35633,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35735,14 +35764,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35864,14 +35895,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35993,14 +36026,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36122,14 +36157,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36251,14 +36288,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36382,7 +36421,7 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
@@ -36513,14 +36552,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36642,14 +36683,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36771,14 +36814,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36902,7 +36947,7 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
@@ -37033,14 +37078,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -37162,14 +37209,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -38390,7 +38439,7 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
@@ -39380,14 +39429,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39538,14 +39589,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39696,14 +39749,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },

@@ -470,13 +470,26 @@ def l1_input(uid: str, conversation: Any, inputs: Any, *, db_client: Any = None)
     # A display translation can land after extraction. Neither the L1 prompt
     # nor quote/subject binding consumes it. Prove the previous, untranslated
     # input exactly without changing any stored keys or the source segments.
-    if saved and not matched and 'prefix' in inputs and 'segments' in inputs and memory_model_call_reuse_enabled():
+    if 'prefix' in inputs and 'segments' in inputs:
         segments = inputs['segments']
-        if any(getattr(segment, 'translations', None) for segment in segments):
+        if not saved:
+            outcome = 'no_checkpoint'
+        elif matched:
+            outcome = 'exact_checkpoint'
+        elif not memory_model_call_reuse_enabled():
+            outcome = 'disabled'
+        elif not any(getattr(segment, 'translations', None) for segment in segments):
+            outcome = 'no_translation'
+        else:
             original = {**inputs, 'segments': [s.model_copy(update={'translations': []}) for s in segments]}
-            if saved == fingerprint('l1', original):
-                memory_call_reuse.SKIPPED.labels('memory-l1', 'translations_added').inc()
-                matched = True
+            # A compatible key-mode change must not defeat a translation-only
+            # match. Apply exactly the same compatibility rules as above.
+            original_digest = fingerprint('l1', original)
+            matched = _matches(saved, 'l1', original, original_digest)
+            outcome = 'input_changed'
+            if matched:
+                outcome = 'reused' if saved == original_digest else 'compatible_reuse'
+        memory_call_reuse.record('memory-l1', outcome)
     if matched:
         SKIPPED.labels(feature='l1').inc()
     else:

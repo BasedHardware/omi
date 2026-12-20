@@ -323,8 +323,8 @@ class PlanTests(unittest.TestCase):
             ".github/workflows/backend-unit-tests.yml",
             ".github/actions/ci-tier/merge_group_fast_lane.py",
             # Unit tests read these, and no workflow contract selects them.
-            ".github/scripts/deploy_diarizer_batch.py",
-            ".github/workflows/gcp_backend.yml",
+            ".github/scripts/provision_grafana_dashboards.py",
+            ".github/workflows/gcp_storage_lifecycle.yml",
         ):
             with self.subTest(path=path):
                 values = self.fast_lane_plan([chart, path])
@@ -339,6 +339,10 @@ class PlanTests(unittest.TestCase):
             ".github/checks-manifest.yaml",
             ".github/ci-budget.yaml",
             ".github/firestore-collection-budgets.json",
+            # ci_file_readers_* contracts select every unit test that reads these.
+            ".github/scripts/deploy_diarizer_batch.py",
+            ".github/workflows/backend-emulator-proofs.yml",
+            ".github/workflows/gcp_backend.yml",
         ):
             with self.subTest(path=path):
                 values = self.fast_lane_plan(["backend/charts/pusher/values.yaml", path])

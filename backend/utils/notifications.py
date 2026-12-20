@@ -307,18 +307,20 @@ def _send_to_user(
     try:
         response = _send_messages(messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
-
-        # Remove invalid tokens in bulk
-        if invalid_tokens:
-            notification_db.remove_bulk_tokens(invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
-
-        logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
-        return success_count
-
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
         return 0
+
+    # Token cleanup failure must not turn delivered messages into a reported failure.
+    if invalid_tokens:
+        try:
+            notification_db.remove_bulk_tokens(invalid_tokens)
+            _emit_tokens_invalidated(user_id, len(invalid_tokens))
+        except Exception as e:
+            logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
+
+    logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
+    return success_count
 
 
 async def _send_to_user_async(
@@ -363,21 +365,23 @@ async def _send_to_user_async(
         for token in tokens
     ]
 
-    success_count = 0
     try:
         response = await run_blocking(postprocess_executor, _send_messages, messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
-
-        if invalid_tokens:
-            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
-
-        logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
-        return success_count
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
-        # Token cleanup failure must not erase provider receipts already read.
-        return success_count
+        return 0
+
+    # Token cleanup failure must not erase provider receipts already read.
+    if invalid_tokens:
+        try:
+            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
+            _emit_tokens_invalidated(user_id, len(invalid_tokens))
+        except Exception as e:
+            logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
+
+    logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
+    return success_count
 
 
 def send_notification(

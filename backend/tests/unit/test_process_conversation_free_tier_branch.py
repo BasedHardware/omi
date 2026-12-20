@@ -1240,3 +1240,34 @@ def test_silent_backfill_budget_denial_cannot_persist_a_title_only_success(monke
         pc.process_conversation('uid', 'en', _existing_desktop(), trigger=pc.ProcessingTrigger.SILENT_BACKFILL)
     assert payloads == []
     spies['get_structured'].assert_not_called()
+
+
+def test_custom_stt_exhausted_budget_persists_completed_transcript_row(monkeypatch, pc):
+    """An admitted `processing` row must be stored completed, with no model work or derived effects."""
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['should_defer'].return_value = False
+    monkeypatch.setattr(pc, 'should_skip_omi_paid_postprocessing', lambda *a, **kw: True)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    persisted, disposition = [], []
+    conversation = _desktop_custom_stt().model_copy(
+        update={'status': ConversationStatus.processing, 'structured': Structured()}
+    )
+    result = pc.process_conversation(
+        'uid',
+        'en',
+        conversation,
+        persistence_observer=persisted.append,
+        derived_effects_disposition_observer=disposition.append,
+    )
+    assert result.status == ConversationStatus.completed
+    assert persisted == [True]
+    assert disposition == [pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS]
+    (payload,) = payloads
+    assert payload['status'] == ConversationStatus.completed
+    assert payload['structured']['title'] == 'Hello from the desktop capture'
+    assert payload['transcript_segments'][0]['text'] == 'Hello from the desktop capture'
+    assert payload[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
+    for spy in spies.values():
+        if spy is not spies['should_defer']:
+            spy.assert_not_called()

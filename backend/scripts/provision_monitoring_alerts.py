@@ -6,7 +6,8 @@ notification timing. Runtime IDs and update timestamps are not configuration.
 
 ``--scope`` narrows a production dispatch to one reviewed subset from
 ``backend/charts/monitoring/provisioning-scopes.json``. The census scope also
-backs up and pauses its reviewed historical age UIDs after replacement readback.
+backs up and reconciles only its selected rules; historical age rules remain
+outside its write scope.
 """
 
 from __future__ import annotations
@@ -27,10 +28,10 @@ from pathlib import Path
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import census_age_readers  # noqa: E402
+from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
-    CONTACT_POINTS_PATH,
     CENSUS_INFO_UID,
+    CONTACT_POINTS_PATH,
     POLICIES_PATH,
     REDIS_PAGER_UID,
     REDIS_CONTACT_UID,
@@ -40,7 +41,6 @@ from scripts.redis_pager_route import (  # noqa: E402
     QUEUE_PUBLISH_PATH,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
-    census_info_contact_error,
     queue_contact_error,
     TELEGRAM_RECEIVER as RECEIVER,
     redis_contact_error,
@@ -616,7 +616,11 @@ def reconcile(
             ) or (before['data'][1:] != after['data'][1:]):
                 raise ValueError(f'{uid}: live snapshot policy changed, reconcile with Pipeline before applying')
         if uid.startswith('omi-census-age-') and comparable(live[uid]) != comparable(bulk_desired[uid]):
-            if not census_age_readers.matches(live[uid], comparable) or bulk_desired[uid]['isPaused']:
+            if (
+                live[uid].get('isPaused') is not False
+                or bulk_desired[uid]['isPaused']
+                or not census_age_retirement.matches(live[uid], comparable)
+            ):
                 raise ValueError(f'{uid}: expected an active reviewed census age reader')
     needs_canaries = any(rule.get('execErrState') == 'KeepLast' for rule in bulk_desired.values())
     canary_source = canary_rules if canary_rules is not None else desired
@@ -639,9 +643,6 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
-    if CENSUS_INFO_UID in bulk_desired:
-        if error := census_info_contact_error(contacts):
-            raise ValueError(error)
     queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
     desired_phone_uids = {
         uid

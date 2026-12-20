@@ -13,12 +13,14 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 from config.batch_census import ENTRIES, CensusEntry
 from config.queue_flow import HOLDS
-from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
-from scripts.census_age_readers import reviewed
+from paging.queue_routes import QUEUE_SILENT_UIDS
+from scripts.census_age_retirement import reviewed
+from scripts.redis_pager_route import TELEGRAM_RECEIVER
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
 SPLIT_PATH = MONITORING / 'alerts' / 'batch-census.json'
+AGE_PATH = MONITORING / 'alerts' / 'batch-census-age.json'
 COMBINED_PATH = MONITORING / 'alert-rules.json'
 FOLDER_UID = 'betdycdziadc0e'
 RULE_GROUP = 'Batch stuck-state census'
@@ -32,6 +34,7 @@ CENSUS = (
     'job="omi-cloud-run-application-metrics",namespace="backend-sync"}'
 )
 FRESH_SECONDS = 1800
+SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
 QUEUE_SILENT_REVIEW_BY = '2026-12-23'
@@ -202,7 +205,7 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
+def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m') -> dict:
     return {
         'uid': uid,
         'orgID': 1,
@@ -210,11 +213,11 @@ def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
         'ruleGroup': RULE_GROUP,
         'title': title,
         'condition': 'C',
-        'data': [_query('A', expr), _math('B', '$A > 0'), _reduce('C', 'B')],
+        'data': [_query('A', expr), _math('B', f'$A > {threshold}'), _reduce('C', 'B')],
         'updated': '2026-11-14T00:00:00Z',
         'noDataState': 'Alerting',
         'execErrState': 'KeepLast',
-        'for': '15m',
+        'for': pending,
         'keep_firing_for': '0s',
         'annotations': {
             'summary': summary,
@@ -288,7 +291,7 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
                 ),
             )
             rule['notification_settings'].update(
-                receiver=QUEUE_OWNER_RECEIVER,
+                receiver=TELEGRAM_RECEIVER,
                 group_wait='5m',
                 group_interval='1h',
                 repeat_interval='24h',
@@ -298,20 +301,15 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
             rule['labels']['paging_target'] = 'prod-queue-flow'
             rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
     else:
-        rule['notification_settings']['receiver'] = 'Omi - Goal Pipeline (Telegram)'
+        rule['notification_settings']['receiver'] = TELEGRAM_RECEIVER
         rule['notification_settings'].update(
-            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=[]
+            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=['omi-tier-silent']
         )
     return rule
 
 
-def rules() -> list[dict]:
-    descriptions = {
-        'no-drain': 'Rows arrived but no row finished within the drain window.',
-        'growth': 'Runnable net admissions in 24 hours exceed the absolute and relative floors.',
-        'waste': 'Over half the visits made no progress in 6 hours, across at least 20 visits.',
-        'silence': 'No input or fresh depth sample in twice the drain window.',
-    }
+def age_rules() -> list[dict]:
+    """Full migration only. The released census scope excludes these readers."""
     # Account deletion has its own queue deadline. Preserve exactly the
     # deployed age readers, including their original UIDs and page tiers.
     rendered = [
@@ -321,6 +319,17 @@ def rules() -> list[dict]:
     ]
     if {rule['uid'] for rule in rendered} != reviewed().keys():
         raise ValueError('census age readers differ from the reviewed live set')
+    return rendered
+
+
+def rules() -> list[dict]:
+    descriptions = {
+        'no-drain': 'Rows arrived but no row finished within the drain window.',
+        'growth': 'Runnable net admissions in 24 hours exceed the absolute and relative floors.',
+        'waste': 'Over half the visits made no progress in 6 hours, across at least 20 visits.',
+        'silence': 'No input or fresh depth sample in twice the drain window.',
+    }
+    rendered = []
     for kind, threshold, owner, critical, names, expr in flow_alerts():
         suffix = '-page' if critical else ''
         uid = f'omi-flow-{kind}-{threshold}{suffix}'
@@ -434,18 +443,27 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
-    # Join both operands to the same completed pass. An ungrouped count
-    # can't subtract from a labeled gauge. Missing inputs must reach Alerting.
-    newest = f'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})'
-    # Keep the live age > 0 and 15m pending together during the reader migration.
-    # SCA-2119 owns the separate 900s / zero-pending change after delivery proof.
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',
         f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})) or vector(1e9)',
         'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
+        threshold=SNAPSHOT_FRESH_SECONDS,
+        pending='0s',
+    )
+    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+    snapshot_blind['annotations'].update(owner='Pipeline')
+    snapshot_blind['notification_settings'].update(
+        receiver=TELEGRAM_RECEIVER,
+        group_wait='30s',
+        group_interval='1h',
+        repeat_interval='24h',
+        mute_time_intervals=['omi-tier-silent'],
     )
     rendered.append(snapshot_blind)
+    # Join both operands to the same completed pass. An ungrouped count
+    # can't subtract from a labeled gauge. Missing inputs must reach Alerting.
+    newest = f'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})'
     # A partial export can have a current clock without a usable stock.
     # publish() retains a failed stock's previous readings on the same
     # replica. Require its observation clock to equal the winning pass.
@@ -473,14 +491,14 @@ def render() -> str:
 
 
 def check() -> int:
-    expected = {rule['uid']: rule for rule in rules()}
-    split = {rule['uid']: rule for rule in json.loads(SPLIT_PATH.read_text())}
+    expected = {rule['uid']: rule for rule in rules() + age_rules()}
     combined = {rule['uid']: rule for rule in json.loads(COMBINED_PATH.read_text())}
     problems = []
     if json.loads(RECORDING_PATH.read_text()) != recording_rules():
         problems.append('queue-flow recording rules differ')
-    if split != expected:
-        problems.append(f'{SPLIT_PATH.relative_to(ROOT)} does not match the registry')
+    for path, generated in ((SPLIT_PATH, rules()), (AGE_PATH, age_rules())):
+        if json.loads(path.read_text()) != generated:
+            problems.append(f'{path.relative_to(ROOT)} does not match the registry')
     missing = [uid for uid in expected if uid not in combined]
     different = [uid for uid in expected if uid in combined and combined[uid] != expected[uid]]
     if missing:
@@ -501,10 +519,11 @@ RECORDING_PATH = MONITORING / 'queue-flow/recording-rules.json'
 def write() -> int:
     RECORDING_PATH.write_text(json.dumps(recording_rules(), indent=2) + '\n')
     SPLIT_PATH.write_text(render())
+    AGE_PATH.write_text(json.dumps(age_rules(), indent=2, ensure_ascii=False) + '\n')
     from scripts.provision_monitoring_alerts import regenerate_export
 
     regenerate_export(COMBINED_PATH)
-    print(f'Regenerated {len(rules())} census alert rules and the combined export')
+    print(f'Regenerated {len(rules())} scoped and {len(age_rules())} age census alert rules and the combined export')
     return 0
 
 

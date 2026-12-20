@@ -162,6 +162,7 @@ actor APIClient {
     requireAuth: Bool = true,
     customBaseURL: String? = nil,
     includeBYOK: Bool = true,
+    recordingDetailOpen: Bool = false,
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> T {
@@ -193,6 +194,9 @@ actor APIClient {
       requireAuth: requireAuth,
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: authOwnerId)
+    if recordingDetailOpen {
+      request.setValue("1", forHTTPHeaderField: "X-Omi-Recording-Detail")
+    }
     try validateExpectedOwner(authPolicy)
 
     return try await performRequest(
@@ -938,7 +942,8 @@ extension APIClient {
     id: String,
     includeDiscarded: Bool? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
-    polling: Bool = false
+    polling: Bool = false,
+    userOpen: Bool = false
   ) async throws -> ServerConversation {
     var queryItems =
       includeDiscarded.map {
@@ -948,6 +953,7 @@ extension APIClient {
     return try await get(
       "v1/conversations/\(id)",
       queryItems: queryItems,
+      recordingDetailOpen: userOpen && !polling,
       authorizationSnapshot: authorizationSnapshot)
   }
 

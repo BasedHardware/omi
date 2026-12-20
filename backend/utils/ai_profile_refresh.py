@@ -45,6 +45,7 @@ from models.knowledge_ledger_policy import is_prompt_memory_visible
 from utils.executors import postprocess_executor, submit_with_context
 from utils.generated_compute import generated_compute_allowed
 from utils.llm import ai_user_profile as profile_llm
+from utils.llm import background_flex
 from utils.memory.memory_service import MemoryService
 from utils.observability.ai_profile import SOURCE_FENCE_RETRY_EXHAUSTED
 
@@ -367,7 +368,9 @@ def schedule_refresh(
         if not _automatic_slots.acquire(blocking=False):
             return False  # Busy: the next trigger retries.
         try:
-            submit_with_context(postprocess_executor, _run_scheduled, uid, effect_source)
+            # A finalizer's memory Flex scope must not reach the profile job (it shares the memories lane).
+            with background_flex.cleared():
+                submit_with_context(postprocess_executor, _run_scheduled, uid, effect_source)
         except Exception:
             _automatic_slots.release()
             raise
