@@ -1156,8 +1156,7 @@ void main() {
       expect(events, ['end_forwarded']);
     });
 
-    test(
-        'battery-RC4 SCA-9445: a reconnect across the debounce parks on the first live mark; every frame stays in order',
+    test('battery-RC4 SCA-9445: a silent reconnect parks before the first live mark and preserves frame order',
         () async {
       final park = world.controller.lockedUplinkParkForTesting;
       final emitted = <int>[];
@@ -1217,14 +1216,17 @@ void main() {
         effectiveCaps: RingProtocol.capRingId,
       );
       addTearDown(() => PendantRingCustody.shared.endConnection(pendant.id, 2));
+      await world.settle();
+      expect(park.parked, isFalse, reason: 'the new connection still needs live persistence');
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 2, true);
+      await world.settle();
+      expect(park.parked, isTrue, reason: 'silence can delay the next live mark indefinitely');
+      expect(world.controller.transcriptServiceReady, isFalse);
       await world.elapse(const Duration(seconds: 1));
-      expect(park.parked, isFalse, reason: 'reconnected, but no live mark has proved custody yet');
       PendantRingCustody.shared
           .observeLiveMark(pendant.id, 2, const LiveMarkNotification(ringId: 42, ringSeq: 11, liveIndex: 0)); // 32 s
       await world.settle();
-      expect(park.parked, isTrue, reason: 'parks on the mark at 32 s, not at the 60 s recheck');
-      expect(world.controller.transcriptServiceReady, isFalse);
+      expect(park.interval, 1, reason: 'the first mark does not start a second park');
 
       emitId(200);
       await world.settle();
@@ -1236,16 +1238,15 @@ void main() {
       expect(ids, emitted, reason: 'every frame once, in arrival order, across park entry and exit');
     });
 
-    test('F4: refuses to park without active pendant ring custody and unparks if custody breaks', () async {
+    test('battery-RC4 F4: re-enabling live custody parks in silence and broken custody unparks on the next frame',
+        () async {
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
       await world.elapse(LockedUplinkPark.debounce);
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.noDurableCustody);
 
-      // A mark after re-enabling custody can park, and broken custody unparks on the next frame.
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
-      PendantRingCustody.shared.notifyCustodyProgress(pendant.id);
       await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
 
@@ -1253,6 +1254,41 @@ void main() {
       emitSequentialAudio(1);
       await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+    });
+
+    test('battery-RC4 a mismatched ring must recover before live persistence can park the uplink', () async {
+      final park = world.controller.lockedUplinkParkForTesting;
+      final custody = PendantRingCustody.shared;
+      custody.noteMismatch(pendant.id, 1);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      custody.setLivePersistEnabled(pendant.id, 1, true);
+      await world.settle();
+      expect(park.parked, isFalse);
+      expect(park.blocker, LockedUplinkParkBlocker.noDurableCustody);
+
+      custody.noteInfo(
+        pendant.id,
+        1,
+        RingInfo(readSeq: 0, writeSeq: 0, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 43),
+      );
+      await world.settle();
+      expect(park.parked, isTrue);
+    });
+
+    test('battery-RC4 rollback waits for the next recheck when live custody returns in silence', () async {
+      LockedParkV2.disabledForTesting = true;
+      addTearDown(() => LockedParkV2.disabledForTesting = null);
+      final park = world.controller.lockedUplinkParkForTesting;
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isFalse);
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
+      await world.settle();
+      expect(park.parked, isFalse);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isTrue);
     });
 
     test('F1: sustained WAL refusals across a long (>5 s) reconnect replay every frame in FIFO order', () async {

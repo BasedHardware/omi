@@ -412,7 +412,7 @@ class CaptureController extends ChangeNotifier
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
-  late final void Function(String deviceId) _ringCustodyListener = _onRingCustodyProgress;
+  late final void Function() _removeRingCustodyListeners;
   bool _ringCustodyCheckQueued = false;
   _NativeParkRetryKey? _nativeParkRetryKey;
 
@@ -3420,7 +3420,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
-    PendantRingCustody.shared.removeProgressListener(_ringCustodyListener);
+    _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;
     if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
       coordinator.holdsBacklogForParkedUplink = null;
