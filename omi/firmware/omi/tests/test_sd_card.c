@@ -405,6 +405,10 @@ static void test_clear_rotates_ids(void)
     CHECK(clear_ring_internal(false) == 0);
     CHECK(ring_state.ring_id != old_id);
     CHECK(ring_data_id != old_data_id);
+    sd_write_blocked = true;
+    writing_error_counter = 6;
+    CHECK(clear_ring_internal(false) == 0);
+    CHECK(!sd_write_blocked && writing_error_counter == 0);
     CHECK(advance_read_seq_internal(0, old_id, true) == -ESTALE);
     CHECK(advance_read_seq_internal(5, old_id, true) == -ESTALE);
     printf("clear_rotates ok\n");

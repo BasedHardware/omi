@@ -1117,7 +1117,13 @@ static int clear_ring_internal(bool sync_requested)
         return ret;
     }
 
-    return commit_ring_state(&next, new_data_id, true);
+    ret = commit_ring_state(&next, new_data_id, true);
+    if (ret == 0) {
+        /* The clear committed metadata and reset seq space: retry writes. */
+        sd_write_blocked = false;
+        writing_error_counter = 0;
+    }
+    return ret;
 }
 
 static int read_packets_internal_guarded(uint64_t start_seq,

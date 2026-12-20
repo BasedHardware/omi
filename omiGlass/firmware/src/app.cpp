@@ -263,7 +263,8 @@ void exitPowerSave()
 
 void enableLightSleep()
 {
-    if (!lightSleepEnabled) {
+    // Light sleep would freeze the OTA task's Wi-Fi and HTTP mid-download.
+    if (!lightSleepEnabled || ota_is_busy()) {
         return;
     }
 
