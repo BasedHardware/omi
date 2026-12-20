@@ -1,0 +1,49 @@
+[
+  {
+    "name": "leading_and_interleaved_empty",
+    "producer": "listen",
+    "sample_rate": 16000,
+    "events": [["empty", 1000.0], ["audio", 1000.010], ["empty", 1000.030], ["audio", 1000.050]],
+    "frames": [
+      {"sequence": 0, "start": 1000.0, "samples": 0, "gap_before": false},
+      {"sequence": 1, "start": 1000.0, "samples": 320, "gap_before": false},
+      {"sequence": 2, "start": 1000.02, "samples": 0, "gap_before": false},
+      {"sequence": 3, "start": 1000.02, "samples": 320, "gap_before": false}
+    ],
+    "samples": 640,
+    "gaps": 2,
+    "spans": [{"start": 1000.0, "offset": 0, "samples": 640}],
+    "unrepaired_frame": {"index": 2, "start": 1000.030}
+  },
+  {
+    "name": "leading_empty_preserves_late_audio_anchor",
+    "producer": "listen",
+    "sample_rate": 16000,
+    "events": [["empty", 1000.0], ["audio", 1002.010]],
+    "frames": [
+      {"sequence": 0, "start": 1000.0, "samples": 0, "gap_before": false},
+      {"sequence": 1, "start": 1001.99, "samples": 320, "gap_before": true}
+    ],
+    "samples": 320,
+    "gaps": 2,
+    "spans": [{"start": 1001.99, "offset": 0, "samples": 320}]
+  },
+  {
+    "name": "arrival_burst_preserves_genuine_gap",
+    "producer": "pusher",
+    "sample_rate": 16000,
+    "events": [["audio", 1000.0], ["audio", 1000.005], ["audio", 1003.01]],
+    "frames": [
+      {"sequence": 0, "start": 1000.0, "samples": 160, "gap_before": false},
+      {"sequence": 1, "start": 1000.01, "samples": 160, "gap_before": false},
+      {"sequence": 2, "start": 1003.01, "samples": 160, "gap_before": true}
+    ],
+    "samples": 480,
+    "gaps": 1,
+    "spans": [
+      {"start": 1000.0, "offset": 0, "samples": 320},
+      {"start": 1003.01, "offset": 320, "samples": 160}
+    ],
+    "unrepaired_frame": {"index": 1, "start": 1000.005}
+  }
+]
