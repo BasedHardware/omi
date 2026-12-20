@@ -34,6 +34,11 @@ loki_anchors:
       memory: 128Mi
 
 loki:
+  # Loki's own info lines (query stats, table and stream housekeeping) go to stderr, which
+  # GKE stores at ERROR: about 0.7 GiB/day of Cloud Logging with no reader (SCA-3664).
+  # Warnings and errors still log; rollback is log_level: info.
+  server:
+    log_level: warn
   schemaConfig:
     configs:
       - from: "2024-04-01"

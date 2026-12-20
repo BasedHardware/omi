@@ -198,12 +198,14 @@ extension AppState {
   func loadConversationDetail(
     _ conversation: ServerConversation,
     polling: Bool = false,
+    userOpen: Bool = false,
     onCached: ((ServerConversation) -> Void)? = nil
   ) async -> ServerConversation {
     (try? await conversationRepository.detail(
       id: conversation.id,
       seed: conversation,
       polling: polling,
+      userOpen: userOpen,
       onCached: onCached
     )) ?? conversation
   }

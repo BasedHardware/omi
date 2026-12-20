@@ -910,6 +910,15 @@ def test_worker_silence_disposition_flag_renders_explicitly(enabled):
     assert env['BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED'] == str(enabled).lower()
 
 
+@pytest.mark.parametrize('arguments,expected', [((), 'true'), (('--set', 'worker.splitLoggingEnabled=false'), 'false')])
+def test_worker_split_logging_kill_switch_renders(arguments, expected):
+    result = render(*enabled_arguments(), *arguments)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_WORKER_SPLIT_LOGGING_ENABLED'] == expected
+
+
 def test_worker_validation_disposition_kill_switch_renders_false():
     result = render(*enabled_arguments(), '--set', 'worker.workerValidationDispositionEnabled=false')
     assert result.returncode == 0, result.stderr

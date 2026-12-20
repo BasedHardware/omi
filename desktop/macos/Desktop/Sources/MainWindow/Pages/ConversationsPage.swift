@@ -45,6 +45,7 @@ struct ConversationsPage: View {
   @ObservedObject private var failurePlacement = HomeFailurePlacementStore.shared
   @ObservedObject private var placementAuth = AuthState.shared
   @Binding var selectedConversation: ServerConversation?
+  @State private var userOpenedID: String?
   var brainDestination: MemoryHubDestination? = nil
   var onSelectBrainDestination: ((MemoryHubDestination) -> Void)? = nil
   /// Where the open detail was opened from. Back returns there and names it.
@@ -236,6 +237,7 @@ struct ConversationsPage: View {
       // after AppState and the repository reset.
       .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
         SiriPendingConversationSearch.clear()
+        userOpenedID = nil
         selectedConversation = nil
         searchQuery = ""
         searchResults = []
@@ -341,11 +343,12 @@ struct ConversationsPage: View {
             }
           }
         },
+        userOpen: userOpenedID == selected.id,
         initialCaptureMomentTimestamp: initialCaptureMomentTimestamp,
         onCaptureFocusResolved: onCaptureFocusResolved,
         onDiscussInChat: selected.source == .omi ? { onDiscussInChat?(selected) } : nil,
         onOpenLinkedTask: onOpenLinkedTask,
-        onOpenConversation: { selectedConversation = $0 },
+        onOpenConversation: openFromUserAction,
         onCaptureGroupChanged: {
           // The list refresh is AppState's; an open search holds its own results.
           if !searchQuery.isEmpty { performSearch(query: searchQuery) }
@@ -366,8 +369,14 @@ struct ConversationsPage: View {
     returnsToOrigin ? (detailOrigin?.title ?? "Conversations") : "Conversations"
   }
 
+  private func openFromUserAction(_ row: ServerConversation) {
+    userOpenedID = row.id
+    selectedConversation = row
+  }
+
   /// Back from the detail: to the page it was opened from, else to the list.
   private func closeDetail() {
+    userOpenedID = nil
     selectedConversation = nil
     if returnsToOrigin, let detailOrigin {
       onSelectBrainDestination?(detailOrigin)
@@ -377,6 +386,7 @@ struct ConversationsPage: View {
   /// Re-clicking the Conversations chip: close any open detail, then clear the search.
   private func returnToList() {
     if selectedConversation != nil {
+      userOpenedID = nil
       selectedConversation = nil
     } else if !searchQuery.isEmpty {
       searchQuery = ""
@@ -391,6 +401,7 @@ struct ConversationsPage: View {
   private func handleAutomationOpenConversation(conversationId: String) {
 
     func present(_ conversation: ServerConversation) {
+      userOpenedID = nil
       selectedConversation = conversation
     }
 
@@ -605,7 +616,7 @@ struct ConversationsPage: View {
       else { return }
       automation.prepareCitationFocus(
         conversationId: conversationID, transcriptSegmentIds: fact.sourceSegmentIDs)
-      selectedConversation = conversation
+      openFromUserAction(conversation)
     } catch {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
       OmiToastCenter.shared.notice(
@@ -769,7 +780,7 @@ struct ConversationsPage: View {
             isCompactView: isCompactView,
             onSelect: { conversation in
               AnalyticsManager.shared.memoryListItemClicked(conversationId: conversation.id)
-              selectedConversation = conversation
+              openFromUserAction(conversation)
             },
             onRefresh: {
               Task {
@@ -859,7 +870,7 @@ struct ConversationsPage: View {
               resultIndex: visibleSearchResults.firstIndex(where: { $0.id == conversation.id }),
               searchIsActive: true
             )
-            selectedConversation = conversation
+            openFromUserAction(conversation)
           },
           folders: appState.folders,
           onMoveToFolder: { conversationId, folderId in
