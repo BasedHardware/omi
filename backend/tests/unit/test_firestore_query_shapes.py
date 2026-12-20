@@ -597,6 +597,9 @@ def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(
     exempt = {
         ('batch_pipeline_prod_results', 'projection'),
         ('transcript_parts', 'blob'),
+        ('raw_live_routes', 'bucket'),
+        ('raw_live_routes', 'path'),
+        ('raw_live_routes', 'receipt'),
         *_JOB_EXEMPTIONS,
         *_CONVERSATION_PAYLOAD_EXEMPTIONS,
     }

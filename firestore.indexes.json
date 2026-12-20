@@ -7508,6 +7508,11 @@
     },
     {
       "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "ledger_expires_at",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
       "fieldPath": "actual_model_version",
       "ttl": false,
       "indexes": []
@@ -7977,6 +7982,24 @@
     {
       "collectionGroup": "conversations",
       "fieldPath": "owner_recognition_diagnostics",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "raw_live_routes",
+      "fieldPath": "bucket",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "raw_live_routes",
+      "fieldPath": "path",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "raw_live_routes",
+      "fieldPath": "receipt",
       "ttl": false,
       "indexes": []
     },
