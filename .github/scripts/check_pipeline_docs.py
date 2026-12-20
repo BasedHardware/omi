@@ -267,8 +267,8 @@ def repo_root() -> Path:
 def main(argv: list[str] | None = None) -> int:
     del argv
     root = repo_root()
-    if not (root / TOPIC_DIR).is_dir():
-        print(f"pipeline docs: {TOPIC_DIR} is not checked out (sparse checkout); skipped")
+    if not (root / TOPIC_DIR).is_dir() or not fully_checked_out(root):
+        print(f"pipeline docs: {TOPIC_DIR} is not fully checked out (sparse checkout); skipped")
         return 0
     errors = check(root)
     if errors:
@@ -280,6 +280,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"pipeline docs: index {size} bytes (cap {INDEX_BUDGET[1]}), {len(TOPIC_BUDGETS)} topic docs within budget")
     print(f"pipeline docs: least headroom {tightest_headroom(root)}")
     return 0
+
+
+def fully_checked_out(root: Path) -> bool:
+    """A sparse fast-tier checkout materializes only changed docs; Hygiene's full tree checks the rest."""
+    out = subprocess.run(
+        ["git", "ls-files", "-t", "--", INDEX, TOPIC_DIR], cwd=root, capture_output=True, text=True, check=True
+    ).stdout
+    return not any(line.startswith("S ") for line in out.splitlines())
 
 
 def tightest_headroom(root: Path) -> str:

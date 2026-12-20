@@ -92,6 +92,14 @@ class PipelineDocsTests(unittest.TestCase):
         size = len(CLEAN_TOPIC.encode())
         self.assertOneError(f"{size} bytes exceeds budget of 100 by {size - 100}")
 
+    def test_sparse_checkout_with_unmaterialized_docs_is_not_fully_checked_out(self) -> None:
+        """Stage 1 fast preflights materialize only changed paths; the check must skip, not fail."""
+        self.fx.errors()
+        self.assertTrue(docs.fully_checked_out(self.fx.root))
+        _git(self.fx.root, "update-index", "--skip-worktree", docs.INDEX)
+        (self.fx.root / docs.INDEX).unlink()
+        self.assertFalse(docs.fully_checked_out(self.fx.root))
+
     def test_success_names_the_topic_with_least_headroom(self) -> None:
         """#29304: a 253-byte overage surfaced only after main moved; show the margin up front."""
         docs.TOPIC_BUDGETS["live.md"] = (50, 1_000)
