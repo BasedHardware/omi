@@ -45,7 +45,7 @@ func TestAPIDGrantContract(t *testing.T) {
 	}
 	check := func(path, query string, upload bool) {
 		for _, table := range apidTables(query) {
-			if !grants[table] && !(upload && uploadOnly[table]) {
+			if !grants[table] && (!upload || !uploadOnly[table]) {
 				t.Errorf("%s references %s without a declared apid grant; check deploy/apid/sql/apid-reader-grants.sql", path, table)
 			}
 		}
@@ -143,7 +143,7 @@ func apidTables(query string) []string {
 	}
 	var tables []string
 	for _, m := range apidRelation.FindAllStringSubmatch(query, -1) {
-		for _, name := range strings.Split(m[2], ",") {
+		for name := range strings.SplitSeq(m[2], ",") {
 			name = strings.TrimSpace(name)
 			name = name[strings.LastIndex(name, ".")+1:]
 			if !skip[name] {
@@ -155,8 +155,8 @@ func apidTables(query string) []string {
 }
 
 func TestAPIDTables(t *testing.T) {
-	query := `WITH c AS MATERIALIZED (SELECT * FROM session_chunks)
- SELECT * FROM c JOIN queue_tenants ON true WHERE EXISTS (
+	query := `WITH c AS MATERIALIZED (SELECT 1 FROM session_chunks)
+ SELECT 1 FROM c JOIN queue_tenants ON true WHERE EXISTS (
  SELECT FROM session_owner_privacy,session_privacy_refresh,
  new_upload_table,session_publication_targets(clock_timestamp(), 0))`
 	want := []string{"session_chunks", "queue_tenants", "session_owner_privacy", "session_privacy_refresh", "new_upload_table"}
