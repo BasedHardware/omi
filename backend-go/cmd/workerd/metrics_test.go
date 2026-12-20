@@ -78,8 +78,7 @@ func TestMetricsScrapeCountsJobsWithNoHandler(t *testing.T) {
 func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
 	t.Parallel()
 	registry := prometheus.NewRegistry()
-	custody := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_custody_failures_total",
-		Help: "External Go Batch custody failures observed by workerd."}, []string{"reason"})
+	_, custody := registerCustodyMetrics(registry, nil)
 	custody.WithLabelValues("epoch_sealed").Inc()
 	stranded := strandedCollector{
 		count:  prometheus.NewDesc("omi_queue_stranded_jobs", "Due jobs this replica cannot claim.", nil, nil),
@@ -89,10 +88,17 @@ func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
 			return 0, 0, ctx.Err()
 		},
 	}
-	registry.MustRegister(custody, stranded, newCustodyCollector(nil, nil))
+	registry.MustRegister(stranded)
 	body := scrape(t, metricsHandler(registry))
-	if !strings.Contains(body, `omi_go_batch_custody_failures_total{reason="epoch_sealed"} 1`) {
-		t.Fatalf("custody counter missing after a database timeout:\n%s", body)
+	for _, want := range []string{
+		`omi_go_batch_custody_failures_total{reason="epoch_sealed"} 1`,
+		`omi_go_batch_custody_failures_total{reason="receipt_conflict"} 0`,
+		`omi_go_batch_custody_failures_total{reason="seal_error"} 0`,
+		`omi_go_batch_custody_failures_total{reason="sealed_receipts_error"} 0`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("custody counter missing after a database timeout: %q", want)
+		}
 	}
 	for _, absent := range []string{"omi_queue_stranded_jobs ", "omi_go_batch_paid_unprocessed_owners_over_24h "} {
 		if strings.Contains(body, absent) {

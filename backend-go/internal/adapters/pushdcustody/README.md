@@ -24,11 +24,15 @@ call this writer belong to the session engine and are not here.
 
 ## Failed erasure and restart
 
-When a matching tombstone and audio job authorize cleanup, pushd records the
-exact bucket, path, generation, media route and conversation under
-`custody_erase_owners/{uid}/pending_custody_erases/{hash}`. This server-side
-row survives deletion of the user subtree. Its key covers the bucket, path
-and generation. It contains no audio. No discovery, backfill or migration of
+| Firestore path | Stored data and lifetime |
+| --- | --- |
+| `custody_erase_owners/{uid}` | Parent path outside `users/{uid}`. Pushd addresses the subcollection directly and creates no parent document. Python uses the same path for transactional reads. |
+| `custody_erase_owners/{uid}/pending_custody_erases/{hash}` | Pushd records the bucket, path, generation, media route and conversation for one authorized erase. The key hashes the bucket, path and generation. The row contains no audio and survives user subtree deletion. |
+
+Storage and Privacy have yet to confirm the registry classes for both paths
+and who settles outstanding generations after an account wipe blocks pushd.
+Expiring a pending row by age would remove the publication check below
+while the object could still exist. No discovery, backfill or migration of
 earlier test rows runs here.
 
 Staging checks the owner, hold, tombstone, audio job and media route. Before publishing a new receipt, Go and
