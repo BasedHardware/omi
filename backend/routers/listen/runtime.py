@@ -457,25 +457,15 @@ class ListenSessionRuntime:
             self._routing_cohort = RoutingCohort(arm)
 
     def _record_session_transcript_outcome(self) -> None:
-        """Emit omi_live_session_transcript_outcome_total exactly once per session.
+        """Count outcomes once per socket at teardown after STT initialization.
 
-        Session-end seam: _teardown_components reaches this on every disconnect
-        path after STT initialization (the run() finally). Limitations, on
-        purpose: (1) sessions that fail admission/_bootstrap or crash before
-        the supervisor starts never tear down and are not counted — the same
-        seam the existing LiveSTTAttempt terminal uses; (2) the unit is one
-        accepted backend-STT WebSocket, so a client that reconnects mid
-        conversation counts once per socket: the runtime cannot see the prior
-        socket's transcripts without cross-connection state, and each
-        transcript-less reconnect is itself a user-felt failure. Custom-STT
-        sessions are skipped: their transcripts are the client's own.
+        Pre-supervisor failures never reach teardown. Each reconnect stands alone,
+        since it cannot see the previous socket's transcripts. Custom STT is client
+        owned and LEP1 batch sessions report only transport outcomes.
         """
-
         if getattr(self, '_session_transcript_outcome_recorded', False):
             return
         self._session_transcript_outcome_recorded = True
-        # getattr: harness-constructed runtimes may predate this field; a real
-        # session always sets it in __init__ and defaults to counting.
         if getattr(self, 'use_custom_stt', False):
             return
         edge = getattr(self.request, 'listen_edge', False)
