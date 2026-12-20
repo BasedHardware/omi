@@ -2564,6 +2564,88 @@ def test_shopify_replacement_preserves_paid_year_and_stops_renewal(lane, monkeyp
         assert lane.current.cancel_at_period_end is True
 
 
+@pytest.mark.parametrize(
+    ('outcome', 'location', 'discount'),
+    [
+        (outcome, 'subscription', {'coupon': CODE_YEAR_DISCOUNT['coupon']})
+        for outcome in ('confirmed', 'later_end', 'early_end', 'renewing', 'shortened', 'coupon_missing')
+    ]
+    + [('unresolved', 'item', {'discount': 'di_year'})]
+    + [
+        ('confirmed', location, discount)
+        for location in ('phase', 'item')
+        for discount in (
+            {'coupon': CODE_YEAR_DISCOUNT['coupon']},
+            {'promotion_code': {'id': 'promo_year', 'coupon': CODE_YEAR_DISCOUNT['coupon']['id']}},
+            {'discount': CODE_YEAR_DISCOUNT},
+        )
+    ],
+)
+def test_checkout_uses_verified_prepaid_schedule_before_cancel_at_is_set(
+    lane, monkeypatch, outcome, location, discount
+):
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-year')
+    incoming = event(EVENTS[1], 'active')['data']['object']
+    incoming.update(created=10, cancel_at_period_end=False)
+    year = event(EVENTS[1], 'trialing', sub_id='sub-year')['data']['object']
+    year.update(
+        created=5,
+        discount=CODE_YEAR_DISCOUNT if location == 'subscription' else None,
+        schedule='sched_year',
+        cancel_at_period_end=False,
+        cancel_at=None,
+    )
+    rows = {'sub-year': year, 'sub-current': incoming}
+    current = {'start_date': NOW - 100, 'end_date': NOW + 100}
+    prepaid = {
+        'start_date': current['end_date'],
+        'end_date': CODE_YEAR_END,
+        'items': [{'price': 'price_year'}],
+    }
+    target = prepaid['items'][0] if location == 'item' else prepaid
+    target['discounts'] = [discount]
+    if outcome == 'early_end':
+        prepaid['end_date'] -= DAY
+    if outcome == 'later_end':
+        prepaid['end_date'] += DAY
+    writes = []
+
+    def modify(sid, **params):
+        writes.append((sid, params['end_behavior']))
+        final = dict(prepaid)
+        if outcome == 'shortened':
+            final['end_date'] -= DAY
+        if outcome == 'coupon_missing':
+            final['discounts'] = []
+        return {'end_behavior': 'release' if outcome == 'renewing' else 'cancel', 'phases': [current, final]}
+
+    monkeypatch.setattr(
+        stripe.Subscription, 'retrieve', lambda sid: stripe.Subscription.construct_from(rows[sid], 'fixture')
+    )
+    monkeypatch.setattr(stripe.SubscriptionSchedule, 'retrieve', lambda sid, **kwargs: {'phases': [current, prepaid]})
+    monkeypatch.setattr(stripe.SubscriptionSchedule, 'modify', modify)
+
+    response = _post_webhook()
+
+    if outcome == 'unresolved':
+        assert response.status_code == 503
+        assert not writes
+        assert 'stripe_cancel' not in _call_names(lane)
+        assert 'write' not in _call_names(lane)
+        return
+    assert writes == ([] if outcome == 'early_end' else [('sched_year', 'cancel')])
+    assert [args for name, args in lane.calls if name == 'stripe_cancel'] == [('sub-current',)]
+    if outcome in ('confirmed', 'later_end'):
+        assert response.status_code == 200
+        assert lane.current.stripe_subscription_id == 'sub-year'
+        assert lane.current.current_period_end == prepaid['end_date']
+        assert lane.current.cancel_at_period_end is True
+    else:
+        assert response.status_code == 503
+        assert 'write' not in _call_names(lane)
+
+
 def test_expired_worker_cannot_cancel_after_takeover(lane, monkeypatch):
     uid = 'fixture-user'
     stripe_checkout.claim(uid, 'first', 'sub-first')
