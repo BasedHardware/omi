@@ -27,7 +27,7 @@ from typing import Any, Callable, Optional
 import database.redis_db as redis_db
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
-from utils.product_telemetry import emit_product_event
+from utils.product_telemetry import emit_product_event, get_server_posthog_client
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,16 @@ def flush_due(
 
 
 async def sweep_forever() -> None:
-    """Run each blocking sweep on the DB executor for the serving app's lifetime."""
+    """Run each blocking sweep on the DB executor for the serving app's lifetime.
+
+    A service without the MCP capture key (backend-listen) cannot deliver a snapshot: its
+    sweep only claimed and re-queued the shared dirty set, delaying the services that can,
+    and logged two warnings per entry per sweep (SCA-3664). It stands down instead;
+    setting POSTHOG_EVENTS_API_KEY there turns the sweep back on.
+    """
+    if get_server_posthog_client(MCP_DAILY_ACTIVITY) is None:
+        logger.warning('event=mcp_daily_rollup outcome=sweep_off reason=config_incomplete')
+        return
     while True:
         try:
             await run_blocking(db_executor, flush_due, emit_product_event)

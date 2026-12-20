@@ -22,6 +22,7 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
+from omi_logging import configure_logging
 from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, generate_latest
 from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
@@ -699,8 +700,22 @@ def supervise_processes(
     return next((code for code in drained if code not in (0, -signal.SIGTERM)), 0)
 
 
+def configure_worker_logging() -> None:
+    """Send INFO to stdout and WARNING+ to stderr, with the shared quiet HTTP-client levels.
+
+    basicConfig wrote every INFO line to stderr, which GKE stores as ERROR, and that
+    stream has no INFO exclusion: about 6 GiB/day, nearly half of it one httpx line per
+    workerd-intake POST (SCA-3664). Text format keeps every textPayload filter matching.
+    BATCH_WORKER_SPLIT_LOGGING_ENABLED=false restores basicConfig.
+    """
+    if os.getenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', 'true').strip().lower() == 'false':
+        logging.basicConfig(level=logging.INFO)
+        return
+    configure_logging('batch-pipeline-worker', default_format='text')
+
+
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_worker_logging()
     if os.getenv('BATCH_PIPELINE_WORKER_ENABLED', 'false').lower() != 'true':
         logger.info('event=batch_worker outcome=disabled')
         return

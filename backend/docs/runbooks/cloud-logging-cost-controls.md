@@ -51,7 +51,25 @@ This does not change platform request logs or Cloud Logging sink exclusions.
 Successful webhook delivery and the per-app audio-bytes HTTP 2xx line are
 DEBUG. Failures stay at WARNING or ERROR.
 
-## `_Default` sink exclusions (prod config, not in Git)
+## GKE stderr sources (SCA-3664, 2026-12-19)
+
+GKE stores a container's plain-text stderr at ERROR, and no exclusion covers it.
+From 10:36Z Dec 18 to 10:36Z Dec 19, `byte_count` put four such sources at 17.2 GiB/day.
+
+| Source | Was | Cut | Rollback |
+| --- | ---: | --- | --- |
+| apid `stderr` INFO, `msg=request` | 7.07 GiB | `apix.Config.QuietSuccess`: no line for a request below 400 without a panic or undeclared reason. `omi_api_requests_total` and the latency histogram still count every request. | `APID_LOG_SUCCESS_REQUESTS=on` |
+| batch-pipeline-worker `stderr` ERROR | 6.09 GiB | `configure_worker_logging` uses `omi_logging.configure_logging(..., default_format='text')`. INFO goes to stdout, where `app-stdout-info-sample90` applies, and WARNING and above stay on stderr. httpx, httpcore and urllib3 log at WARNING. The textPayload is unchanged apart from the `LEVEL name:` prefix. | Helm `worker.splitLoggingEnabled=false` (`BATCH_WORKER_SPLIT_LOGGING_ENABLED`) |
+| Loki gateway nginx `stderr` ERROR | 2.41 GiB | `gateway.verboseLogging: false` (in Git since 2026-10-26, never applied): no 2xx/3xx access lines. Loki's own info lines go too (`loki.server.log_level: warn`). | Helm values, then the README's Loki upgrade |
+| backend-listen `stderr` | 1.62 GiB | `mcp_daily_rollup.sweep_forever` stands down without `POSTHOG_EVENTS_API_KEY`. Listen has no MCP capture key, so its sweep only re-queued the shared dirty set and logged two warnings per entry. | Set the key on listen |
+
+Consumers checked: all 63 log-based metrics, 46 alert policies, the one Cloud
+Monitoring dashboard, the `_Default` exclusions and sinks, errclassmaint's
+`severity>=ERROR` reads and `^WARNING` pass, and the repo and workspace log readers.
+None reads an apid success line, a gateway 2xx line, a worker httpx line or a
+listen rollup retry line.
+
+
 
 Stored entries can carry a different `resource.type` than the byte metrics.
 LB request logs are stored as `http_load_balancer` (the metric label is

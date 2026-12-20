@@ -182,6 +182,11 @@ rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_
 is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
 never outlives Python's. The chart accepts both names in `canary.env`.
 
+The request log line is written only for a status of 400 or above, a panic or an
+undeclared reason (SCA-3664). The request counter and latency histogram still count every
+request. `APID_LOG_SUCCESS_REQUESTS=on` restores a line per request; the chart accepts it in
+`canary.env`.
+
 `SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
 The default leaves two seconds for closing clients within a ten-second stop window.
 Readiness turns unavailable first. The ops listener stays up while API requests

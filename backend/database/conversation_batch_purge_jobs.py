@@ -218,9 +218,20 @@ def segment_ref(client: Any, job: str, namespace: str, segment_id: str) -> Any:
 
 
 def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """Whether a run owns this obligation row right now (renewals move ``lease_until``, never ``due_at``)."""
+    """Whether a run or a committed throttle cooldown bars another claim."""
     lease_until = row.get('lease_until')
     return lease_until is not None and lease_until > (now or _now())
+
+
+def next_purge_generation(snapshot: Any, row: dict[str, Any]) -> int:
+    # A completed obligation can be recreated at the same path while Tasks still
+    # reserves its name. Use the server version, including for sealed followers.
+    elapsed = snapshot.update_time - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return max(int(row.get('generation') or 0) + 1, elapsed // timedelta(microseconds=1))
+
+
+def _redrive_delay(attempts: int) -> timedelta:
+    return timedelta(seconds=min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS))
 
 
 def claim_dispatch(
@@ -248,15 +259,16 @@ def claim_dispatch(
         lease_until = row.get('lease_until')
         if due is None or due > current or (lease_until is not None and lease_until > current):
             return None
-        generation = int(row.get('generation') or 0) + 1
+        generation = (
+            next_purge_generation(snapshot, row) if collection == COLLECTION else int(row.get('generation') or 0) + 1
+        )
         attempts = int(row.get('attempts') or 0) + 1
-        delay = min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS)
         transaction.update(
             ref,
             {
                 'generation': generation,
                 'attempts': attempts,
-                **_schedule(row, current + timedelta(seconds=delay)),
+                **_schedule(row, current + _redrive_delay(attempts)),
                 'dispatched_at': current,
             },
         )
@@ -273,10 +285,12 @@ def defer(
     firestore_client: Any = None,
     collection: str = COLLECTION,
     generation: int | None = None,
+    observed: dict[str, Any] | None = None,
 ) -> None:
     """Make an obligation due after ``seconds`` (e.g. its dispatch could not be enqueued).
 
-    With ``generation``, only while that is still the obligation's generation.
+    A queue response can race a re-arm, a lease or even a finished delivery.
+    Only replace the schedule seen before probing or written by our claim.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection(collection).document(job)
@@ -288,6 +302,14 @@ def defer(
         row = snapshot.to_dict() or {}
         if generation is not None and int(row.get('generation') or 0) != generation:
             return
+        if observed is not None:
+            if _arm(row) != _arm(observed) or lease_held(row, now=now):
+                return
+            expected = _scheduled_at(observed)
+            if generation != observed.get('generation'):
+                expected = row['dispatched_at'] + _redrive_delay(row['attempts'])
+            if _scheduled_at(row) != expected or row.get('last_outcome') != observed.get('last_outcome'):
+                return
         transaction.update(ref, _schedule(row, (now or _now()) + timedelta(seconds=seconds)))
 
     _in_transaction(client, body)
