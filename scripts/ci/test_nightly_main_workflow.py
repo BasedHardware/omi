@@ -199,7 +199,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     # observed maximum: four attempts were cancelled at 40:11-40:30 with
     # "All tests passed!" already printed. 50 restores headroom above that
     # path; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "50",
+    # 2026-12-19: the healthy path measured 34:39-49:39 whole-job on main
+    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
+    # and PR #29292 attempt 1 was cancelled at 50:14 with 14666 of 14679 tests
+    # run and none hung (attempt 2 passed in 35:43), so 50 sat at the observed
+    # maximum again. 65 restores headroom above that path; budget_p50 stays 17.
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "65",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
@@ -234,6 +239,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
     # same 318s for cache save and post-actions.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
+    # SCA-10073: the guardrails 15m ceiling sat inside the wall distribution. Run
+    # 50464042139 attempt 1 (PR #29035) was cancelled at 15m with 52% done on a
+    # ~4.6x slower runner; the same commit passed attempt 2 in 324s (372s job),
+    # and run 50422687889 passed at 893s of 900s (357s checkout + 528s tests).
+    # 35m matches the unit shard hang bound; budget_p50 stays 3.
+    ("backend-unit-tests.yml", "backend-unit-guardrails", "timeout-minutes"): "35",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
     # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
@@ -271,7 +282,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "50",
+    # Kept in sync with analyze-and-test's measured ceiling.
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "65",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",

@@ -45,6 +45,14 @@ from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.llm_usage import resolve_usage_plan_id
 from database.usage_units import gateway_shadow
+from config.selfheal_pilot import PILOT_ID, PILOT_MAX_SPEND_USD
+from utils.selfheal_pilot_accounting import (
+    gateway_call_type,
+    gateway_event_key,
+    reservation_exceeded,
+    reservation_remaining_usd,
+    valid_meter,
+)
 
 ATTEMPTS_COLLECTION = 'llm_gateway_attempts'
 USER_DAYS_COLLECTION = 'llm_gateway_user_days'
@@ -102,7 +110,7 @@ def record_llm_gateway_attempt(
     attempt_id = _required_string(event, 'attempt_id')
     raw_uid = event.get('user_uid')
     uid = raw_uid.strip() if isinstance(raw_uid, str) else ''
-    fenced = fence_account_deletion and bool(uid)
+    fenced = (fence_account_deletion or event.get('selfheal_pilot_id') == PILOT_ID) and bool(uid)
     if fenced and ('/' in uid or '\\' in uid):
         raise ValueError('invalid attributed gateway accounting uid')
     client = firestore_client or (get_data_plane_firestore_client() if fenced else get_firestore_client())
@@ -135,13 +143,135 @@ def record_llm_gateway_attempt(
     if attempts_ttl_enabled():
         data[ATTEMPTS_TTL_FIELD] = datetime.now(timezone.utc) + ATTEMPTS_TTL
     if fenced:
-        return _record_fenced_attempt(client, uid, data, shadow)
+        # Keep the pilot conversation identifier only in the erasable manifest.
+        ledger_data = dict(data)
+        ledger_data.pop('selfheal_pilot_conversation_id', None)
+        created = _record_fenced_attempt(client, uid, ledger_data, shadow)
+        record_selfheal_pilot_cost(client, data)
+        return created
     try:
         client.collection(ATTEMPTS_COLLECTION).document(attempt_id).create(data)
     except AlreadyExists:
+        record_selfheal_pilot_cost(client, data)
         return False
     _record_user_day_rollup(client, data, shadow)
+    record_selfheal_pilot_cost(client, data)
     return True
+
+
+def record_selfheal_pilot_cost(client: Any, data: Mapping[str, Any]) -> None:
+    pilot_id = data.get('selfheal_pilot_id')
+    conversation_id = data.get('selfheal_pilot_conversation_id')
+    uid = data.get('user_uid')
+    if pilot_id != PILOT_ID or not isinstance(uid, str) or not uid or not isinstance(conversation_id, str):
+        return
+    if not conversation_id or '/' in conversation_id or '\\' in conversation_id:
+        return
+    path = f'users/{uid}/conversations/{conversation_id}'
+    state_ref = client.collection('selfheal_pilot_runs').document(PILOT_ID)
+    row_ref = state_ref.collection('rows').document(hashlib.sha256(path.encode('utf-8')).hexdigest())
+    attempt_id = str(data.get('attempt_id') or '')
+    key = gateway_event_key(attempt_id)
+    event_ref = row_ref.collection('cost_events').document(key)
+    raw_cost = data.get('estimated_cost_micro_usd')
+    cost_micro = _micro_usd(raw_cost)
+    priced = data.get('cost_status') == 'estimated' and type(raw_cost) is int and raw_cost >= 0
+    call_type = gateway_call_type(str(data.get('feature') or ''))
+    now = datetime.now(timezone.utc)
+
+    @firestore.transactional
+    def record(transaction: Any) -> None:
+        state_snapshot = state_ref.get(transaction=transaction)
+        row_snapshot = row_ref.get(transaction=transaction)
+        event_snapshot = event_ref.get(transaction=transaction)
+        state = state_snapshot.to_dict() or {} if getattr(state_snapshot, 'exists', False) else {}
+        row = row_snapshot.to_dict() or {} if getattr(row_snapshot, 'exists', False) else {}
+        if getattr(event_snapshot, 'exists', False):
+            return
+        pending = dict(row.get('pending_gateway', {}))
+        hold = pending.pop(key, None)
+        terminal = row.get('status') in {'healed', 'failed'}
+        if (
+            not priced
+            or not valid_meter(state)
+            or not hold
+            or hold.get('call_type') != call_type
+            or (not terminal and row.get('status') not in {'admitting', 'admitted'})
+        ):
+            transaction.set(
+                state_ref,
+                {'status': 'halted', 'halt_reason': 'gateway_cost_unpriced_or_unbound', 'updated_at': now},
+                merge=True,
+            )
+            return
+        costs = dict(row.get('cost_usd_by_type') or {})
+        costs[call_type] = round(float(costs.get(call_type) or 0) + cost_micro / 1_000_000, 6)
+        updated_row = {**row, 'cost_usd_by_type': costs}
+        remaining_after = reservation_remaining_usd(updated_row)
+        remaining_before = reservation_remaining_usd(row)
+        exceeded = reservation_exceeded(updated_row)
+        if remaining_after is None or remaining_before is None or exceeded is None:
+            transaction.set(
+                state_ref,
+                {'status': 'halted', 'halt_reason': 'pilot_reservation_unavailable', 'updated_at': now},
+                merge=True,
+            )
+            return
+        spent = float(state['spent_usd']) + cost_micro / 1_000_000
+        reserved = float(state['reserved_usd'])
+        if terminal and not pending:
+            remaining_after = 0.0
+        next_reserved = max(0.0, reserved - (remaining_before - remaining_after))
+        exceeded = exceeded or cost_micro > hold['micro']
+        over_cap = spent + next_reserved > PILOT_MAX_SPEND_USD
+        transaction.create(
+            event_ref,
+            {
+                'call_type': call_type,
+                'cost_micro_usd': cost_micro,
+                'source': 'llm_gateway_attempts',
+                'attempt_id': attempt_id,
+                'created_at': now,
+            },
+        )
+        # update replaces the pending map, including removal of the settled key.
+        transaction.update(
+            row_ref,
+            {
+                'pending_gateway': pending,
+                'cost_usd_by_type': costs,
+                'actual_cost_usd': sum(float(value or 0) for value in costs.values()),
+                'reservation_remaining_usd': remaining_after,
+            },
+        )
+        transaction.set(
+            state_ref,
+            {
+                'spent_usd': spent,
+                'reserved_usd': next_reserved,
+                **({'status': 'halted', 'halt_reason': 'per_type_cost_over_reservation'} if exceeded else {}),
+                **({'status': 'halted', 'halt_reason': 'observed_spend_over_cap'} if over_cap else {}),
+                'updated_at': now,
+            },
+            merge=True,
+        )
+
+    record(client.transaction())
+
+
+def halt_selfheal_pilot_cost_meter(event: Mapping[str, Any], reason: str, *, firestore_client: Any = None) -> None:
+    """Stop further admissions when an attributed model charge cannot be recorded."""
+    if event.get('selfheal_pilot_id') != PILOT_ID:
+        return
+    client = firestore_client or get_data_plane_firestore_client()
+    client.collection('selfheal_pilot_runs').document(PILOT_ID).set(
+        {
+            'status': 'halted',
+            'halt_reason': reason[:100],
+            'updated_at': datetime.now(timezone.utc),
+        },
+        merge=True,
+    )
 
 
 @firestore.transactional

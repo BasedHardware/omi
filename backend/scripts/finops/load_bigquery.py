@@ -271,9 +271,9 @@ SPEND_SOURCES = {
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
 # Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, the
-# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH), with 2026-11-28.1 beside
-# it as the labelled old basis. David Zhang 2026-12-19 moved the switch from 2026-12-25; rollback: set it to a
-# date after today (the view compares CURRENT_DATE() to it) and rerun the job.
+# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH). David Zhang 2026-12-19 moved
+# the switch from 2026-12-25. A row without the new-basis 7-day figures has no headline basis (NULL): the old
+# profit basis is never a headline (David Zhang 2026-12-20); its columns stay in the view as data.
 PROFIT_BASIS_VERSION = "2026-12-18.1"
 PROFIT_BASIS_SWITCH = "2026-12-19"
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
@@ -433,8 +433,9 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
          AS prepaid_basis_monthly_software_profit_usd_7d,
        IF(prepaid_basis_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(prepaid_basis_cogs_sum_7d, prepaid_basis_revenue_sum_7d)), NULL)
          AS prepaid_basis_gross_margin_pct_7d,
-       -- Switch only a row whose new-basis 7-day figures exist; otherwise the previous basis stays.
-       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', '{v}')
+       -- Only a row whose new-basis 7-day figures exist has a headline; otherwise NULL (unavailable),
+       -- never the old profit basis (David Zhang 2026-12-20).
+       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', NULL)
          AS profit_headline_basis_version
 FROM windowed AS w
 """.replace("{cur}", MARGIN_CURRENT_BASIS).replace("{real_prod}", _REAL_PROD_COGS)
