@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -82,7 +83,7 @@ func TestCohortTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			if _, err := pool.Exec(ctx, "ALTER TABLE unavailable RENAME TO sessions"); err != nil {
+			if _, err = pool.Exec(ctx, "ALTER TABLE unavailable RENAME TO sessions"); err != nil {
 				t.Fatal(err)
 			}
 			prepareCohort(t, pool)
@@ -173,12 +174,12 @@ func TestCohortReport(t *testing.T) {
 	for _, evidence := range []*int64{&deleted, nil} {
 		var rejected bytes.Buffer
 		snapshot.DeletedObligations = evidence
-		if err := writeSummaryCohort(&rejected, snapshot); err == nil || err.Error() != "cohort unknown" || rejected.Len() != 0 {
+		if err = writeSummaryCohort(&rejected, snapshot); err == nil || err.Error() != "cohort unknown" || rejected.Len() != 0 {
 			t.Fatalf("unverified obligation: %v %s", err, &rejected)
 		}
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || strings.Contains(out.String(), "private") {
+	if err = json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || strings.Contains(out.String(), "private") {
 		t.Fatalf("invalid output %s", &out)
 	}
 	for _, r := range rows {
@@ -197,10 +198,10 @@ func TestCohortReport(t *testing.T) {
 		t.Fatal(rows)
 	}
 	// A direct delete in the window is counted, and one count voids the window.
-	if _, err := pool.Exec(ctx, "DELETE FROM sessions WHERE uid='private-owner' AND session_id='private-session'"); err != nil {
+	if _, err = pool.Exec(ctx, "DELETE FROM sessions WHERE uid='private-owner' AND session_id='private-session'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := report(); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
+	if err = report(); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
 		t.Fatalf("deleted obligation: %v %s", err, &out)
 	}
 	conn, err = pool.Acquire(ctx)
@@ -213,19 +214,19 @@ func TestCohortReport(t *testing.T) {
 		t.Fatalf("deleted obligation: deleted=%v rows=%d err=%v", snapshot.DeletedObligations, len(snapshot.Rows), err)
 	}
 	// A missing counter is missing coverage, never zero.
-	if _, err := pool.Exec(ctx, "ALTER TABLE session_summary_deletions RENAME TO unavailable"); err != nil {
+	if _, err = pool.Exec(ctx, "ALTER TABLE session_summary_deletions RENAME TO unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	if err := report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
+	if err = report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
 		t.Fatalf("missing counter: %v %s", err, &out)
 	}
-	if _, err := pool.Exec(ctx, "ALTER TABLE unavailable RENAME TO session_summary_deletions"); err != nil {
+	if _, err = pool.Exec(ctx, "ALTER TABLE unavailable RENAME TO session_summary_deletions"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE sessions SET summary_obligated_rev='private-text' WHERE summary_obligated_rev IS NULL"); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE sessions SET summary_obligated_rev='private-text' WHERE summary_obligated_rev IS NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if err := report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
+	if err = report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
 		t.Fatalf("unsafe revision: %v %s", err, &out)
 	}
 	lock, err := pool.Begin(ctx)
@@ -310,7 +311,7 @@ func TestCohortErasureGap(t *testing.T) {
 			// The trigger kept one identifier-free row: the deleted obligation's minute.
 			var bucket time.Time
 			var n int64
-			if err := pool.QueryRow(ctx, "SELECT bucket_minute, n FROM session_summary_deletions").Scan(&bucket, &n); err != nil ||
+			if err = pool.QueryRow(ctx, "SELECT bucket_minute, n FROM session_summary_deletions").Scan(&bucket, &n); err != nil ||
 				n != 1 || !bucket.Equal(start.Truncate(time.Minute)) {
 				t.Fatalf("counter row=%s n=%d err=%v", bucket, n, err)
 			}
@@ -441,9 +442,9 @@ func TestCohortDeletionCounter(t *testing.T) {
 	}
 	deleted := func(start time.Time) int64 {
 		t.Helper()
-		snapshot, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
-		if err != nil || snapshot.DeletedObligations == nil {
-			t.Fatalf("counter read at %s: %v %v", start, snapshot.DeletedObligations, err)
+		snapshot, readErr := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+		if readErr != nil || snapshot.DeletedObligations == nil {
+			t.Fatalf("counter read at %s: %v %v", start, snapshot.DeletedObligations, readErr)
 		}
 		return *snapshot.DeletedObligations
 	}
@@ -488,8 +489,8 @@ func TestCohortDeletionMigration(t *testing.T) {
 	}
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, sql, args...); err != nil {
-			t.Fatal(err)
+		if _, execErr := pool.Exec(ctx, sql, args...); execErr != nil {
+			t.Fatal(execErr)
 		}
 	}
 	// Rollback from the migration header, after the reader is reverted.
@@ -545,7 +546,11 @@ func TestCohortDeletionNeverFailsPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = holder.Rollback(ctx) }()
+	defer func() {
+		if rollbackErr := holder.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			t.Error(rollbackErr)
+		}
+	}()
 	if _, err = holder.Exec(ctx, "DELETE FROM sessions WHERE uid='holder'"); err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +586,7 @@ func TestCohortDeletionNeverFailsPurge(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var waiting int
-		if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE NOT granted").Scan(&waiting); err != nil {
+		if err = pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE NOT granted").Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting >= 2 {
