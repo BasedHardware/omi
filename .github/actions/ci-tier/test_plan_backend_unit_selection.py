@@ -155,7 +155,8 @@ class PlanTests(unittest.TestCase):
             MERGE_GROUP_BASE_REF="main",
         )
         self.assertEqual(values["mode"], "all")
-        self.assertEqual(values["group_full_ci"], "false")
+        # Fork-only groups run guardrails too: PR CI skips them for forks.
+        self.assertEqual(values["group_full_ci"], "true")
 
     def test_merge_group_includes_every_pr_from_its_base_commit_chain(self):
         prior_head = "c" * 40
@@ -320,13 +321,33 @@ class PlanTests(unittest.TestCase):
             "package-lock.json",
             "scripts/changed-files",
             ".github/workflows/backend-unit-tests.yml",
-            ".github/ci-budget.yaml",
+            ".github/actions/ci-tier/merge_group_fast_lane.py",
+            # Unit tests read these, and no workflow contract selects them.
+            ".github/scripts/provision_grafana_dashboards.py",
+            ".github/workflows/gcp_storage_lifecycle.yml",
         ):
             with self.subTest(path=path):
                 values = self.fast_lane_plan([chart, path])
                 self.assertEqual(values["mode"], "all")
                 self.assertEqual(values["group_base"], SHA)
                 self.assertIn(path, values["reason"])
+
+    def test_merge_group_ci_files_outside_test_selection_go_to_the_selector(self):
+        # Workflow contracts map these to the unit tests that read them, the
+        # same selection a pull request gets.
+        for path in (
+            ".github/checks-manifest.yaml",
+            ".github/ci-budget.yaml",
+            ".github/firestore-collection-budgets.json",
+            # ci_file_readers_* contracts select every unit test that reads these.
+            ".github/scripts/deploy_diarizer_batch.py",
+            ".github/workflows/backend-emulator-proofs.yml",
+            ".github/workflows/gcp_backend.yml",
+        ):
+            with self.subTest(path=path):
+                values = self.fast_lane_plan(["backend/charts/pusher/values.yaml", path])
+                self.assertEqual(values["mode"], "merge_group")
+                self.assertEqual(values["group_full_ci"], "true")
 
     def test_merge_group_fast_lane_fails_closed(self):
         chart = ["backend/charts/pusher/values.yaml"]

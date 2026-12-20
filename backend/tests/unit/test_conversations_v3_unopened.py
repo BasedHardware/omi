@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from database import agent_reader, mcp_conversation_pages
+from database import conversations_v3_leases as leases, conversations_v3_processing as writers
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
@@ -43,11 +44,14 @@ def candidate(**extra):
     }
 
 
-@pytest.mark.parametrize('switch', ['off', 'on'])
+@pytest.mark.parametrize(
+    'switch',
+    ['off', 'on', 'rollback', 'rollback_unlocked', 'rollback_custom', 'rollback_custom_stale', 'rollback_no_cohesion'],
+)
 @pytest.mark.asyncio
-async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, account, monkeypatch, switch):
-    committed, _ = builder
-    monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', switch)
+async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, account, strict, monkeypatch, switch):
+    committed, outlines = builder
+    monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'off' if switch == 'off' else 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://example.invalid')
     recording = source(
         started_at=NOW - timedelta(minutes=20),
@@ -74,14 +78,71 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     assert encoded['v3_process_pending'] is False and not encoded.get('v3_process_retry_after')
 
     # Rebuild this published card with late speech large enough to count as a rewrite.
+    if switch.startswith('rollback'):
+        monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', 'off')
+    if switch == 'rollback_unlocked':
+        row['title_locked'] = False
+    if switch in ('rollback_custom', 'rollback_custom_stale'):
+        monkeypatch.setenv('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', '240')
+        monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '240')
+    if switch == 'rollback_custom_stale':
+        row['structured']['title'] = 'Unclear speech'
+    if switch == 'rollback_no_cohesion':
+        monkeypatch.setattr(service, 'stretch_cohesion_enabled', lambda: False)
+    sections = [{'heading': 'Next steps', 'body_markdown': ''}]
+    participants = [{'name': 'Sam', 'source': 'transcript'}]
+    row['structured'].update(sections=sections, participants=participants)
+    outlines.clear()
     existing[row['id']] = row
     cache[:] = committed[-1][5]
-    recording['transcript_segments'].append({'text': 'late detail ' * 80, 'start': 4, 'end': 8})
+    # Custom timing skips late_absorb, but tripling the speech still triggers a stale-title rewrite.
+    repeats = 280 if switch == 'rollback_custom_stale' else 80
+    recording['transcript_segments'].append({'text': 'late detail ' * repeats, 'start': 4, 'end': 8})
     await service.reconcile('u')
     rebuilt = committed[-1][4][0]
-    assert rebuilt['v3_rewrites'] == 1
+    assert rebuilt['v3_rewrites'] == (0 if switch == 'rollback_custom' else 1)
+    assert any('late detail' in segment['text'] for segment in rebuilt['transcript_segments'])
+    assert rebuilt['status'] == 'completed' and rebuilt['tile_state'] == 'done'
     assert rebuilt['v3_unopened'] and not rebuilt['v3_process_pending']
     queue.assert_not_called()
+
+    assert not outlines
+    assert rebuilt['structured']['sections'] == sections
+    assert rebuilt['structured']['participants'] == participants
+    assert rebuilt['structured']['title'] == row['structured']['title']
+    client = service.store.get_firestore_client()
+    client.collection.return_value.document.return_value.collection.return_value = PendingScan([rebuilt])
+    assert service.pending_processing('u') == []
+    assert not rebuilt.get('v3_memory_pending')
+
+    # A stale detail and its stream race to release the latest transcript.
+    cid = rebuilt['id']
+    path = ('users', 'u', 'conversations', cid)
+    strict.rows[path] = rebuilt[size_check.CHECKED_ENCODING]
+    monkeypatch.setattr(unopened.store, 'get_firestore_client', lambda: strict)
+    dispatch = Mock()
+    monkeypatch.setattr(triggers, 'enqueue_summary', dispatch)
+    assert unopened.promote('u', row)
+    assert unopened.promote('u', rebuilt)
+    dispatch.assert_called_once_with('u', strict.rows[path], source='summary_open', user_ended=True)
+    assert strict.rows[path]['v3_process_pending'] and not strict.rows[path]['v3_unopened']
+    strict.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-' + cid] = {
+        'token': 'writer',
+        'until': NOW + timedelta(hours=1),
+    }
+    notes = {'title': 'Plan', 'sections': [{'heading': 'Update', 'body_markdown': 'Late detail.'}]}
+    writers.store_summary('u', cid, 'writer', 1, notes, rebuilt['finished_at'])
+    assert strict.rows[path]['structured']['sections'] == notes['sections']
+    assert strict.rows[path]['summary_covers_through'] == rebuilt['finished_at']
+
+
+def test_outline_reuse_never_claims_unowned_or_neighboring_speech():
+    owner = candidate(v3_unopened=True, v3_process_pending=False)
+    group = {'lines': ['first', 'second']}
+    for neighbor in (None, {**owner, 'id': 'other'}):
+        ownership = Mock()
+        ownership.owner_of.side_effect = [owner, neighbor]
+        assert unopened.stored_outline(group, ownership) is None
 
 
 @pytest.mark.parametrize('credential', [0, 1, 2, 'error', 'opened'])

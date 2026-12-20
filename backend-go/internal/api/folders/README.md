@@ -30,7 +30,7 @@ the conversations unit supplies `Views`. Registration is outside this package sl
 | A folder is encoded as the Python wire model, timestamps included | `TestAFolderIsEncodedAsThePythonWireModel` |
 | A refused request shape is 422 with its location and type, and a body that is not JSON is the shell's bad-JSON response, before any port is called | `TestARefusedRequestShapeIs422WithItsLocationAndType` |
 | Delete answers 204 with no body; reorder, bulk move and move answer Python's bodies | `TestMutationsAnswerWithPythonsBodies` |
-| A move renders the conversation before it writes and again after; an unservable conversation is refused with nothing written | `TestMoveRendersBeforeItWritesAndAgainAfter` |
+| A move checks visibility before writing and renders the conversation once after the write | `TestMoveChecksBeforeWritingAndRendersOnceAfter` |
 | A folder's conversations need only the folder to exist | `TestAFoldersConversationsNeedOnlyTheFolderToExist` |
 
 The same routes are driven over the real adapter on the emulator in

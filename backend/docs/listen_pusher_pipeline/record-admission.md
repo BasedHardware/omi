@@ -820,6 +820,17 @@ owner or legacy owner returns `record_capture_pending` with body-only pacing.
 Signed retry and recovery requests grant no new cross-engine custody. This
 path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
 
+`GO_BATCH_RECORD_WAL_ROUTE=on` additionally enables [new WAL handling](changes/2026-12-18-go-record-wal.md)
+in the external settlement cohort. Unset and all other values are off.
+Only fresh, trusted, matching non-desktop `batch_sync_v1` uploads with
+supported bound language and no end checkpoint can enter the external
+content journal. Workerd keeps its plan, epoch and privacy gates. A live
+WAL can bind its original content ID to completed Go work only after the
+canonical handle, seal, owner and generation agree. The request never
+resubmits live audio. Other tails retain existing coverage and retry rules.
+Disable the WAL switch to stop new routes. Keep settlement on during drain
+and use the existing epoch seal and receipt projection for owner rollback.
+
 ### Rollout and read envelope
 
 **Dark only: no enablement in this PR.** Every declaration of

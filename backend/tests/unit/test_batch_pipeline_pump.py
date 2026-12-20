@@ -737,3 +737,18 @@ def test_idle_backoff_configuration_is_bounded(monkeypatch, raw, expected):
 
     monkeypatch.setenv('BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS', raw)
     assert idle_poll_max_seconds() == expected
+
+
+@pytest.mark.asyncio
+async def test_maintenance_reads_follow_executor_and_reset_after_failure():
+    from utils.observability.firestore_request_reads import trace_request_reads
+
+    metrics = module.worker_metrics
+    counter = metrics.MAINTENANCE_READS.labels('recover')
+    before = counter._value.get()
+    with pytest.raises(RuntimeError, match='retry'):
+        with metrics.maintenance_reads('recover'):
+            await module.run_blocking(module.db_executor, trace_request_reads, 7)
+            raise RuntimeError('retry')
+    trace_request_reads(3)
+    assert counter._value.get() - before == 7

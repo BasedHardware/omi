@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
@@ -73,14 +74,27 @@ def bounded_pending_enabled() -> bool:
 
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+WAKE_COALESCE_PASSES = 'passes'
 
 
 def wake_coalesce_enabled() -> bool:
-    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
-    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
-    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
-    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    """C1 owed-write names require ``on``. All modes keep the independent live-text follow-up."""
+    if _wake_coalesce_passes():
+        return False
     return default_off(WAKE_COALESCE_ENV)
+
+
+def _wake_coalesce_passes() -> bool:
+    passes = os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES
+    if passes:
+        record_evaluation(WAKE_COALESCE_ENV, True)  # default_off never sees this value
+    return passes
+
+
+def pass_wakes_coalesced() -> bool:
+    """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
+    leaves C1 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
+    return _wake_coalesce_passes() or wake_coalesce_enabled()
 
 
 def commit_lease_renewal_enabled() -> bool:
@@ -95,6 +109,10 @@ def transcript_size_cap_enabled() -> bool:
 def multipart_backfill_bound(row: dict) -> bool:
     """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
     return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
+def conversation_headroom_enabled() -> bool:
+    return default_off('CONVERSATION_HEADROOM_WRITES')
 
 
 def multipart_transcript_write_enabled(uid: str) -> bool:

@@ -678,8 +678,8 @@ class OmiDeviceConnection extends DeviceConnection {
           return;
         }
 
-        // Validate this looks like a file list response (not a data packet or status byte)
-        if (value.length >= expectedLen && count > 0 && count <= 128) {
+        // A file list matches its declared length exactly (not a data packet, status byte or ring INFO)
+        if (value.length == expectedLen && count > 0 && count <= 128) {
           List<StorageFileInfo> files = [];
           for (int i = 0; i < count; i++) {
             int base = 1 + i * 8;
@@ -728,10 +728,10 @@ class OmiDeviceConnection extends DeviceConnection {
       Timer? timeout;
 
       subscription = stream.listen((value) {
-        if (completer.isCompleted) return;
+        // The ack is one status byte (0 = success); multi-byte data notifies are not the result.
+        if (completer.isCompleted || value.length != 1) return;
         timeout?.cancel();
-        // Single-byte result: 0 = success
-        final result = value.isNotEmpty ? value[0] : 0xFF;
+        final result = value[0];
         Logger.debug('OmiDeviceConnection: deleteStorageFile result=$result');
         completer.complete(result == 0);
       });

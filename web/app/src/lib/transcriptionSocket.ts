@@ -46,6 +46,13 @@ export class TranscriptionSocket {
   private isRefreshing = false; // Flag to indicate token refresh in progress
   private isAuthenticated = false; // Flag to indicate WebSocket auth completed
   private pendingToken: string | null = null; // Token for first-message auth
+  // connect() settles on auth_response, so capture never starts into an unauthenticated ring.
+  private pendingConnect: {
+    resolve: () => void;
+    reject: (error: Error) => void;
+  } | null = null;
+  // Set once audio was lost or the session failed for good; this instance never sends again.
+  private sendBlocked = false;
   private static readonly CONNECTION_TIMEOUT_MS = 15000; // 15 seconds
   private static readonly TOKEN_REFRESH_INTERVAL_MS = 50 * 60 * 1000; // 50 minutes (tokens expire at 60 min)
 
@@ -55,6 +62,23 @@ export class TranscriptionSocket {
       sampleRate: 16000,
       ...options,
     };
+  }
+
+  private settleConnect(error?: Error): void {
+    const pending = this.pendingConnect;
+    this.pendingConnect = null;
+    if (!pending) return;
+    if (error) pending.reject(error);
+    else pending.resolve();
+  }
+
+  private fail(message: string): void {
+    this.isBuffering = false;
+    this.audioBuffer = [];
+    if (this.sendBlocked) return;
+    this.sendBlocked = true;
+    this.settleConnect(new Error(message));
+    this.options.onError(message);
   }
 
   private clearConnectionTimeout(): void {
@@ -114,6 +138,7 @@ export class TranscriptionSocket {
       await this.connect();
     } catch (err) {
       console.error('TranscriptionSocket: Failed to refresh connection', err);
+      this.isBuffering = false;
       this.isRefreshing = false;
       this.options.onError('Failed to refresh connection - please restart recording');
     }
@@ -127,21 +152,44 @@ export class TranscriptionSocket {
 
     this.state = 'connecting';
 
+    let token: string | null;
+    let deviceIdHash: string | null;
+    let uid: string | undefined;
     try {
-      const token = await getIdToken();
+      token = await getIdToken();
       if (!token) {
         throw new Error('Not authenticated');
       }
-      const deviceIdHash = await getWebDeviceIdHash();
+      deviceIdHash = await getWebDeviceIdHash();
       if (!deviceIdHash) {
         throw new Error('Browser device identity is unavailable');
       }
 
-      const uid = auth.currentUser?.uid;
+      uid = auth.currentUser?.uid;
       if (!uid) {
         throw new Error('User ID not available');
       }
+    } catch (err) {
+      this.clearConnectionTimeout();
+      this.state = 'disconnected';
+      const message = err instanceof Error ? err.message : 'Failed to connect';
+      this.options.onError(message);
+      throw err;
+    }
 
+    // Resolve only once the server accepts auth; a reconnect inherits a caller still waiting.
+    const previous = this.pendingConnect;
+    return await new Promise<void>((resolve, reject) => {
+      this.pendingConnect = {
+        resolve: () => {
+          previous?.resolve();
+          resolve();
+        },
+        reject: (error) => {
+          previous?.reject(error);
+          reject(error);
+        },
+      };
       // Build WebSocket URL with query parameters (auth via first message)
       const params = new URLSearchParams({
         language: this.options.language || 'multi',
@@ -171,23 +219,23 @@ export class TranscriptionSocket {
       // minute refresh is why a long session loses its transcript (#5399).
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
+      this.isAuthenticated = false;
 
       socket.binaryType = 'arraybuffer';
 
-      // Set connection timeout
+      // The timeout covers the open AND the auth_response: connect() waits for both.
       this.connectionTimeout = setTimeout(() => {
-        if (this.ws === socket && this.state === 'connecting') {
+        if (this.ws === socket && !this.isAuthenticated) {
           console.error('TranscriptionSocket: Connection timeout');
-          socket.close();
           this.ws = null;
+          socket.close();
           this.state = 'disconnected';
-          this.options.onError('Connection timeout - server unreachable');
+          this.fail('Connection timeout - server unreachable');
         }
       }, TranscriptionSocket.CONNECTION_TIMEOUT_MS);
 
       socket.onopen = () => {
         if (this.ws !== socket) return;
-        this.clearConnectionTimeout();
         this.state = 'connected';
 
         // Send first-message authentication
@@ -226,6 +274,7 @@ export class TranscriptionSocket {
         if (this.ws !== socket) return;
         this.clearConnectionTimeout();
         this.state = 'disconnected';
+        this.isAuthenticated = false;
         this.ws = null;
 
         // Don't call onDisconnected during token refresh - it's a seamless reconnection
@@ -234,23 +283,23 @@ export class TranscriptionSocket {
         }
 
         // Auto-reconnect on unexpected close (but not during token refresh)
-        if (
-          !this.isRefreshing &&
-          event.code !== 1000 &&
-          this.reconnectAttempts < this.maxReconnectAttempts
-        ) {
-          this.reconnectAttempts++;
-          this.isBuffering = true;
-          setTimeout(() => this.connect(), 1000 * this.reconnectAttempts);
+        if (!this.isRefreshing && event.code !== 1000) {
+          if (this.reconnectAttempts < this.maxReconnectAttempts) {
+            this.reconnectAttempts++;
+            this.isBuffering = true;
+            // Failures surface through onError; the rejected promise has no other reader.
+            setTimeout(
+              () => this.connect().catch(() => {}),
+              1000 * this.reconnectAttempts,
+            );
+          } else {
+            this.fail('Transcription disconnected');
+          }
+        } else {
+          this.settleConnect(new Error('Transcription disconnected'));
         }
       };
-    } catch (err) {
-      this.clearConnectionTimeout();
-      this.state = 'disconnected';
-      const message = err instanceof Error ? err.message : 'Failed to connect';
-      this.options.onError(message);
-      throw err;
-    }
+    });
   }
 
   private handleMessage(event: MessageEvent): void {
@@ -313,6 +362,8 @@ export class TranscriptionSocket {
         // Handle auth response (first-message authentication)
         else if (data.type === 'auth_response') {
           if (data.success) {
+            if (this.sendBlocked) return;
+            this.clearConnectionTimeout();
             this.isAuthenticated = true;
             this.pendingToken = null;
             this.reconnectAttempts = 0;
@@ -328,9 +379,10 @@ export class TranscriptionSocket {
               this.audioBuffer.forEach((chunk) => this.sendAudio(chunk));
               this.audioBuffer = [];
             }
+            this.settleConnect();
           } else {
             console.error('TranscriptionSocket: Auth failed');
-            this.options.onError('Authentication failed');
+            this.fail('Authentication failed');
             this.ws?.close(1000, 'Auth failed');
           }
         } else if (
@@ -348,6 +400,7 @@ export class TranscriptionSocket {
   }
 
   sendAudio(pcmData: Int16Array): void {
+    if (this.sendBlocked) return;
     // Buffer if not connected or not authenticated yet
     if (
       this.isBuffering ||
@@ -355,11 +408,12 @@ export class TranscriptionSocket {
       !this.ws ||
       !this.isAuthenticated
     ) {
-      this.audioBuffer.push(pcmData);
-      // Limit buffer size to prevent memory issues
-      if (this.audioBuffer.length > 100) {
-        this.audioBuffer.shift();
+      // A full ring means audio is being lost: fail loudly instead of dropping the oldest chunk.
+      if (this.audioBuffer.length >= 100) {
+        this.fail('Audio stopped reaching transcription');
+        return;
       }
+      this.audioBuffer.push(pcmData);
       return;
     }
 
@@ -379,6 +433,7 @@ export class TranscriptionSocket {
     this.pendingToken = null;
     this.audioBuffer = [];
     this.reconnectAttempts = this.maxReconnectAttempts; // Prevent auto-reconnect
+    this.settleConnect(new Error('Transcription disconnected'));
 
     if (this.ws) {
       this.ws.close(1000, 'User stopped recording');

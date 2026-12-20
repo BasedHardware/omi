@@ -165,6 +165,7 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     reset = plugin[/    static func reset\(\) \{.*?\n    }\n/m]
     assert_includes reset, 'setKnown([])'
     assert_includes reset, 'setDeclines(0)'
+    assert_includes reset, 'clearClassifications()'
     session_class = plugin[0...plugin.index('private final class OmiAccessorySessionCore')]
     session = session_class[/    func removeAll\(completion: @escaping \(\[String: Any\]\) -> Void\) \{.*?\n    }\n/m]
     refute_nil session, 'missing OmiAccessorySession.removeAll'
@@ -265,6 +266,191 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
       assert compile.success?, "session harness compile failed:\n#{stdout}\n#{stderr}"
       stdout, stderr, run = Open3.capture3(binary)
       assert run.success?, "session pick path assertions failed:\n#{stdout}\n#{stderr}"
+    end
+  end
+
+  # On iOS 26.3, a picked accessory's stored descriptor can come back empty on later `status()` and
+  # known-accessory hand-back calls (#29169 follow-up). Compile and run the production catalog,
+  # classification store, `describePick`, `describe`, and `status` against an isolated UserDefaults.
+  def test_stored_classification_for_empty_descriptor
+    plugin = File.read(PLUGIN_SOURCE)
+    safe_sinks = File.join(IOS_ROOT, 'Runner', 'SafeFoundationSinks.swift')
+    catalog_start = plugin.index('enum OmiAccessoryCatalog {') or raise 'missing OmiAccessoryCatalog'
+    catalog = plugin[catalog_start...(plugin.index("\n}\n", catalog_start) + 3)]
+      .sub(/^    #if canImport\(AccessorySetupKit\)\n.*?^    #endif\n/m, '')
+      .sub(/^    static func productImage\(.*?\n    }\n/m, '')
+    saved_start = plugin.index('struct OmiSavedPeripheral: Equatable {') or raise 'missing OmiSavedPeripheral'
+    saved_type = plugin[saved_start...(plugin.index("\n}\n", saved_start) + 3)]
+    store_start = plugin.index('enum OmiAccessoryMigrationStore {') or raise 'missing OmiAccessoryMigrationStore'
+    store = plugin[store_start...(plugin.index("\n}\n", store_start) + 3)]
+      .gsub('UserDefaults = .standard', 'UserDefaults = TestDefaults.suite')
+      .gsub('UserDefaults.standard', 'TestDefaults.suite')
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    extract = lambda do |source, signatures|
+      signatures.map do |signature|
+        start = source.index("    #{signature}")
+        raise "missing production method #{signature}" unless start
+        source[start...(source.index("\n    }", start) + "\n    }".length)]
+      end.join("\n")
+    end
+    methods = extract.call(core, [
+      'private func reconcileClassifications()',
+      'func status() -> [String: Any]',
+      'private func describePick(_ picked: ASAccessory, among finds: [PickFind]) -> [String: Any]',
+      'static func describe(_ accessory: ASAccessory) -> [String: Any]',
+      'private static func rawDescription(_ accessory: ASAccessory) -> [String: Any]',
+    ]).gsub('private ', '')
+    assert_includes core, 'OmiAccessoryMigrationStore.removeClassification(for: id)'
+    assert_equal 2, core.scan('OmiAccessoryMigrationStore.removeClassification(for: wanted)').length,
+                 'remove() must prune stored classification both when found and when already removed outside the app'
+
+    Dir.mktmpdir('omi-empty-descriptor-status') do |directory|
+      source = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'test')
+      File.write(source, <<~SWIFT)
+        import CoreBluetooth
+        import Foundation
+        import os
+
+        enum TestDefaults {
+            static let name = "com.omi.test.empty-descriptor.\\(UUID().uuidString)"
+            static let suite = UserDefaults(suiteName: name)!
+        }
+
+        struct OmiSavedReconnectIntent {
+            var saved: [String] = []
+        }
+
+        #{catalog}
+
+        extension OmiAccessoryCatalog {
+            static func entry(matching descriptor: ASDiscoveryDescriptor) -> Entry? {
+                entry(service: descriptor.bluetoothServiceUUID,
+                      company: descriptor.bluetoothCompanyIdentifier.rawValue,
+                      name: descriptor.bluetoothNameSubstring)
+            }
+        }
+
+        #{saved_type}
+
+        #{store}
+
+        struct ASBluetoothCompanyIdentifier {
+            let rawValue: UInt16
+        }
+
+        final class ASDiscoveryDescriptor {
+            var bluetoothServiceUUID: CBUUID?
+            var bluetoothCompanyIdentifier = ASBluetoothCompanyIdentifier(rawValue: 0)
+            var bluetoothNameSubstring: String?
+        }
+
+        final class ASAccessory {
+            enum State { case authorized, awaitingAuthorization, unauthorized }
+            let bluetoothIdentifier: UUID?
+            let displayName: String
+            let state: State
+            let descriptor: ASDiscoveryDescriptor
+            init(id: UUID, displayName: String, state: State = .authorized, descriptor: ASDiscoveryDescriptor = ASDiscoveryDescriptor()) {
+                self.bluetoothIdentifier = id
+                self.displayName = displayName
+                self.state = state
+                self.descriptor = descriptor
+            }
+        }
+
+        final class FakeSession {
+            var accessories: [ASAccessory] = []
+        }
+
+        final class FakeOwner {
+            var isCentralAllowed = true
+        }
+
+        final class CoreHarness {
+            static let log = Logger(subsystem: "com.omi.accessorysetup.test", category: "empty-descriptor")
+            struct PickFind {
+                let key: String
+                let name: String
+                let number: Int?
+                let matchedEntry: OmiAccessoryCatalog.Entry?
+            }
+            var active = true
+            var owner: FakeOwner? = FakeOwner()
+            let session = FakeSession()
+
+            #{methods}
+        }
+
+        @main
+        struct EmptyDescriptorStatusTest {
+            static func main() {
+                defer { TestDefaults.suite.removePersistentDomain(forName: TestDefaults.name) }
+                let core = CoreHarness()
+                let limitlessId = UUID()
+                let upgradedId = UUID()
+                let staleId = UUID()
+                let omiId = UUID()
+                let pendantByName = OmiAccessoryCatalog.entry(forKey: "limitless_name")!
+                let omiService = OmiAccessoryCatalog.entry(forKey: "omi_service")!
+
+                // Pick a Limitless Pendant whose iOS 26.3 descriptor is empty: describePick fills and persists it.
+                let emptyLimitless = ASAccessory(id: limitlessId, displayName: "Pendant")
+                let finds = [CoreHarness.PickFind(key: "obj-1", name: "Pendant", number: 1, matchedEntry: pendantByName)]
+                let picked = core.describePick(emptyLimitless, among: finds)
+                precondition(picked["companyId"] as? Int == 0xFFFF)
+                precondition(picked["bluetoothName"] as? String == "Pendant")
+                precondition(OmiAccessoryMigrationStore.classification(for: limitlessId.uuidString)?.key == "limitless_name")
+                // Verify all writes hit TestDefaults.suite, not host UserDefaults.standard.
+                precondition(TestDefaults.suite.dictionary(forKey: "omi_ask_accessory_classifications") != nil)
+
+                // Later status() and known-accessory hand-back (`Self.describe`) recover the persisted filters.
+                core.session.accessories = [emptyLimitless]
+                let status = core.status()
+                let accessories = status["accessories"] as! [[String: Any]]
+                precondition(accessories.count == 1)
+                precondition(accessories[0]["bluetoothId"] as? String == limitlessId.uuidString.uppercased())
+                precondition(accessories[0]["companyId"] as? Int == 0xFFFF)
+                precondition(accessories[0]["bluetoothName"] as? String == "Pendant")
+
+                // Upgrade backfill + stale pruning on activation: an already-paired iOS 26.3 accessory
+                // saved in Flutter prefs gets backfilled, and an accessory removed outside the app is pruned.
+                let upgradedLimitless = ASAccessory(id: upgradedId, displayName: "Limitless Pendant")
+                let savedJson = "{\\"id\\":\\"" + upgradedId.uuidString + "\\",\\"type\\":\\"limitless\\",\\"name\\":\\"Limitless Pendant\\"}"
+                TestDefaults.suite.set(savedJson, forKey: "flutter.btDevice")
+                OmiAccessoryMigrationStore.setClassification("omi_service", for: staleId.uuidString)
+                core.session.accessories = [emptyLimitless, upgradedLimitless]
+                core.reconcileClassifications()
+                precondition(OmiAccessoryMigrationStore.classification(for: staleId.uuidString) == nil, "stale entry not pruned")
+                precondition(OmiAccessoryMigrationStore.classification(for: upgradedId.uuidString)?.key == "limitless_service", "upgraded accessory not backfilled")
+                let upgradedDesc = CoreHarness.describe(upgradedLimitless)
+                precondition(upgradedDesc["serviceUuid"] as? String == "632DE001-604C-446B-A80F-7963E950F3FB")
+
+                // A populated descriptor is never overridden even if a different classification was stored.
+                OmiAccessoryMigrationStore.setClassification("limitless_service", for: omiId.uuidString)
+                let populatedDesc = ASDiscoveryDescriptor()
+                populatedDesc.bluetoothServiceUUID = CBUUID(string: omiService.serviceUuid!)
+                let populatedOmi = ASAccessory(id: omiId, displayName: "Omi", descriptor: populatedDesc)
+                let describedOmi = CoreHarness.describe(populatedOmi)
+                precondition(describedOmi["serviceUuid"] as? String == CBUUID(string: omiService.serviceUuid!).uuidString)
+
+                // Removing an accessory or resetting on account deletion clears its stored classification.
+                OmiAccessoryMigrationStore.removeClassification(for: limitlessId.uuidString)
+                precondition(OmiAccessoryMigrationStore.classification(for: limitlessId.uuidString) == nil)
+                let afterRemove = CoreHarness.describe(emptyLimitless)
+                precondition(afterRemove["companyId"] == nil && afterRemove["bluetoothName"] == nil)
+
+                OmiAccessoryMigrationStore.setClassification("limitless_service", for: limitlessId.uuidString)
+                OmiAccessoryMigrationStore.reset()
+                precondition(OmiAccessoryMigrationStore.classification(for: limitlessId.uuidString) == nil)
+                print("empty descriptor status: ok")
+            }
+        }
+      SWIFT
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', safe_sinks, source, '-o', binary)
+      assert compile.success?, "empty descriptor harness compile failed:\n#{stdout}\n#{stderr}"
+      stdout, stderr, run = Open3.capture3(binary)
+      assert run.success?, "empty descriptor assertions failed:\n#{stdout}\n#{stderr}"
     end
   end
 end

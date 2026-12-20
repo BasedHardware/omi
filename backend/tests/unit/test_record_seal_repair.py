@@ -680,3 +680,14 @@ def test_reseal_keeps_original_sealed_deadline_but_recovers_failed_stage(source,
         after = client.rows[ledger_path]
         assert after['stage'] == 'sealed' and after['revision'] == 3 and not after['terminal']
         assert after['deadline_at'] == after['entered_at'] + 3600
+
+
+def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
+    from database import record_pause_custody as custody
+
+    store, client, _ = source
+    client.rows[PATH][custody.EXPOSED] = True
+    result = plan(source)
+    monkeypatch.setattr(custody.SEALS, 'inc', Mock(side_effect=TimeoutError))
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
+    assert client.rows[PATH][custody.SEALED]

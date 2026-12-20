@@ -54,6 +54,17 @@ def _render_backend_secrets(stage, tmp_path, remote_key=None, include_metrics=Tr
     return resources, values
 
 
+def test_prod_go_batch_allowlist_matches_cloud_run_version(tmp_path):
+    resources, values = _render_backend_secrets('prod', tmp_path)
+    app = next(
+        doc
+        for doc in resources
+        if doc['kind'] == 'ExternalSecret' and doc['metadata']['name'] == values['externalSecret']['name']
+    )
+    refs = [item['remoteRef'] for item in app['spec']['data'] if item['secretKey'] == 'GO_BATCH_SESSION_UID_ALLOWLIST']
+    assert refs == [{'key': 'go-batch-session-uid-allowlist', 'version': '1'}]
+
+
 @pytest.mark.parametrize('stage', ['dev', 'prod'])
 @pytest.mark.parametrize('remote_key', [None, 'synthetic-rotated-metrics-source'])
 def test_metrics_scrape_token_render(stage, remote_key, tmp_path):

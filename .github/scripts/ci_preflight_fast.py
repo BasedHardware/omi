@@ -8,6 +8,12 @@ every check, including the PR-body ones this stage skips: a body edit re-runs
 PR Metadata, not these workflows, so a body-dependent verdict here could not be
 cleared by fixing the body.
 
+GitHub's `refs/pull/N/merge` can be built on a main that is hours old, so a
+check main has since tightened passes here and fails only in the merge queue
+(#29304). A stale merge ref is re-merged onto the fetched base first, the
+checks run on that fresh merge, and the original commit is checked out again
+afterwards for the job's later steps.
+
 Several first jobs check out only what they read (a sparse, blobless tree).
 The fast checks read the changed files plus a fixed set of support paths, so a
 sparse checkout is widened to exactly those before the checks run; a blobless
@@ -49,6 +55,9 @@ FAST_TIER_SUPPORT_PATTERNS = (
     "/desktop/macos/changelog/",
     "/desktop/macos/CHANGELOG.json",
     "/desktop/macos/scripts/prepare-agent-runtime.sh",
+    # pipeline-docs budgets the index and every topic doc, so it needs the whole set on disk.
+    "/backend/docs/listen_pusher_pipeline.mdx",
+    "/backend/docs/listen_pusher_pipeline/",
 )
 
 
@@ -138,8 +147,8 @@ def widened_patterns(existing: list[str], literal_paths: list[str]) -> list[str]
     return list(dict.fromkeys([*existing, *additions]))
 
 
-def changed_paths(root: Path, base: str, head: str) -> list[str]:
-    output = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", f"{base}...{head}")
+def changed_paths(root: Path, base: str, head: str, diff_filter: str = "ACMRT") -> list[str]:
+    output = git(root, "diff", "--name-only", "--no-renames", f"--diff-filter={diff_filter}", f"{base}...{head}")
     return [line for line in output.splitlines() if line]
 
 
@@ -162,6 +171,38 @@ def ensure_base(root: Path, base: str) -> None:
     git(root, "fetch", "--no-tags", "--filter=blob:none", "origin", f"+refs/heads/{branch}:refs/remotes/{base}")
 
 
+def git_ok(root: Path, *args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=root, check=False, stdout=subprocess.DEVNULL).returncode == 0
+
+
+def refresh_stale_merge_ref(root: Path, base: str, head: str) -> tuple[str, str | None]:
+    """Re-merge a merge-ref head whose first side lags `base`; returns (head to check, commit to restore).
+
+    Only a two-parent head that does not already contain `base` moves. On a
+    conflict the stale merge is checked out again and still checked: the PR
+    must merge main before the queue can take it anyway.
+    """
+    if not git_ok(root, "rev-parse", "--verify", "--quiet", f"{head}^2^{{commit}}"):
+        return head, None
+    if git_ok(root, "merge-base", "--is-ancestor", base, head):
+        return head, None
+    original = git(root, "rev-parse", "HEAD").strip()
+    pr_head = git(root, "rev-parse", f"{head}^2").strip()
+    git(root, "checkout", "-q", "--detach", base)
+    merged = git_ok(
+        root, "-c", "user.name=ci", "-c", "user.email=ci@users.noreply.github.com", "-c", "commit.gpgsign=false",
+        "merge", "-q", "--no-ff", "--no-edit", pr_head,
+    )
+    if not merged:
+        git_ok(root, "merge", "--abort")
+        git(root, "checkout", "-q", "--detach", original)
+        print(f"::warning::PR conflicts with {base}; Stage 1 checks the stale merge ref {original}. Merge main into the branch.", flush=True)
+        return head, None
+    fresh = git(root, "rev-parse", "HEAD").strip()
+    print(f"::notice::GitHub merge ref {original} lagged {base}; Stage 1 checks a fresh merge {fresh}", flush=True)
+    return fresh, original
+
+
 def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     """Widen an active sparse checkout to the fast tier's inputs; returns the pattern count added."""
     if not git_config_bool(root, "core.sparseCheckout"):
@@ -174,6 +215,32 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     )
     git(root, "sparse-checkout", "set", "--no-cone", "--stdin", stdin="".join(f"{line}\n" for line in patterns))
     return len(patterns) - len(existing)
+
+
+def hydrate_base_blobs(root: Path, base: str, head: str) -> None:
+    """Fetch the base-side blobs of changed files in one promisor request.
+
+    A blobless clone materializes only HEAD's tree (with or without a sparse
+    checkout), so the changed files' blobs at the merge base are absent. Every
+    fast check that inspects a changed file's base version (new-file-headers,
+    deferred-work-markers, deployment-secret-boundary, ...) otherwise triggers
+    its own lazy promisor fetch per file: dozens of sequential HTTPS round
+    trips, which in Backend Emulator Proofs run 50422072258 attempt 1 pushed
+    the 3-minute Stage 1 step past its timeout on a commit that passed on
+    attempt 2. One diff over the changed paths, including deleted ones, makes
+    git batch all missing base blobs into a single fetch. A full non-blobless
+    checkout resolves the same diff locally.
+    """
+    changed = changed_paths(root, base, head, diff_filter="ACMRTD")
+    if not changed:
+        return
+    merge_base = git(root, "merge-base", base, head).strip()
+    subprocess.run(
+        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", merge_base, "--", *changed],
+        cwd=root,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -190,31 +257,38 @@ def main(argv: list[str] | None = None) -> int:
     if not args.base.strip():
         print("FAIL: Stage 1 preflight needs a diff base; the workflow did not resolve one.", file=sys.stderr)
         return 2
+    head, original = args.head, None
     try:
-        ensure_base(root, args.base)
-        added = widen_sparse_checkout(root, args.base, args.head)
-    except subprocess.CalledProcessError as exc:
-        print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
-        return 2
-    if added:
-        print(f"Stage 1: widened the sparse checkout by {added} pattern(s) for the fast tier.", flush=True)
-    command = [
-        sys.executable,
-        str(SCRIPT_DIR / "run_checks.py"),
-        "--lane",
-        "ci",
-        "--tier",
-        "fast",
-        "--skip-pr-body-checks",
-        "--root",
-        str(root),
-        "--base",
-        args.base,
-        "--head",
-        args.head,
-    ]
-    return subprocess.run(command, cwd=root, check=False).returncode
-
+        try:
+            ensure_base(root, args.base)
+            head, original = refresh_stale_merge_ref(root, args.base, head)
+            added = widen_sparse_checkout(root, args.base, head)
+            hydrate_base_blobs(root, args.base, head)
+        except subprocess.CalledProcessError as exc:
+            print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
+            return 2
+        if added:
+            print(f"Stage 1: widened the sparse checkout by {added} pattern(s) for the fast tier.", flush=True)
+        command = [
+            sys.executable,
+            str(SCRIPT_DIR / "run_checks.py"),
+            "--lane",
+            "ci",
+            "--tier",
+            "fast",
+            "--skip-pr-body-checks",
+            "--root",
+            str(root),
+            "--base",
+            args.base,
+            "--head",
+            head,
+        ]
+        return subprocess.run(command, cwd=root, check=False).returncode
+    finally:
+        # Later steps in the job (ci-tier, unit scope) expect the commit the workflow checked out.
+        if original:
+            git(root, "checkout", "-q", "--detach", original)
 
 if __name__ == "__main__":
     raise SystemExit(main())

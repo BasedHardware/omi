@@ -613,7 +613,6 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_HELD_REDRIVE_ENABLED': ('D', 'ops_kill, on unless false; false parks holds without redrive'),
     'BATCH_VENDOR_HELD_REDRIVE_SECONDS': ('D', 'runtime hold redrive interval'),
     'BATCH_VENDOR_HELD_STALE_GRACE_SECONDS': ('D', 'runtime grace past redrive_at before a hold counts as a wedge'),
-    'BATCH_VENDOR_VAD_SLICING_ENABLED': ('D', 'ops_kill, default on; off restores full unsupported-language audio'),
     'BATCH_VENDOR_MIN_SPEECH_SECONDS': ('D', 'strict-VAD speech below which a unit skips the vendor as silence; 2'),
 }
 

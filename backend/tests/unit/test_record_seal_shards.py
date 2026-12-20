@@ -195,7 +195,7 @@ def test_legacy_conversation_and_job_discovery_have_identical_partition_ownershi
             [
                 SimpleNamespace(
                     reference=SimpleNamespace(path=f'users/synthetic/conversations/capture-{i}'),
-                    to_dict=lambda: {'finished_at': stamp},
+                    to_dict=lambda: {'finished_at': stamp, 'private_cloud_sync_enabled': True},
                 )
                 for i in range(100)
             ]

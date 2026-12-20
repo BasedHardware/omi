@@ -56,6 +56,17 @@ type UploadDetails struct {
 	// (SCA-9064): the store re-reads its clock inside the transaction, after
 	// every write and just before commit, and rolls back with ErrExpired after it.
 	AcceptBy time.Time
+	// Plan, when set, is the owner's plan from the edge's fenced read after
+	// every chunk was staged. The store then does not read the account again.
+	Plan *PlanObservation
+}
+
+// PlanObservation is a server-side read of the owner's plan, never a client field.
+type PlanObservation struct {
+	Plan      string
+	PaidUntil int64
+	NewFree   bool
+	Now       time.Time
 }
 
 // ValidManifest keeps multipart receipts external-only. Staged parts carry
@@ -87,22 +98,27 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
-	return s.admit(ctx, uid, input, details, nil)
+	return s.admit(ctx, uid, input, details, nil, nil)
 }
+
+// Ready is the caller's last authority check. It runs after every chunk is
+// staged and immediately before SQL admission, and supplies the plan the
+// admission reserves against.
+type Ready func(context.Context, queue.Admitting) (*PlanObservation, error)
 
 // AdmitScoped uses the caller's tenant erasure barrier and content lock.
 // Scope.Subject permits a single lock per scope. SQL verifies the manifest
 // and owns chunk deduplication across distinct uploads with overlapping audio.
-func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails) (UploadReceipt, error) {
-	if a.Err() != nil || details.ContentID == "" {
-		return UploadReceipt{}, ErrInvalid
+func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails, ready Ready) (UploadReceipt, error) {
+	if a.Err() != nil || details.ContentID == "" || ready == nil {
+		return UploadReceipt{}, ErrAdmitScope
 	}
-	return s.admit(ctx, a.Tenant(), input, details, &a)
+	return s.admit(ctx, a.Tenant(), input, details, &a, ready)
 }
 
-func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting) (UploadReceipt, error) {
+func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting, ready Ready) (UploadReceipt, error) {
 	if !details.ValidManifest() {
-		return UploadReceipt{}, ErrInvalid
+		return UploadReceipt{}, ErrIngestManifest
 	}
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
@@ -112,17 +128,22 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	if details.Kind != "" && details.Kind != ExternalUpload {
 		for _, key := range details.Keys {
 			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
-				return UploadReceipt{}, ErrInvalid
+				return UploadReceipt{}, ErrRecordManifestKey
 			}
 		}
 	}
 	handle := UploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
 	write := func(a queue.Admitting) error {
-		for i := range chunks {
-			if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
-				return stageErr
+		if stageErr := s.stageAll(ctx, a, chunks, input); stageErr != nil {
+			return stageErr
+		}
+		if ready != nil {
+			plan, readyErr := ready(ctx, a)
+			if readyErr != nil {
+				return readyErr
 			}
+			details.Plan = plan
 		}
 		var admitErr error
 		receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
@@ -140,7 +161,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 
 func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chunk, []IdempotencyKey, error) {
 	if uid == "" || len(input) == 0 || len(input) > 128 {
-		return nil, nil, ErrInvalid
+		return nil, nil, ErrPrepareEnvelope
 	}
 	chunks := make([]Chunk, len(input))
 	keys := make([]IdempotencyKey, len(input))
@@ -148,7 +169,7 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
 			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
 			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
-			return nil, nil, ErrInvalid
+			return nil, nil, ErrPrepareAudio
 		}
 		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
 		keys[i] = key
@@ -161,12 +182,21 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 	if len(manifest) > 0 {
 		for _, key := range keys {
 			if !slices.Contains(manifest, key) {
-				return nil, nil, ErrInvalid
+				return nil, nil, ErrPrepareManifestKey
 			}
 		}
 		keys = manifest
 	}
 	return chunks, keys, nil
+}
+
+func (s Intake) stageAll(ctx context.Context, a queue.Admitting, chunks []Chunk, input []Audio) error {
+	for i := range chunks {
+		if err := s.stage(ctx, a, &chunks[i], input[i].Bytes); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
@@ -182,7 +212,7 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 		return nil
 	}
 	if s.Objects == nil {
-		return ErrInvalid
+		return ErrStageObjects
 	}
 	// A concurrent admission can reuse this generation. Leave abandoned
 	// objects to the staging lifecycle even if our transaction fails.

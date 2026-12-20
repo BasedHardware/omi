@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ const (
 	minEncryptedBody    = 12 + 16 + 1
 	maxParts            = 128
 	maxPartBytes        = 384 * 1024
+	maxAtomicBytes      = 896 * 1024
 	maxDecodedPartBytes = 2 * 1024 * 1024
 	maxDecodedBytes     = 16 * 1024 * 1024
 	lakeMinBytes        = 21 + 16 // object_lake._HEADER.size + 16
@@ -113,7 +113,7 @@ func parseManifest(m map[string]any) (manifest, bool) {
 	}
 	sizes, sizesOK := manifestSizes(m["decoded_sizes"], len(parts)+1)
 	tail, hasTail := m["tail"]
-	if !sizesOK || !hasTail || !validBlob(tail) {
+	if !sizesOK || !hasTail || !validBlob(tail, maxPartBytes) {
 		return manifest{}, false
 	}
 	codec := m["body_codec"]
@@ -169,10 +169,10 @@ func manifestSizes(v any, n int) ([]int64, bool) {
 }
 
 // validBlob is transcript_multipart._blob.
-func validBlob(v any) bool {
+func validBlob(v any, limit int) bool {
 	switch b := v.(type) {
 	case []byte:
-		return len(b) > 0 && len(b) <= maxPartBytes
+		return len(b) > 0 && len(b) <= limit
 	case string:
 		return len(b) > 0 && len(b) < maxPartBytes && isASCII(b)
 	}
@@ -212,14 +212,18 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	if err != nil || len(blobs) != len(man.parts) {
 		return nil, nil, false, false
 	}
+	limit := maxPartBytes
+	if man.coded {
+		limit = maxAtomicBytes
+	}
 	for i, b := range blobs {
-		if !validBlob(b) || blobID(b) != man.parts[i] || (man.coded && !sealedBody(b)) {
+		if !validBlob(b, limit) || blobID(b) != man.parts[i] || (man.coded && !sealedBody(b)) {
 			return nil, nil, false, false
 		}
 	}
 	var aad []byte
 	if man.coded {
-		aad = bodyAAD(owner, man.cid)
+		aad = MultipartAAD(owner, man.cid)
 	}
 	remaining := int64(maxDecodedBytes)
 	for i, b := range append(blobs, man.tail) {
@@ -231,6 +235,10 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 			// at most what Python counted, so a later part that fails here fails there too.
 			unprovable = true
 		case !decoded:
+			return nil, nil, false, false
+		}
+		// Only a single authenticated turn may exceed the ordinary part limit.
+		if raw, ok := b.([]byte); ok && len(raw) > maxPartBytes && decoded && len(part) != 1 {
 			return nil, nil, false, false
 		}
 		remaining -= used
@@ -250,9 +258,9 @@ func sealedBody(v any) bool {
 	return ok && len(b) >= minEncryptedBody
 }
 
-// bodyAAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
+// MultipartAAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
 // separators=(',', ':')) with Python's default ASCII escaping.
-func bodyAAD(owner, cid string) []byte {
+func MultipartAAD(owner, cid string) []byte {
 	var b strings.Builder
 	b.WriteByte('[')
 	for i, s := range []string{multipartFormat, encryptedBodyCodec, owner, cid} {
@@ -315,7 +323,7 @@ func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) 
 	if src.Len() != 0 {
 		return nil, 0, false, false
 	}
-	parsed, err := partJSON(decoded)
+	parsed, err := PartJSON(decoded)
 	if errors.Is(err, ErrUnprovable) {
 		return nil, int64(len(decoded)), false, true
 	}
@@ -334,7 +342,7 @@ func openPart(c crypt.Codec, owner string, aad []byte, blob any) (data []byte, o
 		if aad == nil {
 			return b, true, false
 		}
-		data, err := c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad)
+		data, err := c.OpenBinaryAAD(owner, b, aad)
 		return data, err == nil, false
 	case string:
 		if aad != nil {
@@ -353,11 +361,11 @@ func openPart(c crypt.Codec, owner string, aad []byte, blob any) (data []byte, o
 	return nil, true, false
 }
 
-// partJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
+// PartJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
 // strict UTF-8 before json.loads; a part is not. json.detect_encoding reads a UTF-8 BOM, UTF-16
 // or UTF-32, and the bytes are decoded with surrogatepass, which also accepts UTF-8-encoded
 // surrogates (measured on Python 3.11.15: each of those loads, 0xFF and a second BOM raise).
-func partJSON(data []byte) (any, error) {
+func PartJSON(data []byte) (any, error) {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}):
 		data = data[3:] // utf-8-sig drops exactly one BOM

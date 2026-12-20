@@ -54,6 +54,29 @@ def has_agent_credentials(uid):
     return False
 
 
+def stored_outline(group, ownership):
+    """Keep the published outline when late speech falls entirely inside one deferred card."""
+    if ownership is None or not group.get('lines'):
+        return None
+    lines = group['lines']
+    owner = ownership.owner_of(lines[0])
+    if not owner or not owner.get('v3_unopened') or not eligible(owner):
+        return None
+    if any(ownership.owner_of(line) is not owner for line in lines[1:]):
+        return None
+    structured = owner.get('structured') or {}
+    return {
+        '_deferred_outline_owner': owner['id'],
+        'first_line': 1,
+        'title': structured.get('title') or '',
+        'line': structured.get('overview') or '',
+        'kind': owner.get('outline_kind') or owner.get('kind') or 'conversation',
+        'emoji': structured.get('emoji') or '💬',
+        'people': [],
+        'sections': [],
+    }
+
+
 def mark(uid, rows, existing, now):
     candidates = [
         row
@@ -89,7 +112,11 @@ def mark(uid, rows, existing, now):
     for row in waiting:
         # This is a complete transcript. Never use processing_deferred (a consent hold). Clearing the pending
         # marker takes the row out of every pending scan and sweep: nothing but a GUI open drains it.
-        row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
+        defer(row)
+
+
+def defer(row):
+    row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
 
 
 def promote(uid, row) -> bool:

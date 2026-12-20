@@ -630,8 +630,11 @@ def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_p
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix timeout and Bash 3 fallback probes')
-@pytest.mark.parametrize('with_timeout', [True, False])
-def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout):
+@pytest.mark.parametrize(
+    'with_timeout,enforce,failed_first',
+    [(True, None, False), (True, '0', False), (True, '0', True), (False, None, False)],
+)
+def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout, enforce, failed_first):
     import shutil
 
     if with_timeout and shutil.which('timeout') is None:
@@ -642,9 +645,9 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
     # Avoid an extra env/PATH interpreter launch inside the unchanged 100ms probe.
     _write_executable(
         fake_python,
-        '#!/bin/bash\n'
-        'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
-        '  exec sleep 2\n'
+        '#!/bin/bash\n' 'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
+        # A test that failed before the hang leaves conftest's failure marker.
+        + (': > "$BACKEND_UNIT_FILE_FAILED_MARKER"\n' if failed_first else '') + '  exec sleep 2\n'
         'fi\n'
         'echo after-probe-ran\n',
     )
@@ -659,6 +662,9 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
         'BACKEND_PYTEST_PARALLEL_SESSION': '0',
         'BACKEND_UNIT_FILE_BUDGET_SECONDS': '0.1',
     }
+    environment.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
+    if enforce is not None:
+        environment['BACKEND_UNIT_TIMING_ENFORCE'] = enforce
     if not with_timeout:
         # Hide only the optional timeout lookup; preserve the caller's PATH.
         startup = tmp_path / 'no-timeout.sh'
@@ -677,9 +683,17 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
         capture_output=True,
         timeout=10,
     )
-    assert result.returncode == (1 if with_timeout else 0), result.stdout + result.stderr
+    enforced = with_timeout and (enforce is None or failed_first)
+    assert result.returncode == (1 if enforced else 0), result.stdout + result.stderr
     assert 'after-probe-ran' in result.stdout
-    if with_timeout:
+    if enforce == '0' and not failed_first:
+        # merge_group/main push: the hang is still killed and reported, but does not fail the run.
+        assert (
+            'Backend unit file timed out (not enforced on this run)::tests/unit/test_hanging_probe.py exceeded 0.1s'
+            in result.stdout
+        )
+        assert '::error' not in result.stdout
+    elif with_timeout:
         assert 'Backend unit file timed out::tests/unit/test_hanging_probe.py exceeded 0.1s' in result.stdout
         assert 'tests/unit/test_hanging_probe.py (status 124)' in result.stdout
     else:

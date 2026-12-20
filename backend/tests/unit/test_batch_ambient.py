@@ -209,3 +209,20 @@ def test_idle_only_rollback_keeps_the_admitted_lane(monkeypatch):
     queue.enqueue(item('old', priority=Priority.RECENT, capture=NOW - 5000), NOW)
     assert store.rows['jobs', 'old']['priority'] == Priority.RECENT
     assert not ambient.late(store.rows['jobs', 'old'])
+
+
+def test_recent_native_row_stays_fresh_beside_another_fresh_owner():
+    # LC-1: a native recording that ended 25 minutes ago is on time even though its
+    # capture lag passes the ambient window; it must not be demoted to idle DEEP.
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    native = item('native', capture=NOW - 1500, duration=1, priority=Priority.FRESH)
+    store.run(lambda tx: scheduler.enqueue_in_transaction(tx, native, NOW, recording_end=NOW - 1500))
+    job = store.rows['jobs', 'native']
+    assert job['record_finished_at'] == NOW - 1500
+    assert job['priority'] == Priority.FRESH
+    assert 'admitted_priority' not in job
+    scheduler.enqueue(item('other', owner='other', capture=NOW - 10, priority=Priority.FRESH), NOW)
+    leased = {lease.item.segment_id for lease in scheduler.pull(NOW, limit=8)}
+    assert leased == {'native', 'other'}
+    assert store.rows['jobs', 'native']['priority'] == Priority.FRESH

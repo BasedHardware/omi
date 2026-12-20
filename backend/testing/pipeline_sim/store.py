@@ -33,6 +33,7 @@ from config import batch_pipeline_packing as batch_packing
 from config import batch_pipeline_protected_share as protected_share
 from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
     BACKFILL_KEY as FOLLOWUP_BACKFILL_KEY,
@@ -239,13 +240,18 @@ class SimTransaction:
             if table not in {'jobs', 'results'}:
                 continue
             job = value if table == 'jobs' else self.get('jobs', key)
-            identity = (job['owner_id'], job.get('conversation_id'), job.get('privacy_generation'))
+            identity = (
+                job['owner_id'],
+                job.get('conversation_id'),
+                job.get('capture_source_conversation_id'),
+                job.get('privacy_generation'),
+            )
             if identity in guarded:
                 continue
             guarded.add(identity)
             generation = self.check_privacy(
                 job['owner_id'],
-                (job['conversation_id'],) if job.get('conversation_id') else (),
+                job_privacy_conversation_ids(job),
                 job.get('privacy_generation'),
             )
             if table == 'jobs' and value.get('privacy_generation') is None:
@@ -438,7 +444,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job_privacy_conversation_ids(job),
             job.get('privacy_generation'),
         ):
             return False
@@ -483,7 +489,9 @@ class SimStore:
         if not job or not job.get('recovery'):
             return False
         binding = normalized_binding(job['projection_binding'])
-        ids = [value for value in (job.get('conversation_id'), binding.target_conversation_id) if value]
+        ids = list(job_privacy_conversation_ids(job))
+        if binding.target_conversation_id:
+            ids.append(binding.target_conversation_id)
         ids.extend(job.get('conversation_ids') or [])
         if self.customer.blocked(binding.owner_id, ids, binding.privacy_generation):
             self.apply(
@@ -500,7 +508,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job_privacy_conversation_ids(job),
             job.get('privacy_generation'),
         ):
             return False
@@ -514,7 +522,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job_privacy_conversation_ids(job),
             job.get('privacy_generation'),
         ):
             return False

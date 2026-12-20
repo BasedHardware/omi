@@ -44,6 +44,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+	row.Metadata.ClientDeviceID = "ios_01234567"
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != row.ID || target.Live {
 		t.Fatalf("initialize: %+v %v", target, setupErr)
@@ -112,6 +113,36 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 }
 
+func TestTargetlessSessionRequiresMatchingDevice(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	live := user.Collection("conversations").Doc("live")
+	if _, err := live.Set(ctx, map[string]any{
+		"recording": true, "client_device_id": "ios_01234567", "data_protection_level": "standard",
+		"started_at": time.Unix(100, 0), "finished_at": time.Unix(103, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer := testSessionWriter(t, db, map[string]int{})
+	a := queuetest.Admitting(t, testSessionOwner)
+	for _, tc := range []struct{ id, device string }{{"missing", ""}, {"other", "android_01234567"}} {
+		row := session.Session{UID: testSessionOwner, ID: tc.id, CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+		row.Metadata.ClientDeviceID = tc.device
+		target, err := writer.Initialize(ctx, a, row)
+		if err != nil || target.Live || target.ID != row.ID {
+			t.Fatalf("%s device: expected a separate placeholder, got %+v, %v", tc.id, target, err)
+		}
+	}
+	snap, err := live.Get(ctx)
+	if err != nil || snap.Data()[sessionBinding] != nil {
+		t.Fatalf("unexpected live binding: %v, %v", snap, err)
+	}
+}
+
 func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
@@ -121,7 +152,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}
 	live := user.Collection("conversations").Doc("live")
 	if _, err := live.Set(ctx, map[string]any{
-		"id": "live", "recording": true, "status": "processing", "data_protection_level": "standard",
+		"id": "live", "client_device_id": "ios_01234567", "recording": true, "status": "processing", "data_protection_level": "standard",
 		"started_at": time.Unix(100, 0), "finished_at": time.Unix(103, 0),
 		"transcript_segments": []any{map[string]any{
 			"id": "edited", "text": "edited by owner", "start": 0.0, "end": 0.75,
@@ -134,6 +165,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	writer := testSessionWriter(t, db, ops)
 	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+	row.Metadata.ClientDeviceID = "ios_01234567"
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {
 		t.Fatalf("live initialize: %+v %v", target, setupErr)
@@ -190,5 +222,196 @@ func TestDeliberateFinishMarkers(t *testing.T) {
 		if !deliberateFinish(map[string]any{key: true}) || deliberateFinish(map[string]any{key: false}) {
 			t.Errorf("incorrect ambient exclusion for %s", key)
 		}
+	}
+}
+
+func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmpty(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	accountCreated := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	firstSeen := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	deviceID := "AA:BB:CC:DD:EE:FF"
+
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{
+		"data_protection_level": "standard",
+		"created_at":            accountCreated,
+		"first_pairing_seen_at": firstSeen.Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var observed []float64
+	ops := map[string]int{}
+	writer := SessionWriter{
+		Docs: db.Store, Codec: crypt.New("0123456789abcdef0123456789abcdef"),
+		Clock:              clock.Fixed{T: now},
+		Count:              func(path, op string, n int) { ops[path+"/"+op] += n },
+		ObserveAmbientText: func(lag float64) { observed = append(observed, lag) },
+	}
+	a := queuetest.Admitting(t, testSessionOwner)
+
+	// Capture starts AFTER created_at (Gap 3) but >15m BEFORE first_pairing_seen_at: must quarantine.
+	captureStart := float64(firstSeen.Add(-2 * time.Hour).Unix())
+	captureEnd := captureStart + 10
+	row := session.Session{
+		UID: testSessionOwner, ID: "bss_pre_1",
+		CaptureStart: captureStart, CaptureEnd: captureEnd, Revision: 1,
+		Metadata: session.Metadata{UntrustedCapture: true, ClientDeviceID: " " + deviceID + " "},
+	}
+	target, err := writer.Initialize(ctx, a, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := user.Collection("conversations").Doc(target.ID)
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := snap.Data()
+	if created[quarantineField] != true || created["home_hidden"] != true ||
+		created["home_hidden_reason"] != quarantineReason || created["home_list_visible"] != false ||
+		created["terminal_no_derived_effects"] != true || created["status"] != "completed" ||
+		created["tile_state"] != "done" || created["v3_process_pending"] != false ||
+		created["v3_unlocked"] != false || created["summary_due_at"] != nil ||
+		created["summary_first_pending_at"] != nil {
+		t.Fatalf("unexpected quarantine placeholder fields: %#v", created)
+	}
+	if gotExp, ok := created[quarantineExpiresField].(time.Time); !ok || !gotExp.Equal(now.Add(quarantineRetention)) {
+		t.Fatalf("expires_at = %v (%T), want %v", created[quarantineExpiresField], created[quarantineExpiresField], now.Add(quarantineRetention))
+	}
+	if _, hasHold := created[quarantineHoldField]; hasHold {
+		t.Fatalf("unexpected legal hold on unheld row: %#v", created[quarantineHoldField])
+	}
+
+	// FirstFlush=true must NOT take readless flushPlaceholder fast path; must preserve quarantine and zero ambient observations.
+	row.ConversationID = target.ID
+	row.ConversationVersion = target.Version
+	row.Protection = target.Protection
+	row.FirstFlush = true
+	chunk := sessionResult(row, captureStart, "factory test audio")
+	chunk.ReceivedAt = now.Add(-10 * time.Second)
+	if err = writer.Flush(ctx, a, row, []session.Chunk{chunk}); err != nil {
+		t.Fatal(err)
+	}
+	if len(observed) != 0 {
+		t.Fatalf("quarantined capture emitted ambient observations: %v", observed)
+	}
+	afterFlush, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flushed := afterFlush.Data()
+	if flushed[quarantineField] != true || flushed["home_hidden"] != true ||
+		flushed["home_hidden_reason"] != quarantineReason || flushed["home_list_visible"] != false ||
+		flushed["terminal_no_derived_effects"] != true || flushed["status"] != "completed" ||
+		flushed["tile_state"] != "done" || flushed["v3_process_pending"] != false ||
+		flushed["v3_unlocked"] != false || flushed["summary_due_at"] != nil ||
+		flushed["summary_first_pending_at"] != nil {
+		t.Fatalf("flush weakened quarantine fields: %#v", flushed)
+	}
+
+	// DiscardEmpty on empty quarantined placeholder keeps the legal evidence row (only clears session binding).
+	emptyRow := session.Session{
+		UID: testSessionOwner, ID: "bss_pre_empty",
+		CaptureStart: captureStart, CaptureEnd: captureEnd, Revision: 1,
+		Metadata: session.Metadata{UntrustedCapture: true, ClientDeviceID: deviceID},
+	}
+	emptyTarget, err := writer.Initialize(ctx, a, emptyRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyRow.ConversationID = emptyTarget.ID
+	if err = writer.DiscardEmpty(ctx, a, emptyRow); err != nil {
+		t.Fatal(err)
+	}
+	if !db.Exists(t, "users/"+testSessionOwner+"/conversations/"+emptyTarget.ID) {
+		t.Fatal("DiscardEmpty deleted quarantined legal evidence placeholder")
+	}
+}
+
+func TestUntrustedPrePairingLegalHoldOmitsExpiryAndRespectsAnchorPrecedence(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	deviceID := "11:22:33:44:55:66"
+	devicePaired := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 16, 13, 0, 0, 0, time.UTC)
+
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{
+		"data_protection_level":       "standard",
+		"pre_pairing_quarantine_hold": true,
+		"created_at":                  devicePaired.Add(-72 * time.Hour),
+		"first_pairing_seen_at":       devicePaired.Add(-24 * time.Hour),
+		"paired_pendants": map[string]any{
+			hashDeviceKey(deviceID): map[string]any{"first_paired_at": devicePaired},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	writer := testSessionWriter(t, db, map[string]int{})
+	writer.Clock = clock.Fixed{T: now}
+	a := queuetest.Admitting(t, testSessionOwner)
+
+	// Capture between first_pairing_seen_at and device-specific paired_pendants[hash]: device-specific anchor wins -> quarantine + legal hold.
+	preRow := session.Session{
+		UID: testSessionOwner, ID: "bss_hold_1",
+		CaptureStart: float64(devicePaired.Add(-1 * time.Hour).Unix()),
+		CaptureEnd:   float64(devicePaired.Add(-59 * time.Minute).Unix()),
+		Revision:     1,
+		Metadata:     session.Metadata{UntrustedCapture: true, ClientDeviceID: deviceID},
+	}
+	target, err := writer.Initialize(ctx, a, preRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := user.Collection("conversations").Doc(target.ID)
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := snap.Data()
+	if data[quarantineField] != true || data[quarantineHoldField] != true {
+		t.Fatalf("expected quarantine with hold, got %#v", data)
+	}
+	if _, hasExp := data[quarantineExpiresField]; hasExp {
+		t.Fatalf("held row must omit %s, got %#v", quarantineExpiresField, data[quarantineExpiresField])
+	}
+
+	preRow.ConversationID = target.ID
+	preRow.ConversationVersion = target.Version
+	preRow.Protection = target.Protection
+	preRow.FirstFlush = true
+	if err = writer.Flush(ctx, a, preRow, []session.Chunk{sessionResult(preRow, preRow.CaptureStart, "held")}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasExp := after.Data()[quarantineExpiresField]; hasExp || after.Data()[quarantineHoldField] != true {
+		t.Fatalf("flush added expiry or dropped hold: %#v", after.Data())
+	}
+
+	// Capture within 15m skew margin BEFORE anchor (-10m) is NOT quarantined.
+	postRow := session.Session{
+		UID: testSessionOwner, ID: "bss_post_1",
+		CaptureStart: float64(devicePaired.Add(-10 * time.Minute).Unix()),
+		CaptureEnd:   float64(devicePaired.Add(-9 * time.Minute).Unix()),
+		Revision:     1,
+		Metadata:     session.Metadata{UntrustedCapture: true, ClientDeviceID: deviceID},
+	}
+	postTarget, err := writer.Initialize(ctx, a, postRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postSnap, err := user.Collection("conversations").Doc(postTarget.ID).Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isPrePairingQuarantined(postSnap.Data()) {
+		t.Fatalf("capture inside skew margin must not quarantine: %#v", postSnap.Data())
 	}
 }

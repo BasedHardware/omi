@@ -25,7 +25,12 @@ import (
 // psql binds :"name" (a quoted identifier).
 func readerGrants(t *testing.T, role, database, schema string) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../deploy/apid/sql/apid-reader-grants.sql")
+	return grantFile(t, "apid-reader-grants.sql", role, database, schema)
+}
+
+func grantFile(t *testing.T, name, role, database, schema string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../deploy/apid/sql/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

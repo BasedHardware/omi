@@ -216,7 +216,9 @@ def change(mode, image, number):
     drained(selector, old, image)
     require(route() == fingerprint, "route changed during rollout")
     print(f"{RELEASE} revision {number + 1} ready on {image} at {target}% with unchanged route and "
-          "previous pods gone. Check reconnects and batches.")
+          "previous pods gone.")
+    if mode == "listend-edge-one":
+        print("Confirm the armed Release guard observed this revision (listend_edge_guard.py).")
 
 
 def post_render(manifest):

@@ -36,6 +36,7 @@ const (
 	reasonPaidLockHeal       = "paid_lock_heal"
 	reasonEnrichmentOwed     = "enrichment_owed"
 	reasonPendingAudioCard   = "pending_audio_card"
+	reasonPendingAudioRead   = "pending_audio_read_failed"
 	reasonSubscription       = "subscription_unparsed"
 	reasonSubscriptionUnread = "subscription_unread"
 	reasonIDUnaddressable    = "id_unaddressable"
@@ -59,8 +60,16 @@ func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.
 func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	owner := call.Tenant()
 	if q.Source == nil && q.ID == pendingAudioCardID(owner) {
-		// The pending_audio_card experiment answers this id from an unstored card.
-		return nil, refusal{reasonPendingAudioCard, conversations.ErrUnsupported}
+		if q.StatusPoll { // P2 is unchanged.
+			return nil, refusal{reasonPendingAudioCard, conversations.ErrUnsupported}
+		}
+		platform := strings.ToLower(strings.TrimSpace(q.Platform))
+		enabled := s.list.cfg.ExperimentEnabled
+		if (platform == "ios" || platform == "android") && enabled != nil && enabled(ctx, call, reasonPendingAudioCard) {
+			if body, err := s.pendingAudio(ctx, call, q.ID); body != nil || err != nil {
+				return body, err
+			}
+		}
 	}
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
 	var row readmodel.Row

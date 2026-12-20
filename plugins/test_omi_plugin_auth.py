@@ -51,7 +51,10 @@ BOUND_APPS = {
     "omi-whoop-app",
     "omi-hive-app",
     "omi-clickup-app",
+    "omi-github-app",
 }
+# Bound apps whose /tools/* routes still use their own shared-secret guard.
+LEGACY_TOOL_AUTH = {"omi-github-app"}
 
 
 def _load_by_path(name: str, path: Path):
@@ -432,6 +435,7 @@ SESSION_ROUTES = {
 PAGE_ROUTES = {
     "omi-slack-app": ["/", "/auth"],
     "omi-clickup-app": ["/", "/auth"],
+    "omi-github-app": ["/", "/auth"],
     "omi-twitter-chat-tools-app": ["/", "/auth/twitter"],
     "omi-google-calendar-app": ["/", "/auth/google"],
     "omi-hive-app": ["/"],
@@ -445,6 +449,7 @@ STATUS_ROUTES = {
     "omi-twitter-chat-tools-app": "/setup/twitter",
     "omi-slack-app": "/setup-completed",
     "omi-clickup-app": "/setup-completed",
+    "omi-github-app": "/setup-completed",
     "omi-google-calendar-app": "/setup/google",
     "omi-hive-app": "/setup/hive",
     "omi-linear-app": "/setup/linear",
@@ -454,6 +459,9 @@ STATUS_ROUTES = {
 }
 # OAuth callback paths.
 CALLBACKS = {
+    "omi-slack-app": "/auth/callback",
+    "omi-clickup-app": "/auth/callback",
+    "omi-github-app": "/auth/callback",
     "omi-twitter-chat-tools-app": "/auth/twitter/callback",
     "omi-google-calendar-app": "/auth/google/callback",
     "omi-linear-app": "/auth/linear/callback",
@@ -558,6 +566,8 @@ def _dependency_calls(route):
 
 def test_every_tool_route_requires_a_signed_call(bound_app):
     name, module, app_auth = bound_app
+    if name in LEGACY_TOOL_AUTH:
+        return
     extra = EXTRA_TOOL_ROUTES.get(name, set())
     tool_routes = [route for route in _api_routes(module) if route.path.startswith("/tools/") or route.path in extra]
     assert {route.path for route in tool_routes} >= extra, name
@@ -693,3 +703,102 @@ def test_oauth_callback_takes_the_account_from_the_starting_browser(bound_app):
     for state in (UID, f"{UID}:abc", "random-state"):
         response = client.get(path, params={"code": "c", "state": state})
         assert 400 <= response.status_code < 500, (name, state, response.status_code)
+
+
+# ---------------------------------------------------------------------------
+# Full OAuth round trip on apps whose provider client is a module global
+# ---------------------------------------------------------------------------
+
+# app -> (client attribute, provider responses for a successful callback)
+OAUTH_FLOWS = {
+    "omi-slack-app": (
+        "slack_client",
+        {
+            "exchange_code_for_token": {"access_token": "provider-token", "team_id": "T1", "team_name": "Team"},
+            "list_channels": [],
+        },
+    ),
+    "omi-clickup-app": (
+        "clickup_client",
+        {"exchange_code_for_token": {"access_token": "provider-token"}, "get_authorized_user": {"id": 7}, "get_workspaces": []},
+    ),
+    "omi-github-app": (
+        "github_client",
+        {"exchange_code_for_token": {"access_token": "provider-token"}, "get_user_info": {"login": "octo"}, "list_user_repos": []},
+    ),
+}
+
+
+@pytest.fixture(params=sorted(OAUTH_FLOWS))
+def oauth_flow(request, monkeypatch):
+    name = request.param
+    attr, replies = OAUTH_FLOWS[name]
+    module, app_auth = _load_app(name)
+    # Each app's own settings-cookie module is stubbed by the loader; give it inert values.
+    monkeypatch.setattr(module, "COOKIE_NAME", "legacy_settings")
+    monkeypatch.setattr(module, "session_value", lambda uid: "legacy")
+    monkeypatch.setattr(module, "session_matches", lambda request, uid: False)
+    client = getattr(module, attr)
+    monkeypatch.setattr(
+        client, "get_authorization_url", lambda redirect_uri, state: f"https://provider.invalid/authorize?state={state}"
+    )
+    for method, value in replies.items():
+        monkeypatch.setattr(client, method, mock.MagicMock(return_value=value))
+    storage = mock.MagicMock()
+    storage.get_user.return_value = None
+    monkeypatch.setattr(module, "SimpleUserStorage", storage)
+    return name, module, app_auth, client, storage
+
+
+def _start(module, uid=UID):
+    browser = TestClient(module.app, base_url="https://testserver", follow_redirects=False)
+    started = browser.get("/auth", params={"uid": uid, "omi_token": _launch_token("/auth", uid)})
+    assert started.status_code in (302, 303, 307), started.status_code
+    state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
+    return browser, state
+
+
+def test_oauth_round_trip_binds_the_starting_browser_account(oauth_flow):
+    name, module, app_auth, client, storage = oauth_flow
+    browser, state = _start(module)
+    assert UID not in state and len(state) >= 32, name
+    finished = browser.get("/auth/callback", params={"code": "c", "state": state})
+    assert finished.status_code == 200, (name, finished.status_code, finished.text)
+    storage.save_user.assert_called_once()
+    assert storage.save_user.call_args.kwargs["uid"] == UID, name
+    assert app_auth.STATE_COOKIE not in browser.cookies, name
+
+
+def test_oauth_callback_in_another_browser_is_rejected(oauth_flow):
+    name, module, app_auth, client, storage = oauth_flow
+    _, victim_state = _start(module, UID)
+    attacker, _ = _start(module, OTHER)
+    for browser in (TestClient(module.app, base_url="https://testserver", follow_redirects=False), attacker):
+        response = browser.get("/auth/callback", params={"code": "c", "state": victim_state})
+        assert response.status_code == 400, (name, response.status_code)
+    client.exchange_code_for_token.assert_not_called()
+    storage.save_user.assert_not_called()
+
+
+def test_github_settings_page_without_grant_leaks_nothing():
+    module, _ = _load_app("omi-github-app")
+    storage = mock.MagicMock()
+    storage.get_user.return_value = {
+        "access_token": "victim-token",
+        "github_username": "victim-login",
+        "available_repos": [{"full_name": "victim/private-repo", "private": True}],
+        "selected_repo": "victim/private-repo",
+        "agent_api_keys": {"cursor": "sk-victim-agent-key"},
+    }
+    storage.is_authenticated.return_value = True
+    storage.has_selected_repo.return_value = True
+    client = TestClient(module.app, base_url="https://testserver", follow_redirects=False)
+    with mock.patch.object(module, "SimpleUserStorage", storage):
+        for path in ("/", "/auth", "/setup-completed"):
+            response = client.get(path, params={"uid": UID})
+            assert response.status_code == 401, (path, response.status_code)
+            for secret in ("victim-login", "victim/private-repo", "sk-victim", "is_setup_completed", "provider.invalid"):
+                assert secret not in response.text, (path, secret)
+            assert "location" not in response.headers, path
+    storage.get_user.assert_not_called()
+    assert client.get("/").json()["status"] == "active"

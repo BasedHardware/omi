@@ -15,16 +15,32 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type row = map[string]any
 
 type authority struct {
+	uploadRamp        row
 	epoch, generation int64
 	handback          bool
 	language, target  string
 	restrictUntil     time.Time
 	unlimited         bool
+	// plan is read from the same users snapshot; planOK is false when it is malformed.
+	plan   session.PlanObservation
+	planOK bool
+}
+
+func observePlan(user row, now time.Time) (session.PlanObservation, bool) {
+	plan, err := rules.ObserveAccountPlan(user, now)
+	return session.PlanObservation{Plan: plan.ID, PaidUntil: plan.PaidUntil, NewFree: plan.NewFree, Now: now}, err == nil
+}
+
+// same compares the custody fields. Policy and plan facts are not custody.
+func (a authority) same(b authority) bool {
+	return a.epoch == b.epoch && a.generation == b.generation && a.handback == b.handback &&
+		a.language == b.language && a.target == b.target
 }
 
 func read(tx *docstore.Tx, collection, id string, more ...string) (row, error) {
@@ -70,7 +86,7 @@ func denied(m row, flags ...string) bool {
 
 // authorize re-reads the same owner and control documents as the Python
 // edge. Epoch zero is a candidate only. It cannot stage or issue receipts.
-func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, policy *api.Admission) (authority, error) {
+func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, policy *api.Admission, ramp row) (authority, error) {
 	uid := c.Tenant()
 	var auth authority
 	if s.Stage != "prod" || uid == s.ProtectedUID || strings.HasPrefix(uid, "_ramp") || len(uid) > 256 || strings.TrimSpace(uid) != uid || uid == "" || strings.Contains(uid, "/") {
@@ -79,7 +95,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
 		var err error
-		auth, err = s.pin(tx, uid, hash)
+		auth, err = s.pin(tx, uid, hash, ramp)
 		if err != nil || auth.handback {
 			return err
 		}
@@ -95,6 +111,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		if err != nil {
 			return err
 		}
+		auth.plan, auth.planOK = observePlan(user, s.Clock.Now().UTC())
 		if policy != nil {
 			return s.checkLimits(tx, uid, b, user, policy, &auth)
 		}
@@ -138,45 +155,83 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 		}
 	}
 	if b.Lane == "backfill" && plan == "unlimited_v2" && s.BackfillLimit > 0 {
+		if s.OrdinaryOnly {
+			return api.ErrUnavailable
+		}
 		return s.checkDay(tx, uid, b, p)
 	}
 	return nil
 }
 
-// Preflight refuses a missing authority or unsupported route before writing bytes.
-func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Admission, error) {
-	p := api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}
-	if p.Standby || p.BackfillPaused && b.Lane == "backfill" {
-		return p, nil
-	}
-	auth, err := s.authorize(ctx, c, b, &p)
-	if err == nil && auth.handback {
-		// Outside the retryable Firestore read. A new request resumes at
-		// the persisted cursor. Even the final page never accepts this WAL.
-		_, err = s.Handback(ctx, c, auth.epoch)
-		if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
-			return p, api.ErrPrivacyBlocked
-		}
-		return p, api.ErrUnavailable
-	}
-	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[c.Tenant()] {
-		err = s.checkSpeech(ctx, c, b.Received, auth, &p)
-	}
-	return p, err
+// Preflight answers only the configured pauses. Submit reads authority and
+// policy once, under the barriers it holds until admission, before any byte
+// is staged, so an earlier read can never stand in for that check.
+func (s *Store) Preflight(context.Context, apix.Call, api.Batch) (api.Admission, error) {
+	return api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}, nil
 }
 
-func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
+// admit is the pre-staging fence: the owner, privacy, account, target and
+// policy walk under Submit's SQL privacy, tenant erasure and content barriers.
+// A handback owner is returned as handback, for Submit to resume after it
+// releases them.
+func (s *Store) admit(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
+	p := api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}
+	auth, err := s.authorize(ctx, a, b, &p, nil)
+	if err == nil && auth.handback {
+		return authority{}, handback{epoch: auth.epoch}
+	}
+	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[a.Tenant()] {
+		err = s.checkSpeech(ctx, a, b.Received, auth, &p)
+	}
+	if err == nil && p.Refuses(b) {
+		err = &api.RefusedError{Admission: p}
+	}
+	return auth, err
+}
+
+// handback names an owner whose engine is returning to Python. Submit runs
+// the handback write outside its barriers and never accepts the WAL.
+type handback struct{ epoch int64 }
+
+func (handback) Error() string { return "owner handback" }
+
+// resume advances a handback once Submit has released its barriers. Even
+// the final page never accepts this WAL.
+func (s *Store) resume(ctx context.Context, c apix.Call, h handback) error {
+	_, err := s.Handback(ctx, c, h.epoch)
+	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
+		return api.ErrPrivacyBlocked
+	}
+	return api.ErrUnavailable
+}
+
+func externalEpoch(owner row) (int64, bool) {
+	epoch, ok := owner["batch_engine_epoch"].(int64)
+	return epoch, owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
+}
+
+func stageRamp(tx *docstore.Tx, snapshot row) (row, error) {
+	if snapshot != nil {
+		return snapshot, nil
+	}
+	return read(tx, "rollout_cohorts", "_ramp")
+}
+
+func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, error) {
 	owner, err := read(tx, "batch_pipeline_prod_owners", hash)
 	if err != nil {
 		return authority{}, err
 	}
-	epoch, ok := owner["batch_engine_epoch"].(int64)
+	epoch, external := externalEpoch(owner)
 	engine, pinned := owner["batch_engine"]
-	external := owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
+	established := engine == "go" && external
+	if s.OrdinaryOnly && !established {
+		return authority{}, api.ErrUnavailable
+	}
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}
-	ramp, err := read(tx, "rollout_cohorts", "_ramp")
+	ramp, err = stageRamp(tx, ramp)
 	if err != nil {
 		return authority{}, err
 	}
@@ -198,7 +253,9 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	if _, set := owner["go_batch_handback_cursor"]; set {
 		return authority{}, api.ErrUnavailable
 	}
-	return privacyAuthority(tx, hash, epoch)
+	auth, err := privacyAuthority(tx, hash, epoch)
+	auth.uploadRamp = ramp
+	return auth, err
 }
 
 func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, error) {
