@@ -145,6 +145,19 @@ TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
     }
 )
 DETERMINISTIC_RECORD_ADMISSION_REFUSALS = FAILURE_BACKOFF_REASONS - TRANSIENT_RECORD_ADMISSION_BACKOFF
+# A custody manifest lands with its media; one still missing a day after the
+# row was queued will not arrive, so the strict raw refusals turn deterministic.
+RAW_REFUSAL_GRACE_SECONDS = 86400
+AGED_RECORD_ADMISSION_REFUSALS = frozenset({RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID})
+
+
+def deterministic_record_admission_refusal(message: str, age_seconds: float) -> bool:
+    """A refusal the same retained capture repeats forever: dead-letter it."""
+    return message in DETERMINISTIC_RECORD_ADMISSION_REFUSALS or (
+        message in AGED_RECORD_ADMISSION_REFUSALS and age_seconds >= RAW_REFUSAL_GRACE_SECONDS
+    )
+
+
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
 

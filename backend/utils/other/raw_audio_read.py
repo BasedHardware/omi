@@ -271,16 +271,18 @@ def list_packs(
 
 
 def _refusal(start, end, reason):
-    span = None
-    if start is not None and end is not None and span_valid(start, end):
-        span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
+    # A pack without valid capture bounds was never a placeable source in any
+    # listing mode, so it cannot leave a hole in the units: stay tolerant.
+    if start is None or end is None or not span_valid(start, end):
+        return None
+    span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
     return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason}
 
 
 def raise_uncovered_refusals(refusals, chunks):
     """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered."""
     for refusal in refusals:
-        if refusal['span'] is None or uncovered_raw_packs([refusal], chunks):
+        if refusal is not None and uncovered_raw_packs([refusal], chunks):
             raise ValueError(refusal['reason'])
 
 

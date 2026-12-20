@@ -53,7 +53,7 @@ from config.record_drain import (
     PYTHON_SERVING_OFF,
     RAW_CAPTURE_NO_MANIFEST,
     UNCOVERED_RAW_INVALID,
-    DETERMINISTIC_RECORD_ADMISSION_REFUSALS,
+    deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
     record_drain_barrier_backoff_enabled,
@@ -1226,11 +1226,17 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 return latest.get('state') != 'dead', False
             now = time.time()
             expired = False
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
             if (
                 batch_held_dead_letter_enabled()
                 and not_ready
                 and not barrier_open
-                and str(barrier_error) in DETERMINISTIC_RECORD_ADMISSION_REFUSALS
+                and deterministic_record_admission_refusal(str(barrier_error), age)
                 # Only our own unchanged lease: a seal wake or a peer's newer
                 # lease written during admission means the inputs moved.
                 and latest.get('available_at') == lease
@@ -1263,12 +1269,6 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                     )
                     expired = True
             delay = 60
-            enqueued = latest.get('enqueued_at')
-            age = (
-                max(0.0, now - enqueued)
-                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                else 0.0
-            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():

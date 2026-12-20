@@ -1004,6 +1004,13 @@ def test_strict_listing_raises_when_a_refused_pack_is_partly_uncovered():
         _strict_listing(_refused_listing(2000.0, 2010.0), [_encoded(2000.0, 5)])
 
 
-def test_strict_listing_raises_for_an_unpositioned_invalid_pack():
+def test_strict_listing_tolerates_an_unpositioned_invalid_pack():
+    # No capture bounds: never a placeable source, so it cannot leave a hole.
+    assert (
+        _strict_listing(_refused_listing(None, None, 'uncovered raw capture is invalid'), [_encoded(1990.0, 30)]) == []
+    )
+
+
+def test_strict_listing_raises_for_an_uncovered_invalid_pack():
     with pytest.raises(ValueError, match='uncovered raw capture is invalid'):
-        _strict_listing(_refused_listing(None, None, 'uncovered raw capture is invalid'), [_encoded(1990.0, 30)])
+        _strict_listing(_refused_listing(2000.0, 2010.0, 'uncovered raw capture is invalid'), [])

@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import time
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -199,7 +200,10 @@ async def test_admission_listing_is_strict_and_missing_manifest_stays_pending(mo
     # LC-4: admission lists raw packs strictly, and a missing custody manifest can still
     # arrive later, so it retries instead of being dead-lettered.
     store = _store(1)
-    store.rows['jobs', 's0'].update(conversation_id='conversation', record_snapshot={}, record_content_id='synthetic')
+    # A young row: the manifest can still land within the grace window.
+    store.rows['jobs', 's0'].update(
+        conversation_id='conversation', record_snapshot={}, record_content_id='synthetic', enqueued_at=time.time()
+    )
     store.client = Mock()
     store.client.collection().document().collection().document().get().to_dict.return_value = {
         'record_lane_owner': 'batch_live_v1',

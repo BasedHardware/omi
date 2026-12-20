@@ -202,6 +202,16 @@ def test_strict_raw_refusal_backs_off_by_age_and_stays_pending(monkeypatch, mess
     assert 'dead_letter_reason' not in job
 
 
+@pytest.mark.parametrize('message', ['raw capture has no unique custody manifest', 'uncovered raw capture is invalid'])
+def test_strict_raw_refusal_past_the_grace_is_dead_lettered(monkeypatch, message):
+    from config.record_drain import RAW_REFUSAL_GRACE_SECONDS
+
+    store, _, _ = _drain_once(monkeypatch, ValueError(message), enqueued_at=100000.0 - RAW_REFUSAL_GRACE_SECONDS)
+    job = store.rows['jobs', 's']
+    assert job['state'] == 'dead'
+    assert job['dead_letter_reason'] == 'record_admission_refused'
+
+
 def test_not_durable_yet_stays_pending_under_the_dead_letter_switch(monkeypatch):
     store, _, _ = _drain_once(monkeypatch, ValueError('retained capture not durable yet'))
     job = store.rows['jobs', 's']
