@@ -15,14 +15,17 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/services/home_widgets_service.dart';
 import 'package:omi/ui/ui.dart';
@@ -53,6 +56,10 @@ Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetir
   context.read<IntegrationProvider>().clearUserData();
   context.read<McpProvider>().clearUserData();
   context.read<PaymentMethodProvider>().clearUserData();
+  unawaited(context.read<ReviewProvider>().clearUserData());
+  context.read<MessagingChannelsProvider>().clearUserData();
+  // A pending or in-flight voice note must not be retried or transcribed into the next account.
+  unawaited(context.read<VoiceRecorderProvider>().clearUserData());
   // No tasks or conversation titles stay on the Home Screen after signing out.
   unawaited(HomeWidgetsService.instance.clear());
   // Keep the retiring generation alive until its accepted microphone tail is sealed.
