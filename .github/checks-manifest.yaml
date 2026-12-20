@@ -19,6 +19,11 @@ checks:
     triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verify the import check against a copied endpoint and real backend tests"
+  - id: pr-branch-owner-guard-tests
+    command: ["python3", "scripts/test_check_pr_branch_owner.py"]
+    triggers: ["scripts/check_pr_branch_owner.py", "scripts/test_check_pr_branch_owner.py", ".githooks/pre-push", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "event:ev-23cc5cb9c1750350fd06: the pre-push one-owner-per-PR guard refuses queued, frozen and foreign-owned PR branches, takes only a reasoned override and fails open without GitHub"
   - id: openai-gateway-boundary
     command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
     triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
