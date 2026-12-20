@@ -6,12 +6,13 @@ import 'package:omi/utils/logger.dart';
 
 /// Reassembles a Limitless BLE message from its fragments. A message is emitted only when every
 /// fragment `0 ..< numFrags` is present, so a lost fragment never splices a hole into audio or a flash
-/// page. A fragment outside its message is dropped, and messages more than [window] indices from the
+/// page. A fragment outside its message is dropped, a fragment declaring a different count restarts its
+/// message so a stale fragment never fills a gap, and messages more than [window] indices from the
 /// newest packet are evicted, so packets lost for the rest of a connection never grow the buffer.
 class LimitlessFragmentAssembler {
   static const int window = 64;
 
-  final Map<int, Map<int, List<int>>> _buffer = {};
+  final Map<int, _PendingMessage> _buffer = {};
 
   /// Messages waiting for a fragment.
   int get length => _buffer.length;
@@ -25,7 +26,14 @@ class LimitlessFragmentAssembler {
     if (_buffer.length > window) {
       _buffer.removeWhere((key, _) => (key - index).abs() > window);
     }
-    final fragments = _buffer.putIfAbsent(index, () => {});
+    // A fragment declaring a different count belongs to another message under the same index:
+    // restart the message so a stale fragment can never fill a gap in the new one.
+    var pending = _buffer[index];
+    if (pending == null || pending.numFrags != numFrags) {
+      pending = _PendingMessage(numFrags);
+      _buffer[index] = pending;
+    }
+    final fragments = pending.fragments;
     fragments[seq] = payload;
     for (int i = 0; i < numFrags; i++) {
       if (!fragments.containsKey(i)) return null;
@@ -35,4 +43,11 @@ class LimitlessFragmentAssembler {
   }
 
   void clear() => _buffer.clear();
+}
+
+class _PendingMessage {
+  _PendingMessage(this.numFrags);
+
+  final int numFrags;
+  final Map<int, List<int>> fragments = {};
 }
