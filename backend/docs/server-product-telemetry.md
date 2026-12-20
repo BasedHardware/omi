@@ -191,9 +191,10 @@ time). Gaps use Redis TIME, one clock ordered across instances, so they can
 differ from the raw event clock by queue delay.
 
 Kill switch: `MCP_DAILY_ROLLUP_ENABLED` (on unless `0`/`false`/`off`/`no`).
-Redis errors fail open. The server no longer emits the raw event;
+Redis errors fail open. With the rollup on, the server does not emit the raw event;
 `contracts/analytics/posthog.json` also drops it at ingestion for replicas that
-still run older code.
+still run older code. With the rollup off, the server falls back to the raw event:
+re-enable it at ingestion first, or MCP DAU/WAU/MAU go blind.
 
 From `web/admin`, use the existing read-only PostHog credential and set
 `OMI_TV_MCP_RECONCILE_DAY` to the first UTC date served by the rollup from

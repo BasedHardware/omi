@@ -119,8 +119,11 @@ def test_scheduler_ignores_diagnostic_sampling_and_preserves_success_time(marker
     monkeypatch.setenv(analytics.MCP_TOOL_CALL_USER_SAMPLE_RATE_ENV, '0')
     for _ in range(3):
         analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex')
-    # MCP-RAW-100: the raw event is no longer sent; the daily rollup is the record.
-    capture.assert_not_called()
+    # The marker fixture turns the rollup off, so the raw event is the fallback record,
+    # unsampled and stamped with the success time.
+    assert capture.call_count == 3
+    assert capture.call_args.kwargs['properties']['initiator'] == 'unknown'
+    assert capture.call_args.kwargs['timestamp'].tzinfo == timezone.utc
 
 
 @pytest.mark.parametrize('method', ['initialize', 'tools/list', 'notifications/initialized', 'ping'])

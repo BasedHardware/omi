@@ -150,7 +150,9 @@ def test_success_path_queues_rollup_and_sends_no_raw_event(monkeypatch):
     monkeypatch.setenv(rollup.ENABLED_ENV, 'false')
     queued.clear()
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
-    assert queued == [] and capture.call_count == 0
+    # Rollup off: the raw event is the fallback source, so MCP activity never goes blind.
+    assert queued == [] and capture.call_count == 1
+    assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
 
 
 def test_day_bucket_follows_the_success_time_not_the_worker_clock(redis):
