@@ -283,8 +283,10 @@ lib/__tests__/wall-live.test.ts` with the authorized read-only source env loaded
 
 ### MCP activity split (2026-10-15 threshold ruling)
 
-WAU, DAU and MAU include UTC days with at least two `MCP Tool Use Succeeded`
-events (per-success, unsampled `schema_version=2`), `initiator=user|unknown`.
+WAU, DAU and MAU include UTC days with at least two qualifying MCP successes,
+counted from historical raw `MCP Tool Use Succeeded` rows (per-success, unsampled
+`schema_version=2`) or the `MCP Daily Activity` snapshot that replaced them
+(`wall-mcp.ts`), `initiator=user|unknown`.
 `scheduled_agent`, legacy sampled `MCP Tool Call`, and bare `MCP Active` never count.
 MCP days deduplicate by the same resolved actor key as app activity. The additive
 **MCP-only** split contains people with no qualified app activity in that metric's
