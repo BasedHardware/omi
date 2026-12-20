@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
@@ -216,6 +216,7 @@ export function ConversationDetail({
 
 function ConversationDetailView({ conversationId }: { conversationId: string }): React.JSX.Element {
   const id = conversationId
+  const userOpen = useLocation().state?.userOpen === id
   const navigate = useNavigate()
   const isLocal = isLocalConversationId(id)
   const isPending = isPendingConversationId(id)
@@ -241,10 +242,20 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const fetchConversation = useCallback(async (): Promise<ServerConversation> => {
-    const r = await omiApi.get<ServerConversation>(`/v1/conversations/${id}`)
-    return r.data
-  }, [id])
+  const fetchConversation = useCallback(
+    async (mode: 'open' | 'poll' | 'refresh'): Promise<ServerConversation> => {
+      const r = await omiApi.get<ServerConversation>(
+        `/v1/conversations/${id}`,
+        mode === 'open'
+          ? { headers: { 'X-Omi-Recording-Detail': '1' } }
+          : mode === 'poll'
+            ? { params: { status_poll: 1 } }
+            : {}
+      )
+      return r.data
+    },
+    [id]
+  )
 
   // Initial load (runs once per conversation — the component is keyed by id).
   // Folder/people lookups are best-effort: a failure there must never blank out
@@ -280,7 +291,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
           return
         }
 
-        const c = await fetchConversation()
+        const c = await fetchConversation(userOpen ? 'open' : 'refresh')
         if (cancelled) return
         setConv(c)
 
@@ -299,11 +310,10 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     return () => {
       cancelled = true
     }
-  }, [id, isLocal, isPending, fetchConversation, reloadNonce])
+  }, [id, isLocal, isPending, fetchConversation, reloadNonce, userOpen])
 
-  // Poll while Omi enriches: 15 attempts, 2s apart, stopping the moment the
-  // status leaves `processing`. A self-scheduling timeout (not setInterval) so a
-  // slow response can't stack requests.
+  // Completed V3 outlines can still be writing. Back off while visible for slow summary jobs.
+  // Legacy processing retains the bounded polling ladder.
   useEffect(() => {
     if (!conv || isLocal || !isEnriching(conv)) return
 
@@ -313,15 +323,18 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     const tick = async (): Promise<void> => {
       attempt++
       try {
-        const next = await fetchConversation()
+        const next = await fetchConversation('poll')
         if (cancelled) return
         setConv(next)
-        if (shouldStopPolling(next.status, attempt)) return
+        if (next.tile_state !== 'writing' && shouldStopPolling(next.status, attempt)) return
       } catch {
         if (cancelled) return
         if (shouldStopPolling('processing', attempt)) return // still counts against the ceiling
       }
-      pollRef.current = setTimeout(tick, POLL_INTERVAL_MS)
+      pollRef.current = setTimeout(
+        tick,
+        Math.min(15000, POLL_INTERVAL_MS * (1 + Math.floor(attempt / 15)))
+      )
     }
 
     pollRef.current = setTimeout(tick, POLL_INTERVAL_MS)
@@ -433,7 +446,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const refetch = useCallback(async (): Promise<void> => {
     try {
-      setConv(await fetchConversation())
+      setConv(await fetchConversation('refresh'))
     } catch {
       /* keep what we have */
     }

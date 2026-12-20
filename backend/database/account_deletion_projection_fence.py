@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, cast
 
-from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+    normalize_account_deletion_status,
+)
 
 ACCOUNT_DELETION_COLLECTION = "account_deletions"
 
@@ -20,6 +25,7 @@ _UNSET = object()
 class AccountDeletionProjectionFence:
     status: str | None
     blocks_projection_writes: bool
+    provider_cleanup_authorized: bool = False
 
 
 def read_account_deletion_projection_fence(
@@ -51,6 +57,14 @@ def read_account_deletion_projection_fence(
     return AccountDeletionProjectionFence(
         status=status,
         blocks_projection_writes=account_deletion_blocks_access(status),
+        provider_cleanup_authorized=(
+            status == "completed"
+            or (
+                account_deletion_blocks_access(status)
+                and not account_deletion_restorable(status)
+                and isinstance(payload.get("wipe_auth_deleted_at"), datetime)
+            )
+        ),
     )
 
 

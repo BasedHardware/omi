@@ -341,6 +341,21 @@ class OmiBleConnectionPolicyTest < Minitest::Test
                 precondition(a.add(index: 4, seq: 1, numFrags: 2, payload: Data([2])) == nil)
                 precondition(a.add(index: 4, seq: 0, numFrags: 2, payload: Data([1])) == Data([1, 2]))
 
+                // A stale fragment inside the new range must not fill a gap (parity with Android/Dart).
+                precondition(a.add(index: 1, seq: 1, numFrags: 4, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 1, seq: 0, numFrags: 2, payload: Data([1])) == nil)
+                precondition(a.pending == 1)
+                precondition(a.add(index: 1, seq: 1, numFrags: 2, payload: Data([2])) == Data([1, 2]))
+                precondition(a.pending == 0)
+
+                // A count that grows drops stale fragments from the smaller count.
+                precondition(a.add(index: 3, seq: 0, numFrags: 2, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 3, seq: 1, numFrags: 3, payload: Data([2])) == nil)
+                precondition(a.add(index: 3, seq: 2, numFrags: 3, payload: Data([3])) == nil)
+                precondition(a.pending == 1)
+                precondition(a.add(index: 3, seq: 0, numFrags: 3, payload: Data([1])) == Data([1, 2, 3]))
+                precondition(a.pending == 0)
+
                 // Every message loses a fragment: the buffer stays bounded and a fresh one still completes.
                 let bound = 2 * LimitlessFragmentAssembler.window + 1
                 for index in 0 ..< 10_000 {

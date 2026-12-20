@@ -385,6 +385,10 @@ class TestSelectiveDeleteLimitlessConversations:
 
 
 class TestLimitlessUploadAndWorkerRoute:
+    @pytest.fixture(autouse=True)
+    def _isolate_upload_rate_limit(self, monkeypatch):
+        monkeypatch.setattr(imports_mod.auth, "_enforce_rate_limit", MagicMock())
+
     def test_limitless_route_declares_single_file_multipart_limits(self):
         route = next(r for r in imports_mod.router.routes if getattr(r, "path", None) == "/v1/import/limitless")
         assert route.multipart_max_part_size == IMPORT_MAX_PART_SIZE
@@ -517,7 +521,8 @@ class TestLimitlessUploadAndWorkerRoute:
         assert ok.status_code == 200
         assert ok.json() == {"status": "completed", "job_id": "job-ok"}
         retry = client.post(cloud_tasks.IMPORT_JOBS_PATH, json={"job_id": "transient"})
-        assert retry.status_code == 503
+        assert retry.status_code == 409
+        assert retry.json() == {"status": "retry", "reason": "dependency_warming"}
 
 
 class TestLazyStaleJobReapingOnRead:

@@ -8,6 +8,7 @@ from prometheus_client import Counter
 from config import record_partial as config
 from config import record_seal_repair as repair_config
 from config.record_audio import record_identity, require_record_audio_barrier
+from database import record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -150,6 +151,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             row=row,
             job=job,
         )
+        observation['paused'] = custody.seal_fields(row)
         tx.put('jobs', selected_segment, job)
         tx.flush()
         raw.update(
@@ -157,6 +159,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             {
                 'record_audio_closed': False,
                 'record_audio_partial': mark,
+                **observation['paused'],
                 'record_upload_sessions': {},
                 **pushd_marker_patch(row, {}),
             },
@@ -165,6 +168,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
 
     try:
         result = run_transactional(store.client, commit, transient=True)
+        if result == 'partial_finished' and observation.get('paused'):
+            custody.observe(custody.SEALS)
         if result == 'partial_finished' and observation.get('expired'):
             lease_metrics.EXPIRED_SEALED.inc()
         if result == 'upload_pending' and observation.get('would'):

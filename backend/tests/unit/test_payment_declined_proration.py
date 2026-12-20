@@ -62,6 +62,7 @@ def _install_stub_modules() -> None:
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
+        "database.stripe_checkout",
         "database.users",
         "database.conversations",
         "database.memories",

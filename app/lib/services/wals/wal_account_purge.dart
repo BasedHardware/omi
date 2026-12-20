@@ -45,6 +45,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       // A deletion can be interrupted after the tombstone, even with no WAL rows left.
       for (final uid in deleted.toList()) {
         if (!_isCurrent(generation)) break;
+        await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
       }
       if (!_isCurrent(generation)) {
@@ -148,6 +149,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+    await HeldReplayQueue.purge(uid);
     await _purgeCoverageWaits(uid);
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {

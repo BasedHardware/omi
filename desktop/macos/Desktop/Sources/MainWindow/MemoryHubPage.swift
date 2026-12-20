@@ -183,23 +183,27 @@ struct MemoryHubPage: View {
     }
   }
 
+  static func loadSourceConversation(_ id: String, client: APIClient) async throws -> ServerConversation {
+    try await client.getConversation(id: id, userOpen: true)
+  }
+
   private func openConversation(_ conversationID: String) {
     guard !conversationID.isEmpty else { return }
-    if let onOpenConversationRecord {
-      Task { @MainActor in
-        guard let conversation = try? await APIClient.shared.getConversation(id: conversationID) else {
+    Task { @MainActor in
+      let conversation = try? await Self.loadSourceConversation(conversationID, client: .shared)
+      if let onOpenConversationRecord {
+        guard let conversation else {
           OmiToastCenter.shared.confirm("Couldn't open the source conversation")
           return
         }
         onOpenConversationRecord(conversation)
-        conversationOrigin = .memories
+      } else {
+        ConversationDetailAutomationState.shared.requestOpen(
+          conversationId: conversationID,
+          showTranscript: false
+        )
+        select(.conversations)
       }
-    } else {
-      ConversationDetailAutomationState.shared.requestOpen(
-        conversationId: conversationID,
-        showTranscript: false
-      )
-      select(.conversations)
       conversationOrigin = .memories
     }
   }

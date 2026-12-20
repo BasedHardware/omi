@@ -1,7 +1,7 @@
 """Hermetic old-binary admission proofs; actual takeover/erasure runs in emulator."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,11 +10,14 @@ import pytest
 from database import batch_pipeline_conversation_purge_scans as scans
 from database import conversation_batch_purge_jobs as jobs
 from tests.support.pre_coalescing_worker import load_worker
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 
 
 @pytest.fixture
 def versions(monkeypatch):
+    monkeypatch.setattr(
+        StrictFirestoreSnapshot, 'update_time', datetime(1970, 1, 1, tzinfo=timezone.utc), raising=False
+    )
     old = load_worker()
     client = StrictFirestore()
     monkeypatch.delenv(scans.SWITCH, raising=False)

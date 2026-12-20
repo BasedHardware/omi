@@ -1,16 +1,14 @@
-// The phone's single audio-custody ledger (wals.json + .bin files) and its
-// upload drain: every captured byte the server has not confirmed lives here,
-// and every upload path funnels through this ledger's gate.
-//
-// One ledger and one uploader is the contract that makes crash, retry and
-// account-change safe -- producers hand finished files to addExternalWal and
-// never upload, poll or delete audio on their own (CUSTODY.md).
+// The phone's audio ledger owns every captured byte the server has not confirmed.
+// Producers hand finished files to addExternalWal and never upload, poll or
+// delete audio on their own (CUSTODY.md). Server-held replay stages transcripts
+// separately. Accepted account deletion must purge both stores.
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'dart:async';
+import 'package:omi/services/on_device/held_replay_queue.dart';
 import 'receipt_waiter.dart';
 import 'native_custody_diagnostics.dart';
 import 'ring_custody_diagnostics.dart';

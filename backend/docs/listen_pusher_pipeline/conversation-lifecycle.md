@@ -494,6 +494,10 @@ into independent field writes.
 Listen persists a Firestore finalization job before dispatch. Python owns
 live-capture finalization. In inline mode, pusher claims the job and runs it at
 process scope after opcode 104, so the listener can disconnect after handoff.
+For a new server silence rollover without BYOK, listen may include the
+boolean `background_rollover: true` on that internal frame. Only the durable
+claim owner may use it for scoped notes Flex. Missing fields, retries and
+older readers keep realtime routing. It grants no finalization authority.
 Cloud Tasks passes only the job ID and dispatch generation to backend-sync.
 A gated, key-bearing listener can run the same Python claim and finalizer at
 process scope using its validated BYOK keys. The Firestore job is authoritative
@@ -1193,8 +1197,8 @@ arrived. The rendered prompt, segment identities, timing, owner evidence, reject
 examples and every other input must match. The profile writer can omit a merge with
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
-publication deadlines or service tiers. Track `omi_memory_model_calls_skipped_total{lane,reason}`
-alongside gateway usage.
+publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
+to check coverage and eligibility alongside gateway usage.
 
 ### Fresh enrichment queue capacity
 
