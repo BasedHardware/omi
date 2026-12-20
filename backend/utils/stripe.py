@@ -482,7 +482,7 @@ def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> tuple[set[str], b
             for sub in page.auto_paging_iter():
                 if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES:
                     ids.add(sub['id'])
-        except stripe.error.StripeError:
+        except stripe.StripeError:
             complete = False
     return ids, complete
 

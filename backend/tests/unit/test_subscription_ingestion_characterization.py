@@ -2574,7 +2574,8 @@ def test_retry_restores_prepaid_after_incoming_cancel_committed(lane, monkeypatc
         for sid in ('sub-current', 'sub-paid')
     }
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', rows.__getitem__)
-    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda sub: sub.id == 'sub-paid')
+    rows['sub-paid']['metadata'][payment.prepaid_code_config.SUBSCRIPTION_MARKER] = '1'
+    rows['sub-paid']['cancel_at'] = NOW + 3600
     lane.error = RuntimeError('interrupted save')
     assert _post_webhook().status_code == 503
     assert lane.calls == [('stripe_cancel', ('sub-current',))]
@@ -2582,6 +2583,8 @@ def test_retry_restores_prepaid_after_incoming_cancel_committed(lane, monkeypatc
     lane.error = None
     assert _post_webhook().status_code == 200
     assert lane.current.stripe_subscription_id == 'sub-paid'
+    assert lane.current.prepaid is True
+    assert lane.current.current_period_end == NOW + 3600
     assert _call_names(lane).count('stripe_cancel') == 1
 
 
