@@ -27,8 +27,8 @@ func (s *Store) finishAllowed(ctx context.Context, a queue.Admitting, id, finish
 	}
 	err = s.NativeDocs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
 		var row map[string]any
-		if _, err := tx.Get([]string{"conversations", target}, &row); err != nil {
-			return err
+		if _, readErr := tx.Get([]string{"conversations", target}, &row); readErr != nil {
+			return readErr
 		}
 		if session.RetainedCapture(row) {
 			return session.ErrRetained
