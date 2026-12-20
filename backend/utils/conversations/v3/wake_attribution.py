@@ -7,8 +7,7 @@ that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own a
 refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
 raised; the caller's existing handling applies). SCA-6050 Phase 1 (``CONVERSATIONS_V3_WAKE_COALESCE=on``)
 adds two: ``skipped``, a wake never attempted that would have been with coalescing off (a builder pass's later
-ordinary wakes, or an ``instant_live_text`` follow-up whose refused task is undispatched and due no later than
-the follow-up), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
+ordinary wakes), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
 write joined that task; its follow-up, if any, is a ``late_follow_up`` attempt and an ``owed_late`` delivery).
 
 ``omi_conversations_v3_late_follow_up_presence_total{decision}`` counts, once per follow-up block entered, what

@@ -30,6 +30,7 @@ const (
 )
 
 type sessionHTTP struct {
+	journalBucket  string
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -47,23 +48,6 @@ type sessionHTTP struct {
 	byok bool
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
-}
-
-type sessionAudioWire struct {
-	Bytes   []byte           `json:"wav"`
-	Capture float64          `json:"capture_at"`
-	Route   session.Route    `json:"route"`
-	Meta    session.Metadata `json:"meta"`
-}
-
-type sessionAdmissionWire struct {
-	Version   int                      `json:"version"`
-	Files     int                      `json:"total_files"`
-	Lane      string                   `json:"lane"`
-	ContentID string                   `json:"content_id,omitempty"`
-	Keys      []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks    []sessionAudioWire       `json:"chunks"`
-	sessionRecordWire
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -118,11 +102,16 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord})
+		writeBatchCompute(w, http.StatusOK, map[string]any{
+			"version":               1,
+			"native_record":         s.nativeRecord,
+			"declared_server_batch": s.nativeRecord,
+		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
@@ -174,26 +163,6 @@ func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, se
 	}
 }
 
-func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int, string) {
-	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
-		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
-		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
-	if !details.ValidManifest() {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_evidence"
-	}
-	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_content"
-	}
-	for _, key := range wire.Keys {
-		if !sessionstore.ValidKey(key) {
-			return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_key"
-		}
-	}
-	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
-	details.Kind = kind
-	return details, refusal, detail
-}
-
 func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var wire sessionAdmissionWire
@@ -204,7 +173,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") {
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}
@@ -229,19 +198,15 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	defer cancel()
 	var receipt session.UploadReceipt
 	upload := func() error {
+		if err := s.checkClaim(ctx, wire, proof); err != nil {
+			return err
+		}
 		var err error
 		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
-	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
-		switch {
-		case errors.Is(err, sessionstore.ErrEpochSealed):
-			s.observeCustody("epoch_sealed")
-		case errors.Is(err, sessionstore.ErrReceiptConflict):
-			s.observeCustody("receipt_conflict")
-		}
-	}
+	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
 		status, reason := admissionFailure(err)
@@ -288,6 +253,18 @@ func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, boo
 	}
 	remaining := proof.expires.Sub(s.clock.Now())
 	return min(limit, remaining), remaining > 0
+}
+
+func (s sessionHTTP) recordCustody(kind session.Kind, err error) {
+	if s.observeCustody == nil || kind != session.ExternalUpload {
+		return
+	}
+	switch {
+	case errors.Is(err, sessionstore.ErrEpochSealed):
+		s.observeCustody("epoch_sealed")
+	case errors.Is(err, sessionstore.ErrReceiptConflict):
+		s.observeCustody("receipt_conflict")
+	}
 }
 
 func (s sessionHTTP) recordIntake(err error) {

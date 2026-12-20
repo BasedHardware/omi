@@ -62,10 +62,19 @@ def test_queries_use_only_the_primary_managed_pusher_job_and_serving_pods(guard)
     assert 'internal_http_lb_rule' not in query
     assert 'pod=~"pusher-one|pusher-two"' in query
     assert 'count_over_time(' in query
+    assert '>= 14' in query
+    assert 'timestamp(' in query and '<= 75' in query
     scrapes = guard.scrape_query(selector)
     assert 'timestamp(' in scrapes
     assert 'min_over_time(' in scrapes
     assert 'count_over_time(' in scrapes
+    assert '>= 14' in scrapes
+
+
+@pytest.mark.parametrize('age', [59, 60, 75])
+def test_primary_gmp_scrapes_pass_through_freshness_limit(guard, age):
+    scrapes = _vector([_sample(age, pod=pod) for pod in PODS])
+    assert _run(guard, _http(), scrapes=scrapes).verdict == 'PASS'
 
 
 def test_nonzero_http_denominator_and_zero_5xx_pass_without_diagnostics(guard):
@@ -116,7 +125,7 @@ def test_clean_diagnostics_do_not_pass_missing_zero_or_partial_http_evidence(gua
     'rows',
     [
         [_sample(15, pod='pusher-one')],
-        [_sample(15, pod='pusher-one'), _sample(121, pod='pusher-two')],
+        [_sample(15, pod='pusher-one'), _sample(76, pod='pusher-two')],
         [_sample(15, pod='pusher-one'), _sample(-31, pod='pusher-two')],
     ],
 )

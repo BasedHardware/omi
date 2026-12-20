@@ -10,11 +10,13 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import yaml
 
 import listend_edge as edge
+import listend_edge_guard as guard
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "gcr.io/based-hardware/listend@sha256:" + "c" * 64
@@ -195,6 +197,129 @@ class Guards(unittest.TestCase):
                         edge.promotion(VALUES, {})
                 else:
                     edge.promotion(VALUES, {})
+
+
+class Guard(unittest.TestCase):
+    def setUp(self):
+        self.args = SimpleNamespace(image=IMAGE, source="b" * 40, control="a" * 40, revision=7, kill_file=Mock())
+        self.args.kill_file.exists.return_value = False
+        self.zero = (7, "deployed", IMAGE, 0)
+        self.one = (8, "deployed", IMAGE, 1)
+        self.clock = 1000000
+        self.posts = []
+        # The shared comparator lives in Release's workspace. CI uses a
+        # constant historical series, whose p90 is the same constant.
+        self.comparator = SimpleNamespace(
+            same_hour_samples=lambda pairs, end: [v for t, v in pairs if t < end],
+            p90=lambda series: series[0], MIN_BASELINE_SAMPLES=5,
+            masked=lambda start, rolls: 0 <= start - rolls[0] < 3600,
+            fault_reasons=lambda v: ["5xx"] if v["http_5xx"] > 0.005 * v["requests"] else [],
+        )
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def read(self, *cmd):
+        if cmd[:2] == ("gcloud", "auth"):
+            return "fake"
+        if cmd[:4] == ("gh", "api", "-X", "POST"):
+            self.posts.append(cmd)
+            return '{"workflow_run_id": 123}'
+        self.assertEqual(cmd[2], guard.REPO + "/commits/main")
+        return self.args.control
+
+    def run_guard(self, changes):
+        def samples(name, query, start, end, token):
+            default = dict(failures=0.01, first_text=5, reconnects=0.1, close_errors=0, requests=1000,
+                           http_5xx=0, receiver_up=1, relay_up=1, batches=200, compared=10000, mismatch=1,
+                           edge_live=100, edge_failed=1, batch_failed=0, edge_ends=100,
+                           edge_texts=100, edge_reconnects=0.1, edge_first_text=5)
+            point = default[name]
+            series = {t: point for t in range(start, end, guard.DAY)}
+            index = (self.clock - 1000000) // guard.POLL - 1
+            value = changes[index].get(name, point) if index >= 0 else point
+            if value is not None:
+                series[end] = value
+            return series
+
+        fake = SimpleNamespace(monotonic=lambda: self.clock, time=lambda: self.clock, sleep=self.sleep)
+        with patch.object(guard, "time", fake), patch.object(guard, "VERIFY_SECONDS", guard.POLL * len(changes)), \
+                patch.object(guard, "live", side_effect=[self.zero, self.one, self.one]), \
+                patch.object(guard, "read", self.read), patch.object(guard, "samples", samples), \
+                patch("builtins.print"):
+            return guard.watch(self.args, self.comparator)
+
+    def test_healthy_and_masked_noise_finish_without_dispatch(self):
+        self.assertEqual(self.run_guard([dict(close_errors=5, reconnects=0.2)] * 4), 0)
+        self.assertEqual(self.posts, [])
+
+    def test_three_bad_reads_dispatch_exact_inverse_once(self):
+        self.assertEqual(self.run_guard([dict(batches=0), dict(mismatch=10), dict(http_5xx=6), {}]), 1)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.posts[0][4], "repos/BasedHardware/omi/actions/workflows/gcp_backend_listen_helm.yml/dispatches")
+        self.assertEqual([x for x in self.posts[0] if "=" in x], [
+            "ref=main", "return_run_details=true", "inputs[environment]=prod", "inputs[branch]=main",
+            "inputs[mode]=listend-edge-zero", "inputs[expected_sha]=" + self.args.control,
+            "inputs[helm_revision]=8", "inputs[listend_image]=" + IMAGE, "inputs[listend_source_sha]=" + self.args.source,
+        ])
+
+    def test_edge_only_faults_trip_with_flat_fleet_and_matching_vad(self):
+        for change in (dict(edge_live=0, edge_failed=0), dict(edge_failed=10), dict(batch_failed=1)):
+            with self.subTest(change=change):
+                self.clock = 1000000
+                self.posts.clear()
+                self.assertEqual(self.run_guard([change] * 3), 1)
+                self.assertEqual(len(self.posts), 1)
+
+    def test_edge_only_regressions_and_sparse_samples_trigger_inverse(self):
+        for name, value in dict(edge_first_text=8, edge_reconnects=0.5,
+                                edge_live=19, edge_ends=19, edge_texts=19).items():
+            with self.subTest(name=name):
+                self.clock = 1000000
+                self.posts.clear()
+                prefix = [{}] * 38 if name == "edge_reconnects" else []
+                self.assertEqual(self.run_guard(prefix + [{name: value}] * 3), 1)
+                self.assertEqual(len(self.posts), 1)
+
+    def test_edge_selectors_do_not_pool_direct_sessions(self):
+        for name, query in guard.EDGE.items():
+            self.assertIn("omi_listen_edge_", query, name)
+            self.assertNotIn("omi_listen_rollout_", query, name)
+        for name in ("edge_reconnects", "edge_ends"):
+            self.assertIn("max by (backend,revision,outcome)", guard.EDGE[name])
+
+    def test_flapping_resets_streak(self):
+        bad = dict(failures=0.02)
+        self.assertEqual(self.run_guard([bad, bad, {}, bad, bad, {}]), 0)
+        self.assertEqual(self.posts, [])
+
+    def test_missing_is_unhealthy_even_during_deploy_mask(self):
+        for name in guard.SOCKET | guard.CURRENT | guard.EDGE:
+            with self.subTest(name=name):
+                self.clock = 1000000
+                self.posts.clear()
+                self.assertEqual(self.run_guard([{name: None}] * 3), 1)
+                self.assertEqual(len(self.posts), 1)
+
+    def test_noisy_close_errors_after_mask_and_user_latency_during_mask(self):
+        self.assertEqual(self.run_guard([{}] * 35 + [dict(close_errors=3)] * 3), 1)
+        self.clock = 1000000
+        self.assertEqual(self.run_guard([dict(first_text=6)] * 3), 1)
+
+    def test_kill_switch_revokes_write_even_after_third_read(self):
+        self.args.kill_file.exists.side_effect = [False] * 5 + [True]
+        with self.assertRaisesRegex(ValueError, "disabled before dispatch"):
+            self.run_guard([dict(compared=0)] * 3)
+        self.assertEqual(self.posts, [])
+
+    def test_ineligible_revision_and_ambiguous_dispatch_are_not_retried(self):
+        with patch.object(guard, "live", return_value=self.zero), self.assertRaisesRegex(ValueError, "drift"):
+            guard.inverse(self.args)
+        with patch.object(guard, "live", return_value=self.one), \
+                patch.object(guard, "read", side_effect=[self.args.control, '{"workflow_run_id": null}']) as read, \
+                self.assertRaisesRegex(ValueError, "unknown inverse"):
+            guard.inverse(self.args)
+        self.assertEqual(read.call_count, 2)
 
 
 if __name__ == "__main__":

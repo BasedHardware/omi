@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { openConversation, readConversationDetail } from '@/lib/conversationOpen';
 import { getConversation } from '@/lib/api';
 import type { Conversation } from '@/types/conversation';
 
@@ -42,7 +43,7 @@ export function useConversation(
       setLoading(true);
       setError(null);
 
-      const data = await getConversation(id, open ? 'open' : 'read');
+      const data = await (open ? openConversation(id) : readConversationDetail(id));
       if (request !== generation.current) return;
       setConversation(data);
     } catch (err) {

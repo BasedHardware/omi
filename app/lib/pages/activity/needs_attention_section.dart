@@ -4,8 +4,10 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/activity/seen_on_screen.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -174,14 +176,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                   if (recordings > 0) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty)
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
-                    _AttentionRow(
-                      key: const Key('activity_attention_recordings'),
-                      title: l.syncCardNeedsAttention(recordings),
-                      subtitle: l.syncDetailsTitle,
-                      busy: false,
-                      onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync!),
-                    ),
+                    _RecordingsRow(store: store, sync: sync!, recordings: recordings),
                   ],
                   if (acute != null) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty || recordings > 0)
@@ -278,6 +273,45 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
 
   static Future<void> _openConversation(BuildContext context, String conversationId) async {
     await openChatBlockConversation(context, conversationId: conversationId);
+  }
+}
+
+/// The recordings that need attention, in one row. Failures the signed-in owner can retry count as
+/// seen once the row is on screen.
+class _RecordingsRow extends StatelessWidget {
+  const _RecordingsRow({required this.store, required this.sync, required this.recordings});
+
+  final PendingWorkStore store;
+  final SyncProvider sync;
+  final int recordings;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = _AttentionRow(
+      key: const Key('activity_attention_recordings'),
+      title: context.l10n.syncCardNeedsAttention(recordings),
+      subtitle: context.l10n.syncDetailsTitle,
+      busy: false,
+      onRetry: null,
+      onTap: () => openOfflineSyncDetails(context, sync),
+    );
+    // The cached uid can be written after the session change that reset the store.
+    return StreamBuilder<void>(
+      stream: SharedPreferencesUtil().accountBtDeviceChanges,
+      builder: (context, _) => ValueListenableBuilder<int>(
+        valueListenable: store.failedConversationsSeen,
+        builder: (context, _, __) {
+          final session = store.session;
+          final failed = failedRecordings(sync.derivedWals, session?.ownerUid);
+          return SeenOnScreen(
+            onSeen: store.hasUnseenFailedRecording(failed)
+                ? () => store.markFailedRecordingsSeen(failed, session: session)
+                : null,
+            child: row,
+          );
+        },
+      ),
+    );
   }
 }
 

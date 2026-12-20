@@ -313,7 +313,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     llm_clients.generate_embedding = MagicMock()
 
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
-    for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
+    for attr in ["send_notification", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))

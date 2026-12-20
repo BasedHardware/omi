@@ -1220,6 +1220,8 @@ def request_finalization(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> dict[str, Any]:
     """Atomically admit finalization and choose its sole durable handoff route."""
     if trigger is ProcessingTrigger.SILENT_BACKFILL and not require_cloud_tasks:
@@ -1251,6 +1253,8 @@ def request_finalization(
             firestore_client=firestore_client,
             **backfill_fence,
             require_expired_recording_lease=require_expired_recording_lease,
+            allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            selfheal_pilot_id=selfheal_pilot_id,
         )
     except FirestoreContentionExhausted as error:
         # An exhausted contention budget is a clean retry boundary: no outbox

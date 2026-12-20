@@ -135,7 +135,10 @@ APPROVAL_REF = re.compile(
     r"(?:event:ev-[0-9a-f]{8,}"
     r"|anx:\S+"
     r"|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/\d+"
-    r"|R-\d{8}-\d{2})"
+    r"|(?:ruling:)?R-\d{8}-\d{2})"
+)
+HUMAN_DARK_APPROVAL_REF = re.compile(
+    r"(?:event:ev-[0-9a-f]{8,}|(?:ruling:)?R-\d{8}-\d{2})"
 )
 ACTIVATIONS = frozenset({"auto_open_on_deploy"})
 PROMQL = re.compile(
@@ -369,10 +372,21 @@ def _intent_errors(entry: dict[str, Any], key: str, as_of: date, touched: bool) 
     if intent not in INTENTS:
         errors.append(f"{key}: intent must be one of {', '.join(sorted(INTENTS))}")
     ref = entry.get("approval_ref")
-    ref_ok = isinstance(ref, str) and bool(APPROVAL_REF.fullmatch(ref.strip()))
+    ref_text = ref.strip() if isinstance(ref, str) else ""
+    ref_ok = isinstance(ref, str) and bool(APPROVAL_REF.fullmatch(ref_text))
     if "approval_ref" in entry and not ref_ok:
         errors.append(
-            f"{key}: approval_ref must be event:ev-..., anx:..., a GitHub PR or issue URL, or R-YYYYMMDD-NN"
+            f"{key}: approval_ref must be event:ev-..., anx:..., a GitHub PR or issue URL, or (ruling:)R-YYYYMMDD-NN"
+        )
+    elif (
+        touched
+        and intent == "human_dark"
+        and "approval_ref" in entry
+        and not HUMAN_DARK_APPROVAL_REF.fullmatch(ref_text)
+    ):
+        errors.append(
+            f"{key}: intent human_dark requires an individual approval_ref "
+            "(event:ev-... or ruling:R-YYYYMMDD-NN / R-YYYYMMDD-NN), not a coarse card: or PR URL"
         )
     cohort = entry.get("cohort")
     if "cohort" in entry and (not isinstance(cohort, str) or not cohort.strip()):

@@ -1376,7 +1376,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
       return
     }
 
-    NSLog("OMI AppDelegate: Received URL event: %@", urlString)
+    // Never the full string: an auth callback's query carries the OAuth code.
+    NSLog("OMI AppDelegate: Received URL event: %@", AuthService.safeURLLog(url))
 
     Task { @MainActor in
       if ItemLinkPresenter.shared.receive(url) { return }  // only items/conversation/task/memory hosts

@@ -30,7 +30,7 @@ from utils.conversations.render import conversations_to_string
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.llm.clients import get_llm, parser
 from utils.llm.usage_tracker import track_usage, Features
-from utils.llm.output_language import normalize_language, resolve_output_language
+from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
 from utils.log_sanitizer import sanitize, sanitize_validation_error
 from utils.observability.fallback import record_fallback
@@ -286,62 +286,6 @@ def summarize_experience_text(
             action_item.created_at = datetime.now(timezone.utc)
 
     return response
-
-
-def get_conversation_summary(uid: str, memories: List[Conversation]) -> str:
-    memories = [c for c in memories if not exclude_from_derived(uid, c, consumer='recap')]
-    if not memories:
-        return ''
-    require_generated_compute(uid, 'daily_summary_simple')
-    user_name, memories_str = get_prompt_memories(uid)
-    language_pin_enabled = episode_output_language_pinned()
-    user_language = (
-        resolve_output_language(uid, None)
-        if language_pin_enabled
-        else normalize_language(users_db.get_user_language_preference(uid))
-    )
-
-    all_person_ids: List[str] = []
-    for m in memories:
-        all_person_ids.extend(m.get_person_ids())
-
-    people: List[Person] = []
-    if all_person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(all_person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    conversation_history = conversations_to_string(memories, people=people)
-
-    if language_pin_enabled:
-        language_instruction = (
-            f'Write all output in {user_language}. Keep names and quoted words verbatim; do not switch languages.'
-        )
-    else:
-        language_instruction = (
-            f'You MUST respond entirely in {user_language}. Do NOT respond in English.'
-            if user_language and user_language != 'en'
-            else ''
-        )
-
-    prompt = f"""
-    You are an experienced mentor, that helps people achieve their goals and improve their lives.
-    You are advising {user_name} right now, {memories_str}
-
-    The following are a list of {user_name}'s conversations from today, with the transcripts and a slight summary of each, that {user_name} had during his day.
-    {user_name} wants to get a summary of the key action items {user_name} has to take based on today's conversations.
-
-    Remember {user_name} is busy so this has to be very efficient and concise.
-    Respond in at most 50 words.
-    {language_instruction}
-
-    Output your response in plain text, without markdown. No newline character and only use numbers for the action items.
-    ```
-    ${conversation_history}
-    ```
-    """.replace('    ', '').strip()
-    # print(prompt)
-    with track_usage(uid, Features.DAILY_SUMMARY):
-        return _content_str(get_llm('daily_summary_simple').invoke(prompt))
 
 
 def _total_duration_minutes(conversations: List[Any]) -> float:

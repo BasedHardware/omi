@@ -263,19 +263,25 @@ def test_gateway_credit_refusal_during_stage2_preserves_the_existing_profile(mon
 
 
 @pytest.mark.parametrize(
-    'past,edited,expected_calls',
+    'past,edited,expected_calls,outcome',
     [
-        (['- same fact'], False, 1),
-        (['- same fact'], True, 2),
-        (['- old fact', '- same fact'], False, 2),
-        (['- changed fact'], False, 2),
+        ([], False, 1, 'no_history'),
+        (['- same fact'], False, 1, 'reused'),
+        (['- same fact'], True, 2, 'edited_or_multiple'),
+        (['- old fact', '- same fact'], False, 2, 'edited_or_multiple'),
+        (['- changed fact'], False, 2, 'different_profile'),
+        (['- same fact'], False, 2, 'disabled'),
     ],
 )
-def test_only_identical_unedited_profile_skips_merge(monkeypatch, past, edited, expected_calls):
+def test_only_identical_unedited_profile_skips_merge(monkeypatch, past, edited, expected_calls, outcome):
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'false' if outcome == 'disabled' else 'true')
+    counter = ai_user_profile.memory_call_reuse.DECISIONS.labels('memories', outcome)
+    before = counter._value.get()
     captured = []
     _patch(monkeypatch, ['- same fact', '- consolidated'], captured)
     result = ai_user_profile.synthesize_ai_user_profile(
         'uid', ai_user_profile.ProfileSources(memories=['fact']), past_profiles=past, latest_past_user_edited=edited
     )
     assert len(captured) == expected_calls
+    assert counter._value.get() == before + 1
     assert result.profile_text == ('- same fact' if expected_calls == 1 else '- consolidated')

@@ -107,9 +107,15 @@ def barrier_retry_delay(age_seconds: float) -> int:
 # Serving off (SCA-7495): the drain only resumes or routes to Go; a row Go cannot
 # take stays record_pending until serving returns, so it backs off like a refusal.
 PYTHON_SERVING_OFF = 'python batch serving off'
+# Strict admission listing (raw_audio_read): an uncovered raw pack is unreadable.
+# A custody manifest can still land after the media, so both back off by age.
+RAW_CAPTURE_NO_MANIFEST = 'raw capture has no unique custody manifest'
+UNCOVERED_RAW_INVALID = 'uncovered raw capture is invalid'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
         PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
@@ -125,6 +131,33 @@ FAILURE_BACKOFF_REASONS = frozenset(
         'unit has no capture end',
     }
 )
+# Not-ready reasons can clear on their own (serving returns, the tail lands);
+# every other backoff reason is a deterministic refusal of the retained capture
+# and is dead-lettered instead of retried every 15 minutes forever.
+TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
+    {
+        PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+    }
+)
+DETERMINISTIC_RECORD_ADMISSION_REFUSALS = FAILURE_BACKOFF_REASONS - TRANSIENT_RECORD_ADMISSION_BACKOFF
+# A custody manifest lands with its media; one still missing a day after the
+# row was queued will not arrive, so the strict raw refusals turn deterministic.
+RAW_REFUSAL_GRACE_SECONDS = 86400
+AGED_RECORD_ADMISSION_REFUSALS = frozenset({RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID})
+
+
+def deterministic_record_admission_refusal(message: str, age_seconds: float) -> bool:
+    """A refusal the same retained capture repeats forever: dead-letter it."""
+    return message in DETERMINISTIC_RECORD_ADMISSION_REFUSALS or (
+        message in AGED_RECORD_ADMISSION_REFUSALS and age_seconds >= RAW_REFUSAL_GRACE_SECONDS
+    )
+
+
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
 

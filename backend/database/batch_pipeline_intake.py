@@ -76,6 +76,7 @@ def admit(
     silent_results: dict[str, WorkResult] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
+    record_handback: dict | None = None,
     coalescing_group: dict | None = None,
     source_aliases: dict | None = None,
     packing_observations: dict | None = None,
@@ -182,6 +183,22 @@ def admit(
             held = tx.get('intakes', binding.job_id)
             if held.get('coalesce_group') == coalescing_group['id'] and not held.get('coalesce_target'):
                 existing = {}  # Fenced conversion of this exact original receipt.
+        if record_handback is not None:
+            # A rollback drain observed failure or confirmed absence. Transfer
+            # custody only from that exact accepted, unbilled receipt. Never
+            # overwrite a concurrent reseal, usage debit or replacement.
+            if (
+                not binding.native_record
+                or binding.partial_record
+                or existing != record_handback
+                or existing.get('engine') != 'go'
+                or existing.get('kind') != 'native_record'
+                or existing.get('server_batch_only') is not True
+                or existing.get('submit_state') != 'submitted'
+                or existing.get('usage_committed_at') is not None
+            ):
+                return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+            existing = {}
         if existing.get('dispatch_protocol') == PROTOCOL:
             return {
                 'outcome': 'batch',
@@ -274,6 +291,17 @@ def admit(
                 and pending.get('privacy_generation') == binding.privacy_generation
                 and all(item.conversation_id == binding.target_conversation_id for item in items)
             )
+        if record_handback is not None:
+            marker = pending.get('go_native_record') or {}
+            if (
+                not native_reservation
+                or not marker.get('handle')
+                or not marker.get('claim_token')
+                or marker['claim_token'] != record_handback.get('claim_token')
+                or marker.get('handle') != record_handback.get('job_id')
+                or record_handback.get('upload_revision') != row.get('record_upload_revision')
+            ):
+                return {'outcome': 'busy', 'job_id': record_handback.get('job_id')}
         if native_reservation and partial_parent:
             # A page has its own content ID. Its parent may have been claimed
             # by Go since the drain checked the coordinator.
@@ -411,6 +439,8 @@ def admit(
                 job['record_lane_owner'] = record_lane_owner
             if created and packing_observations and item.segment_id in packing_observations:
                 job['packing_observation'] = packing_observations[item.segment_id]
+            if created and record_handback is not None:
+                job['record_go_handback'] = True
             if created and binding.native_record:
                 # Admission commits after staging. Reuse the pending-job and
                 # conversation snapshots already read in this transaction.
@@ -438,17 +468,17 @@ def admit(
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    # A sealed recording with one GPU unit has no sibling to
-                    # reorder, even if a merge writer still has its guard off.
-                    single_gpu_unit = (
+                    # Every on-time GPU sibling, including unit 0 of a multi-unit
+                    # recording whose own end is older than the fresh-capture lag;
+                    # otherwise ordered merge holds it as catch-up at the depth cap.
+                    gpu_sibling = (
                         not binding.partial_record
-                        and len(binding.segment_ids) == 1
                         and enqueue is None
                         and proposal is None
                         and item.priority == Priority.FRESH
                         and record_intake_extended_fresh_enabled()
                     )
-                    if single_gpu_unit or record_fresh_merge_enabled():
+                    if gpu_sibling or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')

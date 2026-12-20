@@ -51,7 +51,10 @@ MANIFEST = """checks:
 """
 
 FIXTURE_CHECK = """import pathlib, subprocess
-changed = subprocess.run(["git", "diff", "--name-only", "HEAD~1", "HEAD"], capture_output=True, text=True, check=True)
+changed = subprocess.run(
+    ["git", "diff", "--name-only", "--diff-filter=ACMRT", "HEAD~1", "HEAD"],
+    capture_output=True, text=True, check=True,
+)
 missing = [p for p in changed.stdout.split() if not pathlib.Path(p).is_file()]
 missing += [p for p in ("config/policy.json", "backend/tests/.import_time_side_effects_legacy") if not pathlib.Path(p).is_file()]
 raise SystemExit(f"missing on disk: {missing}" if missing else 0)
@@ -134,6 +137,7 @@ class SparseCheckoutTests(unittest.TestCase):
             "backend/utils/pkg/sibling.py": "VALUE = 1\n",
             "backend/utils/pkg/changed.py": "VALUE = 1\n",
             "app/lib/main.dart": "void main() {}\n",
+            "docs/removed.md": "old\n",
         }
         for relative, content in files.items():
             (origin / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +149,8 @@ class SparseCheckoutTests(unittest.TestCase):
         base = git(origin, "rev-parse", "HEAD").strip()
         (origin / "app/lib/main.dart").write_text("void main() { print(1); }\n", encoding="utf-8")
         (origin / "backend/utils/pkg/changed.py").write_text("VALUE = 2\n", encoding="utf-8")
-        git(origin, "commit", "-qam", "change app and a backend package")
+        (origin / "docs/removed.md").unlink()
+        git(origin, "commit", "-qam", "change app and a backend package, remove a doc")
         return origin, base
 
     def test_widens_a_cone_checkout_to_the_diff_and_support_paths_only(self) -> None:
@@ -172,6 +177,61 @@ class SparseCheckoutTests(unittest.TestCase):
             self.assertTrue((clone / "backend/utils/pkg/sibling.py").is_file(), "a touched package is whole")
             self.assertFalse((clone / "backend/utils/big/blob.bin").exists(), "unrelated paths stay sparse")
 
+    def test_widens_and_hydrates_base_blobs_in_a_blobless_clone(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            origin, base = self.make_repo(Path(temp))
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            clone = Path(temp) / "clone"
+            git(Path(temp), "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+            git(clone, "sparse-checkout", "set", "--cone", ".github")
+            git(clone, "checkout", "-q", "main")
+            no_fetch_env = {**clean_env(), "GIT_NO_LAZY_FETCH": "1"}
+
+            def has_local_blob(spec: str) -> bool:
+                return (
+                    subprocess.run(
+                        ["git", "cat-file", "-e", spec], cwd=clone, env=no_fetch_env, check=False
+                    ).returncode
+                    == 0
+                )
+
+            self.assertFalse(has_local_blob(f"{base}:app/lib/main.dart"), "partial clone starts without base blobs")
+            result = subprocess.run(
+                [sys.executable, str(clone / ".github/scripts/ci_preflight_fast.py"), "--base", base],
+                cwd=clone, env=clean_env(), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed file's base blob is hydrated")
+            self.assertTrue(has_local_blob(f"{base}:backend/utils/pkg/changed.py"), "every changed base blob is hydrated")
+            self.assertTrue(has_local_blob(f"{base}:docs/removed.md"), "a deleted file's base blob is hydrated too")
+            self.assertFalse(has_local_blob(f"{base}:backend/utils/big/blob.bin"), "unchanged out-of-diff paths stay sparse")
+
+    def test_hydrates_base_blobs_in_a_blobless_checkout_without_sparse_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            origin, base = self.make_repo(Path(temp))
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            clone = Path(temp) / "clone"
+            git(Path(temp), "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+            git(clone, "checkout", "-q", "main")
+            no_fetch_env = {**clean_env(), "GIT_NO_LAZY_FETCH": "1"}
+
+            def has_local_blob(spec: str) -> bool:
+                return (
+                    subprocess.run(
+                        ["git", "cat-file", "-e", spec], cwd=clone, env=no_fetch_env, check=False
+                    ).returncode
+                    == 0
+                )
+
+            self.assertFalse(has_local_blob(f"{base}:app/lib/main.dart"))
+            result = subprocess.run(
+                [sys.executable, str(clone / ".github/scripts/ci_preflight_fast.py"), "--base", base],
+                cwd=clone, env=clean_env(), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed base blob is hydrated without a sparse tree")
+            self.assertTrue(has_local_blob(f"{base}:docs/removed.md"), "deleted base blob is hydrated without a sparse tree")
+
     def test_a_missing_origin_base_is_fetched_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             origin, base = self.make_repo(Path(temp))
@@ -193,6 +253,105 @@ class SparseCheckoutTests(unittest.TestCase):
                 cwd=origin, env=clean_env(), capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+POLICY_MANIFEST = """checks:
+  - id: policy-gate
+    command: ["python3", ".github/scripts/policy_gate.py"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    reason: "fixture: main can forbid a path after a PR branched"
+"""
+
+POLICY_GATE = """import json, pathlib
+forbidden = [p for p in json.loads(pathlib.Path("config/policy.json").read_text()).get("forbid", []) if pathlib.Path(p).exists()]
+raise SystemExit(f"forbidden: {forbidden}" if forbidden else 0)
+"""
+
+
+class StaleMergeRefTests(unittest.TestCase):
+    """GitHub's refs/pull/N/merge can predate a stricter main (#29304); Stage 1 checks a fresh merge."""
+
+    def make_stale_merge(self, root: Path, conflict: bool) -> tuple[Path, str]:
+        origin = root / "origin"
+        origin.mkdir()
+        git(origin, "init", "-q")
+        git(origin, "config", "uploadpack.allowFilter", "true")
+        files = {
+            ".github/checks-manifest.yaml": POLICY_MANIFEST,
+            ".github/scripts/policy_gate.py": POLICY_GATE,
+            "config/policy.json": "{}\n",
+            "backend/utils/big/blob.bin": "x" * 1024,
+        }
+        for relative, content in files.items():
+            (origin / relative).parent.mkdir(parents=True, exist_ok=True)
+            (origin / relative).write_text(content, encoding="utf-8")
+        for script in ("run_checks.py", "ci_preflight_fast.py", "git_bash.py", "pr_metadata.py"):
+            (origin / ".github/scripts" / script).write_text((SCRIPT_DIR / script).read_text(encoding="utf-8"))
+        git(origin, "add", "-A")
+        git(origin, "commit", "-qm", "base")
+        git(origin, "checkout", "-q", "-b", "pr")
+        (origin / "app").mkdir()
+        (origin / "app/new.txt").write_text("pr\n", encoding="utf-8")
+        git(origin, "add", "-A")
+        git(origin, "commit", "-qm", "pr adds app/new.txt")
+        # GitHub's merge ref, built before main moved.
+        git(origin, "checkout", "-q", "--detach", "main")
+        git(origin, "merge", "-q", "--no-ff", "--no-edit", "pr")
+        stale = git(origin, "rev-parse", "HEAD").strip()
+        git(origin, "update-ref", "refs/pull/1/merge", stale)
+        git(origin, "checkout", "-q", "main")
+        (origin / "config/policy.json").write_text('{"forbid": ["app/new.txt"]}\n', encoding="utf-8")
+        if conflict:
+            (origin / "app").mkdir()
+            (origin / "app/new.txt").write_text("main\n", encoding="utf-8")
+        git(origin, "add", "-A")
+        git(origin, "commit", "-qm", "main forbids app/new.txt")
+        clone = root / "clone"
+        git(root, "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+        git(clone, "fetch", "-q", "origin", "refs/pull/1/merge")
+        git(clone, "sparse-checkout", "set", "--no-cone", "/.github/")
+        git(clone, "checkout", "-q", "--detach", stale)
+        self.assertFalse((clone / "config/policy.json").exists(), "non-cone sparse tree starts narrow")
+        return clone, stale
+
+    def run_preflight(self, clone: Path, head: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(clone / ".github/scripts/ci_preflight_fast.py"), "--base", "origin/main", "--head", head],
+            cwd=clone, env=clean_env(), capture_output=True, text=True, check=False,
+        )
+
+    def test_a_stale_merge_ref_is_checked_on_a_fresh_merge_and_restored(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            clone, stale = self.make_stale_merge(Path(temp), conflict=False)
+            result = self.run_preflight(clone, stale)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"::notice::GitHub merge ref {stale} lagged origin/main", result.stdout)
+            self.assertIn("forbidden: ['app/new.txt']", result.stdout + result.stderr)
+            self.assertEqual(git(clone, "rev-parse", "HEAD").strip(), stale, "later steps see the workflow's commit")
+            self.assertEqual(git(clone, "status", "--porcelain", "--untracked-files=no").strip(), "")
+            self.assertFalse((clone / "backend/utils/big/blob.bin").exists(), "unrelated paths stay sparse")
+
+    def test_a_conflicting_pr_falls_back_to_the_stale_merge_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            clone, stale = self.make_stale_merge(Path(temp), conflict=True)
+            result = self.run_preflight(clone, stale)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"::warning::PR conflicts with origin/main; Stage 1 checks the stale merge ref {stale}", result.stdout)
+            self.assertIn("PASS policy-gate", result.stdout)
+            self.assertEqual(git(clone, "rev-parse", "HEAD").strip(), stale)
+            self.assertEqual(git(clone, "status", "--porcelain", "--untracked-files=no").strip(), "")
+
+    def test_a_current_merge_ref_is_checked_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            clone, _ = self.make_stale_merge(Path(temp), conflict=False)
+            git(clone, "checkout", "-q", "--detach", "origin/main")
+            git(clone, "merge", "-q", "--no-ff", "--no-edit", "origin/pr")
+            current = git(clone, "rev-parse", "HEAD").strip()
+            self.assertEqual(ci_preflight_fast.refresh_stale_merge_ref(clone, "origin/main", current), (current, None))
+            self.assertEqual(git(clone, "rev-parse", "HEAD").strip(), current)
 
 
 if __name__ == "__main__":

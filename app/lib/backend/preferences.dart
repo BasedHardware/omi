@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -41,6 +42,9 @@ part 'transcription_preference.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
+/// See [SharedPreferencesUtil.savedDeviceOwnership].
+typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? omi});
+
 class SharedPreferencesUtil {
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
@@ -62,8 +66,14 @@ class SharedPreferencesUtil {
   final _accountBtDeviceChanges = StreamController<void>.broadcast();
   Stream<void> get accountBtDeviceChanges => _accountBtDeviceChanges.stream;
 
+  /// Moves with every announced change, so a history [savedDeviceOwnership] only finds by scanning still counts.
+  int _accountBtDeviceRevision = 0;
+
   void _noteAccountBtDevice(String key) {
-    if (key == 'uid' || key == 'btDevice' || key.startsWith('pairedDeviceIds:')) _accountBtDeviceChanges.add(null);
+    if (key == 'uid' || key == 'btDevice' || key.startsWith('pairedDeviceIds:')) {
+      _accountBtDeviceRevision++;
+      _accountBtDeviceChanges.add(null);
+    }
   }
 
   // Provider catalog snapshots are valid until persistence or account identity
@@ -628,30 +638,127 @@ class SharedPreferencesUtil {
 
   /// The saved Omi that Connect can reach, with the signed-in account that owns it, else null. [btDevice]
   /// is the phone's and outlives Sign Out, so the account must have connected it here, and the service
-  /// reconnects only over a Bluetooth locator. Reads the store as it is: the typed getters quarantine
-  /// (write) what they reject, and Home calls this while it builds.
+  /// reconnects only over a Bluetooth locator.
   ({String owner, BtDevice device})? get accountBtDevice {
-    final account = _preferences?.get('uid');
-    final saved = _preferences?.get('btDevice');
-    if (account is! String || account.isEmpty || saved is! String || saved.isEmpty) return null;
-    final paired = _preferences?.get('pairedDeviceIds:$account');
-    if (paired is! List || !_isStoredStringList(paired)) return null;
+    final saved = savedDeviceOwnership;
+    final omi = saved?.omi;
+    return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
+  }
+
+  /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
+  /// false when only others are known to have, null when nobody is. `omi`: the device, when it is one Connect can
+  /// reach. Null when nobody is signed in or nothing usable is saved.
+  ///
+  /// Home asks on every redraw and provider update, so the stored values are compared, not read again: a write or a
+  /// reload replaces them. It reads the store as it is, as the typed getters quarantine (write) what they reject.
+  SavedDeviceOwnership? get savedDeviceOwnership {
+    final uid = _preferences?.get('uid');
+    final device = _preferences?.get('btDevice');
+    if (uid is! String || uid.isEmpty || device is! String || device.isEmpty) return null;
+    final inputs = [
+      _accountBtDeviceRevision,
+      uid,
+      device,
+      _preferences?.get('$_pairedHistoryPrefix$uid'),
+      _preferences?.get(pairedDeviceReceiptsKey),
+    ];
+    var same = _ownershipInputs.length == inputs.length;
+    for (var i = 0; same && i < inputs.length; i++) {
+      same = identical(_ownershipInputs[i], inputs[i]);
+    }
+    if (!same) {
+      _ownershipInputs = inputs;
+      _ownership = _readSavedDeviceOwnership(uid, device);
+    }
+    return _ownership;
+  }
+
+  List<Object?> _ownershipInputs = const [];
+  SavedDeviceOwnership? _ownership;
+
+  SavedDeviceOwnership? _readSavedDeviceOwnership(String uid, String stored) {
+    final Map<String, dynamic> json;
+    final String id;
     try {
-      // omi-perf-allow: history-json-on-ui -- one saved device record, never history
-      final json = jsonDecode(saved);
-      // An unknown type decodes as an Omi, so the stored one is checked: its name, or its old index.
-      if (json is! Map<String, dynamic> || (json['type'] != 'omi' && json['type'] != 0)) return null;
-      final BtDevice device = BtDevice.fromJson(json);
-      final locator = device.locator;
-      final reachable = device.id.trim().isNotEmpty &&
-          DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi &&
-          locator?.kind == TransportKind.bluetooth &&
-          locator?.bluetoothId == device.id;
-      final id = device.id.toUpperCase();
-      if (!reachable || !paired.any((entry) => (entry as String).toUpperCase() == id)) return null;
-      return (owner: account, device: device);
+      // omi-perf-allow: history-json-on-ui -- one saved device record, decoded once per change, never history
+      json = jsonDecode(stored) as Map<String, dynamic>;
+      id = json['id'] as String;
     } catch (_) {
       return null;
+    }
+    if (id.trim().isEmpty) return null;
+    return (uid: uid, id: id, paired: _everPaired(id, uid), omi: _reachableOmi(json));
+  }
+
+  static BtDevice? _reachableOmi(Map<String, dynamic> json) {
+    // An unknown type decodes as an Omi, so the stored one is checked: its name, or its old index.
+    if (json['type'] != 'omi' && json['type'] != 0) return null;
+    try {
+      final BtDevice device = BtDevice.fromJson(json);
+      final locator = device.locator;
+      final reachable = DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi &&
+          locator?.kind == TransportKind.bluetooth &&
+          locator?.bluetoothId == device.id;
+      return reachable ? device : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _pairedHistoryPrefix = 'pairedDeviceIds:';
+
+  /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
+  static const pairedDeviceReceiptsKey = 'paired_device_receipts';
+
+  Iterable<String> _pairedHistory(String uid) =>
+      _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
+
+  List<String> _storedStrings(String key) {
+    final value = _preferences?.get(key);
+    return value is List && _isStoredStringList(value) ? List<String>.from(value) : const [];
+  }
+
+  static String _digest(String text) => sha256.convert(utf8.encode('paired-device:$text')).toString();
+  static String _pairedReceipt(String id, String uid) =>
+      '${_digest(id.toUpperCase())}:${_digest('${id.toUpperCase()}:$uid')}';
+
+  bool? _everPaired(String id, String uid) {
+    final key = id.toUpperCase();
+    if (_pairedHistory(uid).contains(key)) return true;
+    final receipts = _storedStrings(pairedDeviceReceiptsKey);
+    if (receipts.isNotEmpty) {
+      if (receipts.contains(_pairedReceipt(id, uid))) return true;
+      final device = _digest(key);
+      if (receipts.any((receipt) => receipt.startsWith(device))) return false;
+    }
+    return _pairedHistoryUids.any((other) => _pairedHistory(other).contains(key)) ? false : null;
+  }
+
+  Iterable<String> get _pairedHistoryUids => (_preferences?.getKeys() ?? const <String>{})
+      .where((key) => key.startsWith(_pairedHistoryPrefix))
+      .map((key) => key.substring(_pairedHistoryPrefix.length));
+
+  /// Before Sign Out clears every pairing history: what [savedDeviceOwnership] still needs from them. Only a
+  /// convenience for a returning owner, so a failed write is logged and never stops the sign-out.
+  Future<void> keepPairedDeviceReceipts() async {
+    try {
+      final kept = _storedStrings(pairedDeviceReceiptsKey);
+      final all = {
+        ...kept,
+        for (final uid in _pairedHistoryUids)
+          for (final id in _pairedHistory(uid)) _pairedReceipt(id, uid),
+      };
+      if (all.length == kept.length) return;
+      var saved = false;
+      try {
+        saved = await saveStringList(pairedDeviceReceiptsKey, all.toList());
+      } finally {
+        // The plugin shows a value before it is stored, so take back one that was refused.
+        if (!saved) await _preferences?.reload();
+      }
+      if (!saved) Logger.debug('Could not keep the pairing receipts');
+    } catch (error) {
+      Logger.debug('Could not keep the pairing receipts: ${error.runtimeType}');
     }
   }
 
