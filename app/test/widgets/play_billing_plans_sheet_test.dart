@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/play_billing_api.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
@@ -43,6 +44,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import '../helpers/render_shells.dart';
 import '../support/recording_analytics.dart';
 import '../support/fake_play_billing.dart';
 import '../support/surface_render.dart';
@@ -250,6 +252,7 @@ Future<_World> _pump(
   double textScale = 1,
   FakePlayPlatform? platform,
   bool stripeCatalog = true,
+  Brightness? brightness,
 }) async {
   tester.view.physicalSize = const Size(430, 2400);
   tester.view.devicePixelRatio = 1;
@@ -274,6 +277,22 @@ Future<_World> _pump(
       ],
   });
   if (fetchFirst) await world.usage.fetchSubscription();
+  if (brightness != null) {
+    await pumpSheetOnShell(tester, (context) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (_) => child!,
+      );
+    },
+        brightness: brightness,
+        platform: TargetPlatform.android,
+        viewport: const Size(390, 844),
+        providers: [ChangeNotifierProvider<UsageProvider>.value(value: world.usage)]);
+    await tester.pumpAndSettle();
+    return world;
+  }
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
       value: world.usage,
@@ -1432,6 +1451,72 @@ void main() {
     expect(find.byKey(const Key('trial_paywall_timeline_pending')), findsNothing);
     expect(find.byKey(const Key('trial_paywall_timeline')), findsNothing);
     expect(find.text('In 7 days'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  test('one recovery attempt counts sign-in and restored access once', () {
+    final events = <PlayRestoreEvent>[];
+    final flow = PlayRestoreFlow(record: (event) async => events.add(event));
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events, isEmpty);
+    flow.beginSwitch();
+    flow.accountChanged(false);
+    flow.accountChanged(true);
+    flow.restored();
+    flow.restored();
+    expect(events, [PlayRestoreEvent.signInCompleted, PlayRestoreEvent.restoreSucceeded]);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('verified Play restore and retry states in ${brightness.name}', (tester) async {
+      final world = await _pump(tester, [_response()],
+          brightness: brightness,
+          child: PlayPlansContent(analyticsSource: 'usage_page', hintEnabled: () async => true));
+      world.server.answer =
+          (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true);
+      world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
+      final restore = find.byKey(const Key('play_restore'));
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch account'), findsOneWidget);
+      expect(find.text('Contact support'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Switch account')).dy, lessThan(tester.getTopLeft(restore).dy));
+      await captureRenderFrame(tester, 'other-${brightness.name}');
+      world.server.answer = (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere');
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch account'), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+      await captureRenderFrame(tester, 'unavailable-${brightness.name}');
+      world.responses[0] = _response(plan: PlanType.unlimitedV2, provider: 'play');
+      world.server.answer = (_, __) => const PlayVerifyResult('active');
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Try again'), findsNothing);
+      expect(find.byKey(const Key('play_manage_subscription')), findsOneWidget);
+      await captureRenderFrame(tester, 'paid-${brightness.name}');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('Play restore clears a verified notice on account change', (tester) async {
+    final world = await _pump(tester, [_response()],
+        child: PlayPlansContent(analyticsSource: 'usage_page', hintEnabled: () async => true));
+    world.server.answer =
+        (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true);
+    world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
+    await tester.tap(find.byKey(const Key('play_restore')));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch account'), findsOneWidget);
+    world.usage.debugSetSubscription(_response(
+        play: const PlayBillingConfig(
+            productId: 'omi_pro',
+            basePlans: {'monthly': 'month', 'yearly': 'year'},
+            trialOfferId: 'trial-7d',
+            obfuscatedAccountId: 'other-hash')));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch account'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Restore says when the purchase belongs to another Omi account', (tester) async {

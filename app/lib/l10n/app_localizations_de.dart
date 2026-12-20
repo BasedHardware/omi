@@ -15708,6 +15708,23 @@ class AppLocalizationsDe extends AppLocalizations {
   String get playPurchasePending => 'Deine Zahlung ist ausstehend. Omi Pro startet, sobald Google Play sie bestätigt.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Dein Omi Pro ist mit einem anderen Konto verknüpft. Melde dich mit dem beim Kauf verwendeten Konto an oder kontaktiere den Support.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Wir konnten deinen Kauf nicht bestätigen. Versuche es erneut oder kontaktiere den Support.';
+
+  @override
+  String get playRestoreSwitch => 'Konto wechseln';
+
+  @override
+  String get playRestoreSupport => 'Support kontaktieren';
+
+  @override
+  String get playRestoreRetry => 'Erneut versuchen';
+
+  @override
   String get playPurchaseOtherAccount => 'Dieser Google-Play-Kauf gehört zu einem anderen Omi-Konto.';
 
   @override

@@ -15522,6 +15522,22 @@ class AppLocalizationsTh extends AppLocalizations {
   String get playPurchasePending => 'การชำระเงินรอดำเนินการ Omi Pro จะเริ่มเมื่อ Google Play ยืนยัน';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro ของคุณอยู่ในอีกบัญชีหนึ่ง ลงชื่อเข้าใช้ด้วยบัญชีที่ใช้ซื้อหรือติดต่อฝ่ายสนับสนุน';
+
+  @override
+  String get playRestoreUnavailable => 'ยืนยันการซื้อไม่ได้ ลองอีกครั้งหรือติดต่อฝ่ายสนับสนุน';
+
+  @override
+  String get playRestoreSwitch => 'เปลี่ยนบัญชี';
+
+  @override
+  String get playRestoreSupport => 'ติดต่อฝ่ายสนับสนุน';
+
+  @override
+  String get playRestoreRetry => 'ลองอีกครั้ง';
+
+  @override
   String get playPurchaseOtherAccount => 'การซื้อใน Google Play นี้เป็นของบัญชี Omi อื่น';
 
   @override

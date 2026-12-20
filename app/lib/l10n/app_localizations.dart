@@ -27489,6 +27489,36 @@ abstract class AppLocalizations {
   /// **'Your payment is pending. Omi Pro starts as soon as Google Play confirms it.'**
   String get playPurchasePending;
 
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.'**
+  String get playRestoreOtherSignIn;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t verify your purchase. Try again or contact support.'**
+  String get playRestoreUnavailable;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Switch account'**
+  String get playRestoreSwitch;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Contact support'**
+  String get playRestoreSupport;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get playRestoreRetry;
+
   /// Google Play Billing (Android): playPurchaseOtherAccount
   ///
   /// In en, this message translates to:

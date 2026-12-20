@@ -15697,6 +15697,23 @@ class AppLocalizationsTa extends AppLocalizations {
   String get playPurchasePending => 'உங்கள் கட்டணம் நிலுவையில் உள்ளது. Google Play உறுதிசெய்ததும் Omi Pro தொடங்கும்.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'உங்கள் Omi Pro வேறொரு கணக்கில் உள்ளது. வாங்கப் பயன்படுத்திய கணக்கில் உள்நுழையவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'வாங்கியதைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயலவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.';
+
+  @override
+  String get playRestoreSwitch => 'கணக்கை மாற்று';
+
+  @override
+  String get playRestoreSupport => 'ஆதரவைத் தொடர்புகொள்';
+
+  @override
+  String get playRestoreRetry => 'மீண்டும் முயற்சி செய்யவும்';
+
+  @override
   String get playPurchaseOtherAccount => 'இந்த Google Play வாங்குதல் வேறொரு Omi கணக்கைச் சேர்ந்தது.';
 
   @override

@@ -19158,6 +19158,26 @@
     "@playPurchasePending": {
         "description": "Google Play Billing (Android): playPurchasePending"
     },
+    "playRestoreOtherSignIn": "Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.",
+    "@playRestoreOtherSignIn": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreUnavailable": "We couldn’t verify your purchase. Try again or contact support.",
+    "@playRestoreUnavailable": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreSwitch": "Switch account",
+    "@playRestoreSwitch": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreSupport": "Contact support",
+    "@playRestoreSupport": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreRetry": "Try again",
+    "@playRestoreRetry": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
     "playPurchaseOtherAccount": "This Google Play purchase belongs to another Omi account.",
     "@playPurchaseOtherAccount": {
         "description": "Google Play Billing (Android): playPurchaseOtherAccount"

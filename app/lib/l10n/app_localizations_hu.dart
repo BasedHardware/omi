@@ -15647,6 +15647,23 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playPurchasePending => 'A fizetés függőben van. Az Omi Pro akkor indul, amikor a Google Play megerősíti.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Az Omi Pro egy másik fiókhoz tartozik. Jelentkezz be a vásárláshoz használt fiókkal, vagy keresd az ügyfélszolgálatot.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Nem sikerült ellenőrizni a vásárlást. Próbáld újra, vagy keresd az ügyfélszolgálatot.';
+
+  @override
+  String get playRestoreSwitch => 'Fiókváltás';
+
+  @override
+  String get playRestoreSupport => 'Kapcsolatfelvétel az ügyfélszolgálattal';
+
+  @override
+  String get playRestoreRetry => 'Próbáld újra';
+
+  @override
   String get playPurchaseOtherAccount => 'Ez a Google Play-vásárlás egy másik Omi-fiókhoz tartozik.';
 
   @override

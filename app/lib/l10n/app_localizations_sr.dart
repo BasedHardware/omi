@@ -15598,6 +15598,22 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playPurchasePending => 'Плаћање је на чекању. Omi Pro почиње када га Google Play потврди.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Ваш Omi Pro је на другом налогу. Пријавите се налогом који сте користили за куповину или се обратите подршци.';
+
+  @override
+  String get playRestoreUnavailable => 'Нисмо могли да потврдимо куповину. Покушајте поново или се обратите подршци.';
+
+  @override
+  String get playRestoreSwitch => 'Промени налог';
+
+  @override
+  String get playRestoreSupport => 'Контактирај подршку';
+
+  @override
+  String get playRestoreRetry => 'Покушај поново';
+
+  @override
   String get playPurchaseOtherAccount => 'Ова куповина на Google Play-у припада другом Omi налогу.';
 
   @override

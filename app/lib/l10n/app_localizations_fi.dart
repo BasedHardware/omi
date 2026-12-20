@@ -15596,6 +15596,22 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playPurchasePending => 'Maksusi odottaa. Omi Pro alkaa, kun Google Play vahvistaa sen.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro on toisella tilillä. Kirjaudu ostoon käyttämälläsi tilillä tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreUnavailable => 'Ostosta ei voitu vahvistaa. Yritä uudelleen tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreSwitch => 'Vaihda tiliä';
+
+  @override
+  String get playRestoreSupport => 'Ota yhteyttä tukeen';
+
+  @override
+  String get playRestoreRetry => 'Yritä uudelleen';
+
+  @override
   String get playPurchaseOtherAccount => 'Tämä Google Play -osto kuuluu toiselle Omi-tilille.';
 
   @override
