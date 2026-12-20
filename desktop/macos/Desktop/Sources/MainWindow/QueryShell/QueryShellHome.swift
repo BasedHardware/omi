@@ -599,12 +599,9 @@ struct QueryShellHome: View {
 
   // MARK: - Where a row goes
 
-  /// Opens the exact conversation a spine row is about.
-  ///
-  /// The row carries the whole record, so the typed deep link hands it straight to the
-  /// Conversations host rather than re-resolving it by id.
   private func openConversationRecord(_ conversation: ServerConversation) {
-    chatFirstRichBlockContext.navigation.open(conversation: conversation)
+    let navigation = chatFirstRichBlockContext.navigation
+    Task { await navigation.openSpineConversation(conversation) }
   }
 
   /// Opens the exact memory a spine row is about, on the same terms the Brain Map's citations use.

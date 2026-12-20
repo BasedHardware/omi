@@ -45,6 +45,8 @@ struct MemoryHubPage: View {
   /// singleton below — correct for the modern shell, where this page mounts `ConversationsPageHost`
   /// itself and that host is guaranteed to be the one that consumes the request.
   var onOpenConversationRecord: ((ServerConversation) -> Void)? = nil
+  /// Activity supplies list rows. Memory sources have already fetched marked detail.
+  var onOpenActivityConversation: ((ServerConversation) -> Void)? = nil
   /// Optional exact record supplied by a Chat-first Activity deep-link. It is
   /// passed to the same hub-owned ConversationsPageHost used by the
   /// Conversations destination, so Activity does not open a second detail
@@ -108,8 +110,8 @@ struct MemoryHubPage: View {
           // primitive defined to *discard* an unconsumed deep link (`selectPrimary` nils
           // `pendingConversation`). The id was dropped a frame after it was written and the user
           // landed on the conversation list. When the host owns a typed deep link, use it.
-          if let onOpenConversationRecord {
-            onOpenConversationRecord(conversation)
+          if let onOpenActivityConversation {
+            onOpenActivityConversation(conversation)
           } else {
             ConversationDetailAutomationState.shared.requestOpen(
               conversationId: conversation.id, showTranscript: false)

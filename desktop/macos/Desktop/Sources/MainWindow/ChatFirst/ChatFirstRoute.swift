@@ -499,6 +499,21 @@ final class ChatFirstShellNavigation: ObservableObject {
     return true
   }
 
+  /// Home and Activity rows already carry a list projection. Only their click
+  /// requests a marked detail. Keep the row usable if the network is down.
+  func openSpineConversation(
+    _ row: ServerConversation,
+    load: @MainActor (String) async throws -> ServerConversation = {
+      try await APIClient.shared.openSourceConversation(id: $0)
+    }
+  ) async {
+    let generation = beginConversationLinkResolution()
+    let detail = try? await load(row.id)
+    guard !Task.isCancelled else { return }
+    let record = ChatFirstConversationLinkPolicy.validatedConversation(detail, requestedID: row.id) ?? row
+    completeConversationLinkResolution(conversation: record, generation: generation)
+  }
+
   /// A conversation detail fetch can outlive the user's current route. The
   /// generation belongs to the root navigation owner so a late response
   /// cannot pull the user back to Conversations after a newer selection.
