@@ -286,6 +286,25 @@ void main() {
       expect(provider.availability, ReviewAvailability.unknown);
     });
 
+    test('a failed answer that returns after sign-out does not restore the old queue', () async {
+      final a = _item(_speakerJson('a'));
+      final send = Completer<ApiResult<int>>();
+      final provider = ReviewProvider(
+        isEligible: () => true,
+        reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+        loadItems: () async => ApiSuccess(ReviewItemsResponse(items: [a], remainingToday: 1)),
+        sendAnswer: (_, __) => send.future,
+        loadOpenLoopCards: () async => _noCards,
+      );
+      await provider.load();
+      final pending = provider.answer(a, const ReviewAnswer.speaker(personId: 'p1'));
+      await provider.clearUserData();
+      send.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+      expect(await pending, isFalse);
+      expect(provider.items, isEmpty);
+      expect(provider.remainingToday, 0);
+    });
+
     test('an answered item leaves at once and comes back when the send fails', () async {
       var succeed = false;
       final a = _item(_speakerJson('a'));

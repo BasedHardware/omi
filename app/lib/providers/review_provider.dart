@@ -240,7 +240,11 @@ class ReviewProvider extends ChangeNotifier {
     items = [...items]..removeAt(index);
     remainingToday = remainingToday > 0 ? remainingToday - 1 : 0;
     _notify();
-    switch (await _sendAnswer(item, answer)) {
+    final epoch = _loadEpoch;
+    final sent = await _sendAnswer(item, answer);
+    // Signed out meanwhile: the answer belonged to the previous account's queue.
+    if (epoch != _loadEpoch) return sent is ApiSuccess;
+    switch (sent) {
       case ApiSuccess(:final data):
         remainingToday = data < items.length ? items.length : data;
         _notify();
@@ -272,7 +276,10 @@ class ReviewProvider extends ChangeNotifier {
     if (index < 0) return OpenLoopAnswerStatus.failed;
     openLoopCards = [...openLoopCards]..removeAt(index);
     _notify();
-    switch (await _sendOpenLoopAnswer(card, action)) {
+    final epoch = _loadEpoch;
+    final sent = await _sendOpenLoopAnswer(card, action);
+    if (epoch != _loadEpoch) return sent is ApiSuccess ? OpenLoopAnswerStatus.saved : OpenLoopAnswerStatus.failed;
+    switch (sent) {
       case ApiSuccess():
         return OpenLoopAnswerStatus.saved;
       case ApiFailure(:final problem):
