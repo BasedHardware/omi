@@ -258,16 +258,12 @@ and sync-assignment wakes pending at least 90 s `-owed-<epoch>-<300 s slot>` ins
 Refused writes keep the independent `instant_live_text` slot wake even if a task is due but busy (#29397).
 Ends, native ready, held Finish landings and keyed wakes keep their names. C2 keeps the earliest ordinary
 wake per committed pass and every settlement deadline. An earlier settlement replaces the ordinary wake.
-C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>` instead of by lease token.
+C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
+Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
+for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Continuations omit them.
 
-C1-eligible reconcile tasks and their slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and
-`c1_wake_ms` (Unix milliseconds at the write wake). Both are observation-only. A retry keeps the original
-assignment and clock. Owner continuations omit both. The [C1 recording rules and rollout](changes/2026-12-20-c1-guard-inputs.md)
-use these fields without exposing source IDs.
-
-Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
-landing stamps and content revisions against the transaction's reads. A changed source stays pending
-for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
+At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
+Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
 
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late
