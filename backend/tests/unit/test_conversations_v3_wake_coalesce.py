@@ -559,7 +559,7 @@ def test_passes_coalesces_only_the_builders_own_wakes(tasks, marks, monkeypatch)
     evaluations = []
     monkeypatch.setattr(conversations_v3, 'record_evaluation', lambda name, on: evaluations.append((name, on)))
     assert pass_wakes_coalesced() and not wake_coalesce_enabled('r')
-    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2  # the canary is visible in omi_flag_evaluations_total
+    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2 + [(conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV, False)]
     assert wake_coalesce.OrdinaryWakes(derive=False).coalesce  # C2
     assert wake_coalesce.continuation_name('unvisited', 'token') == {'continuation': 'unvisited'}  # C3
     marks.owed_since = NOW - timedelta(minutes=5)

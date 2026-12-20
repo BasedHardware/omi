@@ -93,10 +93,10 @@ def wake_coalesce_enabled(cid: str) -> bool:
     try:
         percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
     except ValueError:
-        return False
-    if not 0 < percent <= 100:
-        return False
-    return int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+        percent = 0
+    selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+    record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
+    return selected
 
 
 def commit_lease_renewal_enabled() -> bool:
