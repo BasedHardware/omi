@@ -174,10 +174,15 @@ async def test_admission_refusal_counts_with_aged_barriers_until_requeued(h, mon
     assert registry.get_sample_value('omi_batch_record_dead_letter_total') == 1
     assert not any(metric.samples for metric in metrics.record_barrier_aged.collect())
 
-    jobs = h.store.client.collection(f'{h.namespace}_jobs')
-    jobs.document('aged').set({'state': 'dead', 'dead_letter_reason': 'record_barrier_aged'})
-    jobs.document('other').set({'state': 'dead', 'dead_letter_reason': 'input_expiring'})
-    jobs.document('cancelled').set({'state': 'cancelled', 'dead_letter_reason': 'record_admission_refused'})
+    def seed_stock(tx):
+        for segment, state, reason in (
+            ('aged', 'dead', 'record_barrier_aged'),
+            ('other', 'dead', 'input_expiring'),
+            ('cancelled', 'cancelled', 'record_admission_refused'),
+        ):
+            tx.put('jobs', segment, {**dead, 'segment_id': segment, 'state': state, 'dead_letter_reason': reason})
+
+    h.store.run(seed_stock)
     sampler = ProjectionHeldDeadLetter(h.store, metrics=metrics)
     sampler.tick(T0)
     assert registry.get_sample_value('omi_batch_record_dead_letter_units') == 2
