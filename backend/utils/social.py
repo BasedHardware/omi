@@ -11,6 +11,7 @@ from ulid import ULID
 
 from database.apps import (
     claim_username,
+    username_owner_db,
     save_verified_twitter_persona,
     get_persona_by_username_twitter_handle_db,
     invalidate_public_approved_apps_cache,
@@ -217,11 +218,15 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
         if existing is None
         else {key: persona[key] for key in ('twitter', 'status', 'approved', 'private', 'persona_prompt')}
     )
+    # A name another account's persona holds writes nothing: checked before the persona write.
+    owner = await run_blocking(db_executor, username_owner_db, username)
+    if owner is not None and owner != uid:
+        raise ValueError('username_taken')
     if not await run_blocking(
         db_executor, save_verified_twitter_persona, uid, persona['id'], fields, create=existing is None
     ):
         return None
-    # Raises ValueError('username_taken') when another account's persona holds this name.
+    # Takes the latch; raises ValueError('username_taken') if another account's claim got there first.
     await run_blocking(db_executor, claim_username, username, uid)
     await run_blocking(db_executor, invalidate_public_approved_apps_cache)
 

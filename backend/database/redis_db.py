@@ -383,8 +383,15 @@ redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[3])
 return 1
 """)
 
-# Account erasure: drop one reviewer. A missing key stays missing; an emptied map is deleted.
+# A wipe fences rebuilds of the app's review set for this long: a reader that read Firestore
+# before the wipe deleted a review must not cache that snapshot after it. A rebuild is one
+# read and one SET, so the fence only needs to outlast that.
+APP_REVIEWS_ERASURE_FENCE_SECONDS = 10 * 60
+
+# Account erasure: drop one reviewer and fence rebuilds. A missing key stays missing; an
+# emptied map is deleted.
 _REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
+redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
 local raw = redis.call('GET', KEYS[1])
 if not raw then
     return 0
@@ -404,8 +411,24 @@ return 1
 """)
 
 
+# A rebuild stores a Firestore snapshot only while no wipe fence is up and no writer got there first.
+_FILL_APP_REVIEWS_LUA = r.register_script("""
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') then
+    return 1
+end
+return 0
+""")
+
+
 def _app_reviews_key(app_id: str) -> str:
     return f'plugins:{app_id}:reviews'
+
+
+def _app_reviews_fence_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews:erasing'
 
 
 def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
@@ -422,12 +445,14 @@ def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
 
 
 def fill_app_reviews_cache(app_id: str, reviews: Dict[str, Any]) -> bool:
-    """Store a full Firestore snapshot, only if no writer got there first. True when stored."""
-    return bool(r.set(_app_reviews_key(app_id), _serialize_cache_value(reviews), ex=APP_REVIEWS_TTL_SECONDS, nx=True))
+    """Store a full Firestore snapshot unless a writer got there first or a wipe fence is up. True when stored."""
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    return bool(_FILL_APP_REVIEWS_LUA(keys=keys, args=[_serialize_cache_value(reviews), APP_REVIEWS_TTL_SECONDS]))
 
 
 def remove_app_review_uid(app_id: str, uid: str) -> None:
-    _REMOVE_APP_REVIEW_UID_LUA(keys=[_app_reviews_key(app_id)], args=[uid, APP_REVIEWS_TTL_SECONDS])
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    _REMOVE_APP_REVIEW_UID_LUA(keys=keys, args=[uid, APP_REVIEWS_TTL_SECONDS, APP_REVIEWS_ERASURE_FENCE_SECONDS])
 
 
 def get_app_reviews_or_none(app_id: str) -> Optional[Dict[str, Any]]:

@@ -136,7 +136,7 @@ func withPorts(t *testing.T, p Ports) bench {
 				}
 				return all, nil
 			}, FindUsernameOwner: func(name string) (string, error) {
-				rows, e := db.Raw.Collection("plugins_data").Where("username", "==", name).Documents(ctx).GetAll()
+				rows, e := db.Raw.Collection("plugins_data").Where("username", "==", name).Where("capabilities", "array-contains", "persona").Documents(ctx).GetAll()
 				for _, row := range rows {
 					if uid, isText := row.Data()["uid"].(string); isText && uid != "" {
 						return uid, nil

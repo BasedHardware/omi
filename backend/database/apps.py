@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, Set, cast
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
@@ -774,12 +774,16 @@ def get_personas_by_username_db(persona_id: str) -> Optional[List[Dict[str, Any]
     return [{**_typed_doc(doc), 'doc_id': doc.id} for doc in docs]
 
 
+def persona_username_owners_db(username: str) -> Set[str]:
+    """Uids of the persona docs that hold this username. An ordinary app's username field never counts."""
+    filters = [FieldFilter('username', '==', username), FieldFilter('capabilities', 'array_contains', 'persona')]
+    docs = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10).get()
+    return {uid for doc in docs if isinstance(uid := _typed_doc(doc).get('uid'), str) and uid}
+
+
 def username_owner_db(username: str) -> Optional[str]:
     """The uid of a persona doc that holds this username, if any."""
-    for persona in get_personas_by_username_db(username) or []:
-        if persona.get('uid'):
-            return persona['uid']
-    return None
+    return next(iter(sorted(persona_username_owners_db(username))), None)
 
 
 def claim_username(username: str, uid: str) -> None:
@@ -789,8 +793,7 @@ def claim_username(username: str, uid: str) -> None:
     The persona docs are the record. The Redis latch can be missing (expired, evicted, a cold
     Valkey), so it is never the only check.
     """
-    owners = {persona.get('uid') for persona in get_personas_by_username_db(username) or []}
-    if owners - {uid} or not claim_username_latch(username, uid):
+    if persona_username_owners_db(username) - {uid} or not claim_username_latch(username, uid):
         raise ValueError('username_taken')
 
 

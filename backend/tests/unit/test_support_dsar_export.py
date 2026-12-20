@@ -316,7 +316,6 @@ def test_sole_raw_live_audio_is_exported(seams):
 
     assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"pcm-only-copy"
     readme = archive.read("README.txt").decode()
-    assert "live-capture object(s)" not in readme
     assert "audio/raw-live/" in readme
     entries = json.loads(archive.read("audio/audio_manifest.json"))["entries"]
     assert [entry["category"] for entry in entries] == ["raw-live"]
@@ -324,8 +323,9 @@ def test_sole_raw_live_audio_is_exported(seams):
 
 def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
     seams.objects.clear()
-    seams.objects[f"raw-live/{UID}/conv7/1/0/sess/0/digest2.enc"] = b"ENC:live"
-    seams.objects[f"audio-outbox/{UID}/conv7/receipt.enc"] = b"ENC:outbox"
+    # Production custody names are <digest>.bin.enc.
+    seams.objects[f"raw-live/{UID}/conv7/1/0/sess/0/digest2.bin.enc"] = b"ENC:live"
+    seams.objects[f"audio-outbox/{UID}/conv7/receipt.bin.enc"] = b"ENC:outbox"
 
     archive = _zip(seams, "a-raw-2")
 
@@ -336,14 +336,14 @@ def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
     assert by_path["audio/raw-live/conv7/1/0/sess/0/digest2.bin"]["conversation_id"] == "conv7"
 
 
-def test_raw_live_for_a_conversation_with_chunks_is_skipped_and_counted(seams):
-    seams.objects[f"raw-live/{UID}/conv1/1/0/sess/0/digest3.bin"] = b"redundant"
+def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams):
+    # A chunk can cover only part of a pack's samples, so the pack is never skipped.
+    seams.objects[f"raw-live/{UID}/conv1/1/0/sess/0/digest3.bin"] = b"longer-than-the-chunks"
 
     archive = _zip(seams, "a-raw-3")
 
-    assert not [name for name in archive.namelist() if name.startswith("audio/raw-live/")]
-    readme = archive.read("README.txt").decode()
-    assert "- 1 live-capture object(s)" in readme and "already provided in audio/" in readme
+    assert archive.read("audio/raw-live/conv1/1/0/sess/0/digest3.bin") == b"longer-than-the-chunks"
+    assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
 
 
 def test_regional_raw_live_is_exported_when_the_private_bucket_has_none(seams, monkeypatch):

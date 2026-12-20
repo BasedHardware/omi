@@ -95,7 +95,10 @@ func (s Store) Username(ctx context.Context, c apix.Call, name string) (bool, er
 		return false, err
 	}
 	rows, err := s.Docs.ScanGlobal(ctx, docstore.GroupScan{
-		Collection: "plugins_data", Filters: []docstore.Filter{{Field: "username", Operator: "==", Value: name}},
+		Collection: "plugins_data", Filters: []docstore.Filter{
+			{Field: "username", Operator: "==", Value: name},
+			{Field: "capabilities", Operator: "array-contains", Value: "persona"},
+		},
 		Fields: []string{"uid"}, Limit: 50,
 	})
 	if err != nil {

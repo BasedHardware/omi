@@ -31,7 +31,8 @@ type Store struct {
 	FindPersona  func(string) (record, error)
 	// FindReviews reads every plugins_data/{id}/reviews document, keyed by reviewer uid.
 	FindReviews func(string) (map[string]record, error)
-	// FindUsernameOwner returns the uid of a persona doc holding the username, or "".
+	// FindUsernameOwner returns the uid of a persona doc (capabilities contain "persona")
+	// holding the username, or "". Ordinary apps never hold a persona username.
 	FindUsernameOwner func(string) (string, error)
 	Now               time.Time
 }

@@ -70,7 +70,14 @@ func (s *Store) reviews(ctx context.Context, ids []string) (map[string][]rules.R
 }
 
 // reviewsTTL matches Python's APP_REVIEWS_TTL_SECONDS.
-const reviewsTTL = 6 * time.Hour
+const reviewsTTL = "21600"
+
+// fillReviewsScript is Python's _FILL_APP_REVIEWS_LUA (and appswritestore's): a rebuild stores
+// its Firestore snapshot only while no account-wipe fence is up and no writer filled the key.
+const fillReviewsScript = `
+if redis.call('EXISTS',KEYS[2])==1 then return 0 end
+if redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2],'NX') then return 1 end
+return 0`
 
 // loadReviews reads one app's reviews in document-id order, as Python's rebuild does, and
 // caches them unless a writer filled the key first. An app with no reviews is cached as {}
@@ -108,7 +115,8 @@ func (s *Store) loadReviews(ctx context.Context, id string) ([]rules.ReviewEntry
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.redis.SetNX(ctx, "plugins:"+id+":reviews", string(b), reviewsTTL); err != nil {
+	key := "plugins:" + id + ":reviews"
+	if _, err := s.redis.Do(ctx, "EVAL", fillReviewsScript, "2", key, key+":erasing", string(b), reviewsTTL); err != nil {
 		s.cacheWriteFailures.Add(1)
 	}
 	return entries, nil

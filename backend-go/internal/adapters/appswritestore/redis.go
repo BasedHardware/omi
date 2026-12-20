@@ -84,9 +84,16 @@ func (s Store) fillReviews(id string) (all map[string]record, stored bool, err e
 			return nil, false, err
 		}
 	}
-	reply, _, err := s.Command("SET", reviewKey(id), string(b), "EX", ReviewsTTL, "NX")
-	return all, reply == "OK", err
+	_, n, err := s.Command("EVAL", FillReviewsScript, "2", reviewKey(id), reviewKey(id)+":erasing", string(b), ReviewsTTL)
+	return all, n == 1, err
 }
+
+// FillReviewsScript is Python's _FILL_APP_REVIEWS_LUA: a rebuild stores its Firestore snapshot
+// only while no account-wipe fence is up and no writer filled the key first.
+const FillReviewsScript = `
+if redis.call('EXISTS',KEYS[2])==1 then return 0 end
+if redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2],'NX') then return 1 end
+return 0`
 
 // SaveReview commits Firestore first and strictly propagates mirror errors.
 func (s Store) SaveReview(id, uid string, old, data record) error {

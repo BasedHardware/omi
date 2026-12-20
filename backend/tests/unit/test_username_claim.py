@@ -26,11 +26,11 @@ def stores(monkeypatch):
     monkeypatch.setattr(redis_db, "_CLAIM_USERNAME_LUA", fake.register_script(redis_db._CLAIM_USERNAME_LUA.script))
     personas = []
 
-    def by_username(username):
-        rows = [persona for persona in personas if persona["username"] == username]
-        return rows or None
+    def owners(username):
+        # Only persona docs hold a persona username; an ordinary app with the field does not.
+        return {p["uid"] for p in personas if p["username"] == username and "persona" in p.get("capabilities", [])}
 
-    monkeypatch.setattr(apps_db, "get_personas_by_username_db", by_username)
+    monkeypatch.setattr(apps_db, "persona_username_owners_db", owners)
     return fake, personas
 
 
@@ -41,7 +41,7 @@ def _latch(fake, name):
 
 def test_a_persona_without_a_latch_still_holds_its_name(stores):
     fake, personas = stores
-    personas.append({"username": "alice", "uid": "A"})
+    personas.append({"username": "alice", "uid": "A", "capabilities": ["persona"]})
 
     assert apps_utils.increment_username("alice") == "alice1"
     # The probe restored the owner's latch.
@@ -80,8 +80,17 @@ def test_a_free_name_is_claimed_with_a_ttl(stores):
 
 def test_the_owner_reclaims_its_own_name(stores):
     fake, personas = stores
-    personas.append({"username": "alice", "uid": "A"})
+    personas.append({"username": "alice", "uid": "A", "capabilities": ["persona"]})
 
     apps_db.claim_username("alice", "A")
 
     assert _latch(fake, "alice") == "A"
+
+
+def test_an_ordinary_apps_username_field_does_not_hold_a_persona_name(stores):
+    fake, personas = stores
+    personas.append({"username": "carol", "uid": "A", "capabilities": ["chat"]})
+
+    apps_db.claim_username("carol", "B")
+
+    assert _latch(fake, "carol") == "B"

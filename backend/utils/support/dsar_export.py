@@ -402,35 +402,27 @@ def _audio_blobs(client: Any, uid: str) -> list[Any]:
     return selected
 
 
-def _custody_audio_blobs(client: Any, uid: str, base_blobs: list[Any]) -> tuple[list[Any], int]:
-    """Live-capture custody objects that are the only copy of a conversation's audio.
+def _custody_audio_blobs(client: Any, uid: str) -> list[Any]:
+    """Live-capture custody objects (raw-live packs, audio-outbox copies) on the private and
+    canonical regional buckets.
 
-    An object is selected when its conversation has no chunk, playback or recording in
-    base_blobs, or when it belongs to no conversation ("unlinked"). Returns the selected
-    objects and how many were skipped because base_blobs already covers their conversation.
+    All of them are exported: a chunk or playback for the same conversation can cover only part
+    of a pack's samples, and a redundant copy in a DSAR costs bytes while a missing one is lost audio.
     """
-    covered = {cid for blob in base_blobs if (cid := dsar_export_audio.conversation_id_from_audio_path(blob.name, uid))}
     buckets = [private_archive_bucket()]
     if regional := canonical_regional_bucket():
         buckets.append(regional)
     selected: list[Any] = []
     seen: set[str] = set()
-    skipped = 0
     for bucket_name in buckets:
         bucket = client.bucket(bucket_name)
         for prefix in CUSTODY_AUDIO_PREFIXES:
-            owner_prefix = f"{prefix}/{uid}/"
-            for blob in client.list_blobs(bucket, prefix=owner_prefix):
-                if blob.name in seen:
-                    continue  # the same object in the regional copy
-                seen.add(blob.name)
-                owner = blob.name[len(owner_prefix) :].split("/", 1)[0]
-                if owner != "unlinked" and owner in covered:
-                    skipped += 1
-                    continue
-                selected.append(blob)
+            for blob in client.list_blobs(bucket, prefix=f"{prefix}/{uid}/"):
+                if blob.name not in seen:  # skip the same object in the regional copy
+                    seen.add(blob.name)
+                    selected.append(blob)
     selected.sort(key=lambda blob: blob.name)
-    return selected, skipped
+    return selected
 
 
 def _custody_conversation_id(blob_name: str, uid: str) -> str | None:
@@ -447,7 +439,10 @@ def _audio_member_name(blob_name: str, uid: str, decrypted: bool) -> str:
     if blob_name.startswith(f"{uid}/"):
         return f"audio/recordings/{blob_name[len(uid) + 1:]}"
     kind, _, rest = blob_name.partition(f"/{uid}/")
-    if decrypted:
+    if decrypted and rest.endswith(".bin.enc"):
+        # Live-capture custody objects are <digest>.bin.enc: drop only the .enc.
+        rest = rest[: -len(".enc")]
+    elif decrypted:
         ext = get_extension_for_path(blob_name)
         rest = rest[: -len("." + ext)] + _DECRYPTED_SUFFIX[ext]
     return f"audio/{kind}/{rest}"
@@ -517,7 +512,6 @@ def _readme(
     account_time_zone: str | None = None,
     readme_note: str | None = None,
     custody_included: int = 0,
-    custody_skipped: int = 0,
 ) -> str:
     lines = [
         "Omi personal data export (GDPR Article 15 / CCPA copy)",
@@ -553,9 +547,9 @@ def _readme(
         ]
         if custody_included:
             lines += [
-                "  audio/raw-live/ and audio/audio-outbox/: live-capture audio kept for conversations",
-                "  (or captures not linked to a conversation) that have no chunk, playback or recording",
-                "  above. *.bin is raw 16-bit little-endian mono PCM.",
+                "  audio/raw-live/ and audio/audio-outbox/: live-capture audio as captured, including",
+                "  captures not linked to a conversation. It can overlap audio/chunks/ for the same",
+                "  conversation. *.bin is raw 16-bit little-endian mono PCM.",
             ]
         if include_staging_audio:
             lines += [
@@ -588,11 +582,6 @@ def _readme(
         "  example cleaned or enhanced versions) where the underlying original audio is",
         "  already provided in audio/. Ask support if you need these; they are provided on request.",
     ]
-    if include_audio and custody_skipped:
-        lines += [
-            f"- {custody_skipped} live-capture object(s) (raw-live packs and audio-outbox custody",
-            "  copies) for conversations whose original audio is already provided in audio/.",
-        ]
     if held_deferred_deletes_count > 0:
         if include_audio:
             lines += [
@@ -658,7 +647,6 @@ def _build_zip(
     audio_objects = audio_bytes = audio_decrypted = audio_raw = 0
     staging_objects = staging_deduped = staging_manifests_skipped = 0
     custody_blobs: list[Any] = []
-    custody_skipped = 0
     session_staging_objects = speech_profile_objects = 0
     undecryptable: list[str] = []
 
@@ -675,7 +663,7 @@ def _build_zip(
         if include_audio:
             assert client is not None
             base_blobs = _audio_blobs(client, uid)
-            custody_blobs, custody_skipped = _custody_audio_blobs(client, uid, base_blobs)
+            custody_blobs = _custody_audio_blobs(client, uid)
             needed_cids: set[str] = set()
             for blob in base_blobs:
                 cat = _base_audio_category(blob.name, uid)
@@ -931,7 +919,6 @@ def _build_zip(
             account_time_zone=account_time_zone,
             readme_note=readme_note,
             custody_included=len(custody_blobs),
-            custody_skipped=custody_skipped,
         ).encode("utf-8")
         archive.writestr("README.txt", readme)
         manifest.append((hashlib.sha256(readme).hexdigest(), "README.txt"))
@@ -1050,7 +1037,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         sections = _section_totals(counter.counts)
         account_meta = _account_metadata(firestore_client, uid)
         blobs = _audio_blobs(client, uid) if include_audio else []
-        custody_blobs = _custody_audio_blobs(client, uid, blobs)[0] if include_audio else []
+        custody_blobs = _custody_audio_blobs(client, uid) if include_audio else []
         base_audio_bytes = sum(int(getattr(blob, "size", 0) or 0) for blob in [*blobs, *custody_blobs])
         staging_items: list[dict[str, Any]] = []
         session_staging_items: list[dict[str, Any]] = []

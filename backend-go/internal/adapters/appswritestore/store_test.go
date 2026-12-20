@@ -163,3 +163,20 @@ func TestUsernameNeverOverwritesAnotherAccountsLatch(t *testing.T) {
 		t.Fatal(ttl, err)
 	}
 }
+
+// An account wipe's fence stops a rebuild from caching a snapshot read before the wipe.
+func TestReviewsDoNotRefillDuringAWipeFence(t *testing.T) {
+	id := redistest.Unique(t, "app")
+	docs := memTx{apps + "/" + id + "/reviews/wiped": {"score": 2.0, "uid": "wiped"}}
+	s := reviewStore(t, redistest.Unique(t, "uid"), docs)
+	if _, _, err := s.Command("SET", reviewKey(id)+":erasing", "1", "EX", "600"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Reviews(id); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, err := s.Command("GET", reviewKey(id)); err != nil || raw != "" {
+		t.Fatal("a fenced rebuild was cached", raw, err)
+	}
+}

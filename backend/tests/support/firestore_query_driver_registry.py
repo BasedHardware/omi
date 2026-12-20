@@ -297,7 +297,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
-    'database.apps.claim_username': '720f8328ee1ea8efd5ba3314b487f57a5fb973b9267f4ce90cd6c72fc2694a62',
+    'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     'database.user_data_deletion.purge_user_subtree': '8d48896e96fb08e46cd944413de50bc2a56ad5fd7996f45ec9ab4956bb0eb9d3',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'b33ce45e243c19c714fe841922d68b681afe67a2d4d2d5e40bd78a1cd6ac46cf',
@@ -1061,12 +1061,13 @@ _add(
     )
 )
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
+_add(DriverEntry('database.apps.persona_username_owners_db', base={'username': 'shape-name'}))
 _add(DriverEntry('database.apps.username_owner_db', base={'username': 'shape-name'}))
 _add(
     CoveredByEntry(
         'database.apps.claim_username',
-        covered_by=('database.apps.get_personas_by_username_db',),
-        reason='reads persona docs only through get_personas_by_username_db, then claims the Redis latch',
+        covered_by=('database.apps.persona_username_owners_db',),
+        reason='reads persona docs only through persona_username_owners_db, then claims the Redis latch',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.apps.claim_username'],
     )

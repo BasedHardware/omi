@@ -25,7 +25,7 @@ def stores(monkeypatch):
     except Exception:
         pytest.skip("fakeredis with Lua support unavailable under this runner")
     monkeypatch.setattr(redis_db, "r", fake)
-    for name in ("_SET_APP_REVIEW_CACHE_LUA", "_REMOVE_APP_REVIEW_UID_LUA"):
+    for name in ("_SET_APP_REVIEW_CACHE_LUA", "_REMOVE_APP_REVIEW_UID_LUA", "_FILL_APP_REVIEWS_LUA"):
         monkeypatch.setattr(redis_db, name, fake.register_script(getattr(redis_db, name).script))
     firestore = {"app-1": {"uid-a": {"score": 5, "review": "a"}, "uid-b": {"score": 3, "review": "b"}}}
     reads = []
@@ -136,3 +136,21 @@ def test_removing_a_reviewer(stores):
 
     redis_db.remove_app_review_uid("app-1", "uid-b")
     assert fake.get(KEY) is None
+
+
+def test_a_rebuild_that_read_firestore_before_a_wipe_is_not_cached(stores, monkeypatch):
+    fake, firestore, _reads = stores
+
+    def read_then_wipe(app_id):
+        snapshot = {uid: dict(review) for uid, review in firestore[app_id].items()}
+        # The wipe deletes uid-a's review and clears its cache entry while this read is in flight.
+        del firestore[app_id]["uid-a"]
+        redis_db.remove_app_review_uid(app_id, "uid-a")
+        return snapshot
+
+    monkeypatch.setattr(apps_utils, "get_app_reviews_from_db", read_then_wipe)
+
+    apps_utils.get_app_reviews("app-1")
+
+    assert fake.get(KEY) is None
+    assert 0 < fake.ttl("plugins:app-1:reviews:erasing") <= redis_db.APP_REVIEWS_ERASURE_FENCE_SECONDS

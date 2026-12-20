@@ -102,6 +102,7 @@ def test_create_or_update_checks_the_owner_before_publication(flow, monkeypatch,
     flow.timeline.return_value = SimpleNamespace(timeline=[SimpleNamespace(text='fixture', created_at='today')])
     cached_username = Mock()
     monkeypatch.setattr(social, 'claim_username', cached_username)
+    monkeypatch.setattr(social, 'username_owner_db', lambda _name: None)
 
     def prompt(*_):
         if state == 'transferred':
@@ -149,6 +150,7 @@ def test_mixed_case_handle_resolves_canonical_owner_check(flow, monkeypatch):
     flow.timeline.return_value = SimpleNamespace(timeline=[SimpleNamespace(text='fixture', created_at='today')])
     cached_username = Mock()
     monkeypatch.setattr(social, 'claim_username', cached_username)
+    monkeypatch.setattr(social, 'username_owner_db', lambda _name: None)
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(apps.verify_twitter_ownership_tweet('name', 'HANDLE', uid='other', persona_id=None))
@@ -166,3 +168,25 @@ def test_omi_personas_skip_null_connected_accounts(monkeypatch):
     collection = SimpleNamespace(where=lambda **_: query)
     monkeypatch.setattr(apps_db, 'db', SimpleNamespace(collection=lambda _name: collection))
     assert [row['id'] for row in apps_db.get_omi_personas_by_uid_db('owner')] == ['c']
+
+
+def test_a_username_another_account_holds_writes_no_persona(monkeypatch, flow):
+    monkeypatch.setattr(apps.auth, 'get_user', lambda uid: SimpleNamespace(provider_data=[]))
+    monkeypatch.setattr(social, 'get_persona_by_username_twitter_handle_db', lambda *_: None)
+    monkeypatch.setattr(
+        social,
+        'get_twitter_profile',
+        AsyncMock(return_value=SimpleNamespace(profile='handle', avatar='', name='name', desc='description')),
+    )
+    flow.timeline.return_value = SimpleNamespace(timeline=[SimpleNamespace(text='fixture', created_at='today')])
+    monkeypatch.setattr(social, 'generate_twitter_persona_prompt', lambda *_: 'synthetic prompt')
+    cached_username = Mock()
+    monkeypatch.setattr(social, 'claim_username', cached_username)
+    monkeypatch.setattr(social, 'username_owner_db', lambda _name: 'someone-else')
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(apps.verify_twitter_ownership_tweet('name', 'handle', uid='owner', persona_id=None))
+
+    assert error.value.status_code == 409
+    assert all(not txn.updates and not txn.creates for txn in flow.database.transactions)
+    cached_username.assert_not_called()
