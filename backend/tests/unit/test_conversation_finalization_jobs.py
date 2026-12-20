@@ -14,6 +14,7 @@ from google.api_core.exceptions import Aborted
 from utils.conversations.relevance_rules import RULES_VERSION
 from database import conversation_finalization_jobs as jobs
 from database import finalization_queue_age
+from database.batch_pipeline_privacy import BatchPrivacyReason
 from database import conversation_terminal_title as terminal_title
 from database import firestore_transaction_retry
 from models.conversation import Conversation
@@ -993,7 +994,9 @@ def test_batch_privacy_refusal_closes_job_without_recording_a_failed_attempt(fan
     )
 
     transaction = _Transaction()
-    assert jobs._mark_finalization_fenced_txn(transaction, ref, 1, 4, now, privacy_blocked=True)
+    assert jobs._mark_finalization_fenced_txn(
+        transaction, ref, 1, 4, now, privacy_reason=BatchPrivacyReason.RECORDING_PRIVACY_CHANGED
+    )
     update = transaction.updates[0][1]
     assert update['status'] == 'completed'
     assert 'attempt_count' not in update
@@ -2803,7 +2806,8 @@ def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim()
 @pytest.mark.parametrize(
     'revision,epoch,fanout', [(2, 4, 'pending'), (3, 4, 'pending'), (2, 5, 'pending'), (2, 4, 'completed')]
 )
-def test_privacy_terminal_only_closes_still_bound_processing_row(revision, epoch, fanout):
+@pytest.mark.parametrize('reason', [BatchPrivacyReason.RECORDING_PRIVACY_CHANGED, BatchPrivacyReason.ACCOUNT_DELETED])
+def test_privacy_terminal_only_closes_still_bound_processing_row(revision, epoch, fanout, reason):
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
     path = ('users', 'uid', jobs.CONVERSATIONS_COLLECTION, 'conv')
@@ -2818,9 +2822,13 @@ def test_privacy_terminal_only_closes_still_bound_processing_row(revision, epoch
         'finalization_revision': 2,
     }
     client = StrictFirestore({path: row, (jobs.FINALIZATION_JOBS_COLLECTION, 'job'): job})
-    closed = jobs.mark_finalization_fenced('job', 1, epoch, privacy_blocked=True, firestore_client=client)
+    closed = jobs.mark_finalization_fenced('job', 1, epoch, privacy_reason=reason, firestore_client=client)
     assert closed is (epoch == 4)
-    if closed and revision == 2 and fanout == 'pending':
+    if closed and fanout == 'pending':
+        terminal = client.rows[(jobs.FINALIZATION_JOBS_COLLECTION, 'job')]
+        assert terminal['status'] == 'completed'
+        assert terminal['last_failure_code'] == 'batch_privacy_blocked'
+    if closed and revision == 2 and fanout == 'pending' and reason != BatchPrivacyReason.ACCOUNT_DELETED:
         assert client.rows[path] == {**row, 'status': 'failed', 'finalization_failure_code': 'batch_privacy_blocked'}
     else:
         assert client.rows[path] == row

@@ -1398,7 +1398,8 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('preview,owned', [(False, True), (True, True), (True, False)])
-async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview, owned):
+@pytest.mark.parametrize('reason', ['recording_privacy_changed', 'account_deleted'])
+async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview, owned, reason):
     row = {
         'id': 'conversation-1',
         'record_lane_owner': 'batch_live_v1',
@@ -1432,7 +1433,7 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
     monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
     failure = MagicMock()
     monkeypatch.setattr(persisted_finalizer, 'record_finalization_failure', failure)
-    refusal = BatchPrivacyBlocked('recording_privacy_changed')
+    refusal = BatchPrivacyBlocked(reason)
     error: Exception = refusal
     if preview:
         wrapped = HTTPException(
@@ -1460,12 +1461,12 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
     if owned:
         assert response.status_code == 200
         assert json.loads(bytes(response.body)) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
-        assert 'failure=batch_privacy_blocked reason=recording_privacy_changed' in caplog.text
+        assert f'failure=batch_privacy_blocked reason={reason}' in caplog.text
     else:
         assert response.status_code == 409
         assert json.loads(bytes(response.body)) == {'status': 'completion_conflict'}
     register.assert_called_once()
-    fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_blocked=True)
+    fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_reason=refusal.reason)
     fanout.assert_not_called()
     retryable.assert_not_called()
     dead_letter.assert_not_called()

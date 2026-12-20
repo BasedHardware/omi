@@ -266,7 +266,7 @@ async def process_conversation_task(
                 job_id,
                 generation,
                 lease_epoch,
-                privacy_blocked=True,
+                privacy_reason=refusal.reason,
             )
             if not completed:
                 await send_result({'conversation_id': conversation_id, 'error': 'job_completion_conflict'})

@@ -295,10 +295,11 @@ async def test_retired_go_job_refusal_is_terminal(monkeypatch, inline_run_blocki
 @pytest.mark.parametrize(
     'wrapped,owned,delivered', [(False, True, False), (True, True, False), (False, False, False), (True, True, True)]
 )
-async def test_pusher_privacy_refusal(monkeypatch, inline_run_blocking, caplog, wrapped, owned, delivered):
+@pytest.mark.parametrize('reason', ['privacy_generation_changed', 'account_deleted'])
+async def test_pusher_privacy_refusal(monkeypatch, inline_run_blocking, caplog, wrapped, owned, delivered, reason):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
-    refusal = BatchPrivacyBlocked('privacy_generation_changed')
+    refusal = BatchPrivacyBlocked(reason)
     error = ConversationFinalizationError('processing_failed')
     error.__cause__ = refusal
     claim = _claim(attempt_count=1)
@@ -316,7 +317,7 @@ async def test_pusher_privacy_refusal(monkeypatch, inline_run_blocking, caplog, 
     await pusher_finalization.process_conversation_task(
         'uid-1', 'conversation-1', 'en', finalization_job_id='job-1', dispatch_generation=1, on_result=result
     )
-    close.assert_called_once_with('job-1', 1, 7, privacy_blocked=True)
+    close.assert_called_once_with('job-1', 1, 7, privacy_reason=refusal.reason)
     retry.assert_not_called()
     dead.assert_not_called()
     expected = {'success' if delivered else 'fenced': True} if owned else {'error': 'job_completion_conflict'}

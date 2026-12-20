@@ -29,7 +29,7 @@ from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
 from database.conversation_revisions import firestore_revision_datetime
@@ -1512,7 +1512,7 @@ def _mark_finalization_fenced_txn(
     now: datetime,
     projection_collection: Any | None = None,
     *,
-    privacy_blocked: bool = False,
+    privacy_reason: BatchPrivacyReason | None = None,
     conversation_ref_for_job: Callable[[str, str], Any] | None = None,
 ) -> bool:
     """Terminally complete a current lease fenced by lifecycle or privacy.
@@ -1529,15 +1529,15 @@ def _mark_finalization_fenced_txn(
     if job.get('status') == 'completed':
         return int(job.get('lease_epoch') or 0) == lease_epoch and (
             job.get('finalization_outcome') == 'fenced'
-            or (privacy_blocked and job.get('privacy_outcome') == BATCH_PRIVACY_BLOCKED)
+            or (privacy_reason is not None and job.get('privacy_outcome') == BATCH_PRIVACY_BLOCKED)
         )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return False
     fanout_status = job.get('fanout_status')
-    if not privacy_blocked and fanout_status not in (None, 'pending'):
+    if privacy_reason is None and fanout_status not in (None, 'pending'):
         return False
     update = _fenced_finalization_update(now)
-    if privacy_blocked:
+    if privacy_reason is not None:
         if fanout_status == 'completed':
             # Delivery is irrevocable. Keep the refusal separate from the receipt.
             del update['fanout_status'], update['fanout_fenced_at']
@@ -1548,7 +1548,13 @@ def _mark_finalization_fenced_txn(
             _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, success=1)
             return True
         update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
-        if conversation_ref_for_job is not None and job.get('uid') and job.get('conversation_id'):
+        # The deletion worker owns user data once registration observes its marker.
+        if (
+            privacy_reason != BatchPrivacyReason.ACCOUNT_DELETED
+            and conversation_ref_for_job is not None
+            and job.get('uid')
+            and job.get('conversation_id')
+        ):
             ref = conversation_ref_for_job(job['uid'], job['conversation_id'])
             row = ref.get(transaction=transaction).to_dict() or {}
             if (
@@ -1572,7 +1578,7 @@ def mark_finalization_fenced(
     dispatch_generation: int,
     lease_epoch: int,
     *,
-    privacy_blocked: bool = False,
+    privacy_reason: BatchPrivacyReason | None = None,
     firestore_client: Any = None,
 ) -> bool:
     client = _client(firestore_client)
@@ -1585,7 +1591,7 @@ def mark_finalization_fenced(
         lease_epoch,
         _now(),
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        privacy_blocked=privacy_blocked,
+        privacy_reason=privacy_reason,
         conversation_ref_for_job=lambda uid, cid: _conversation_ref(client, uid, cid),
     )
 

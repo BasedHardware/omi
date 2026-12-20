@@ -96,7 +96,7 @@ async def _drop_privacy_refusal(
         job_id,
         dispatch_generation,
         lease_epoch,
-        privacy_blocked=True,
+        privacy_reason=error.reason,
     )
     if not completed:
         return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
