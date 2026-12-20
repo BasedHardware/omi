@@ -30,8 +30,8 @@ Future<bool> _openExternal(Uri uri) => launchUrl(uri, mode: LaunchMode.externalA
 class PlayPlansContent extends StatefulWidget {
   const PlayPlansContent({super.key, required this.analyticsSource, this.openUrl, this.onPurchased, this.hintEnabled});
 
-  const PlayPlansContent.plansSheet({required String analyticsSource})
-      : this(analyticsSource: analyticsSource, hintEnabled: playRestoreHintEnabled);
+  const PlayPlansContent.plansSheet({Key? key, required String analyticsSource})
+      : this(key: key, analyticsSource: analyticsSource, hintEnabled: playRestoreHintEnabled);
 
   final Future<bool> Function()? hintEnabled;
 
