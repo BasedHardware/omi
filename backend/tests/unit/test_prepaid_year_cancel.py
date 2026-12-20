@@ -202,7 +202,7 @@ def test_cancel_removes_future_discounted_phase_with_warning(monkeypatch, cancel
     assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
     schedule.assert_called_once_with(
         'sched_1',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
     )
     payment.stripe.SubscriptionSchedule.release.assert_not_called()
     update.assert_called_once_with('sched_1', end_behavior='cancel', phases=current, proration_behavior='none')
@@ -322,7 +322,7 @@ async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypat
     update.assert_called_once_with(
         'sched_1',
         end_behavior='cancel',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
     )
     modify.assert_not_called()
     assert build.call_args.args[0] == kept

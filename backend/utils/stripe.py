@@ -398,18 +398,29 @@ def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
     )
 
 
-def _phase_has_prepaid_year_coupon(phase: Mapping) -> bool:
-    phase_coupon = phase.get('coupon')
-    phase_coupon_id = phase_coupon.get('id') if isinstance(phase_coupon, Mapping) else phase_coupon
-    if phase_coupon_id in prepaid_year.COUPON_IDS:
-        return True
-    for discount in phase.get('discounts') or []:
-        if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
-            return True
-    return False
+def _prepaid_year_targets(phase: Mapping) -> set[Optional[str]]:
+    """Return the prepaid item price IDs, with None for a phase-wide coupon."""
+    targets: set[Optional[str]] = set()
+    if subscription_schedule_discounts.discount_coupon_id(phase) in prepaid_year.COUPON_IDS:
+        targets.add(None)
+    for target in (phase, *(phase.get('items') or [])):
+        for discount in target.get('discounts') or []:
+            if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
+                price = target.get('price')
+                targets.add(price.get('id') if isinstance(price, Mapping) else price)
+                break
+    return targets
 
 
-_SCHEDULE_EXPAND = ['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount']
+_SCHEDULE_EXPAND = [
+    'phases.discounts.coupon',
+    'phases.discounts.promotion_code.coupon',
+    'phases.discounts.discount',
+    'phases.items.discounts.coupon',
+    # Stripe limits expansions to four levels. The promotion code carries the coupon ID.
+    'phases.items.discounts.promotion_code',
+    'phases.items.discounts.discount',
+]
 
 
 def _read_schedule(schedule_id: str) -> Mapping:
@@ -432,14 +443,14 @@ def _cancel_schedule(
 
     # Skip billable phases. A later purchase starts immediately after the preceding entitlement.
     retained = phases[:1]
-    current_prepaid = _phase_has_prepaid_year_coupon(phases[0])
-    if len(phases) == 1 or not _phase_has_prepaid_year_coupon(phases[1]):
+    current_prepaid = _prepaid_year_targets(phases[0])
+    if len(phases) == 1 or not _prepaid_year_targets(phases[1]):
         # Subscription discounts can be bare IDs even while the schedule proves a paid year.
         if keep_until is not None or not current_prepaid:
             retained[0]['end_date'] = keep_until or subscription['current_period_end']
     removed = []
     for phase in phases[1:]:
-        if not _phase_has_prepaid_year_coupon(phase):
+        if not _prepaid_year_targets(phase):
             removed.append(phase)
             continue
         if removed:
@@ -484,10 +495,11 @@ def _cancel_schedule(
     if updated.get('end_behavior') != 'cancel' or not result or result[-1].get('end_date') != end:
         raise CancellationUnconfirmed
     for phase in prepaid_phases:
+        expected = _prepaid_year_targets(phase)
         if not any(
             p.get('start_date') == phase['start_date']
             and p.get('end_date') == phase['end_date']
-            and _phase_has_prepaid_year_coupon(p)
+            and expected <= _prepaid_year_targets(p)
             for p in result
         ):
             raise CancellationUnconfirmed
@@ -538,7 +550,7 @@ def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Option
         schedule_id = _schedule_id(live['schedule'])
         attached = _read_schedule(schedule_id)
         if not any(
-            _phase_has_prepaid_year_coupon(phase)
+            _prepaid_year_targets(phase)
             for phase in subscription_schedule_discounts.active_schedule_phases(attached)
             if phase['start_date'] > now or phase['end_date'] > (live.get('current_period_end') or now)
         ):

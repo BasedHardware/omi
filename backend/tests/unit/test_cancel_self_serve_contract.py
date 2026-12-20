@@ -278,7 +278,7 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
     cancel_world.schedule_modify.assert_called_once_with(
         'sub_sched_1',
         end_behavior='cancel',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
     )
     cancel_world.schedule_release.assert_not_called()
     cancel_world.modify.assert_not_called()
@@ -341,6 +341,51 @@ def test_cancel_moves_prepaid_year_ahead_of_paid_gap(cancel_world, status, promo
     )
 
 
+@pytest.mark.parametrize(
+    ('discount', 'serialized'),
+    [
+        ({'coupon': PREPAID_YEAR_COUPON}, {'coupon': PREPAID_YEAR_COUPON}),
+        ({'discount': {'id': 'di_year', 'coupon': PREPAID_YEAR_COUPON}}, {'discount': 'di_year'}),
+        ({'promotion_code': {'id': 'promo_year', 'coupon': PREPAID_YEAR_COUPON}}, {'promotion_code': 'promo_year'}),
+    ],
+)
+@pytest.mark.parametrize('outcome', ['kept', 'missing', 'moved'])
+def test_cancel_keeps_prepaid_discount_on_annual_item(cancel_world, discount, serialized, outcome):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
+    schedule = _future_schedule([])
+    current, annual = schedule['phases']
+    annual['items'][0]['discounts'] = [discount]
+    schedule['phases'].append(
+        {'start_date': YEAR_END, 'end_date': YEAR_END + 365 * DAY, 'items': [{'price': 'price_full'}]}
+    )
+    cancel_world.schedule_retrieve.return_value = schedule
+    returned = annual
+    if outcome != 'kept':
+        returned = {**annual, 'items': [{'price': 'price_pro_year'}]}
+        if outcome == 'moved':
+            returned['discounts'] = [discount]
+    cancel_world.schedule_modify.return_value = {'end_behavior': 'cancel', 'phases': [current, returned]}
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == (200 if outcome == 'kept' else 503)
+    for call in (cancel_world.schedule_retrieve, cancel_world.schedule_modify):
+        assert {
+            'phases.discounts.coupon',
+            'phases.discounts.promotion_code.coupon',
+            'phases.discounts.discount',
+            'phases.items.discounts.coupon',
+            'phases.items.discounts.promotion_code',
+            'phases.items.discounts.discount',
+        } <= set(call.call_args.kwargs['expand'])
+    assert cancel_world.schedule_modify.call_args.kwargs['phases'][-1] == {
+        'end_date': YEAR_END,
+        'items': [{'price': 'price_pro_year', 'discounts': [serialized]}],
+    }
+    cancel_world.schedule_release.assert_not_called()
+    assert cancel_world.update.called == (outcome == 'kept')
+
+
 @pytest.mark.parametrize('outcome', ['confirmed', 'paid_phase_remains', 'coupon_missing', 'still_renewing'])
 @pytest.mark.parametrize(
     ('discount', 'serialized'),
@@ -373,7 +418,7 @@ def test_cancel_truncates_paid_phase_after_prepaid_year(cancel_world, outcome, d
     cancel_world.schedule_modify.assert_called_once_with(
         'sub_sched_1',
         end_behavior='cancel',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
         proration_behavior='none',
         phases=[
             schedule['phases'][0],
