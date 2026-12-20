@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteMemory } from '@/lib/api';
 import { useMemories } from './useMemories';
 
 const mocks = vi.hoisted(() => ({
@@ -14,8 +15,8 @@ const mocks = vi.hoisted(() => ({
   authUser: { uid: 'owner-a' } as { uid: string } | null,
   authLoading: false,
   backendScope: 'https://backend-a',
-  getCachedMemories: vi.fn(async (_scope?: unknown) => null),
-  cacheMemories: vi.fn(async () => {}),
+  getCachedMemories: vi.fn(async (_scope?: unknown): Promise<unknown[] | null> => null),
+  cacheMemories: vi.fn(async (_memories?: unknown, _scope?: unknown) => {}),
 }));
 
 vi.mock('@/components/auth/AuthProvider', () => ({
@@ -97,6 +98,7 @@ describe('useMemories standard list and cache scope', () => {
     mocks.cacheMemories.mockReset();
     mocks.cacheMemories.mockResolvedValue(undefined);
     mocks.getMemoriesPage.mockReset();
+    vi.mocked(deleteMemory).mockReset();
   });
 
   it('fetches the standard memory list without a belief view', async () => {
@@ -208,5 +210,62 @@ describe('useMemories standard list and cache scope', () => {
     expect(result.current.memories[0]?.content).toBe('All memories');
     expect(mocks.getMemoriesPage).toHaveBeenCalledTimes(2);
     expect(result.current.error).toBeNull();
+  });
+
+  it('drops a memory deleted while the first page is in flight', async () => {
+    const row = {
+      id: 'memory-A',
+      uid: 'owner-a',
+      content: 'deleted during load',
+      created_at: '2026-09-12T00:00:00.000Z',
+      updated_at: '2026-09-12T00:00:00.000Z',
+    };
+    mocks.getCachedMemories.mockResolvedValue([row]);
+    let resolvePage!: (value: {
+      memories: (typeof row)[];
+      nextCursor: null;
+      truncated: false;
+    }) => void;
+    const deferred = new Promise<Parameters<typeof resolvePage>[0]>((resolve) => {
+      resolvePage = resolve;
+    });
+    mocks.getMemoriesPage.mockResolvedValue({
+      memories: [],
+      nextCursor: null,
+      truncated: false,
+    });
+    mocks.getMemoriesPage.mockImplementationOnce(() => deferred);
+    vi.mocked(deleteMemory).mockImplementation(async () => {
+      mocks.invalidationListeners.forEach((listener) => listener('memories'));
+      resolvePage({ memories: [row], nextCursor: null, truncated: false });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const { result } = renderHook(() => useMemories({ limit: 25 }));
+    await waitFor(() =>
+      expect(result.current.memories.map((m) => m.id)).toContain('memory-A'),
+    );
+    mocks.setCache.mockClear();
+    mocks.cacheMemories.mockClear();
+
+    await act(async () => {
+      await result.current.removeMemory('memory-A');
+    });
+
+    // The second read is the queued refresh, drained once the first fetch went idle.
+    await waitFor(() => expect(mocks.getMemoriesPage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.memories.map((m) => m.id)).not.toContain('memory-A');
+    expect(mocks.cacheMemories).toHaveBeenCalled();
+    for (const call of mocks.setCache.mock.calls) {
+      const stored = call[1] as { memories: { id: string }[] };
+      expect(stored.memories.map((m) => m.id)).not.toContain('memory-A');
+    }
+    for (const call of mocks.cacheMemories.mock.calls) {
+      expect((call[0] as unknown as { id: string }[]).map((m) => m.id)).not.toContain(
+        'memory-A',
+      );
+    }
   });
 });
