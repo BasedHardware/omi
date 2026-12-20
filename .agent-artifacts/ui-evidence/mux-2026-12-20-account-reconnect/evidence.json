@@ -49,6 +49,27 @@
       "description": "An open card when the saved Omi is replaced by another and when it is removed, main and this change, then the next tap, which offers the new Omi or the phone.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-returning-owner-first-tap.png",
+      "platform": "mobile-ios",
+      "description": "The returning owner's first tap on Home before opening Device Settings, round 2 (top) and this change (bottom): the same run, relaunched, after the second account opened Device Settings, and relaunched again. This change offers the saved Omi every time.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-returning-owner-dark-ax5.png",
+      "platform": "mobile-ios",
+      "description": "The relaunched returning owner's Home and first tap, round 2 and this change, in dark mode and at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "010-mobile-ios-next-account-still-phone-first.png",
+      "platform": "mobile-ios",
+      "description": "This change for the second account at each step of the same run. The phone comes first every time.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
