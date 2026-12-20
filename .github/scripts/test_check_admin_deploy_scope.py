@@ -452,6 +452,22 @@ class AdminProductionWorkflowAuthorizationTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(output, "")
 
+    def test_prod_authorization_window_covers_a_hosted_runner_queue_wait(self):
+        # A 30-minute token still admits after a ~20-minute runner queue; 1500s
+        # remaining fails the old 600s ceiling and passes at 1800s.
+        now = int(time.time())
+        for remaining in (600, 1500, 1790):
+            with self.subTest(remaining=remaining):
+                result, output = self.run_step(self.authorization(self.CANDIDATE, now + remaining))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, "environment=prod\n")
+        # The ceiling still rejects a token minted beyond the approved window.
+        for remaining in (1920, 3600):
+            with self.subTest(remaining=remaining):
+                result, output = self.run_step(self.authorization(self.CANDIDATE, now + remaining))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output, "")
+
     def history(self):
         """A disposable main: base -> product -> head, plus an unmerged side commit."""
         repo = self.root / "history"
