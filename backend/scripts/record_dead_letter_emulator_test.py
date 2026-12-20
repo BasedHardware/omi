@@ -24,7 +24,6 @@ if str(BACKEND_DIR) not in sys.path:
 pytest_plugins = ['tests.conftest']
 
 import pytest
-from psycopg.errors import InvalidTextRepresentation
 
 from config.batch_pipeline import RECORD_DEAD_LETTER_SECONDS
 from config.record_audio import BARRIER_NOT_CLOSED
@@ -37,10 +36,6 @@ pytestmark = pytest.mark.integration
 T0 = 1_800_000_000.0
 SEGMENT = 'retained-record'
 CAPTURE = 'capture'
-
-
-class BooleanEnqueueClockUnsupported(AssertionError):
-    """The exact replacement-store gap tracked in #24960."""
 
 
 @pytest.fixture
@@ -276,27 +271,9 @@ def test_pl487_requeue_is_a_reason_and_state_cas_and_cannot_recreate_erased_work
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('age,delay', [(599, 60), (600, 900), (86399, 900), (86400, 3600), (None, 60), (True, 60)])
-async def test_pl482_barrier_retry_uses_durable_age_and_returns_at_the_bounded_deadline(
-    h, monkeypatch, age, delay, request
-):
-    unsupported = h.name == 'postgres' and age is True
-    if unsupported:
-        request.node.add_marker(
-            pytest.mark.xfail(
-                strict=True,
-                raises=BooleanEnqueueClockUnsupported,
-                reason='https://github.com/BasedHardware/omi/issues/24960: Postgres rejects legacy boolean enqueue age',
-            )
-        )
-    try:
-        before = write(h, enqueued_at=None if age is None else True if age is True else T0 - age)
-    except InvalidTextRepresentation as error:
-        # Accept only this reproduced schema gap, never a different SQL/setup
-        # failure. Once repaired, the full invariant must pass and strict XPASS
-        # forces removal of the annotation.
-        if not unsupported or str(error) != 'invalid input syntax for type double precision: "true"':
-            raise
-        raise BooleanEnqueueClockUnsupported(str(error)) from error
+async def test_pl482_barrier_retry_uses_durable_age_and_returns_at_the_bounded_deadline(h, monkeypatch, age, delay):
+    # A legacy boolean age (#24960) is unknown age on every backend: young, never expired.
+    before = write(h, enqueued_at=None if age is None else True if age is True else T0 - age)
     await live.drain_recordings(h.store)
     waiting = read(h)
     assert waiting['available_at'] == T0 + delay
