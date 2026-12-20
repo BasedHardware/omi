@@ -257,8 +257,8 @@ sync-assignment write to a recording whose `v3_pending_since` is at least 90 s o
 follow-up. Ends, native ready, held Finish landings and keyed wakes keep their names. A committed builder pass
 creates only its earliest ordinary wake (race retry, unfinished group, held End); every settlement deadline keeps
 its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
-or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
-the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
+or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up keeps its independent
+slot wake because an undispatched task can still be acknowledged busy (SCA-10135). Unset
 or `off` restores every wake. `passes` enables only C2 and C3 (see the changes note for the ramp).
 
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
