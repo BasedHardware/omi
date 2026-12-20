@@ -161,6 +161,29 @@ List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
           w
     ];
 
+/// A failure the signed-in owner can retry: never a hold, a backup or another account's file.
+bool _ownerCanRetry(Wal w, String uid) {
+  final owner = w.ownerUid;
+  if (owner != null && owner != 'legacy' && owner != uid) return false;
+  if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
+  return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
+}
+
+final _retryableFailureIds = Expando<(int, String, List<String>)>();
+
+/// Ids of the failed recordings [uid] can retry: what the Settings dot points to and Activity log
+/// marks seen. Reads only the failures, and only after a recording changed.
+List<String> retryableFailureIds(WalDerivedViews views, String uid) {
+  final cached = _retryableFailureIds[views];
+  if (cached != null && cached.$1 == views.recordingRevision && cached.$2 == uid) return cached.$3;
+  final ids = [
+    for (final w in views.retryable)
+      if (_ownerCanRetry(w, uid)) w.id,
+  ];
+  _retryableFailureIds[views] = (views.recordingRevision, uid, ids);
+  return ids;
+}
+
 /// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
 /// file can join two failed pieces, so select the actions only after grouping the whole row.
 class PendingRecordingBlocks {
@@ -186,14 +209,7 @@ class PendingRecordingBlocks {
             : groupRecordingBlocks(attention).length;
 
     // The sheet discloses only failures the owner can retry, never a hold or a backup.
-    bool canRetry(Wal w) {
-      final owner = w.ownerUid;
-      if (owner != null && owner != 'legacy' && owner != uid) return false;
-      if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
-      return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
-    }
-
-    retryableCount = rows.where((row) => row.wals.any(canRetry)).length;
+    retryableCount = rows.where((row) => row.wals.any((w) => _ownerCanRetry(w, uid))).length;
     _key = key;
   }
 }

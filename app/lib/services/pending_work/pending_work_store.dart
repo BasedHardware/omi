@@ -79,6 +79,8 @@ class PendingWorkStore extends ChangeNotifier {
     // The next read loads the signed-in account's own list; nothing of the old one is kept or re-saved.
     _dismissedOwner = null;
     _dismissedSet = {};
+    _seenRecordingsOwner = null;
+    _seenRecordingsSet = {};
     failedConversationsSeen.value++;
     _pendingAnswered = false;
     notifyListeners();
@@ -147,8 +149,8 @@ class PendingWorkStore extends ChangeNotifier {
   /// once per failure (X5). Local: v3 failures have no server attention item yet.
   final Set<String> _seenFailedConversations = {};
 
-  /// Bumps when [markFailedConversationsSeen] adds an id or a dismiss changes the hidden set, so the
-  /// bell re-reads.
+  /// Bumps when [markFailedConversationsSeen] or [markFailedRecordingsSeen] adds an id, or a dismiss
+  /// changes the hidden set, so the bell re-reads.
   final ValueNotifier<int> failedConversationsSeen = ValueNotifier(0);
 
   bool hasUnseenFailedConversation(Iterable<String> failedIds) =>
@@ -158,6 +160,40 @@ class PendingWorkStore extends ChangeNotifier {
     final before = _seenFailedConversations.length;
     _seenFailedConversations.addAll(ids);
     if (_seenFailedConversations.length != before) failedConversationsSeen.value++;
+  }
+
+  /// Failed recordings on this phone that Activity has shown. Every launch retries failed files, so
+  /// this is kept per account: one that fails again after a relaunch is not news. Newest last.
+  String? _seenRecordingsOwner;
+  Set<String> _seenRecordingsSet = {};
+  static const _maxSeenRecordings = 500;
+  static const _seenRecordingsKey = 'seenFailedRecordings';
+
+  Set<String> get _seenRecordings {
+    final owner = _currentUid();
+    if (owner != _seenRecordingsOwner) {
+      _seenRecordingsOwner = owner;
+      _seenRecordingsSet =
+          owner.isEmpty ? {} : {...SharedPreferencesUtil().getStringList('$_seenRecordingsKey.$owner')};
+    }
+    return _seenRecordingsSet;
+  }
+
+  bool hasUnseenFailedRecording(Iterable<String> failedIds) =>
+      failedIds.isNotEmpty && !_seenRecordings.containsAll(failedIds);
+
+  /// [listed] is every failed recording Activity shows now: all of them are kept, and older ids
+  /// only up to the cap, so a long list cannot light the dot again after a relaunch.
+  void markFailedRecordingsSeen(Iterable<String> listed) {
+    if (!hasUnseenFailedRecording(listed)) return;
+    final older = _seenRecordings.difference(listed.toSet()).toList();
+    final dropped = older.length - _maxSeenRecordings;
+    _seenRecordingsSet = {...older.skip(dropped > 0 ? dropped : 0), ...listed};
+    final owner = _seenRecordingsOwner!;
+    if (owner.isNotEmpty) {
+      SharedPreferencesUtil().saveStringList('$_seenRecordingsKey.$owner', _seenRecordingsSet.toList());
+    }
+    failedConversationsSeen.value++;
   }
 
   /// One key per item per failed attempt, so a double tap or a lost response replays the same claim.
