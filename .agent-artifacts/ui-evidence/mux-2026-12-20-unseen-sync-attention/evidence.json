@@ -42,6 +42,13 @@
       "description": "The same states retaken after review: failed, Settings, Activity log, seen, server pause, failed again after a relaunch, new failure, Try Again",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-signed-out-keeps-unseen.png",
+      "platform": "mobile-ios",
+      "description": "Activity log left open: recording below the fold, then signed out with the recording on screen (nothing saved as seen), then signed in again (saved as seen), then Home without the dot",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
