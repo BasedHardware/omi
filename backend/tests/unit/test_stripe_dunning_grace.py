@@ -361,18 +361,26 @@ def test_grace_needs_stripe_live_state_to_still_be_this_past_due_renewal(lane, g
     assert lane.current.plan == PlanType.basic
 
 
-def test_live_read_failure_grants_no_grace(lane, grace_on, monkeypatch):
-    fallbacks = []
-
+def test_live_read_failure_retries_instead_of_storing_basic(lane, grace_on, monkeypatch):
     def unavailable(*args):
         raise stripe.error.APIConnectionError('fixture outage')
 
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', unavailable)
-    monkeypatch.setattr(
-        payment.stripe_dunning_grace, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['from_mode'])
-    )
+    _no_invoice_read(monkeypatch)
+    lane.current = _stored_paid()
+    lane.event = _past_due()
+    with pytest.raises(stripe.error.APIConnectionError):
+        run(lane)
+    assert lane.current == _stored_paid()
+    assert lane.calls == []
+
+
+def test_live_subscription_missing_grants_no_grace(lane, grace_on, monkeypatch):
+    def missing(*args):
+        raise stripe.error.InvalidRequestError('fixture missing', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', missing)
     _no_invoice_read(monkeypatch)
     lane.event = _past_due()
     run(lane)
     assert lane.current.plan == PlanType.basic
-    assert fallbacks == ['stripe_dunning_grace_live_read']
