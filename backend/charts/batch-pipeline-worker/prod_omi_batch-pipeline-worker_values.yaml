@@ -75,6 +75,10 @@ autoscaling:
   # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
   # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
   claimableExcludesDeep: true
+  # SCA-5987 (David, 2026-12-19): weekday floor 10, 6 nights and weekends, from the
+  # adapter schedule; minReplicas 3 is the floor only without it.
+  # Rollback: scheduledFloor: false (HPA-only Helm update, zero pod restarts)
+  scheduledFloor: true
   minReplicas: 3
   maxReplicas: 12
   balancedPools:

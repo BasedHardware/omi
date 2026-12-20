@@ -311,6 +311,11 @@ autoscaling:
   # it must not hold replicas either. Needs the adapter's
   # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
   claimableExcludesDeep: false
+  # SCA-5987: a third HPA signal, the adapter's time-of-day replica floor
+  # (omi_batch_pipeline_scheduled_floor_replicas, read with target 1). It holds
+  # weekday capacity before the peak, because an L4 released at night may not come
+  # back during a stockout. The schedule lives in the adapter rule. HPA-only switch.
+  scheduledFloor: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model
