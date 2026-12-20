@@ -2,8 +2,8 @@
 
 The adapter resolves prices, fetches replacement subscriptions and supplies the
 clock. Last-delivery-wins, trialing access and past_due→Basic are preserved.
-The one exception to past_due→Basic is the STRIPE_DUNNING_GRACE_ENABLED flag
-(default off): the adapter then projects a payable past_due renewal as paid and
+The one exception to past_due→Basic is the STRIPE_DUNNING_GRACE_ENABLED rollout
+(default off): for an eligible uid the adapter projects a payable past_due renewal as paid and
 marks it grace_paid, so it stays downgrade-shaped here. One delivery-order
 rule: a downgrade-shaped event for a subscription that Stripe now lists as
 active paid is a late delivery, and the live state wins (#27851).
