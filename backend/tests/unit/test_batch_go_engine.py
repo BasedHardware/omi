@@ -25,6 +25,19 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.observability import batch_rollout
 from utils.sync import capture_receipt_telemetry
 
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
+
 POLICY = BatchUnitPolicy(batch_enabled=True)
 NAMESPACE = 'batch_pipeline_test_edge'
 OWNER = 'synthetic'
@@ -190,7 +203,8 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
     assert baseline[3].count(('owners', KEY)) == 1
 
 
-def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch):
+@pytest.mark.parametrize('byok', [False, True])
+def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch, byok):
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')
     # Keep the two-hour capture clock and exercise real serialization and splitting
@@ -207,8 +221,13 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
         for offset in range(0, 7200, int(max_seconds)):
             yield replace(unit, capture_at=100 + offset)
 
+    funding = byok
+    cached = False
+    byok_before = batch_rollout.go_byok_intake._value.get()
+
     def workerd(method, path, uid, body, *, byok, send_by=None):
-        assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
+        # Every request of a BYOK upload signs its funding; none carries a key.
+        assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, funding)
         assert send_by is not None  # every request of the upload carries the admission deadline
         assert len(body) <= go_session.MAX_ADMISSION_BYTES
         end = body.index(b',"chunks":[')
@@ -218,7 +237,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
         handle = hashlib.sha256(''.join(envelope['chunk_keys']).encode()).hexdigest()
         return {
             'version': 1,
-            'disposition': 'accepted' if len(posts) == 1 else 'cache_hit',
+            'disposition': 'accepted' if len(posts) == 1 and not cached else 'cache_hit',
             'upload_id': 'bp_go_' + handle,
         }
 
@@ -244,10 +263,41 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
             unsupported=False,
             record_owned=False,
             user={},
+            byok=byok,
         )
     )
     payload = json.loads(response.body)
     assert response.status_code == 202 and payload['total_segments'] == 2
+    assert batch_rollout.go_byok_intake._value.get() - byok_before == int(byok)
+    # A retry whose every POST is a cache hit is not a new admission.
+    before = batch_rollout.go_byok_intake._value.get()
+    cached = True
+    posts.clear()
+    asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['two-hour.bin'],
+            decode,
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            record_owned=False,
+            user={},
+            byok=byok,
+        )
+    )
+    assert batch_rollout.go_byok_intake._value.get() == before
     assert len(posts) == 2 and posts[0][0] == posts[1][0]
     assert len(posts[0][0]['chunk_keys']) == 2
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
@@ -506,6 +556,63 @@ def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeyp
 
 
 @pytest.mark.parametrize(
+    'percent,request_keys,user_byok,code',
+    [
+        ('0', True, False, ('sync_batch_unavailable', 'go_intake_ineligible')),
+        ('0', False, True, ('sync_batch_unavailable', 'go_byok')),
+        ('100', True, False, ('sync_batch_privacy_blocked', 'recording_policy_changed')),
+        ('100', False, True, ('sync_batch_privacy_blocked', 'recording_policy_changed')),
+    ],
+)
+def test_byok_switch_admits_go_pinned_byok_uploads_to_the_session_route(
+    monkeypatch, percent, request_keys, user_byok, code
+):
+    """Off keeps both BYOK refusals; on reaches Go admission (stopped here by its privacy check)."""
+    store = MemoryStore()
+    monkeypatch.setenv('GO_BATCH_BYOK_SYNC_PERCENT', percent)
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    admitted = []
+
+    async def admit_session(*args, **kwargs):
+        admitted.append(kwargs['byok'])
+        raise intake.BatchPrivacyBlocked('recording_policy_changed')
+
+    monkeypatch.setattr(intake, 'admit_session_upload', admit_session)
+
+    def authorize(store, seed, *, snapshots):
+        snapshots['user'] = {'byok': {'active': user_byok}}
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    response = asyncio.run(
+        intake.accept_upload(
+            uid=OWNER,
+            job_id='original',
+            content_id='content',
+            paths=['synthetic.bin'],
+            lane='fresh',
+            recording_age_seconds=None,
+            source='omi',
+            should_lock=False,
+            conversation_id=None,
+            client_device_id=None,
+            client_platform=None,
+            byok_enabled=request_keys,
+            routing_pin=EnginePin('go', 1),
+            decode=lambda _: pytest.fail('decoded outside the Go session route'),
+            policy=POLICY,
+        )
+    )
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == code
+    # Go funding is the request's keys, exactly as Python's provider_reason='byok'.
+    assert admitted == ([request_keys] if percent == '100' else [])
+
+
+@pytest.mark.parametrize(
     'status,disposition,handle',
     [
         (200, 'accepted', 'bp_first'),
@@ -592,7 +699,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     owner = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
     store.rows['owners', KEY] = owner.copy()
     before = batch_rollout.go_admission_required._value.get()
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     item = staged_work()[1]
     binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
     outbox = MagicMock()
@@ -610,7 +717,7 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
     )
     assert outcome == EnginePin(engine, 4)
     assert batch_rollout.go_admission_required._value.get() == before + failures
-    assert batch_rollout.python_intake_error._value.get() == errors  # redirect can still recover
+    assert python_intake_errors() == errors  # redirect can still recover
     assert store.rows == {('owners', KEY): owner}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
@@ -850,3 +957,54 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
         f'event=go_session_admission status=410 reason={detail}',
         *([] if fenced else ['event=go_session_submit outcome=error reason=gone']),
     ]
+
+
+def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    content = 'a' * 64
+    receipt = {
+        'job_id': 'bp_go_' + 'f' * 64,
+        'status': 'queued',
+        'total_files': 1,
+        'total_segments': 1,
+        'poll_after_ms': 3000,
+        'lane': 'backfill',
+    }
+
+    def lookup(method, path, uid, body):
+        assert (method, path, uid) == ('POST', '/internal/batch/session-receipt', OWNER)
+        assert json.loads(body) == {'epoch': 2, 'content_id': content}
+        return {'version': 1, **json.loads(body), 'receipt': receipt}
+
+    monkeypatch.setattr(go_session, '_call', lookup)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['audio_pcm16_16000_1800000700.bin'],
+            lambda _: pytest.fail('decoded an accepted upload'),
+            EnginePin('go', 2),
+            SimpleNamespace(generation=0),
+            replace(staged_work()[0], conversation_id=None),
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            record_owned=False,
+            user={},
+            content_id=content,
+        )
+    )
+    assert response.status_code == 202 and json.loads(response.body) == receipt
+    monkeypatch.setattr(go_session, '_call', lambda *_: None)
+    with pytest.raises(go_session.GoAdmissionUnavailable):
+        go_session.committed_receipt(OWNER, 2, content)

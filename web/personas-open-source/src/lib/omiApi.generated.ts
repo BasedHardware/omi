@@ -2539,6 +2539,8 @@ export interface DevicePairingStateResponse {
   account_created_at?: string | null;
   first_device_paired_at?: string | null;
   first_paired_at?: string | null;
+  first_pairing_seen_at?: string | null;
+  is_first_time_buyer?: boolean | null;
   previously_paired: boolean;
 }
 

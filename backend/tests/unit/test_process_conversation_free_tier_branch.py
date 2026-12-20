@@ -75,7 +75,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
-        'upsert_memory_vector',
         'delete_memory_vector',
         'upsert_vector2',
         'update_vector_metadata',
@@ -104,7 +103,6 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add('database.memories', AutoMockModule('database.memories'))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={'vector_delete_ids': []})
     memories.get_memories = MagicMock(return_value=[])
 
     for name in (

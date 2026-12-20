@@ -122,7 +122,8 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
+    # Removed unused model classes only. L1 prompt inputs and output schema are unchanged.
+    'l1': {'l1-1': 'cc3e88988a76442de3452de41105bf573c2ac051e7f8124143d85435f7814eca'},
 }
 
 

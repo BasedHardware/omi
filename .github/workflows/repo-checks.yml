@@ -80,9 +80,9 @@ jobs:
         # The recovery pair for every blobless checkout in this workflow: re-fetch
         # the target, re-apply the job's sparse cone when it has one, check out
         # again, and require a tree that matches HEAD before the checks run. A
-        # tree that still differs after three attempts fails the job instead of
-        # reaching the checks below. The body is YAML-anchored so the other three
-        # jobs run exactly this recipe.
+        # tree that still differs when the recovery window ends fails the job
+        # instead of reaching the checks below. The body is YAML-anchored so the
+        # other three jobs run exactly this recipe.
         if: steps.checkout.outcome == 'failure'
         shell: bash
         timeout-minutes: 10
@@ -103,8 +103,14 @@ jobs:
             # (errors) both retry rather than reading as complete.
             git diff --quiet HEAD --
           }
-          for attempt in 1 2 3; do
-            echo "::notice::checkout hydration attempt ${attempt}/3"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
             # The SHA is its own refspec: a pull_request checkout targets the
             # synthetic merge commit, which no branch or tag carries, while a
             # failed ref fetch leaves even an ordinary SHA absent.
@@ -114,11 +120,27 @@ jobs:
                && hydrate; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 20
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
             fi
           done
-          echo "::error::checkout still fails after three attempts; see the git error above"
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
       - name: Inventory all nightly paths
@@ -292,6 +314,23 @@ jobs:
             scripts/changed-files "${{ needs.changes.outputs.diff_base }}"...HEAD > /tmp/changed-files.txt
           fi
           cat /tmp/changed-files.txt
+
+      - name: Guard production levers, activation pins and batch admission
+        if: github.event_name == 'pull_request'
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: |
+          if grep -Eq \
+            -e '^backend/deploy/runtime_env/(_base|prod\.overlay)\.yaml$' \
+            -e '^backend/charts/.*/prod_.*_values\.yaml$' \
+            -e '^backend/utils/(batch_pipeline/|backfill_hours_cap\.py$)' \
+            -e '^scripts/(test_)?(check_(firestore_lever_fanout|prod_activation_pin|admission_local_state)|prod_guard_diff)\.py$' \
+            /tmp/changed-files.txt; then
+            base=$(git merge-base "$DIFF_BASE" HEAD)
+            python scripts/check_firestore_lever_fanout.py --base "$base" --head HEAD
+            python scripts/check_prod_activation_pin.py --base "$base" --head HEAD
+            python scripts/check_admission_local_state.py
+          fi
 
       - *listend_helm
 

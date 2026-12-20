@@ -93,7 +93,7 @@ python_multipart_stub.__version__ = "0.0.20"
 
 redis_stub = _install_module("database.redis_db")
 redis_stub.set_auth_session = MagicMock()
-redis_stub.get_auth_session = MagicMock()
+redis_stub.consume_auth_session = MagicMock()
 redis_stub.set_auth_code = MagicMock()
 redis_stub.consume_auth_code = MagicMock()
 
@@ -759,7 +759,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -798,7 +798,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -815,6 +815,23 @@ class TestCallbackEndpoints:
 
 class TestTokenEdgeCases:
     """Test token endpoint edge cases: malformed data, single-use codes, credentials-as-dict."""
+
+    def test_custom_token_requires_completed_provider_sign_in(self, monkeypatch):
+        import asyncio
+
+        monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
+        response = MagicMock(status_code=200)
+        response.json.return_value = {'localId': 'fixture-user'}
+        client = MagicMock(post=AsyncMock(return_value=response))
+        with patch.object(auth_module, 'get_auth_client', return_value=client), patch.object(
+            firebase_auth_stub, 'create_custom_token', create=True
+        ) as mint:
+            with pytest.raises(ValueError, match='did not complete'):
+                asyncio.get_event_loop().run_until_complete(
+                    auth_module._generate_custom_token('google', 'fixture-provider-token')
+                )
+
+            mint.assert_not_called()
 
     def test_token_consumes_code_atomically(self):
         """Auth code is single-use — one atomic consume, no get/delete pair."""

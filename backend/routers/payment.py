@@ -38,6 +38,7 @@ from database import (
     conversations as conversations_db,
     memories as memories_db,
     action_items as action_items_db,
+    promotion_redemptions as redemptions_db,
 )
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
@@ -82,6 +83,7 @@ from utils import cancel_grace, cancel_grace_reads
 from utils import stripe_dunning_grace
 from utils import payment_recovery_push
 from utils import local_currency
+from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
 from utils.subscription import (
@@ -1045,6 +1047,8 @@ def create_checkout_session_endpoint(
             if not monthly_coupon.is_monthly_pro(price):
                 raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
         resolved_checkout_promo_id = resolved_promotion.id
+        if redemptions_db.get(resolved_checkout_promo_id) is not None:  # used even if deactivation failed; fails closed
+            raise HTTPException(status_code=409, detail="This code has already been used.")
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
     # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
@@ -1159,33 +1163,9 @@ def _new_buyer_checkout_currency(
     return offer.currency
 
 
-def _release_attached_schedules(stripe_sub: dict) -> None:
-    """Detach any active/not-started SubscriptionSchedule from this subscription.
-
-    Stripe rejects both Subscription.modify() and SubscriptionSchedule.create()
-    with "You cannot migrate a subscription that is already attached to a
-    schedule" once a schedule is attached — e.g. a user who earlier scheduled a
-    monthly→annual change. That left those users unable to change plans at all.
-    Releasing detaches the schedule without canceling the subscription (billing
-    continues on the current phase), which unblocks the new change. Mirrors the
-    release pattern already used by the cancel-subscription endpoint.
-    """
-    customer_id = stripe_sub.get('customer')
-    sub_id = stripe_sub.get('id')
-    if not customer_id or not sub_id:
-        return
-    try:
-        schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
-    except Exception as e:
-        logger.error(f"Error listing subscription schedules before plan change: {sanitize(str(e))}")
-        return
-    for schedule in schedules.data:
-        if schedule.status in ('active', 'not_started') and getattr(schedule, 'subscription', None) == sub_id:
-            try:
-                stripe.SubscriptionSchedule.release(schedule.id)
-                logger.info(f"Released subscription schedule {schedule.id} for {sub_id} before plan change")
-            except Exception as e:
-                logger.error(f"Error releasing subscription schedule {schedule.id}: {sanitize(str(e))}")
+def _release_attached_schedules(stripe_sub: dict) -> list[dict]:
+    """Detach any active/not-started SubscriptionSchedule from ``stripe_sub`` before a plan change."""
+    return schedule_discounts.release_attached_schedules(stripe_sub, stripe_module=stripe)
 
 
 def _unlock_paid_content(uid: str) -> None:
@@ -1389,6 +1369,11 @@ def _change_plan(
             if not monthly_target and monthly_coupon.requires_monthly_pro(promo_list.data[0]):
                 raise HTTPException(status_code=400, detail=monthly_coupon.WRONG_PLAN)
             resolved_promo_id = promo_list.data[0].id
+            if redemptions_db.get(resolved_promo_id) is not None:  # Omi already redeemed it; fails closed
+                raise HTTPException(status_code=409, detail="This code has already been used.")
+            # One discount per plan, as on the redemption endpoint: never stack or replace one.
+            if schedule_discounts.has_existing_discount(stripe_sub, stripe_module=stripe):
+                raise HTTPException(status_code=409, detail="A discount is already applied to your plan.")
 
         # A subscription update can carry an existing discount onto the new price even
         # when the request contains no code. Check before detaching any schedule.
@@ -1407,10 +1392,13 @@ def _change_plan(
         ):
             raise HTTPException(status_code=400, detail="trial_unavailable")
 
-        # A previously-scheduled change (e.g. monthly→annual) leaves a schedule
-        # attached to the subscription, which Stripe then refuses to modify or
-        # re-schedule. Release it first so the user can switch plans again.
-        _release_attached_schedules(stripe_sub)
+        # A previously-scheduled change (e.g. monthly→annual) leaves a schedule attached to the subscription.
+        ctx = schedule_discounts.prepare_released_schedule_context(
+            stripe_sub,
+            _release_attached_schedules(stripe_sub),
+            same_plan=(current_plan == target_plan),
+            target_interval=target_interval,
+        )
 
         # Cross-plan change (e.g. Unlimited→Architect), or the yearly switch: immediate swap with proration
         if current_plan != target_plan or request.switch_now:
@@ -1420,8 +1408,6 @@ def _change_plan(
                 'payment_behavior': 'error_if_incomplete',
                 'metadata': {'uid': uid, 'sub_type': target_plan.value},
             }
-            if resolved_promo_id:
-                modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
             if request.switch_now:
                 modify_params['metadata']['omi_yearly_switch'] = 'in_app'
                 if switch_arm:
@@ -1429,7 +1415,13 @@ def _change_plan(
                 coupon_id = first_year_coupon[0] if first_year_coupon else None
                 modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
-            updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            try:
+                if resolved_promo_id:  # has_existing_discount refused any existing discount above
+                    modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
+                updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            except Exception:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+                raise
             new_subscription = _store_modified_subscription(
                 uid, request.price_id, current_subscription, updated_sub.to_dict()
             )
@@ -1446,10 +1438,7 @@ def _change_plan(
                 "schedule_id": None,
             }
 
-        # Same plan, different interval during a Stripe trial: swap the price in place. A schedule
-        # ends the trial and bills the full current price at once (#23298). Only Stripe's status
-        # says trialing; the stored status never does. Every swap issues a new latest_invoice, so
-        # the key replays a retry of this change, never a later switch back.
+        # Same plan, different interval during a Stripe trial: swap the price in place (#23298).
         if trialing and trial_end:
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
@@ -1462,10 +1451,19 @@ def _change_plan(
                     f"-{request.price_id}-{trial_end}"
                 ),
             }
-            if resolved_promo_id:
-                modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
-
-            updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            try:
+                trial_discounts = schedule_discounts.build_subscription_modify_discounts(
+                    stripe_sub,
+                    released_future=ctx.released_future_discounts,
+                    resolved_promo_id=resolved_promo_id,
+                    stripe_module=stripe,
+                )
+                if trial_discounts:
+                    modify_params['discounts'] = trial_discounts
+                updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
+            except Exception:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+                raise
             new_subscription = _store_modified_subscription(
                 uid, request.price_id, current_subscription, updated_sub.to_dict()
             )
@@ -1484,37 +1482,34 @@ def _change_plan(
                 "schedule_id": None,
             }
 
-        # Same plan, different interval (e.g. monthly→annual): schedule for end of period
-        schedule = stripe.SubscriptionSchedule.create(
-            from_subscription=stripe_sub['id'],
-        )
-
-        updated_schedule = stripe.SubscriptionSchedule.modify(
-            schedule.id,
-            phases=[
-                {
-                    'items': [
-                        {
-                            'price': current_price_id,
-                            'quantity': 1,
-                        }
-                    ],
-                    'start_date': stripe_sub['current_period_start'],
-                    'end_date': stripe_sub['current_period_end'],
-                    **({'currency': option_currency} if option_currency else {}),
-                },
-                {
-                    'items': [
-                        {
-                            'price': request.price_id,
-                        }
-                    ],
-                    **({'discounts': [{'promotion_code': resolved_promo_id}]} if resolved_promo_id else {}),
-                    **({'currency': option_currency} if option_currency else {}),
-                },
-            ],
-            metadata={'uid': uid, 'upgrade_type': f'{current_plan.value}_{target_interval}'},
-        )
+        # Same plan, different interval (e.g. monthly→annual): schedule for end of period.
+        schedule = None
+        try:
+            schedule = stripe.SubscriptionSchedule.create(from_subscription=stripe_sub['id'])
+            phases, phase1_discounts = schedule_discounts.build_upgrade_schedule_phases(
+                schedule,
+                stripe_sub,
+                ctx,
+                current_price_id=current_price_id,
+                target_price_id=request.price_id,
+                option_currency=option_currency,
+                resolved_promo_id=resolved_promo_id,
+                stripe_module=stripe,
+            )
+            modified_schedule = stripe.SubscriptionSchedule.modify(
+                schedule.id,
+                phases=phases,
+                metadata={'uid': uid, 'upgrade_type': f'{current_plan.value}_{target_interval}'},
+            )  # phase1 carries active discounts and resolved_promo_id
+            schedule_discounts.verify_schedule_phase1_discounts(modified_schedule, phase1_discounts)
+        except Exception:
+            if schedule is None:
+                schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
+            else:
+                schedule_discounts.rollback_failed_schedule_modify(
+                    stripe_sub['id'], schedule.id, ctx.prior_coupon_schedule, stripe_module=stripe
+                )
+            raise
 
         logger.info(f"Scheduled interval change for user {uid}: {current_plan.value} monthly -> {target_interval}")
 

@@ -164,7 +164,8 @@ const MAX_STALE = 24 * 60 * 60_000;
 /** The warm route answers within this; Scheduler's attempt deadline is 30 min. */
 export const WARM_BUDGET_MS = 20 * 60_000;
 const DAYS_PER_MONTH = 365.25 / 12;
-/** 60% blended margin goal: cost may be at most 40% of revenue per MAU. */
+/** Unit-economics diagnostic, not Margin 50 (David Zhang 2026-12-19: Margin 50 is the trial-adjusted gross
+ * margin on profit basis 2026-12-18.1): a 60% blended margin, cost at most 40% of revenue per MAU. */
 export const MARGIN_GOAL = 0.6;
 export const PLAN_KEYS = [
   "unlimited",

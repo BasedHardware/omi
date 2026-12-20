@@ -184,6 +184,7 @@ func TestRefusalSitesListed(t *testing.T) {
 		}
 	}
 	kinds := map[string]error{
+		"conversations.ErrPendingAudio": conversations.ErrPendingAudio,
 		"conversations.ErrUnsupported":  conversations.ErrUnsupported,
 		"conversations.ErrRefused":      conversations.ErrRefused,
 		"conversations.ErrPythonRaises": conversations.ErrPythonRaises,

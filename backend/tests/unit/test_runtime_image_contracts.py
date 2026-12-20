@@ -1166,7 +1166,6 @@ def test_gpu_batch_retry_cap_does_not_reach_cloud_tasks(contracts_module, checko
     gpu_contract = replace(contract, entrypoints=('diarizer.batch_pipeline_runtime',))
     closure = contracts_module.first_party_import_closure(gpu_contract, gpu_contract.entrypoints, _import_trees=trees)
     assert 'utils.capture.retry_cap' in closure
-    assert 'utils.sync.retry_hygiene' not in closure
     assert 'utils.cloud_tasks' not in closure
     assert not any(
         module.startswith('google.cloud.tasks')

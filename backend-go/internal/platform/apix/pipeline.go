@@ -156,6 +156,10 @@ func (x *exchange) run(request context.Context) {
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)
 
+	if policy.StreamUpload {
+		x.upload(ctx)
+		return
+	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
 	if refusal == nil && policy.JSONBody {
 		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)

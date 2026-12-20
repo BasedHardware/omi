@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from config.go_batch import (
+    byok_sync_route_contains,
     external_batch_rollback_active,
+    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -16,6 +18,7 @@ from database.batch_account_authority import account_authority_writer_enabled
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, account_recording_policy_denies
 from database.batch_go_privacy import GO_BATCH_CUSTODY
 from utils.observability import batch_rollout
+from utils.observability.batch_rollout import RefusalCause
 
 EXTERNAL_PIN = 'go_batch_external'
 
@@ -92,25 +95,39 @@ def pin_fields(owner: Mapping) -> dict:
 class GoCohortRefused(RuntimeError):
     """The owner cannot enter the first Go cohort."""
 
+    def __init__(self, message: str, *, cause: RefusalCause = RefusalCause.OTHER):
+        super().__init__(message)
+        self.cause = cause
+
 
 class GoCustodyConflict(GoCohortRefused):
     """Existing durable custody cannot be reconciled with the handback."""
 
 
+def _require_session_route(uid: str) -> None:
+    message = 'Go session cohort or transport unavailable'
+    if not session_cohort_contains(uid):
+        raise GoCohortRefused(message, cause=RefusalCause.GRANT_EXPIRED)
+    if not session_log_configured():
+        raise GoCohortRefused(message, cause=RefusalCause.TRANSPORT)
+
+
 def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
     if not user:
-        raise GoCohortRefused('owner settings unavailable')
-    if requires_python_byok(user):
-        raise GoCohortRefused('BYOK active or unknown')
-    if not session_cohort_contains(uid) or not session_log_configured():
-        raise GoCohortRefused('Go session cohort or transport unavailable')
+        raise GoCohortRefused('owner settings unavailable', cause=RefusalCause.ACCOUNT_POLICY)
+    if requires_python_byok(user) and not byok_sync_route_contains(uid):
+        raise GoCohortRefused('BYOK active or unknown', cause=RefusalCause.ACCOUNT_POLICY)
+    _require_session_route(uid)
     if not step0_session_cohort_contains(uid) and (
         account_recording_policy_denies(dict(user))
         or legacy_sync_mode(uid) != 'dark'
         or not account_authority_writer_enabled()
     ):
-        raise GoCohortRefused('external Go Batch requires dark legacy intake and the account authority writer')
+        raise GoCohortRefused(
+            'external Go Batch requires dark legacy intake and the account authority writer',
+            cause=RefusalCause.ACCOUNT_POLICY,
+        )
 
 
 def requires_python_byok(user: Mapping) -> bool:
@@ -132,8 +149,7 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
     from database.sync_content_documents import sync_content_document
     from utils.batch_pipeline.go_session import require_ready_transport
 
-    if not session_cohort_contains(uid) or not session_log_configured():
-        raise GoCohortRefused('Go session cohort or transport unavailable')
+    _require_session_route(uid)
     require_ready_transport(uid)
     client = store.client
     owner_ref = owner_reference(store, uid)
@@ -145,11 +161,18 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
         pin = read_pin(owner)
         if content_id is not None:
             if sync_content_document(client, uid, content_id).get(transaction=tx).exists:
-                raise GoCohortRefused('upload already has durable custody')
+                raise GoCohortRefused('upload already has durable custody', cause=RefusalCause.PRIOR_CUSTODY)
             if pin.admits_go:
                 return pin
         if pin.engine != 'python' or pin.epoch >= 2**63 - 1:
-            raise GoCohortRefused('owner cannot start Go handoff from this pin')
+            raise GoCohortRefused('owner cannot start Go handoff from this pin', cause=RefusalCause.PIN_STATE)
+        if record_wal_route_enabled():
+            # A sealed group still needs its original Python intake and fanout. Serialize
+            # with enqueue's quota write and owner read before advancing the epoch.
+            quota = client.collection(f'{store.namespace}_coalesce_quota').document('global')
+            held = quota.get(transaction=tx).to_dict() or {}
+            if held.get('owners', {}).get(privacy_owner_key(uid)):
+                raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
         snapshots: dict = {}
         assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
         user = snapshots.get('user')

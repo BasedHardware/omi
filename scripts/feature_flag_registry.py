@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -10,7 +11,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:  # only deploy-declaration parsing needs PyYAML; the pre-push admission tier runs on bare stdlib python3
+    import yaml
+except ModuleNotFoundError:  # pragma: no cover - exercised by the stdlib-only fixture
+    yaml = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
@@ -69,6 +73,99 @@ TS_POSTHOG_FLAG = re.compile(r"\b(?:enabledFlag|killSwitchFlag)\s*=\s*['\"]([^'\
 # Restrict discovery to known names so this does not re-inventory every legacy
 # private Node setting while registering a new runtime switch.
 NODE_RUNTIME_ENV = re.compile(r"\bprocess\.env\.((?!NEXT_PUBLIC_)[A-Z][A-Z0-9_]*)")
+# Go and app-wide Dart reads (dark-code ruling, David 2026-12-18): runtime env and build defines whose
+# name follows the flag naming convention, plus the client `_off` kill-switch suffix.
+CLIENT_FLAG_SUFFIX = re.compile(FLAG_SUFFIX.pattern[:-2] + r"|_OFF|_DISABLED)$")
+# Go services read env vars via os.Getenv/LookupEnv, local wrappers (get, env, lookup, value, percent,
+# defaultOn/defaultOff, *Env / env*), optional leading lookup/map arg (intEnv(lookup, "KEY", ...),
+# defaultOn(env, "KEY")), or map indexing (env["KEY"]).
+GO_ENV_READ = re.compile(
+    r"(?:"
+    r"\b(?:os\.(?:Getenv|LookupEnv)"
+    r"|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv|defaultOn|defaultOff)"
+    r"|(?:env|lookup|get|getEnv|must|default)[A-Z]\w*"
+    r"|[a-z]\w*Env)"
+    r'\s*\(\s*(?:[\w.]+\s*,\s*)?"([A-Z][A-Z0-9_]*)"\s*[,)]'
+    r'|\b(?:env|environ)\s*\[\s*"([A-Z][A-Z0-9_]*)"\s*\]'
+    r")"
+)
+# Go env key constants passed indirectly to lookup(key) (e.g. homemode.EnvIndexEnabled = "OMI_...").
+# Only counted as reads when the constant identifier is actually referenced alongside an env lookup.
+GO_ENV_CONST = re.compile(
+    r'(?:^|\b(?:const|var)\s+)\s*([Ee]nv\w*|\w*Env\w*|\w*Flag\w*)\s*(?:string\s*)?=\s*"([A-Z][A-Z0-9_]*)"',
+    re.MULTILINE,
+)
+GO_LOOKUP_CALL = re.compile(
+    r"\b(?:os\.(?:Getenv|LookupEnv)|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv)|(?:env|lookup|get|getEnv|must)[A-Z]\w*)\s*\("
+)
+DART_ENV_READ = re.compile(r"\b(?:bool|String|int)\.fromEnvironment\s*\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
+DART_FLAG_READ = re.compile(
+    r"\b(?:isFeatureEnabled|getFeatureFlagVariant|getFeatureFlagPayload|getFeatureFlag)\s*\(\s*['\"]([^'\"\n]+)['\"]"
+)
+DART_GENERATED = (".g.dart", ".freezed.dart", ".gr.dart", ".mocks.dart", ".config.dart")
+# Sub-keys of the FIRESTORE_READ_LEVERS env are flags too; each reads as FIRESTORE_READ_LEVERS.<lever>.
+LEVERS_PATH = "backend/config/firestore_read_levers.py"
+LEVERS_ENV = "FIRESTORE_READ_LEVERS"
+LEVER_TABLES = ("KNOWN_LEVERS", "DEFAULT_PERCENTAGES")
+
+# Admission gate (dark-code ruling, David 2026-12-18). A row outside the frozen admission baseline
+# may default off only with typed human intent or an executable rollout; config_switch never.
+ADMISSION_BASELINE_PATH = "config/feature-flag-admission-baseline.json"
+ADMISSION_SECTIONS = ("fail_closed", "owners", "unregistered_reads")
+CANONICAL_OWNERS = frozenset({
+    "Goal: Pipeline",
+    "Goal: Margin",
+    "Goal: Churn",
+    "Goal: Conversion",
+    "Release",
+    "Flow",
+    "Security",
+    "Infra",
+    "Mobile",
+    "Desktop",
+    "Web",
+    "Hardware",
+    "Platform",
+    "Data",
+    "Product",
+})
+INTENTS = frozenset({"cohort_feature", "experiment", "human_dark"})
+COHORT_INTENTS = frozenset({"cohort_feature", "experiment"})
+APPROVAL_REF = re.compile(
+    r"(?:event:ev-[0-9a-f]{8,}"
+    r"|anx:\S+"
+    r"|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/\d+"
+    r"|R-\d{8}-\d{2})"
+)
+ACTIVATIONS = frozenset({"auto_open_on_deploy"})
+PROMQL = re.compile(
+    r"\b(?:sum|rate|irate|increase|count|avg|min|max|histogram_quantile|delta|topk|bottomk|count_over_time)\s*\("
+    r"|\b[a-zA-Z_:][a-zA-Z0-9_:]*_[a-zA-Z0-9_:]+\s*\{"
+)
+FLAG_EVALUATIONS = "omi_flag_evaluations_total"
+# Strict single-selector grammar for ramp.samples: only this flag's `omi_flag_evaluations_total` series
+# (optional single range fn + optional single aggregation + optional `> N` threshold). No binary arithmetic,
+# no `or`, and no second metric can appear.
+SAMPLE_QUERY = re.compile(
+    r"^\s*"
+    r"(?:(?P<agg>sum|max|min|avg)\s*\(\s*)?"
+    r"(?:(?P<fn>increase|rate|irate|delta|count_over_time)\s*\(\s*)?"
+    r"omi_flag_evaluations_total\s*\{(?P<labels>[^}]+)\}"
+    r"(?P<window>\s*\[\s*[1-9]\d*[smhd]\s*\])?"
+    r"(?P<closes>(?:\s*\))*)"
+    r"(?:\s*(?P<cmp_op>>=?)\s*(?P<cmp_val>[0-9]+(?:\.[0-9]+)?))?"
+    r"\s*$"
+)
+LABEL_MATCHER = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"\s*$')
+INTENT_HELP = (
+    "human intent: intent: cohort_feature|experiment|human_dark with approval_ref (event:ev-..., anx:..., "
+    "a GitHub PR or issue URL, or R-YYYYMMDD-NN) and review_by or expires_at"
+)
+DEFAULT_OFF_HELP = (
+    "default on as ops_kill (fail: open); or lifecycle: rollout with ramp.activation (auto_open_on_deploy, "
+    f"or initial_percent >= 1), ramp.samples (PromQL on {FLAG_EVALUATIONS}{{flag='<key>'}}) "
+    f"and ramp.done_by; or {INTENT_HELP}"
+)
 ACTION_ENV_ARG = re.compile(r"--(?:update|set)-env-vars(?:=|\s+)(?:\"([^\"]*)\"|'([^']*)'|([^\s\\]+))", re.S)
 ACTION_ASSIGNMENT = re.compile(r"^\s*([A-Z][A-Z0-9_]+)=([^,\s]+)")
 
@@ -224,6 +321,215 @@ def _single_user_cohort_step(step: str) -> bool:
     )
 
 
+def _valid_initial_percent(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 1 <= value <= 100
+
+
+def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
+    aliases = entry.get("aliases")
+    return (entry.get("key") or key, *(aliases if isinstance(aliases, list) else ()))
+
+
+def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
+    """Strict single-selector PromQL whose label set is EXACTLY {flag="<key>", outcome="on"}
+    (no extra matchers, no arithmetic/or/second metric, positive window, positive threshold)."""
+    if not isinstance(value, str):
+        return False
+    match = SAMPLE_QUERY.fullmatch(value)
+    if not match:
+        return False
+    opens = int(bool(match.group("agg"))) + int(bool(match.group("fn")))
+    if match.group("closes").count(")") != opens or bool(match.group("fn")) != bool(match.group("window")):
+        return False
+    if match.group("cmp_op") == ">=" and float(match.group("cmp_val")) <= 0:
+        return False
+    parts = match.group("labels").split(",")
+    if len(parts) != 2:
+        return False
+    pairs: dict[str, str] = {}
+    for part in parts:
+        lm = LABEL_MATCHER.fullmatch(part)
+        if not lm or lm.group(1) in pairs:
+            return False
+        pairs[lm.group(1)] = lm.group(2)
+    return pairs.get("outcome") == "on" and pairs.get("flag") in names
+
+
+def _iso_date(value: object) -> date | None:
+    try:
+        return date.fromisoformat(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _intent_errors(entry: dict[str, Any], key: str, as_of: date, touched: bool) -> list[str]:
+    """Typed human intent: who asked for this default-off path, where, and until when."""
+    errors: list[str] = []
+    intent = entry.get("intent")
+    if intent not in INTENTS:
+        errors.append(f"{key}: intent must be one of {', '.join(sorted(INTENTS))}")
+    ref = entry.get("approval_ref")
+    ref_ok = isinstance(ref, str) and bool(APPROVAL_REF.fullmatch(ref.strip()))
+    if "approval_ref" in entry and not ref_ok:
+        errors.append(
+            f"{key}: approval_ref must be event:ev-..., anx:..., a GitHub PR or issue URL, or R-YYYYMMDD-NN"
+        )
+    cohort = entry.get("cohort")
+    if "cohort" in entry and (not isinstance(cohort, str) or not cohort.strip()):
+        errors.append(f"{key}: cohort must be a nonempty targeting rule")
+    cohort_ok = intent in COHORT_INTENTS and isinstance(cohort, str) and bool(cohort.strip())
+    if intent in INTENTS and not ref_ok and not cohort_ok and "approval_ref" not in entry:
+        need = "approval_ref or a cohort targeting rule" if intent in COHORT_INTENTS else "approval_ref"
+        errors.append(f"{key}: intent {intent} requires {need} as verifiable human approval")
+    dates = {field: entry[field] for field in ("review_by", "expires_at") if field in entry}
+    if "expires_at" in dates and _iso_date(dates["expires_at"]) is None:
+        errors.append(f"{key}: expires_at must be an ISO date")
+    parsed = [d for d in map(_iso_date, dates.values()) if d is not None]
+    if not parsed:
+        errors.append(f"{key}: intent requires review_by or expires_at")
+    elif touched and min(parsed) < as_of:
+        errors.append(f"{key}: intent review_by/expires_at {min(parsed)} is in the past; renew it or retire the flag")
+    return errors
+
+
+def _activation_errors(entry: dict[str, Any], key: str, as_of: date, touched: bool) -> list[str]:
+    """An executable rollout: it opens by itself, and a query shows whether it served."""
+    ramp = entry.get("ramp") if isinstance(entry.get("ramp"), dict) else {}
+    missing = []
+    if ramp.get("activation") not in ACTIVATIONS and not _valid_initial_percent(ramp.get("initial_percent")):
+        missing.append("ramp.activation: auto_open_on_deploy or ramp.initial_percent >= 1")
+    if not _valid_samples(ramp.get("samples"), _names(entry, key)):
+        missing.append("ramp.samples (PromQL)")
+    done_by = _iso_date(ramp.get("done_by"))
+    if done_by is None:
+        missing.append("ramp.done_by")
+    if missing:
+        return [
+            f"{key}: fail: closed rollout outside {ADMISSION_BASELINE_PATH} lacks {', '.join(missing)}; "
+            f"a prose ramp is not an activation. Use {DEFAULT_OFF_HELP}"
+        ]
+    if touched and done_by is not None and done_by < as_of:
+        return [f"{key}: ramp.done_by {done_by} is in the past; ramp or retire"]
+    return []
+
+
+def admission_errors(
+    registry: dict[str, list[dict[str, Any]]],
+    baseline: dict[str, Any],
+    *,
+    base_flags: dict[str, dict[str, Any]] | None,
+    as_of: date,
+) -> list[str]:
+    """Rows outside the frozen admission baseline: canonical owner, and no default-off without proof.
+
+    A row is touched when it is new or differs from the merge-base row (or there is no merge-base);
+    only touched rows must carry a future date, so a lapsing date never turns every branch red.
+    """
+    errors: list[str] = []
+    fail_closed: dict[str, str] = baseline["fail_closed"]
+    owners: dict[str, str] = baseline["owners"]
+    for entry in registry.get("flags", []):
+        key = entry["key"]
+        lifecycle = entry.get("lifecycle")
+        touched = base_flags is None or base_flags.get(key) != entry
+        owner = entry.get("owner")
+        if owner not in CANONICAL_OWNERS and owners.get(key) != owner:
+            errors.append(
+                f"{key}: owner {owner!r} is not canonical; new and re-owned rows name one of "
+                + ", ".join(sorted(CANONICAL_OWNERS))
+            )
+        has_intent = any(field in entry for field in ("intent", "approval_ref", "cohort", "expires_at"))
+        if has_intent:
+            errors.extend(_intent_errors(entry, key, as_of, touched))
+        if entry.get("fail") != "closed" or fail_closed.get(key) == lifecycle:
+            continue
+        if lifecycle in {"config_switch", "ops_kill"}:
+            errors.append(
+                f"{key}: a new fail: closed {lifecycle} is refused (dark-code ruling, David 2026-12-18); "
+                f"{DEFAULT_OFF_HELP}"
+            )
+        elif has_intent:
+            continue
+        elif lifecycle == "rollout":
+            errors.extend(_activation_errors(entry, key, as_of, touched))
+        else:
+            errors.append(f"{key}: a new fail: closed {lifecycle} needs {INTENT_HELP}")
+    return errors
+
+
+def admission_snapshot(registry: dict[str, list[dict[str, Any]]], unregistered_reads: set[str]) -> dict[str, Any]:
+    """What the admission baseline grandfathers for this registry and code: regenerate, then only shrink."""
+    flags = registry.get("flags", [])
+    return {
+        "fail_closed": {entry["key"]: entry["lifecycle"] for entry in flags if entry.get("fail") == "closed"},
+        "owners": {entry["key"]: entry["owner"] for entry in flags if entry.get("owner") not in CANONICAL_OWNERS},
+        "unregistered_reads": sorted(unregistered_reads),
+    }
+
+
+def render_admission_baseline(baseline: dict[str, Any]) -> str:
+    return json.dumps(baseline, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def parse_admission_baseline(content: str) -> dict[str, Any]:
+    data = json.loads(content)
+    if not isinstance(data, dict) or set(data) != set(ADMISSION_SECTIONS):
+        raise ValueError(f"{ADMISSION_BASELINE_PATH}: expected exactly {', '.join(ADMISSION_SECTIONS)}")
+    for section in ("fail_closed", "owners"):
+        rows = data[section]
+        if not isinstance(rows, dict) or any(
+            not isinstance(k, str) or not isinstance(v, str) or not v.strip() for k, v in rows.items()
+        ):
+            raise ValueError(f"{ADMISSION_BASELINE_PATH}: {section} must map flag keys to nonempty text")
+    reads = data["unregistered_reads"]
+    if not isinstance(reads, list) or any(not isinstance(k, str) for k in reads) or len(set(reads)) != len(reads):
+        raise ValueError(f"{ADMISSION_BASELINE_PATH}: unregistered_reads must be a list of unique names")
+    return data
+
+
+def admission_baseline_errors(
+    baseline: dict[str, Any],
+    previous: dict[str, Any] | None,
+    base_registry: dict[str, list[dict[str, Any]]] | None,
+    registry: dict[str, list[dict[str, Any]]],
+    *,
+    present: set[str] | None,
+    known: set[str],
+    base_reads: set[str] | None = None,
+) -> list[str]:
+    """Shrink-only: never grows past the merge-base copy (or, when seeding, past the merge-base registry
+    and the unregistered reads ``base_reads`` found in the merge-base tree, never this diff's own list),
+    and drops each row once it no longer grandfathers anything."""
+    errors: list[str] = []
+    if previous is not None:
+        allowed = previous
+    elif base_registry is not None:
+        allowed = admission_snapshot(base_registry, base_reads or set())
+    else:
+        allowed = None
+    if allowed is not None:
+        for section in ("fail_closed", "owners"):
+            for key, value in baseline[section].items():
+                if allowed[section].get(key) != value:
+                    errors.append(f"{ADMISSION_BASELINE_PATH}: {section} growth is forbidden ({key})")
+        for key in sorted(set(baseline["unregistered_reads"]) - set(allowed["unregistered_reads"])):
+            errors.append(f"{ADMISSION_BASELINE_PATH}: unregistered_reads growth is forbidden ({key})")
+    flags = {entry["key"]: entry for entry in registry.get("flags", [])}
+    for key, lifecycle in baseline["fail_closed"].items():
+        entry = flags.get(key)
+        if entry is None or entry.get("fail") != "closed" or entry.get("lifecycle") != lifecycle:
+            errors.append(f"{ADMISSION_BASELINE_PATH}: fail_closed {key} no longer matches the registry; delete it")
+    for key, owner in baseline["owners"].items():
+        entry = flags.get(key)
+        if entry is None or entry.get("owner") != owner or owner in CANONICAL_OWNERS:
+            errors.append(f"{ADMISSION_BASELINE_PATH}: owners {key} no longer matches the registry; delete it")
+    if present is not None:
+        for key in baseline["unregistered_reads"]:
+            if key in known or key not in present:
+                errors.append(f"{ADMISSION_BASELINE_PATH}: unregistered_reads {key} is registered or unread; delete it")
+    return errors
+
+
 def _validate_ramp(entry: dict[str, Any], label: str, errors: list[str]) -> None:
     if "ramp" not in entry:
         return
@@ -243,6 +549,15 @@ def _validate_ramp(entry: dict[str, Any], label: str, errors: list[str]) -> None
     for field in ("clean_metric", "expander"):
         if not isinstance(ramp.get(field), str) or not ramp[field].strip():
             errors.append(f"{label}: ramp.{field} is required")
+    if "activation" in ramp and ramp["activation"] not in ACTIVATIONS:
+        errors.append(f"{label}: ramp.activation must be one of {', '.join(sorted(ACTIVATIONS))}")
+    if "initial_percent" in ramp and not _valid_initial_percent(ramp["initial_percent"]):
+        errors.append(f"{label}: ramp.initial_percent must be a number from 1 to 100")
+    if "samples" in ramp and not _valid_samples(ramp["samples"], _names(entry, label)):
+        errors.append(
+            f"{label}: ramp.samples must be a PromQL query that reads the activated path: "
+            f'{FLAG_EVALUATIONS}{{flag="<key>"}} (unrelated or generic metrics are refused)'
+        )
     try:
         done_by = date.fromisoformat(ramp["done_by"])
     except (KeyError, TypeError, ValueError):
@@ -328,9 +643,7 @@ def validate_registry(
                 if lifecycle == "ops_kill" and entry.get("fail") == "closed":
                     default_off_ops.add(key)
                     if key not in OPS_KILL_DEFAULT_OFF_ALLOWLIST:
-                        errors.append(
-                            f"{key}: ops_kill must default on (off is the kill); use rollout or config_switch"
-                        )
+                        errors.append(f"{key}: ops_kill must default on (fail: open; off is the kill); {DEFAULT_OFF_HELP}")
                 if _ramp_applies_to(entry) and "ramp" not in entry:
                     try:
                         created = date.fromisoformat(entry["created"])
@@ -458,12 +771,16 @@ def relevant_code(path: str) -> bool:
         return not any(part in path.split("/") for part in ("tests", "testing", "scripts", "migrations", ".venv"))
     if path.startswith("llm_gateway/") and path.endswith(".py"):
         return "/tests/" not in path
+    if path.startswith("backend-go/") and path.endswith(".go"):
+        return not path.endswith("_test.go") and not any(
+            part in path.split("/") for part in ("testdata", "vendor", "parity")
+        )
+    if path.startswith("app/lib/") and path.endswith(".dart"):
+        return not path.endswith(DART_GENERATED) and "/l10n/" not in path and "/generated/" not in path
     return (
         path.startswith("desktop/macos/Desktop/Sources/")
         and path.endswith(".swift")
         and "/Generated/" not in path
-        or path.startswith("app/lib/services/experiments/")
-        and path.endswith(".dart")
         or path.startswith(("web/", "desktop/windows/src/"))
         and path.endswith((".ts", ".tsx"))
         and "/generated/" not in path.lower()
@@ -574,17 +891,36 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
     return reads
 
 
+def lever_reads(text: str) -> list[tuple[str, int]]:
+    """Every lever named in KNOWN_LEVERS or DEFAULT_PERCENTAGES, as FIRESTORE_READ_LEVERS.<lever>."""
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(ast.parse(text, filename=LEVERS_PATH)):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if not any(isinstance(target, ast.Name) and target.id in LEVER_TABLES for target in targets):
+            continue
+        for item in ast.walk(node.value):
+            if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                found.append((f"{LEVERS_ENV}.{item.value}", item.lineno))
+    return found
+
+
 def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[Read]:
     matches: list[tuple[str, int]] = []
     if path.endswith(".py"):
         matches = python_reads(path, text, known, scan_all=scan_all)
+        if path == LEVERS_PATH:
+            matches += lever_reads(text)
     else:
         patterns = (
             (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER, SWIFT_RUNTIME_ENV)
             if path.endswith(".swift")
             else (
-                (DART_DEFINITION, DART_MASTER)
+                (DART_DEFINITION, DART_MASTER, DART_FLAG_READ, DART_ENV_READ)
                 if path.endswith(".dart")
+                else (GO_ENV_READ, GO_ENV_CONST)
+                if path.endswith(".go")
                 else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
             )
         )
@@ -592,14 +928,26 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
             for match in pattern.finditer(text):
                 if _in_client_comment(text, match.start()):
                     continue
-                key = (
-                    ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
-                    + match[1]
-                    if pattern is BUILD_DEFINE
-                    else match[1]
-                )
+                if pattern is GO_ENV_CONST:
+                    const_name, key = match[1], match[2]
+                    if not (
+                        GO_LOOKUP_CALL.search(text)
+                        and len(re.findall(r"\b" + re.escape(const_name) + r"\b", text)) >= 2
+                    ):
+                        continue
+                elif pattern is GO_ENV_READ:
+                    key = match[1] or match[2]
+                else:
+                    key = (
+                        ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
+                        + match[1]
+                        if pattern is BUILD_DEFINE
+                        else match[1]
+                    )
                 # Only cataloged runtime environment reads are flag paths here.
                 if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
+                    continue
+                if pattern in (GO_ENV_READ, GO_ENV_CONST, DART_ENV_READ) and key not in known and not CLIENT_FLAG_SUFFIX.search(key):
                     continue
                 if not key.startswith("--"):
                     matches.append((key, text.count("\n", 0, match.start()) + 1))
@@ -635,6 +983,11 @@ def _manifest_workload(parents: tuple[str, ...]) -> tuple[str, str] | None:
     return None
 
 
+def _require_yaml() -> None:
+    if yaml is None:
+        raise ModuleNotFoundError("PyYAML is required to read deploy declarations (pip install pyyaml)")
+
+
 def _yaml_mappings(node, parents=(), ancestors=()):
     """Walk aliases at each use site, preserving the env path through mapping merges."""
     if not isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
@@ -661,6 +1014,7 @@ def _validated_chart_bindings(root: Path) -> dict[tuple[str, str], list[str]]:
     over the shared section. Equality remains enforced by _validate_gke; this
     checker identifies sources and never substitutes for that admission check.
     """
+    _require_yaml()
     sections: dict[str, dict[str, Any]] = {}
     for name, section in (
         ("_base.yaml", "environment_shared"),
@@ -694,6 +1048,7 @@ def _validated_chart_bindings(root: Path) -> dict[tuple[str, str], list[str]]:
 
 
 def extract_deploy_declarations(root: Path) -> list[Declaration]:
+    _require_yaml()
     files = [
         root / "backend/deploy/runtime_env" / name for name in ("_base.yaml", "dev.overlay.yaml", "prod.overlay.yaml")
     ]

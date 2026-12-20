@@ -65,6 +65,7 @@ JOB_FIELDS = (
     'privacy_generation',
     'journal_generation',
     'conversation_id',
+    'capture_source_conversation_id',
     'conversation_ids',
     'policy_parts.scheduler',
     'projection_binding.target_conversation_id',

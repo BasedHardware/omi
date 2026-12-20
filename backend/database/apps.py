@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
 from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
@@ -82,9 +84,18 @@ def get_private_apps_db(uid: str) -> List[Dict[str, Any]]:
 
 
 # This returns public unapproved apps of all users
-def get_unapproved_public_apps_db() -> List[Dict[str, Any]]:
+def get_unapproved_public_apps_db(*, review_versions: bool = False) -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', False), FieldFilter('private', '==', False)]
     public_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
+    if review_versions:
+        return [
+            {
+                **_typed_doc(doc),
+                'id': doc.id,
+                'review_version': doc.update_time.rfc3339() if doc.update_time else None,
+            }
+            for doc in public_apps
+        ]
     return [_typed_doc(doc) for doc in public_apps]
 
 
@@ -529,9 +540,49 @@ def update_app_visibility_in_db(app_id: str, private: bool) -> None:
     app_ref.update({'private': private})
 
 
-def change_app_approval_status(app_id: str, approved: bool) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.update({'approved': approved, 'status': 'approved' if approved else 'rejected'})
+def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str, Any]]:
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def change(tx):
+        snapshot = ref.get(transaction=tx)
+        if not snapshot.exists:
+            return None
+        tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
+        return _typed_doc(snapshot)
+
+    return change(client.transaction())
+
+
+def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_version: str) -> Optional[str]:
+    """Update the exact public submission reviewed and return its name for notification."""
+    try:
+        version = DatetimeWithNanoseconds.from_rfc3339(review_version)
+    except ValueError:
+        return None
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(app_id)
+    snapshot = ref.get()
+    app = _typed_doc(snapshot)
+    if (
+        snapshot.update_time is None
+        or snapshot.update_time.rfc3339() != review_version
+        or app.get('status') != 'under-review'
+        or app.get('approved') is not False
+        or app.get('private') is not False
+        or app.get('uid') != uid
+        or not isinstance(app.get('name'), str)
+    ):
+        return None
+    try:
+        ref.update(
+            {'approved': approved, 'status': 'approved' if approved else 'rejected'},
+            option=client.write_option(last_update_time=version),
+        )
+    except (FailedPrecondition, NotFound):
+        return None
+    return app['name']
 
 
 def get_app_usage_history_db(app_id: str) -> List[Dict[str, Any]]:

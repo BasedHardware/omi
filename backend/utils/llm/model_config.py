@@ -290,6 +290,52 @@ _FOREGROUND_TIMEOUT_FEATURES = frozenset(
         'external_structure',
     }
 )
+# Every other feature passed to get_llm, deliberately left on the background gateway deadline
+# (feature_request_timeout returns None for them; this set is read only by
+# scripts/check_llm_timeout_classification.py). Six times a user-waiting feature landed on
+# that deadline because nobody decided; a new get_llm feature now has to be put in one of the
+# two sets. Move a name to _FOREGROUND_TIMEOUT_FEATURES when a user waits on its answer.
+_BACKGROUND_TIMEOUT_FEATURES = frozenset(
+    {
+        'app_generator',
+        'app_integration',
+        'chat_agent',
+        'chat_extraction',
+        'chat_graph',
+        'chat_responses',
+        'conv_app_select',
+        'conv_discard',
+        'conv_folder',
+        'daily_summary_simple',
+        'fair_use',
+        'followup',
+        'goals',
+        'goals_advice',
+        'knowledge_graph',
+        'learnings',
+        'memories',
+        'memory_category',
+        'memory_l2',
+        'notifications',
+        'onboarding',
+        'open_loop_card',
+        'open_loop_daily',
+        'openglass',
+        # persona_chat(_premium) and screen_frame_judge answer while a client waits; they stay on
+        # the background deadline (current behavior) until their owners decide to move them.
+        'persona_chat',
+        'persona_chat_premium',
+        'persona_clone',
+        'proactive_notification',
+        'screen_frame_judge',
+        'session_titles',
+        'sync_redrive_title',
+        'translation',
+        'wake_word_adjudication',
+        'what_matters_now',
+        'wrapped_analysis',
+    }
+)
 
 
 # Explicit ``get_route_ref`` overrides for callers that need a route reference

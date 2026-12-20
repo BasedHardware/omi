@@ -332,15 +332,19 @@ def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) ->
     out = []
     for e in revision['spec']['containers'][0].get('env', []):
         if e['name'] in names:
-            keys = ('name', 'valueFrom') if e['name'] in secret_names else ('name', 'value', 'valueFrom')
+            keys = ('name', 'valueFrom') if e['name'] in secret_names or e['name'] == 'SYNC_CONTENT_ID_SECRET' else ('name', 'value', 'valueFrom')
             out.append({k: e[k] for k in keys if k in e})
     return out
 
 
-def backend_env(names: list[str], secret_names: tuple = ()) -> dict:
+def backend_service(w: dict) -> str:
+    return 'backend-sync' if w.get('incumbentBackendService') == 'custom-domains-api-omi-me-backend-sync-49a4-be' else BACKEND_SERVICE
+
+
+def backend_env(names: list[str], secret_names: tuple = (), service_name: str = BACKEND_SERVICE) -> dict:
     """{revision: drift entries} for every serving `backend` revision, read now."""
     gcloud = ['gcloud', 'run', '--project', PROJECT, '--region', BACKEND_REGION, '--format=json']
-    service = json.loads(_run([*gcloud[:2], 'services', 'describe', BACKEND_SERVICE, *gcloud[2:]]))
+    service = json.loads(_run([*gcloud[:2], 'services', 'describe', service_name, *gcloud[2:]]))
     return {rev: drift_entries(json.loads(_run([*gcloud[:2], 'revisions', 'describe', rev, *gcloud[2:]])), names,
                                  secret_names)
             for rev in serving_revisions(service)}
@@ -379,7 +383,7 @@ def main(argv: list[str]) -> int:
         if names:
             # Read at collection time: a backend roll during the window shows as its new revision.
             secret_names = {n for _, pre in wave_plan.route_preconditions(w) for n in pre['backendEnv'].get('secretRefs', [])}
-            obs['backend_env'] = backend_env(names, tuple(secret_names))
+            obs['backend_env'] = backend_env(names, tuple(secret_names), backend_service(w))
         counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
         if len(counters) > 1:
             raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')

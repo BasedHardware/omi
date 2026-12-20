@@ -214,7 +214,8 @@ def _run_admission(h, tmp_path, *, branch, proof_status="success", github_sha=No
         for s in workflow["jobs"]["deploy"]["steps"]
         if s.get("name") == "Admit checked-out production source and image identity"
     )
-    script = step["run"].replace("${{ github.event.inputs.environment }}", environment)
+    script = step["run"]
+    assert "${{" not in script
     # The test venv already has PyYAML; avoid network/package-manager side effects.
     script = script.replace("python3 -m pip install -q pyyaml", ": # dependency already installed")
     stub = tmp_path / "bin"
@@ -248,6 +249,7 @@ def _run_admission(h, tmp_path, *, branch, proof_status="success", github_sha=No
         GH_CALLS=str(tmp_path / "gh-calls"),
         PROOF_RESPONSE=json.dumps({"workflow_runs": [run]}),
         BRANCH_INPUT=branch,
+        DISPATCH_ENVIRONMENT=environment,
         WORKFLOW_CONTROL_SHA=h.workflow,
         GITHUB_SHA=github_sha or h.workflow,
         GITHUB_REF="refs/heads/main",

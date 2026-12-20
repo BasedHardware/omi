@@ -1144,18 +1144,50 @@ def test_get_memory_summary_rating_route_requires_auth():
 
 
 def test_get_memory_summary_rating_returns_stored_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value={'value': 1}) as fetch:
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+    rating_patch = patch.object(
+        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
+    )
+    owner_patch = patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value={})
+    with rating_patch as fetch, owner_patch:
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     fetch.assert_called_once_with('mem-1')
     assert result == {'has_rating': True, 'rating': 1}
 
 
-def test_get_memory_summary_rating_without_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=None):
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+@pytest.mark.parametrize('stored_rating', [None, {'uid': 'another-owner', 'value': 1}])
+def test_get_memory_summary_rating_without_an_owned_score(stored_rating):
+    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=stored_rating):
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     assert result == {'has_rating': False}
+
+
+@pytest.mark.parametrize('owner_record', [None, {'deleted': True}])
+def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record):
+    rating_patch = patch.object(
+        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
+    )
+    owner_patch = patch.object(
+        users_router.conversations_db, 'get_conversation_raw_snapshot', return_value=owner_record
+    )
+    with rating_patch, owner_patch as read:
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
+
+    assert result == {'has_rating': False}
+    read.assert_called_once_with('owner', 'mem-1', field_paths=['deleted'])
+
+
+def test_chat_rating_reporting_requires_a_saved_owner_rating():
+    update_patch = patch.object(users_router.chat_db, 'update_message_rating', return_value=None)
+    score_patch = patch.object(users_router, 'set_chat_message_rating_score')
+    report_patch = patch.object(users_router, 'record_chat_message_feedback')
+    with update_patch as update, score_patch as score, report_patch as report:
+        assert users_router.set_chat_message_analytics('message', 1, uid='owner') == {'status': 'ok'}
+
+    update.assert_called_once_with('owner', 'message', 1)
+    score.assert_not_called()
+    report.assert_not_called()
 
 
 @pytest.mark.parametrize(

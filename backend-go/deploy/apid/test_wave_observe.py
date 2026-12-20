@@ -222,10 +222,18 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
                                  'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
                                 {'name': 'BUCKET_OBJECT_LAKE'}]
     assert all('--project' in a and 'us-central1' in a for a in calls)
+    assert 'backend' in calls[0]
+    assert wave_observe.backend_service(wave_plan.wave('2A')) == 'backend'
+    for name in ('sync-upload', 'user-migration'):
+        calls.clear()
+        wave_observe.backend_env(names, service_name=wave_observe.backend_service(wave_plan.wave(name)))
+        assert 'backend-sync' in calls[0]
     # Panel F2 (#28730): a secretRefs name set as a plain value keeps its name, never its value.
     plain = {'spec': {'containers': [{'env': [{'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'value': 'leak'}]}]}}
     assert wave_observe.drift_entries(plain, names, ('CONVERSATIONS_V3_LIVE_RECAP_COHORT',)) == [
         {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
+    plain['spec']['containers'][0]['env'][0]['name'] = 'SYNC_CONTENT_ID_SECRET'
+    assert wave_observe.drift_entries(plain, ['SYNC_CONTENT_ID_SECRET']) == [{'name': 'SYNC_CONTENT_ID_SECRET'}]
     with pytest.raises(ValueError, match='positive traffic'):
         wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})
 

@@ -42,6 +42,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
 from utils.batch_pipeline.queue_transaction import (
     PullTransaction as _OwnWrites,
+    job_privacy_conversation_ids,
     probe_queue_head,
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
@@ -195,17 +196,15 @@ def _prefer_merge_head(
         return job
     try:
         for linked in (previous, head):
-            tx.check_privacy(
-                linked['owner_id'],
-                (linked['conversation_id'],) if linked.get('conversation_id') else (),
-                linked.get('privacy_generation'),
-            )
+            tx.check_privacy(linked['owner_id'], job_privacy_conversation_ids(linked), linked.get('privacy_generation'))
             check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
             if check_journal is not None:
                 check_journal(linked['owner_id'], linked.get('journal_generation'))
+        if not stage_in_transaction(
+            tx, head, 'scheduler', observations=observations, candidates=candidates
+        ).head_priority:
+            return job
     except BatchPrivacyBlocked:
-        return job
-    if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
         return job
     previous['next'] = head['next']
     tx.put('jobs', previous['segment_id'], previous)
@@ -851,15 +850,15 @@ class Scheduler:
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
                         probe_queue_head(tx, job)
+                        privacy_checked_segment = job['segment_id']
+                        policy = stage_in_transaction(
+                            tx, job, 'scheduler', observations=observations, candidates=candidates
+                        )
                     except BatchPrivacyBlocked as error:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
                         deleted_head.note(observations, error, job, queue)
                     else:
-                        privacy_checked_segment = job['segment_id']
-                        policy = stage_in_transaction(
-                            tx, job, 'scheduler', observations=observations, candidates=candidates
-                        )
                         if policy.head_priority and not protected_phase:
                             job = _prefer_merge_head(
                                 tx,

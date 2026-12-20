@@ -150,6 +150,9 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
+		if shouldQuarantineUntrustedCapture(row, policy) {
+			stampQuarantineFields(fields, nil, policy, s.Clock.Now())
+		}
 	}
 	if row.Metadata.Source == "" {
 		fields["source"] = "omi"
@@ -185,17 +188,19 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		}
 		return "", nil, nil
 	}
+	// Without a target, time overlap alone cannot identify the recording device.
+	if row.Metadata.ClientDeviceID == "" {
+		return "", nil, nil
+	}
 	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
+			{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID},
 			{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
 			"data_protection_level", sessionBinding}}
-	if row.Metadata.ClientDeviceID != "" {
-		overlap.Filters = append(overlap.Filters, docstore.Filter{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID})
-	}
 	matches, err := s.scan(tx, path, user, overlap)
 	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
 		return "", nil, err
@@ -321,7 +326,7 @@ func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]boo
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() {
+	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first
@@ -391,6 +396,10 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
+	}
+	if isPrePairingQuarantined(stored) {
+		clear(added)
+		stampQuarantineFields(fields, stored, nil, s.Clock.Now())
 	}
 	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)

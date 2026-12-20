@@ -199,17 +199,19 @@ def test_v2_messages_does_not_accept_an_unconsumed_chat_response_stream(chat_env
         _cleanup(saved)
 
 
-def test_v2_messages_pairs_chat_response_when_timezone_setup_raises(chat_environment):
+def test_v2_messages_answers_when_timezone_setup_raises(chat_environment):
     client, module, saved = chat_environment
     module.notification_db.sync_user_time_zone_from_client.side_effect = RuntimeError('timezone lookup failed')
     try:
-        with pytest.raises(RuntimeError, match='timezone lookup failed'):
-            client.post('/v2/messages', json={'text': 'hello', 'file_ids': [], 'time_zone': 'UTC'})
+        # Time-zone sync is best-effort: the open stream still answers with done:.
+        response = client.post('/v2/messages', json={'text': 'hello', 'file_ids': [], 'time_zone': 'UTC'})
 
+        assert response.status_code == 200
+        assert 'done: ' in response.text
         assert len(module.JourneyAttempt.instances) == 1
         attempt = module.JourneyAttempt.instances[0]
         assert attempt.journey == 'chat_response'
-        assert attempt.outcomes == ['failure']
+        assert attempt.outcomes == ['success']
     finally:
         _cleanup(saved)
 

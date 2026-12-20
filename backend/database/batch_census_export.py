@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -49,6 +50,27 @@ PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
 COUNT_AGGREGATION = 'count_aggregation'
 OLDEST_CLOCK_PROJECTION = 'oldest_clock_projection'
+_SAFE_PARTITION_STATUSES = frozenset(
+    {
+        'OK',
+        'CANCELLED',
+        'UNKNOWN',
+        'INVALID_ARGUMENT',
+        'DEADLINE_EXCEEDED',
+        'NOT_FOUND',
+        'ALREADY_EXISTS',
+        'PERMISSION_DENIED',
+        'RESOURCE_EXHAUSTED',
+        'FAILED_PRECONDITION',
+        'ABORTED',
+        'OUT_OF_RANGE',
+        'UNAUTHENTICATED',
+        'INTERNAL',
+        'UNAVAILABLE',
+        'DATA_LOSS',
+        'UNIMPLEMENTED',
+    }
+)
 
 
 class CensusOperationError(RuntimeError):
@@ -130,7 +152,55 @@ def _epoch(value: object) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _partitioned_count(client: Any, collection: Any, query: Any, *, timeout: float) -> int:
+def _safe_partition_status(error: BaseException) -> str:
+    """Expose only a recognized transport status, never the provider error text."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attribute in ('grpc_status_code', 'code'):
+            try:
+                value = getattr(current, attribute, None)
+                if callable(value):
+                    value = value()
+            except Exception:
+                continue
+            name = getattr(value, 'name', None)
+            if isinstance(name, str) and name in _SAFE_PARTITION_STATUSES:
+                return name
+            if isinstance(value, str) and value in _SAFE_PARTITION_STATUSES:
+                return value
+            if attribute == 'code' and isinstance(value, int) and not isinstance(value, bool):
+                if 400 <= value <= 599:
+                    return f'HTTP_{value}'
+        current = getattr(current, 'cause', None) or current.__cause__ or current.__context__
+    return 'ERROR'
+
+
+def _log_partition(*, key: str, ordinal: int, outcome: str, elapsed_ms: int, attempted: bool, status: str) -> None:
+    logger.info(
+        'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s',
+        outcome,
+        key,
+        ordinal,
+        elapsed_ms,
+        str(attempted).lower(),
+        status,
+    )
+
+
+def _log_snapshot_transaction(*, key: str, phase: str, outcome: str, started: float, status: str) -> None:
+    logger.info(
+        'event=batch_census_snapshot_transaction phase=%s outcome=%s key=%s elapsed_ms=%d status=%s',
+        phase,
+        outcome,
+        key,
+        int((time.monotonic() - started) * 1000),
+        status,
+    )
+
+
+def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, timeout: float) -> int:
     """Count the approved large stocks in fixed, exhaustive ID ranges.
 
     One read-only transaction pins every range to the same Firestore snapshot.
@@ -142,38 +212,93 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, timeout: flo
     database = client._database_string
     api = client._firestore_api
     metadata = client._rpc_metadata
-    response = api.begin_transaction(
-        request={'database': database, 'options': {'read_only': {}}},
-        metadata=metadata,
-        retry=None,
-        timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
-    )
+    begin_started = time.monotonic()
+    try:
+        response = api.begin_transaction(
+            request={'database': database, 'options': {'read_only': {}}},
+            metadata=metadata,
+            retry=None,
+            timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+        )
+    except BaseException as error:
+        _log_snapshot_transaction(
+            key=key, phase='begin', outcome='error', started=begin_started, status=_safe_partition_status(error)
+        )
+        for ordinal in range(1, COUNT_PARTITION_CAP + 1):
+            _log_partition(
+                key=key,
+                ordinal=ordinal,
+                outcome='skipped',
+                elapsed_ms=0,
+                attempted=False,
+                status='NOT_ATTEMPTED',
+            )
+        raise
+    _log_snapshot_transaction(key=key, phase='begin', outcome='ok', started=begin_started, status='OK')
     transaction._id = response.transaction
     try:
         units = 0
         partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
-        for lower, upper in COUNT_PARTITION_RANGES:
+        for ordinal, (lower, upper) in enumerate(COUNT_PARTITION_RANGES, start=1):
             partition = query
             if lower is not None:
                 partition = partition.where(filter=FieldFilter('__name__', '>=', collection.document(lower)))
             if upper is not None:
                 partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
-            result = partition.count().get(
-                transaction=transaction,
-                retry=_NO_COUNT_RETRY,
-                timeout=partition_timeout,
+            range_started = time.monotonic()
+            try:
+                result = partition.count().get(
+                    transaction=transaction,
+                    retry=_NO_COUNT_RETRY,
+                    timeout=partition_timeout,
+                )
+                units += int(result[0][0].value)
+            except BaseException as error:
+                _log_partition(
+                    key=key,
+                    ordinal=ordinal,
+                    outcome='error',
+                    elapsed_ms=int((time.monotonic() - range_started) * 1000),
+                    attempted=True,
+                    status=_safe_partition_status(error),
+                )
+                for skipped_ordinal in range(ordinal + 1, COUNT_PARTITION_CAP + 1):
+                    _log_partition(
+                        key=key,
+                        ordinal=skipped_ordinal,
+                        outcome='skipped',
+                        elapsed_ms=0,
+                        attempted=False,
+                        status='NOT_ATTEMPTED',
+                    )
+                raise
+            _log_partition(
+                key=key,
+                ordinal=ordinal,
+                outcome='ok',
+                elapsed_ms=int((time.monotonic() - range_started) * 1000),
+                attempted=True,
+                status='OK',
             )
-            units += int(result[0][0].value)
-        api.commit(
-            request={'database': database, 'writes': [], 'transaction': transaction.id},
-            metadata=metadata,
-            retry=None,
-            timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
-        )
+        commit_started = time.monotonic()
+        try:
+            api.commit(
+                request={'database': database, 'writes': [], 'transaction': transaction.id},
+                metadata=metadata,
+                retry=None,
+                timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+            )
+        except BaseException as error:
+            _log_snapshot_transaction(
+                key=key, phase='commit', outcome='error', started=commit_started, status=_safe_partition_status(error)
+            )
+            raise
+        _log_snapshot_transaction(key=key, phase='commit', outcome='ok', started=commit_started, status='OK')
         transaction._id = None
         return units
     except BaseException:
         if transaction.in_progress:
+            rollback_started = time.monotonic()
             try:
                 api.rollback(
                     request={'database': database, 'transaction': transaction.id},
@@ -183,7 +308,13 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, timeout: flo
                 )
             except Exception:
                 # The read-only transaction expires server-side if cleanup cannot reach Firestore.
-                pass
+                _log_snapshot_transaction(
+                    key=key, phase='rollback', outcome='error', started=rollback_started, status='ERROR'
+                )
+            else:
+                _log_snapshot_transaction(
+                    key=key, phase='rollback', outcome='ok', started=rollback_started, status='OK'
+                )
             transaction._id = None
         raise
 
@@ -199,7 +330,7 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
             if entry.key in PARTITIONED_COUNT_STOCKS:
                 if entry.scope != COLLECTION or len(collection_names(entry)) != 1:
                     raise ValueError('partitioned census stocks must remain single-collection scoped')
-                units += _partitioned_count(client, collection, query, timeout=timeout)
+                units += _partitioned_count(client, collection, query, key=entry.key, timeout=timeout)
             else:
                 units += int(query.count().get(retry=_NO_COUNT_RETRY, timeout=timeout)[0][0].value)
         except Exception as error:

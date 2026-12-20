@@ -690,37 +690,32 @@ def send_action_item_data_message(
     _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
-def _build_apple_reminders_sync_message(
-    user_id: str, action_items: List[Dict[str, Any]]
-) -> Optional[Tuple[str, Dict[str, str]]]:
-    """Build the shared Apple Reminders payload and collapse tag."""
-    if not action_items:
-        return None
+# FCM rejects data payloads over 4096 bytes; leave headroom for keys and envelope.
+APPLE_REMINDERS_SYNC_MAX_DATA_BYTES = 3400
 
-    items_payload: List[Dict[str, Any]] = []
-    for item in action_items:
-        due_at = item.get('due_at')
-        due_at_str: str = ''
-        if due_at:
-            if hasattr(due_at, 'isoformat'):
-                due_at_str = due_at.isoformat()
-            else:
-                due_at_str = str(due_at)
 
-        items_payload.append(
-            {
-                'id': item['id'],
-                'description': item['description'],
-                'due_at': due_at_str,
-            }
-        )
+def _apple_reminders_item_payload(item: Dict[str, Any]) -> Dict[str, Any]:
+    due_at = item.get('due_at')
+    due_at_str: str = ''
+    if due_at:
+        if hasattr(due_at, 'isoformat'):
+            due_at_str = due_at.isoformat()
+        else:
+            due_at_str = str(due_at)
+    return {
+        'id': item['id'],
+        'description': item['description'],
+        'due_at': due_at_str,
+    }
 
+
+def _apple_reminders_sync_data(items_payload: List[Dict[str, Any]]) -> Dict[str, str]:
     # FCM data values must be strings, so JSON-encode the items list
     # Include first item's fields at top level for backwards compatibility with old app versions
     # that expect action_item_id/description as top-level keys (single-item format).
     # Old apps will create only the first item; new apps read the full 'items' JSON array.
     first = items_payload[0]
-    data = {
+    return {
         'type': 'apple_reminders_sync',
         'items': json.dumps(items_payload),
         'action_item_id': first['id'],
@@ -728,44 +723,76 @@ def _build_apple_reminders_sync_message(
         'due_at': first['due_at'],
     }
 
-    # Use a unique tag per batch based on all item IDs to avoid collapsing different batches
-    item_ids = ':'.join(item['id'] for item in action_items)
-    tag = _generate_tag(f"{user_id}:apple_reminders_sync:{item_ids}")
-    return tag, data
+
+def _apple_reminders_data_bytes(data: Dict[str, str]) -> int:
+    return sum(len(k.encode('utf-8')) + len(v.encode('utf-8')) for k, v in data.items())
+
+
+def _build_apple_reminders_sync_messages(
+    user_id: str, action_items: List[Dict[str, Any]]
+) -> List[Tuple[str, Dict[str, str]]]:
+    """Build Apple Reminders payloads, split so each stays under FCM's 4 KB data limit.
+
+    Each chunk holds at least one item, so a single oversized item is still sent
+    (and rejected by FCM) rather than silently dropped here.
+    """
+    chunks: List[List[Dict[str, Any]]] = []
+    for item in action_items:
+        payload = _apple_reminders_item_payload(item)
+        if chunks and (
+            _apple_reminders_data_bytes(_apple_reminders_sync_data(chunks[-1] + [payload]))
+            <= APPLE_REMINDERS_SYNC_MAX_DATA_BYTES
+        ):
+            chunks[-1].append(payload)
+        else:
+            chunks.append([payload])
+
+    messages: List[Tuple[str, Dict[str, str]]] = []
+    for chunk in chunks:
+        # Use a unique tag per batch based on all item IDs to avoid collapsing different batches
+        item_ids = ':'.join(item['id'] for item in chunk)
+        tag = _generate_tag(f"{user_id}:apple_reminders_sync:{item_ids}")
+        messages.append((tag, _apple_reminders_sync_data(chunk)))
+    return messages
 
 
 def send_apple_reminders_sync_push(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
     """
-    Sends a single silent push notification with a batch of action items to sync to Apple Reminders.
-    This avoids iOS throttling that occurs when sending multiple rapid silent pushes.
+    Sends silent push notifications with batches of action items to sync to Apple Reminders.
+    Items share as few pushes as FCM's 4 KB data limit allows, which avoids the iOS
+    throttling that occurs when sending one rapid silent push per item.
 
     Args:
         user_id: The user's Firebase UID
         action_items: List of dicts, each with 'id', 'description', and optional 'due_at'
 
     Returns:
-        bool: True if notification was sent successfully
+        bool: True if at least one batch was delivered
     """
-    message = _build_apple_reminders_sync_message(user_id, action_items)
-    if message is None:
+    messages = _build_apple_reminders_sync_messages(user_id, action_items)
+    if not messages:
         return False
 
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items')
-    tag, data = message
-    success_count = _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
-    return success_count > 0
+    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
+    delivered = False
+    for tag, data in messages:
+        if _send_to_user(user_id, tag, data=data, is_background=True, priority='high') > 0:
+            delivered = True
+    return delivered
 
 
 async def send_apple_reminders_sync_push_async(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
     """Async Apple Reminders push boundary for event-loop callers."""
-    message = _build_apple_reminders_sync_message(user_id, action_items)
-    if message is None:
+    messages = _build_apple_reminders_sync_messages(user_id, action_items)
+    if not messages:
         return False
 
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items')
-    tag, data = message
-    success_count = await _send_to_user_async(user_id, tag, data=data, is_background=True, priority='high')
-    return success_count > 0
+    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
+    delivered = False
+    for tag, data in messages:
+        if await _send_to_user_async(user_id, tag, data=data, is_background=True, priority='high') > 0:
+            delivered = True
+    return delivered
 
 
 def send_merge_completed_message(

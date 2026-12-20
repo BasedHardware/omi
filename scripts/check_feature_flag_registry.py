@@ -17,12 +17,17 @@ from typing import Any
 
 from feature_flag_parser_defaults import parser_defaults
 from feature_flag_registry import (
+    ADMISSION_BASELINE_PATH,
+    LEVERS_ENV,
     REVIEW_GRACE_DAYS,
     RAMP_REQUIRED_FROM,
     ROOT,
     Read,
     SHADOW_EXPIRY_PATH,
     _ramp_applies_to,
+    admission_baseline_errors,
+    admission_errors,
+    admission_snapshot,
     duplicate_declaration_sources,
     due_dates,
     effective_due,
@@ -31,8 +36,10 @@ from feature_flag_registry import (
     extract_deploy_declarations,
     extract_file_reads,
     load_registry,
+    parse_admission_baseline,
     ramp_due,
     relevant_code,
+    render_admission_baseline,
     render_shadow_expiry,
     shadow_expiry,
     source_text,
@@ -53,6 +60,13 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
         "expires": "2026-12-21",
         "reason": "SCA-9157 Parakeet phrase-boosting switch and its owner-cohort rule (ramp due 2027-01-31) behind stale rows",
         "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost",
+    },
+    # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
+    # stale Goal: Margin rows separately.
+    "goal: margin": {
+        "expires": "2026-12-26",
+        "reason": "David GO event:ev-2e80166a56f033ca6228 (CR-1 #28956)",
+        "keys": "GO_BATCH_SESSION_RECEIPT_LOOKUP",
     },
 }
 
@@ -351,6 +365,137 @@ def budget_deadlines(root: Path, current_date: date) -> tuple[list[dict[str, str
     return soon, past
 
 
+def load_admission(root: Path, errors: list[str]) -> dict[str, Any] | None:
+    """The admission baseline, which arms the admission gate; the product repository must carry it."""
+    path = root / ADMISSION_BASELINE_PATH
+    if path.is_file():
+        return parse_admission_baseline(path.read_text(encoding="utf-8"))
+    if root == ROOT.resolve():
+        errors.append(f"{ADMISSION_BASELINE_PATH}: missing committed admission baseline")
+    return None
+
+
+def load_base_admission(
+    root: Path, base_sha: str, admission: dict[str, Any] | None, errors: list[str]
+) -> dict[str, Any] | None:
+    content = base_file(root, base_sha, ADMISSION_BASELINE_PATH)
+    if content is None:
+        return None
+    if admission is None:
+        errors.append(f"{ADMISSION_BASELINE_PATH}: removing the admission baseline is forbidden")
+    return parse_admission_baseline(content)
+
+
+def base_read_keys(root: Path, base_sha: str, candidates: set[str], known: set[str]) -> set[str]:
+    """The candidate keys a flag-read site already reads in the merge-base tree.
+
+    Seeding the admission baseline must not grandfather a read the same diff adds, so each candidate
+    is proven against the base blobs of the relevant files whose text names it.
+    """
+    if not candidates:
+        return set()
+    needles = sorted({key.split(".", 1)[1] if key.startswith(f"{LEVERS_ENV}.") else key for key in candidates})
+    patterns = [arg for needle in needles for arg in ("-e", needle)]
+    result = subprocess.run(
+        ["git", "grep", "-l", "-F", *patterns, base_sha, "--"],
+        cwd=root,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode not in (0, 1):
+        raise subprocess.SubprocessError(f"git grep at {base_sha}: {result.stderr.strip()}")
+    paths = [
+        path
+        for line in result.stdout.splitlines()
+        if relevant_code(path := line.split(":", 1)[1] if line.startswith(f"{base_sha}:") else line)
+    ]
+    if not paths:
+        return set()
+    # One cat-file process for every blob: a git process per file costs seconds on a wide seed.
+    blobs = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        input="".join(f"{base_sha}:{path}\n" for path in paths).encode(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    found: set[str] = set()
+    offset = 0
+    for path in paths:
+        header_end = blobs.index(b"\n", offset)
+        size = int(blobs[offset:header_end].split()[2])
+        text = blobs[header_end + 1 : header_end + 1 + size].decode("utf-8", errors="replace")
+        offset = header_end + 2 + size
+        found.update(read.key for read in extract_file_reads(path, text, known, scan_all=True))
+    return found & candidates
+
+
+def known_keys(registry: dict[str, Any]) -> set[str]:
+    return (
+        {entry["key"] for entry in registry["flags"]}
+        | {alias for entry in registry["flags"] for alias in entry.get("aliases", [])}
+        | {entry["key"] for entry in registry["ignore"]}
+        | {entry["key"] for entry in registry["retired"]}
+    )
+
+
+def write_admission_baseline(root: Path) -> None:
+    """Regenerate the admission baseline from the registry and code; the merge-base copy still caps it."""
+    registry = load_registry(root / REGISTRY_PATH)
+    known = known_keys(registry)
+    unregistered = {read.key for read in extract_code_reads(root, known) if read.key not in known}
+    (root / ADMISSION_BASELINE_PATH).write_text(
+        render_admission_baseline(admission_snapshot(registry, unregistered)), encoding="utf-8"
+    )
+
+
+def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date | None = None) -> list[str]:
+    """Pre-push tier: the admission gate on registry rows, and new reads in the changed files only."""
+    current_date = as_of or datetime.now(timezone.utc).date()
+    registry = load_registry(root / REGISTRY_PATH)
+    errors = validate_registry(registry, root=root, as_of=current_date)
+    if errors:
+        return errors
+    admission = load_admission(root, errors)
+    try:
+        base_sha = git(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except subprocess.SubprocessError as error:
+        return [*errors, f"cannot resolve base {base}: {error}"]
+    base_content = base_file(root, base_sha, REGISTRY_PATH)
+    base_registry = load_base_registry(base_content) if base_content is not None else None
+    previous = load_base_admission(root, base_sha, admission, errors)
+    known = known_keys(registry)
+    if admission is not None:
+        base_flags = {entry["key"]: entry for entry in base_registry["flags"]} if base_registry else None
+        errors.extend(admission_errors(registry, admission, base_flags=base_flags, as_of=current_date))
+        seeded = (
+            base_read_keys(root, base_sha, set(admission["unregistered_reads"]), known)
+            if previous is None and base_registry is not None
+            else None
+        )
+        errors.extend(
+            admission_baseline_errors(
+                admission, previous, base_registry, registry, present=None, known=known, base_reads=seeded
+            )
+        )
+    grandfathered = set(admission["unregistered_reads"]) if admission else set()
+    for path in changed_files:
+        if not relevant_code(path):
+            continue
+        text = source_text(root, path)
+        if text is None:
+            continue
+        for read in extract_file_reads(path, text, known):
+            if read.key not in known and read.key not in grandfathered:
+                errors.append(f"{read.path}:{read.line}: unregistered feature flag: {read.key}")
+    return sorted(set(errors))
+
+
 def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -> tuple[list[str], list[str]]:
     current_date = as_of or datetime.now(timezone.utc).date()
     registry_path = root / REGISTRY_PATH
@@ -367,6 +512,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     rulings = parse_rulings(rulings_path.read_text(encoding="utf-8")) if rulings_path.is_file() else {}
     if root == ROOT.resolve() and not baseline_path.is_file():
         errors.append(f"{BASELINE_PATH}: missing committed baseline")
+    admission = load_admission(root, errors)
     expiry_path = root / SHADOW_EXPIRY_PATH
     if expiry_path.is_file() or shadow_expiry(registry):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
@@ -405,6 +551,9 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     # committed baseline requires a merge-base for its shrink-only contract.
     touched = set(flags)
     removed_baseline_rows: dict[str, Any] = {}
+    base: dict[str, Any] | None = None
+    base_flags: dict[str, Any] | None = None
+    previous_admission: dict[str, Any] | None = None
     try:
         base_sha = git(root, "merge-base", "HEAD", "origin/main").strip()
         base_content = base_file(root, base_sha, REGISTRY_PATH)
@@ -419,6 +568,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         else:
             warnings.append(f"WARNING: registry diff rules and owner backlog gate skipped: {message}")
     else:
+        previous_admission = load_base_admission(root, base_sha, admission, errors)
         check_diff_rules(base, registry, errors)
         check_owner_backlog(base, registry, current_date, errors, warnings)
         old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
@@ -440,10 +590,24 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                 touched.add(key)
     for key in rulings.keys() - flags.keys():
         errors.append(f"{RULINGS_PATH}: unknown flag key {key}")
+    grandfathered_reads: set[str] = set()
+    if admission is not None:
+        grandfathered_reads = set(admission["unregistered_reads"])
+        seeded = (
+            base_read_keys(root, base_sha, grandfathered_reads, known)
+            if previous_admission is None and base is not None
+            else None
+        )
+        errors.extend(admission_errors(registry, admission, base_flags=base_flags, as_of=current_date))
+        errors.extend(
+            admission_baseline_errors(
+                admission, previous_admission, base, registry, present=present, known=known, base_reads=seeded
+            )
+        )
     for read in reads:
         if read.key in retired:
             errors.append(f"{read.path}:{read.line}: retired name reintroduced: {read.key}")
-        elif read.key not in known:
+        elif read.key not in known and read.key not in grandfathered_reads:
             errors.append(f"{read.path}:{read.line}: unregistered feature flag: {read.key}")
     for key in sorted(set(flags) | set(alias_to_key)):
         if key not in present:
@@ -557,7 +721,30 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--skip-render", action="store_true")
     parser.add_argument("--as-of", type=date.fromisoformat, help="YYYY-MM-DD; defaults to today")
+    parser.add_argument("--changed-files", type=Path, help="pre-push tier: newline-separated changed paths")
+    parser.add_argument("--base", help="pre-push tier: the base revision the changed files are measured from")
+    parser.add_argument(
+        "--write-admission-baseline",
+        action="store_true",
+        help=f"regenerate {ADMISSION_BASELINE_PATH}; the merge-base copy still refuses any growth",
+    )
     args = parser.parse_args()
+    if args.write_admission_baseline:
+        write_admission_baseline(args.root.resolve())
+        return 0
+    if args.changed_files is not None:
+        changed = [line.strip() for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line.strip()]
+        try:
+            errors = check_fast(args.root.resolve(), changed, args.base or "origin/main", as_of=args.as_of)
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
+            print(f"feature-flag admission: {error}", file=sys.stderr)
+            return 1
+        for error in errors:
+            print(error, file=sys.stderr)
+        if errors:
+            return 1
+        print("feature-flag admission: OK")
+        return 0
     try:
         errors, warnings = check(args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of)
         sys.stdout.flush()

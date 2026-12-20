@@ -436,7 +436,12 @@ def test_one_time_flags_must_agree_across_both_spend_inputs(modules, tmp_path):
 def test_margin_daily_sums_memo_by_basis_class_not_by_line_name(modules):
     loader = modules.loader
     ddl = loader.MARGIN_DAILY_VIEW.format(
-        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+        p=loader.PROJECT,
+        ds=loader.DATASET,
+        v=loader.MARGIN_BASIS_VERSION,
+        dpm=loader.MARGIN_DAYS_PER_MONTH,
+        switch=loader.PROFIT_BASIS_SWITCH,
+        new_basis=loader.PROFIT_BASIS_VERSION,
     )
     assert "SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd" in ddl
     assert 'gcp_one_time' not in ddl and 'gcp_dev' not in ddl  # flags decide, so no view change
@@ -911,7 +916,12 @@ def test_load_spend_daily_reports_each_replaced_date(modules, tmp_path):
 def test_margin_daily_gaps_dates_holding_pre_option_a_saas_cost_rows(modules):
     loader = modules.loader
     ddl = loader.MARGIN_DAILY_VIEW.format(
-        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+        p=loader.PROJECT,
+        ds=loader.DATASET,
+        v=loader.MARGIN_BASIS_VERSION,
+        dpm=loader.MARGIN_DAYS_PER_MONTH,
+        switch=loader.PROFIT_BASIS_SWITCH,
+        new_basis=loader.PROFIT_BASIS_VERSION,
     )
     guard = (
         "COUNTIF(STARTS_WITH(line, 'saas_')"
@@ -948,7 +958,12 @@ def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypat
 def test_margin_daily_view_is_kept_when_its_definition_is_unchanged(modules, monkeypatch):
     loader = modules.loader
     ddl = loader.MARGIN_DAILY_VIEW.format(
-        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+        p=loader.PROJECT,
+        ds=loader.DATASET,
+        v=loader.MARGIN_BASIS_VERSION,
+        dpm=loader.MARGIN_DAYS_PER_MONTH,
+        switch=loader.PROFIT_BASIS_SWITCH,
+        new_basis=loader.PROFIT_BASIS_VERSION,
     )
     stored = ddl.split('\nAS\n', 1)[1].strip()  # BigQuery stores the body without the DDL wrapper
     queries = []
@@ -1592,7 +1607,12 @@ def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modul
 def test_monthly_software_profit_view_keeps_prior_columns_and_medians_seven_days(modules):
     loader = modules.loader
     ddl = loader.MARGIN_DAILY_VIEW.format(
-        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+        p=loader.PROJECT,
+        ds=loader.DATASET,
+        v=loader.MARGIN_BASIS_VERSION,
+        dpm=loader.MARGIN_DAYS_PER_MONTH,
+        switch=loader.PROFIT_BASIS_SWITCH,
+        new_basis=loader.PROFIT_BASIS_VERSION,
     )
     head = ddl.split('SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd,', 1)[1]
     for column in (

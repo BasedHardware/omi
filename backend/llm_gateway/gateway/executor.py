@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
-from llm_gateway.gateway import conversation_cap
+from llm_gateway.gateway import conversation_cap, flex_admission
 from llm_gateway.gateway.proactivity_budget import current_attempt, execute_budgeted_provider
 from llm_gateway.gateway.accounting import (
     AttemptTrace,
@@ -182,6 +182,9 @@ async def execute_chat_completion(
         reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
         if budget_ms > reserve_ms:
             flex_deadline = deadline_monotonic - reserve_ms / 1000.0
+            # Preserve the pre-expansion summary window and the full Standard deadline.
+            if serving_route.lane_id == V3_SUMMARY_LANE and budget_ms > 110_000 and not flex_admission.gate.allows():
+                flex_deadline -= (budget_ms - 110_000) / 1000.0
 
     first_failure: FailureClass | None = None
     last_error: GatewayError | None = None
@@ -821,6 +824,20 @@ async def _execute_route(
     raise GatewayInvalidRouteConfigError(f'route {route.route_artifact_id} has no provider refs')
 
 
+def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason, rejected: bool) -> None:
+    FLEX_FIRST_TOTAL.labels(lane_id=lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
+    if rejected:
+        flex_admission.gate.fallbacks += 1
+    FLEX_FALLBACK_REASON_TOTAL.labels(
+        lane_id=lane_id,
+        reason=reason_label(ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason),
+    ).inc()
+    if lane_id == 'omi:auto:conv-structure':
+        CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL.labels(
+            reason=reason_label(ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason),
+        ).inc()
+
+
 async def _attempt_provider(
     resolved_route: ResolvedRoute,
     route: RouteArtifact,
@@ -882,12 +899,22 @@ async def _attempt_provider(
     flex_attempts = standard_attempts = 0
     error: GatewayError | None = None
     while standard_attempts < max_attempts:
+        if attempt_trace is not None:
+            # Admission may wait on Redis. Re-evaluate the Flex window afterwards.
+            await conversation_cap.admit(attempt_trace.conversation_budget)
         flex_attempt = legacy_flex and flex_attempts == 0
         if flex_deadline is not None:
-            flex_attempt = (flex_deadline - monotonic()) * 1000 >= BACKGROUND_FLEX_MIN_ATTEMPT_MS
+            flex_attempt = (flex_deadline - monotonic()) * 1000 >= BACKGROUND_FLEX_MIN_ATTEMPT_MS and (
+                route.lane_id in flex_admission.BASELINE or flex_admission.gate.allows()
+            )
+            if not flex_attempt:
+                # Only a confirmed 429 can schedule another scoped attempt.
+                # Admission or remaining slack may have changed during backoff.
+                if flex_attempts:
+                    _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429, True)
+                flex_deadline = None
         if flex_attempt:
             flex_attempts += 1
-            FLEX_FIRST_TOTAL.labels(lane_id=route.lane_id, outcome=FlexFirstOutcome.ATTEMPT.value).inc()
         else:
             standard_attempts += 1
         retry_ordinal = flex_attempts + standard_attempts
@@ -899,14 +926,14 @@ async def _attempt_provider(
                 failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT,
             )
         if flex_attempt:
+            flex_admission.gate.attempts += 1
+            FLEX_FIRST_TOTAL.labels(lane_id=route.lane_id, outcome=FlexFirstOutcome.ATTEMPT.value).inc()
             provider_request['service_tier'] = 'flex'
             timeout_ms = (
                 int((flex_deadline - monotonic()) * 1000)
                 if flex_deadline is not None
                 else flex_first_timeout_ms(route.lane_id, timeout_ms)
             )
-        if attempt_trace is not None:
-            await conversation_cap.admit(attempt_trace.conversation_budget)
         if attempt_trace is not None and attempt_trace.keyed:
             KEYED_PROVIDER_ATTEMPTS_TOTAL.inc()
         try:
@@ -999,17 +1026,7 @@ async def _attempt_provider(
                         else ConvStructureFlexFallbackReason.OTHER
                     )
                 )
-                FLEX_FIRST_TOTAL.labels(lane_id=route.lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
-                FLEX_FALLBACK_REASON_TOTAL.labels(
-                    lane_id=route.lane_id,
-                    reason=reason_label(ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason),
-                ).inc()
-                if route.lane_id == 'omi:auto:conv-structure':
-                    CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL.labels(
-                        reason=reason_label(
-                            ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason
-                        ),
-                    ).inc()
+                _record_flex_fallback(route.lane_id, reason, rejected)
                 continue
             if error.failure_class not in RETRYABLE_PROVIDER_FAILURE_CLASSES:
                 return None, error

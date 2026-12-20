@@ -1588,7 +1588,7 @@ def test_firestore_cut_switches_preserve_operator_next_roll_policy(environment):
         assert not retired.intersection(service.get('secrets', {}))
         assert retired.intersection(service.get('forbidden_env', [])) == (retired if environment == 'prod' else set())
         if environment == 'prod' and name in ('backend-sync', 'backend-integration'):
-            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
+            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'false', 'category': 'ops_kill'}
         else:
             assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in env
 

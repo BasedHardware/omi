@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/bee_audio_key_page.dart';
@@ -396,17 +395,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
-      // Forget is the escape hatch from a band that will not stay connected, so
-      // the screen must always finish even if teardown throws: swallow any error
-      // here so the UI below (clear connected state, leave the page) still runs.
+      // forgetDevice also unmanages the native link. Bounded and caught: a native side that fails
+      // or never answers must not strand Forget Device before the local cleanup below.
       try {
-        await ServiceManager.instance().device.forgetDevice(deviceId);
-      } catch (e) {
-        Logger.debug("DeviceSettings: forgetDevice for $deviceId failed: $e");
+        await ServiceManager.instance().device.forgetDevice(deviceId).timeout(const Duration(seconds: 10));
+      } catch (error) {
+        Logger.debug('Forget device teardown failed: ${error.runtimeType}');
       }
-      try {
-        BleHostApi().unmanageDevice(deviceId);
-      } catch (_) {}
     }
     provider.setIsConnected(false);
     await provider.setConnectedDevice(null);

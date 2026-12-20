@@ -54,6 +54,7 @@ on:
       - '.github/scripts/verify_release_eligibility.py'
       - '.github/scripts/listen_helm_env_overrides.py'
       - '.github/scripts/listen_helm_argv.py'
+      - '.github/checks-manifest.yaml'
       - '.github/workflows/sync_ledger_fence_cutover.yml'
       - '.github/workflows/**'
       - 'scripts/changed-files'
@@ -184,8 +185,14 @@ jobs:
             # (errors) both retry rather than reading as complete.
             git diff --quiet HEAD --
           }
-          for attempt in 1 2 3; do
-            echo "::notice::checkout hydration attempt ${attempt}/3"
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
             # A failed checkout can leave its index lock behind; no git process
             # holds it once the checkout step has ended.
             rm -f .git/index.lock
@@ -199,11 +206,27 @@ jobs:
                && hydrate; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 20
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
             fi
           done
-          echo "::error::checkout still fails after three attempts; see the git error above"
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
       # No setup-python: this job runs only the runner image's python3, which is
       # enough for its stdlib-only planning scripts (ci_preflight_fast.py, the
@@ -358,6 +381,39 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
     steps:
+      # A merge group the queue already dropped (an earlier entry failed, or
+      # the queue rebuilt the group) can never merge, yet its shards still
+      # waited for a runner and ran their whole selection: 1,982 runner-min on
+      # evicted heads in ten hours of 2026-12-18 (SCA-9202), while live groups
+      # queued behind them for runners. Check before any setup and fail fast;
+      # fail-fast then cancels the sibling shards. Only two complete reads,
+      # 15s apart, that both miss the head count as evicted; any read failure
+      # or truncated page runs the shard as before.
+      - name: Stop if the merge group left the queue
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          QUEUE_QUERY: 'query($owner:String!, $name:String!, $branch:String!) { repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { entries(first:100) { nodes { headCommit { oid } } pageInfo { hasNextPage } } } } }'
+          QUEUE_STATE: '.data.repository.mergeQueue.entries as $e | if ($e == null) or $e.pageInfo.hasNextPage then "unknown" elif any($e.nodes[]; .headCommit.oid == $head) then "queued" else "gone" end'
+        run: |
+          branch="${GROUP_BASE_REF#refs/heads/}"
+          for attempt in 1 2; do
+            if ! payload="$(gh api graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F branch="$branch" -f query="$QUEUE_QUERY")"; then
+              echo "Merge queue read failed; running the shard."
+              exit 0
+            fi
+            state="$(jq -r --arg head "$GROUP_HEAD" "$QUEUE_STATE" <<<"$payload")" || state=unknown
+            if [ "$state" != gone ]; then
+              echo "Merge group $GROUP_HEAD is $state; running the shard."
+              exit 0
+            fi
+            if [ "$attempt" = 1 ]; then sleep 15; fi
+          done
+          echo "::error::Merge group $GROUP_HEAD is no longer in the merge queue (evicted or rebuilt); stopping instead of testing a commit that cannot merge."
+          exit 1
+
       - name: Checkout code with history for backend unit test baselines
         if: needs.ci-tier.outputs.unit_history_required == 'true'
         uses: actions/checkout@v7
@@ -562,6 +618,12 @@ jobs:
           # growth, not runner luck. Per-file walls remain in the log as
           # BACKEND-UNIT-FILE-WALL for the diagnosis a breach needs.
           BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
+          # Timing guards (the 1.0s per-test CPU limit and the per-file wall)
+          # fail only where the author can fix them: pull_request runs. On
+          # merge_group, main push and nightly they report the overrun and
+          # pass, so an untouched test on a noisy runner no longer ejects a
+          # group (#29139/#29192, #29138 twice, #29195, #29185 on 2026-12-18/19).
+          BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           # Kill switch for import-graph selection (on unless set to 0/false/off).
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}

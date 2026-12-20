@@ -105,5 +105,24 @@ or historical Helm rollback for this switch.
    the subsequent 24h equal-session CPU, pod and cost readback. No expansion
    is authorized here.
 
+## Live image upgrade and its inverse (SCA-9683)
+
+Omi Control Release runs this under the same lock. It replaces only the relay
+digest. Route, NEG, replicas, edge percentage and every other value stay.
+
+1. Publish the image with `gcp_backend.yml` `listend-image-only` and record
+   the digest, its source SHA (an ancestor of main) and the current Helm
+   revision. Save the running digest and its source SHA for the inverse.
+2. Dispatch **listend-image** with the same pinned fields as the edge modes,
+   `listend_image` set to the new digest and `listend_source_sha` to its source.
+   The job verifies the image's OCI revision, refuses the running digest, and
+   lets Helm apply only a render that differs from the live revision in the
+   image. Pods roll at the chart's 25% surge and unavailability: each old pod
+   stops taking new sockets, drains for up to 120s, and its clients reconnect
+   to a ready pod. The job then waits until every previous pod is gone and
+   every ready pod runs the new digest.
+3. **Inverse:** dispatch **listend-image** again with the previous digest, its
+   source SHA and the new revision. It is the same reviewed path in reverse.
+
 Offline from the repository root with Helm 3, Python 3, PyYAML and jq, run
 `omi-heavy run -- python3 -m unittest discover -s .github/scripts -p 'test_listend*.py'`.

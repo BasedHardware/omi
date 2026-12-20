@@ -141,6 +141,57 @@ func testDiscoverySummary() {
     precondition(summary.byKind["service"] == OmiAccessoryDiscoverySummary.cap)
 }
 
+/// On iOS 26.3 a picked accessory's descriptor comes back empty: it maps by the entry its row was
+/// classified as, and a descriptor that carries any filter is never overridden.
+func testEmptyPickDescriptorMapsByItsFind() {
+    let entries = OmiAccessoryCatalog.entries
+    let omi = entries.first { $0.key == "omi_service" }!
+    let limitless = entries.first { $0.key == "limitless_service" }!
+    let pendantByName = entries.first { $0.key == "limitless_name" }!
+    let pickedId = UUID()
+    typealias Row = OmiAccessoryCatalog.PickedRow
+    let rows = [
+        Row(id: nil, name: "Omi", number: 1, entry: omi),
+        Row(id: nil, name: "Omi", number: 2, entry: omi),
+        Row(id: nil, name: "Pendant", number: 3, entry: limitless),
+    ]
+    let pick = OmiAccessoryCatalog.entry(picked:displayName:rows:)
+    // By the label the sheet showed.
+    precondition(pick(pickedId, "Pendant", rows)?.key == "limitless_service")
+    precondition(pick(pickedId, "Omi #2", rows)?.key == "omi_service")
+    // By the identifier when iOS gave one before setup, over the label.
+    let withId = rows + [Row(id: pickedId, name: "Limitless Pendant · ABCD", number: nil, entry: pendantByName)]
+    precondition(pick(pickedId, "Omi #1", withId)?.key == "limitless_name")
+    // Nothing matches: only rows that agree on one device type decide it.
+    precondition(pick(pickedId, "Renamed", [rows[2]])?.deviceType == "limitless")
+    precondition(pick(pickedId, "Renamed", rows) == nil)
+    precondition(pick(pickedId, "Pendant", []) == nil)
+    precondition(pick(pickedId, "Pendant", [Row(id: nil, name: "Pendant", number: nil, entry: nil)]) == nil)
+    // An unclassified row has a vote: an Omi beside it does not decide what was picked.
+    let unclassified = Row(id: nil, name: "Gadget", number: nil, entry: nil)
+    precondition(pick(pickedId, "Renamed", [rows[0], unclassified]) == nil)
+
+    let empty: [String: Any] = ["bluetoothId": pickedId.uuidString, "name": "Pendant", "state": "authorized"]
+    let filled = OmiAccessoryCatalog.describing(empty, fallback: limitless)
+    precondition(filled["serviceUuid"] as? String == "632DE001-604C-446B-A80F-7963E950F3FB")
+    precondition(filled["companyId"] == nil && filled["bluetoothName"] == nil)
+    precondition(filled["bluetoothId"] as? String == pickedId.uuidString && filled["name"] as? String == "Pendant")
+    let named = OmiAccessoryCatalog.describing(empty, fallback: pendantByName)
+    precondition(named["companyId"] as? Int == 0xFFFF && named["bluetoothName"] as? String == "Pendant")
+    precondition(named["serviceUuid"] == nil)
+    // The filled description maps back through the catalog the way Dart maps it.
+    precondition(OmiAccessoryCatalog.entry(service: nil, company: 0xFFFF, name: "Pendant")?.deviceType == "limitless")
+    // No entry to fall back on: unchanged.
+    precondition(OmiAccessoryCatalog.describing(empty, fallback: nil).count == empty.count)
+    // A populated descriptor is never overridden.
+    for populated: [String: Any] in [
+        ["serviceUuid": "19B10000-E8F2-537E-4F6C-D104768A1214"], ["companyId": 0x005D], ["bluetoothName": "Pendant"],
+    ] {
+        let kept = OmiAccessoryCatalog.describing(populated, fallback: limitless)
+        precondition(kept.count == populated.count && kept["serviceUuid"] as? String == populated["serviceUuid"] as? String)
+    }
+}
+
 @main
 struct OmiAccessoryCatalogTest {
     static func main() {
@@ -149,6 +200,7 @@ struct OmiAccessoryCatalogTest {
         testAdvertisementClassifiesAFind()
         testPlistDeclarations(Array(CommandLine.arguments.dropFirst()))
         testDiscoverySummary()
+        testEmptyPickDescriptorMapsByItsFind()
         print("omi accessory catalog: ok")
     }
 }

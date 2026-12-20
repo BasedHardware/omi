@@ -2,7 +2,8 @@
 """Project the KB margin-basis.json into the job's checked-in rules, deterministically.
 
 Basis 2026-11-28.1 (SCA-5490, David's rulings 2026-11-28 (a)-(i)):
-  in_margin_basis  the line is variable cost (the variable-margin numerator); implies in_all_in
+  in_margin_basis  the line is variable cost (the variable-margin diagnostic's numerator); implies in_all_in.
+                   Margin 50 is the trial-adjusted gross margin on Real Prod COGS, profit basis 2026-12-18.1
   in_all_in        the line is all-in cost
   neither          a memo line (basis_class memo): cost outside both margins, shown for
                    transparency; or a cross-check (basis_class crosscheck), never a cost

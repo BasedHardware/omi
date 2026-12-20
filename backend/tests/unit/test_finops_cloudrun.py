@@ -150,7 +150,7 @@ def test_deploy_workflow_stripe_mount_cannot_fail_a_dev_deploy(cloudrun):
     unprovisioned dev project cannot fail the job deploy during secret
     resolution (Luna r2 P2)."""
     lines = _WORKFLOW.read_text().splitlines()
-    gate = next((i for i, l in enumerate(lines) if '"${{ github.event.inputs.environment }}" == "prod"' in l), None)
+    gate = next((i for i, l in enumerate(lines) if '"$DEPLOY_ENVIRONMENT" == "prod"' in l), None)
     assert gate is not None, "expected an environment == prod gate around the Stripe mount"
     mount = next(
         (i for i, l in enumerate(lines) if "secrets+=" in l and "STRIPE_READ_API_KEY=STRIPE_READ_API_KEY" in l), None

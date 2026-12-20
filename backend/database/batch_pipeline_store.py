@@ -17,6 +17,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
 from config.firestore_read_levers import lever_enabled
+from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
@@ -181,6 +182,10 @@ class FirestoreTransaction:
         return cls(client, namespace, None)._ref('intakes', key)
 
     def _ref(self, table: str, key: str):
+        if table == 'go_custody':
+            return self.client.collection(PRIVACY_COLLECTION).document(key)
+        if table == 'users':
+            return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
             return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -367,7 +372,11 @@ class FirestoreTransaction:
         authorize_buffered_writes(self)
         self._recertify_expired_leases()
         for (table, key), value in self.writes.items():
-            self.transaction.set(self._ref(table, key), value)
+            # The shared privacy document also owns revocation and deletion state.
+            if table == 'go_custody':
+                self.transaction.set(self._ref(table, key), value, merge=True)
+            else:
+                self.transaction.set(self._ref(table, key), value)
         for (table, key), fields in self.patches.items():
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():

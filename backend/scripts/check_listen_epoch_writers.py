@@ -88,6 +88,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
+    'backend/database/apps.py::apply_versioned_app_review': _writer(
+        NOT_LIVE,
+        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
+    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
@@ -346,6 +350,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc (import_jobs.py:51,59)',
     ),
+    'backend/database/import_jobs.py::claim_import_job_for_processing': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/import_jobs.py::reap_stale_import_job_if_stale': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,
         'Takeover: writes a new listen_batch_producer token/phase active/boundary_at on an open in_progress row (listen_batch_reconnect.py:105-119; _open :27-33)',
@@ -484,10 +496,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/users.py::set_user_training_data_opt_in': _writer(
         NOT_LIVE,
         '(1) the users/{uid} doc (users.py:2527-2528)',
-    ),
-    'backend/database/vector_db.py::upsert_memory_vector': _writer(
-        NOT_LIVE,
-        "The 'status' key is Pinecone memory-vector metadata (vector_db.py:494), upserted to Pinecone at :505. No Firestore conversation row is written.",
     ),
     'backend/database/vector_db.py::upsert_memory_vectors_batch': _writer(
         NOT_LIVE,

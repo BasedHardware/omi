@@ -735,9 +735,9 @@ export async function fetchModulateModelled(
 /** The margin meter's newest hourly row (a null margin in the newest row is
  * "no value", never an older row's number) (`omi_finops.margin_meter_hourly`,
  * written by the meter's publisher; the board's read grant is
- * omi-admin-billing-ro dataViewer). It is the live headline for Variable
- * margin (David 2026-11-13): one number from one owner, so the tile and the
- * meter cannot disagree. Read directly, never through the per-day leg store:
+ * omi-admin-billing-ro dataViewer). Legacy rollback only (OMI_TV_COST_SOURCE=legacy):
+ * it was the live headline for Variable margin (David 2026-11-13); ledger mode does not
+ * read it, and the Software profit tile headlines profit basis 2026-12-18.1. Read directly, never through the per-day leg store:
  * the row is hourly. Any failure is null, never a guess. */
 export interface MeterTile {
   /** ISO timestamp of the row's hour. */

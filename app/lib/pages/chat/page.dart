@@ -55,6 +55,21 @@ import 'package:omi/pages/chat/widgets/chat_entrance.dart';
 
 import 'package:omi/ui/ui.dart';
 
+/// Whether a chat 402 may offer plans. A paying reader (or a build the server hides plans from) hit a
+/// limit no purchase lifts, so they never get an upsell. Waits for the first subscription read so a
+/// paying reader is not taken for free, and offers nothing while the plan is still unknown (a failed
+/// read); a known plan is used at once while a refresh runs behind it.
+@visibleForTesting
+Future<bool> chatQuotaUpsellAllowed(UsageProvider usage) async {
+  if (usage.subscription == null) {
+    await usage.fetchSubscription();
+  } else {
+    unawaited(usage.fetchSubscription());
+  }
+  final subscription = usage.subscription;
+  return subscription != null && usage.showSubscriptionUI && !subscription.subscription.plan.isPaid;
+}
+
 class ChatPage extends StatefulWidget {
   final bool isPivotBottom;
   final String? autoMessage;
@@ -897,8 +912,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   Future<void> _showPlansSheetOnQuotaExceeded() async {
     if (!mounted) return;
     final usage = context.read<UsageProvider>();
-    // Refresh subscription data so the plans sheet is up-to-date
-    usage.fetchSubscription();
+    if (!await chatQuotaUpsellAllowed(usage) || !mounted) return;
     if (await PaywallRouter.openVariant(context, source: 'chat_quota_exceeded')) return;
     if (!mounted) return;
     PlatformManager.instance.analytics.paywallOpened(

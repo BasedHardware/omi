@@ -20,6 +20,14 @@ abstract class CustomDeviceConnection extends DeviceConnection {
 
   Map<String, dynamic> parseResponse(List<int> data);
   List<int>? processAudioPacket(List<int> data);
+
+  /// Every audio payload one notification completes, in order. Connectors
+  /// whose frames can straddle or share notifications override this.
+  List<List<int>> processAudioPackets(List<int> data) {
+    final payload = processAudioPacket(data);
+    return payload == null || payload.isEmpty ? const [] : [payload];
+  }
+
   Map<String, dynamic>? parseBatteryResponse(List<int> payload);
 
   final _audioController = StreamController<List<int>>.broadcast();
@@ -64,19 +72,11 @@ abstract class CustomDeviceConnection extends DeviceConnection {
   /// false and calls [startAudioSubscription] itself once it is ready.
   bool get subscribeAudioOnConnect => true;
 
-  /// Turns one audio notification into zero or more payloads for listeners.
-  /// The default wraps [processAudioPacket], which yields at most one.
-  List<List<int>> processAudioFrames(List<int> data) {
-    final payload = processAudioPacket(data);
-    if (payload == null || payload.isEmpty) return const [];
-    return [payload];
-  }
-
   /// Starts listening to the audio characteristic. Safe to call more than once.
   void startAudioSubscription() {
     if (_audioSub != null || _audioController.isClosed) return;
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
-      for (final payload in processAudioFrames(data)) {
+      for (final payload in processAudioPackets(data)) {
         if (payload.isNotEmpty && !_audioController.isClosed) {
           _audioController.add(payload);
         }

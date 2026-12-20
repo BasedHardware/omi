@@ -198,6 +198,7 @@ async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(h
     'branch,expected',
     [
         ('go_missing_target', 'deferred'),
+        ('python_intake_refused', 'deferred'),
         ('go_record_target', 'retry'),
         ('intake_error', 'retry'),
     ],

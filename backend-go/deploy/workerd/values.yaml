@@ -36,3 +36,8 @@ intake:
   summaryInvoker: ""
   # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; binary defaults to 2/pod, <=6 fleet-wide with maxSurge=1).
   vendorConcurrency: ""
+  # GO_BATCH_SESSION_NATIVE_RECORD: "on" admits native_record/wal kinds and runs the promote pass; "" or "off" refuses them (403).
+  # workerd only sees record kinds when Python routes them (GO_BATCH_NATIVE_RECORD_ROUTE + allowlist), so "on" alone changes no traffic.
+  nativeRecord: ""
+  # GO_BATCH_ROUTE_METRICS_ENABLED: "true" emits omi_go_batch_route_* (queue depth, oldest runnable age; ~27 series/pod).
+  routeMetrics: ""

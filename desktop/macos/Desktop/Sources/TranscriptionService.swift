@@ -203,6 +203,10 @@ class TranscriptionService: @unchecked Sendable {
     /// runs on `sendCompletionQueueForTesting`, as URLSession runs it off the sending thread.
     var audioFrameSinkForTesting: ((Data) -> Bool)?
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
+    /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
+    var connectHookForTesting: (() -> Void)?
+    /// Test seam: replaces the exponential reconnect backoff delay.
+    var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
 
   /// Bumped on every socket open. Each send is bound to the generation it went out on,
@@ -615,6 +619,12 @@ class TranscriptionService: @unchecked Sendable {
   // MARK: - Private Methods (Connection)
 
   private func connect() {
+    #if DEBUG
+      if let hook = connectHookForTesting {
+        hook()
+        return
+      }
+    #endif
     // Test hook: simulate the cloud WS being unreachable (reconnects exhausted) to exercise
     // the on-device fallback. Toggle with `defaults write <bundle> forceCloudReconnectFail -bool true`.
     if UserDefaults.standard.bool(forKey: "forceCloudReconnectFail") {
@@ -749,9 +759,7 @@ class TranscriptionService: @unchecked Sendable {
     let delegate = WebSocketConnectionDelegate()
     let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     let task = session.webSocketTask(with: request)
-    webSocketDelegate = delegate
-    urlSession = session
-    webSocketTask = task
+    replaceConnection(session: session, task: task, delegate: delegate)
 
     delegate.onOpen = { [weak self, weak task] in
       guard let self,
@@ -794,6 +802,46 @@ class TranscriptionService: @unchecked Sendable {
       self.cleanupAndReconnect()
     }
   }
+
+  /// Install a new connection attempt. A delegate-backed `URLSession` retains its delegate
+  /// until it is invalidated, so any previous attempt's task and session are cancelled
+  /// and invalidated here rather than overwritten and leaked.
+  private func replaceConnection(
+    session: URLSession, task: URLSessionWebSocketTask, delegate: WebSocketConnectionDelegate
+  ) {
+    webSocketTask?.cancel(with: .goingAway, reason: nil)
+    urlSession?.invalidateAndCancel()
+    webSocketDelegate = delegate
+    urlSession = session
+    webSocketTask = task
+  }
+
+  /// Schedule one reconnect after `delay`. Any reconnect still sleeping is cancelled first so
+  /// overlapping disconnect paths cannot stack connects, and the sleeping task does not keep
+  /// the service alive.
+  private func scheduleReconnect(after backoff: TimeInterval) {
+    reconnectTask?.cancel()
+    #if DEBUG
+      let delay = reconnectDelayOverrideForTesting ?? backoff
+    #else
+      let delay = backoff
+    #endif
+    reconnectTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+      guard !Task.isCancelled, let self, self.shouldReconnect else { return }
+      self.connect()
+    }
+  }
+
+  #if DEBUG
+    var reconnectTaskForTesting: Task<Void, Never>? { reconnectTask }
+
+    func testingReplaceConnection(
+      session: URLSession, task: URLSessionWebSocketTask, delegate: WebSocketConnectionDelegate
+    ) {
+      replaceConnection(session: session, task: task, delegate: delegate)
+    }
+  #endif
 
   func handleWebSocketOpen() {
     guard !isConnected else { return }
@@ -861,11 +909,7 @@ class TranscriptionService: @unchecked Sendable {
       let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)  // Exponential backoff, max 32s
       log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts))")
 
-      reconnectTask = Task {
-        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        guard !Task.isCancelled, self.shouldReconnect else { return }
-        self.connect()
-      }
+      scheduleReconnect(after: delay)
     } else if reconnectAttempts >= maxReconnectAttempts {
       log(
         "TranscriptionService: Max reconnect attempts reached "
@@ -906,11 +950,7 @@ class TranscriptionService: @unchecked Sendable {
     let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)
     log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts), pre-connect failure)")
 
-    reconnectTask = Task {
-      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-      guard !Task.isCancelled, self.shouldReconnect else { return }
-      self.connect()
-    }
+    scheduleReconnect(after: delay)
   }
 
   private func receiveMessage() {

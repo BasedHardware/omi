@@ -254,12 +254,13 @@ def test_partition_ranges_are_disjoint_and_cover_document_id_order():
 
 
 @pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
-def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
+def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog):
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
     client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
 
-    sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
 
     assert sample.units == 17
     counts = [call for call in client.calls if call[0] == 'count']
@@ -277,15 +278,34 @@ def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
     assert all(
         call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
     )
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert [f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1)] == [
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert all(
+        'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
+    )
+    assert all('elapsed_ms=' in message for message in range_messages)
 
 
-def test_partition_failure_discards_partial_total_and_does_not_retry():
+def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagnostics(caplog):
     from database.batch_census_export import CensusOperationError
 
-    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, RuntimeError('private detail')]})
+    class DeadlineError(RuntimeError):
+        def grpc_status_code(self):
+            return SimpleNamespace(name='DEADLINE_EXCEEDED')
 
-    with pytest.raises(CensusOperationError) as caught:
-        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, DeadlineError('private detail')]})
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        with pytest.raises(CensusOperationError) as caught:
+            sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
 
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     counts = [call for call in client.calls if call[0] == 'count']
@@ -293,6 +313,25 @@ def test_partition_failure_discards_partial_total_and_does_not_retry():
     assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
     assert client.transaction_events == ['begin', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert 'range_ordinal=1' in range_messages[0] and 'outcome=ok' in range_messages[0]
+    assert 'range_ordinal=2' in range_messages[1] and 'outcome=ok' in range_messages[1]
+    assert (
+        'range_ordinal=3' in range_messages[2]
+        and 'outcome=error' in range_messages[2]
+        and 'attempted=true' in range_messages[2]
+        and 'status=DEADLINE_EXCEEDED' in range_messages[2]
+    )
+    assert (
+        'range_ordinal=4' in range_messages[3]
+        and 'outcome=skipped' in range_messages[3]
+        and 'attempted=false' in range_messages[3]
+        and 'status=NOT_ATTEMPTED' in range_messages[3]
+    )
+    assert all('private detail' not in message for message in range_messages)
 
 
 def test_commit_failure_rolls_back_after_all_four_ranges():

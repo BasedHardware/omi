@@ -6,7 +6,7 @@
 # This list only shrinks: new offenders fail, and an entry that no longer matches fails until it is deleted.
 # Do not add entries for new tests; inject a fake clock or use a budget >= 0.5 s instead.
 
-tests/routers/test_static_map.py::test_lock_wait_timeout_fails_open_to_an_unlocked_render::_RENDER_WAIT_TIMEOUT_SECONDS=0.06  # TODO(David Zhang): #22767 tiny real-clock budget races a loaded runner; inject a fake clock or use >= 0.5 s
+tests/routers/test_static_map.py::test_lock_wait_timeout_leaves_rendering_to_the_lock_holder::_RENDER_WAIT_TIMEOUT_SECONDS=0.06  # TODO(David Zhang): #22767 tiny real-clock budget races a loaded runner; inject a fake clock or use >= 0.5 s
 tests/unit/test_async_tasks.py::TestDrainTasks.test_drain_timeout_force_cancels._run::timeout=0.1  # TODO(beastoin): #22767 tiny real-clock budget races a loaded runner; inject a fake clock or use >= 0.5 s
 tests/unit/test_async_tasks.py::TestDrainTasksDeadline.test_no_deadline_keeps_legacy_waits._run::timeout=0.05  # TODO(David Zhang): #22767 tiny real-clock budget races a loaded runner; inject a fake clock or use >= 0.5 s
 tests/unit/test_async_tasks.py::TestDrainTasksEdgeCases.test_drain_force_cancel_reports_count._run::timeout=0.1  # TODO(beastoin): #22767 tiny real-clock budget races a loaded runner; inject a fake clock or use >= 0.5 s

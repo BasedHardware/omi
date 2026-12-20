@@ -177,9 +177,12 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         except Exception:
             pass
         return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
-    if code == 'sync_batch_unavailable' and _branch(response) == 'go_missing_target':
+    if code == 'sync_batch_unavailable' and (branch := _branch(response)) in (
+        'go_missing_target',
+        'python_intake_refused',
+    ):
         try:
-            logger.warning('event=cap_hold_admission outcome=deferred code=go_missing_target')
+            logger.warning('event=cap_hold_admission outcome=deferred code=%s', branch)
         except Exception:
             pass
         return HeldAdmission('deferred')

@@ -3,6 +3,7 @@
 import math
 import os
 
+from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_coalescing_protocol import MAX_COMPLETION_MEMBERS
 
 HOLD_SECONDS = 60.0
@@ -32,7 +33,10 @@ def window_seconds(entitlement_class: str, *, backlog: bool) -> float:
 
 
 def enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', '').strip().lower() == 'true'
+    # Refusing Python intake also stops new holds; accepted holds still drain individually.
+    return os.getenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', '').strip().lower() == 'true' and not (
+        python_intake_refused()
+    )
 
 
 def hold_seconds(

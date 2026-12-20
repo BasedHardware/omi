@@ -621,7 +621,8 @@ def test_the_upload_route_hands_the_decision_to_the_admission_thread():
     # One place, on the thread that runs the admission transaction: the route itself gains no branch or hop.
     assert source.count('fresh_class.') == 1 and (
         'await run_blocking( db_executor, fresh_class.admit_served, '
-        'partial(go_engine.attempt_python_admission, admit), store, items, binding,' in source
+        'partial(go_engine.attempt_python_admission, admit, reason=python_reason, refusal_cause=refusal_cause), '
+        'store, items, binding,' in source
     )
     # Vendor route (or an all-silent upload settled at intake), automatic release, repair re-drive,
     # and an upload held to be combined (its age is stale).

@@ -646,7 +646,8 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual([s["color"] for s in steps], [STATUS_BAD, STATUS_GOOD])
         # The definition is on the wall, not in a separate doc.
         for phrase in ("Software profit", "omi_finops.margin_daily", "omi_finops.spend_daily",
-                       "provisioned throughput", "trial_credit_usd_day", "Real Prod COGS",
+                       "provisioned throughput", "organic trial credit plus recognized prepaid terms",
+                       "Margin 50", "profit basis 2026-12-18.1", "old basis 2026-11-28.1", "Real Prod COGS",
                        "saas_product_runtime", "saas_posthog", "Profit / mo", "Gross margin",
                        "always the latest usable ledger day's 7-day figure", "reconciles with margin_daily within $0.01",
                        "7d settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",

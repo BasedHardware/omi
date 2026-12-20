@@ -18,6 +18,7 @@ import listend_edge as edge
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "gcr.io/based-hardware/listend@sha256:" + "c" * 64
+NEXT = "gcr.io/based-hardware/listend@sha256:" + "e" * 64
 CIDR = "10.28.0.0/14"
 VALUES = dict(
     image=IMAGE, upstream="ws://prod-omi-backend-listen:8080", replicaCount=8, edgePercent=0,
@@ -36,8 +37,13 @@ def render(values, *args, env=None):
 @unittest.skipUnless(shutil.which("helm"), "requires Helm")
 class Upgrade(unittest.TestCase):
     def test_both_directions_through_helm_post_renderer(self):
-        for start, mode in enumerate(("listend-edge-one", "listend-edge-zero")):
-            values = VALUES | {"edgePercent": start}
+        cases = [(VALUES | {"edgePercent": start}, mode, IMAGE, VALUES | {"edgePercent": 1 - start})
+                 for start, mode in enumerate(("listend-edge-one", "listend-edge-zero"))]
+        # Image upgrade and its inverse keep the live edge percentage.
+        cases += [(VALUES | {"edgePercent": start}, "listend-image", NEXT, VALUES | {"edgePercent": start, "image": NEXT})
+                  for start in (0, 1)]
+        cases.append((VALUES | {"image": NEXT}, "listend-image", IMAGE, VALUES))
+        for values, mode, image, want in cases:
             original = render(values)
             live = edge.resources(original)
             live["Service"]["spec"]["type"] = "ClusterIP"
@@ -47,7 +53,7 @@ class Upgrade(unittest.TestCase):
                 self.assertNotIn("--install", argv)
                 self.assertIn("--no-hooks", argv)
                 candidate = json.loads(Path(argv[argv.index("-f") + 1]).read_text())
-                self.assertEqual(candidate, values | {"edgePercent": 1 - start})
+                self.assertEqual(candidate, want)
                 with tempfile.TemporaryDirectory() as tmp:
                     fake = Path(tmp) / "helm"
                     fake.write_text('#!/bin/sh\ntest "$1" = status || exit 1\necho \'{"version":7,"info":{"status":"deployed"}}\'\n')
@@ -72,10 +78,13 @@ class Upgrade(unittest.TestCase):
             with patch.object(edge, "revision") as status, patch.object(edge, "route", return_value="map"), \
                     patch.object(edge, "get", side_effect=lambda kind, name: live[kind]), \
                     patch.object(edge, "read", side_effect=[json.dumps(values), original, "ready"]), \
-                    patch.object(edge, "promotion") as gate, patch.object(edge, "run_upgrade", side_effect=upgrade):
-                edge.change(mode, IMAGE, 7)
-                self.assertEqual(gate.call_count, 1 - start)
+                    patch.object(edge, "promotion") as gate, patch.object(edge, "run_upgrade", side_effect=upgrade), \
+                    patch.object(edge, "pod_uids", return_value={"old"}), patch.object(edge, "drained") as drain:
+                edge.change(mode, image, 7)
+                self.assertEqual(gate.call_count, int(mode == "listend-edge-one"))
                 self.assertEqual([c.args for c in status.call_args_list], [(7,), (8,)])
+                self.assertEqual(drain.call_args.args[1:], ({"old"}, image))
+                self.assertEqual(live["Deployment"]["spec"]["template"]["spec"]["containers"][0]["image"], image)
 
     def test_drift_rejected_in_final_render_and_live_objects(self):
         baseline = edge.resources(render(VALUES))
@@ -138,6 +147,27 @@ class Guards(unittest.TestCase):
             with patch.object(edge, "revision"), patch.object(edge, "route"), \
                     patch.object(edge, "read", return_value=json.dumps(VALUES | bad)), self.assertRaises(ValueError):
                 edge.change("listend-edge-one", IMAGE, 7)
+
+    def test_image_mode_requires_a_new_pinned_digest(self):
+        for image, live in ((IMAGE, VALUES), ("gcr.io/based-hardware/listend:latest", VALUES),
+                            (NEXT, VALUES | {"image": "latest"}), (NEXT, VALUES | {"replicaCount": 0})):
+            with self.subTest(image=image), patch.object(edge, "revision"), patch.object(edge, "route"), \
+                    patch.object(edge, "read", return_value=json.dumps(live)), self.assertRaises(ValueError):
+                edge.change("listend-image", image, 7)
+
+    def test_drain_waits_for_previous_pods_then_checks_image(self):
+        pod = dict(metadata=dict(uid="new", labels={}), status=dict(conditions=[dict(type="Ready", status="True")]),
+                   spec=dict(containers=[dict(name="listend", image=NEXT)]))
+        with patch.object(edge, "pod_uids", side_effect=[{"old", "new"}, {"new"}]), \
+                patch.object(edge, "ready_pods", return_value=[pod]), patch.object(edge.time, "sleep") as nap:
+            edge.drained({"app": "listend"}, {"old"}, NEXT)
+            self.assertEqual(nap.call_count, 1)
+        with patch.object(edge, "pod_uids", return_value={"new"}), patch.object(edge, "ready_pods", return_value=[pod]), \
+                self.assertRaisesRegex(ValueError, "target image"):
+            edge.drained({"app": "listend"}, {"old"}, IMAGE)
+        with patch.object(edge, "pod_uids", return_value={"old"}), patch.object(edge.time, "sleep"), \
+                self.assertRaisesRegex(ValueError, "draining"):
+            edge.drained({"app": "listend"}, {"old"}, NEXT, timeout=0)
 
     def test_receiver_and_scrape_must_be_ready(self):
         relay = dict(status=dict(podIP="10.28.1.1"), spec=dict(containers=[

@@ -231,12 +231,20 @@ gateway:
   enabled: true
   name: prod-omi-internal-gateway
 
-# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. Ramp 0 -> 10 -> 100
-# only while prod-omi-batch-pipeline-worker-live-embedding has ready endpoints;
-# 10 moves Cloud Run callers (shared Gateway) only, 100 also moves in-cluster
-# callers. Auto-rollback trigger and readback: the PR for SCA-5987. Rollback: 0.
+# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. 10 moves Cloud
+# Run callers (shared Gateway) only, 100 also moves in-cluster callers.
+# Step 1 (this file): 100 with the live T4 still up. On a live install the chart
+# refuses to raise percent above the live route, or to take the T4 to zero while
+# percent > 0, unless the L4 Service has a ready endpoint in every requiredZones
+# entry (templates/_helpers.tpl). Holding or lowering percent and restoring T4
+# replicas are never gated. Falsifier: /v2/embedding p95 above 150 ms or 5xx
+# above 0.5% for 15 minutes. Rollback: percent 0 (the T4 is serving).
+# Step 2 (a later values change, after 100 holds clean): replicaCount 0 and
+# autoscaling.enabled false; the chart refuses it until the live route is at 100.
+# Rollback from step 2: replicaCount 1, autoscaling.enabled true, percent 0.
 liveEmbeddingL4:
-  percent: 0
+  percent: 100
+  requiredZones: [us-central1-a, us-central1-b, us-central1-c]
   serviceName: prod-omi-batch-pipeline-worker-live-embedding
   servicePort: 8080
   targetPort: embedding

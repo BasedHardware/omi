@@ -182,3 +182,30 @@ def test_planned_ends_without_identity_reduce_arm_coverage():
     counts = dict.fromkeys(accounting.END_OUTCOMES, 0)
     counts.update(ended=94, planned_unclassified=6)
     assert receipt.population(counts) == {'bad': 0, 'total': 94, 'coverage': 0.94}
+
+
+def test_receipt_accepts_daytime_dispatch_and_requires_aligned_evidence():
+    manifest = {
+        'control_sha': 'a' * 40,
+        'image_source_sha': 'b' * 40,
+        'image_digest': 'sha256:' + 'c' * 64,
+        'run_url': 'https://github.com/BasedHardware/omi/actions/runs/123',
+        'helm_revision': 1,
+        'dispatch': '2026-12-18T16:00:00Z',
+        'drain_end': '2026-12-18T16:15:00Z',
+        'start': '2026-12-18T16:05:00Z',
+        'end': '2026-12-18T16:10:00Z',
+        'arms': {'a': 'abc'},
+        'pods': [
+            {
+                'pod': 'prod-omi-backend-listen-abc-123',
+                'backend': 'a',
+                'revision': 'abc',
+                'ready': '2026-12-18T16:00:00Z',
+            }
+        ],
+    }
+    _, bounds, _, _ = receipt.load_manifest(manifest)
+    assert bounds[0] == receipt.instant(manifest['dispatch'])
+    with pytest.raises(ValueError, match='aligned'):
+        receipt.load_manifest({**manifest, 'end': '2026-12-18T16:11:00Z'})

@@ -35,7 +35,8 @@ void main() {
   setUpAll(loadFonts);
 
   testWidgets('a backlog is browsed by day, searched, and picked one recording at a time', (tester) async {
-    final today = DateTime.now();
+    // Search also matches clock times. Keep the day token distinct from every other clip's time.
+    final anchor = DateTime(2026, 12, 15);
     var n = 0;
     Wal clip(DateTime start, int seconds, {bool fromOmi = false}) => Wal(
           timerStart: start.millisecondsSinceEpoch ~/ 1000,
@@ -50,7 +51,7 @@ void main() {
           originalStorage: fromOmi ? WalStorage.flashPage : null,
         );
     DateTime at(int daysAgo, int hour, int minute) =>
-        DateTime(today.year, today.month, today.day - daysAgo, hour, minute);
+        DateTime(anchor.year, anchor.month, anchor.day - daysAgo, hour, minute);
     final meeting = clip(at(1, 15, 45), 4 * 60);
     final sync = _Sync([
       clip(at(0, 8, 10), 75),
@@ -63,6 +64,7 @@ void main() {
     expect(find.text('On-device recordings'), findsOneWidget);
     expect(find.text('Send to cloud'), findsOneWidget, reason: 'nothing is picked for the user');
     expect(find.textContaining('From Omi'), findsWidgets);
+    expect(find.textContaining('26m'), findsOneWidget);
     await captureRenderFrame(tester, '001-mobile-ios-on-device-recordings-picker');
 
     final day = DateFormat.MMMd('en').format(at(1, 15, 45));

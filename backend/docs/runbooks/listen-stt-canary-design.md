@@ -32,7 +32,7 @@ would trip.
 These examples illustrate detection limits. The November 26–29 baseline
 contains real provider-path failures and does not identify live dispatch
 or terminal branch on each session outcome. Keep the lane dark pending the
-Release desk investigation and an off-peak incumbent instrumentation run.
+Release desk investigation and an incumbent instrumentation run.
 
 The provisional socket-close ceiling uses the final five minutes of the
 same window. Exclude planned drain closes, require 25 remaining closes per
@@ -57,7 +57,9 @@ The read-only tools are `python3 -m scripts.listen_canary_preflight`,
 `python3 -m scripts.listen_canary_guard RECEIPT.json`, and
 `python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
 --from-share 0 --to-share 10`, run from `backend/`. The route plan carries
-the snapshot fingerprint and preserves unrelated path matchers.
+the snapshot fingerprint and preserves unrelated path matchers. The preflight
+pools all aligned windows per signal and duration. Missing pairs suppress
+the precision estimate.
 
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
@@ -135,8 +137,8 @@ service keeps removed endpoints for at least 300 s
 to zero. Each pod's preStop then closes its sockets with `1012` over 20 s
 plus 240 s, and the adapter waits at most 420 s. With a shorter LB drain it
 keeps the passive wait for zero sockets. Both slots must expose the exact
-reconnect and stream-error series after the off-peak instrumentation roll
-before peak activation. Release records the 24-hour follow-up reading.
+reconnect and stream-error series after the instrumentation roll
+before activation. Release records the 24-hour follow-up reading.
 
 ## Coordinator-owned STT experiment
 
@@ -244,10 +246,10 @@ flag true. **They do not establish that the image recognizes it.** Coordinator
 must verify that implementation before merge-first deployment. Full enablement
 is a subsequent config PR aligned across chart and runtime overlay.
 
-## Off-peak instrumentation receipt
+## Instrumentation receipt
 
 Release pins the reviewed merge source and admitted digest, then uses the
-approved off-peak Listen Helm path with the existing production gates. Keep
+approved Listen Helm path with the existing production gates. Keep
 slot B at zero for the incumbent instrumentation roll. Record the dispatch
 and drain bounds, the Helm revision, and continuous readiness intervals for
 every serving pod, including the retiring revision. Retain the source records
@@ -270,7 +272,7 @@ seconds for ingestion. The JSON input uses the following fields.
   through the final scrape observation. Each entry contains `pod`, `backend`
   (slot), `revision` (pod-template hash), `ready`, and an optional `retired`
   timestamp. Include retiring pods through the end of their serving interval.
-- Optional `guard_stage` for an off-peak two-arm reading, with the pinned
+- Optional `guard_stage` for a two-arm reading, with the pinned
   `candidate` slot, `share` percentage and the release controller's independent
   `capacity_healthy` boolean. Extract `guard_evidence` from a complete receipt
   and pass it to `python3 -m scripts.listen_canary_guard`.
@@ -304,10 +306,10 @@ evaluates five-minute windows at 15-second cadence from dispatch through drain,
 includes planned reconnects, and uses the same settlement offset for every
 window. Deduplicate the shared socket-end counters by taking the maximum per
 slot, revision and outcome across fresh exporters before differencing. Use
-the same cadence and offset for the subsequent peak comparison.
+the same cadence and offset for the subsequent comparison.
 
 On the first carrier install, a retiring revision without this instrumentation
 leaves the dispatch-through-drain maximum blank. Keep that receipt for
-readiness and stable incumbent evidence. A subsequent approved off-peak roll
+readiness and stable incumbent evidence. A subsequent approved roll
 with both revisions instrumented can supply the comparable fleet maximum.
 The dark lane and protected permission gates remain governed by Release.
