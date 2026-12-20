@@ -1376,6 +1376,10 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-6050 Phase 1 stage 2 (David overnight GO 2026-12-20, ANX event:ev-a9130a8e60ebaa5090ac): 'passes' turns on
+          # only C2/C3 (one ordinary wake per committed pass, named continuations) on the reconcile runtime; C1/C4 stay
+          # off. Read per call. Rollback: remove this line (unset), or 'off' by hand and fold it back.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
