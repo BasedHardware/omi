@@ -44,6 +44,16 @@ func sizeRejection(message string) *DocumentSizeError {
 // GetVersion reads the document and its server-owned last-write timestamp.
 // A zero timestamp means there was no document.
 func (t *Tx) GetVersion(ref Ref, dst any) (time.Time, error) {
+	return t.readVersion(ref, dst, false)
+}
+
+// GetCreationTime reads the document and returns its stable identity across
+// updates. A missing document returns zero, as with GetVersion.
+func (t *Tx) GetCreationTime(ref Ref, dst any) (time.Time, error) {
+	return t.readVersion(ref, dst, true)
+}
+
+func (t *Tx) readVersion(ref Ref, dst any, creation bool) (time.Time, error) {
 	snapshots, err := t.tx.GetAll([]*firestore.DocumentRef{t.store.client.Doc(ref.path)})
 	if status.Code(err) == codes.NotFound {
 		// A failed RPC says nothing about whether this document exists.
@@ -61,6 +71,9 @@ func (t *Tx) GetVersion(ref Ref, dst any) (time.Time, error) {
 	}
 	if err := snapshot.DataTo(dst); err != nil {
 		return time.Time{}, &CallError{Kind: KindRejected, Code: "Undecodable"}
+	}
+	if creation {
+		return snapshot.CreateTime, nil
 	}
 	return snapshot.UpdateTime, nil
 }

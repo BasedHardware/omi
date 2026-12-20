@@ -24,14 +24,14 @@ call this writer belong to the session engine and are not here.
 
 ## Failed erasure and restart
 
-If an upload crosses a tombstone or destructive gate, pushd records the
+When a matching tombstone and audio job authorize cleanup, pushd records the
 exact bucket, path, generation, media route and conversation under
 `custody_erase_owners/{uid}/pending_custody_erases/{hash}`. This server-side
 row survives deletion of the user subtree. Its key covers the bucket, path
 and generation. It contains no audio. No discovery, backfill or migration of
 earlier test rows runs here.
 
-Staging reads the media route. Before publishing a new receipt, Go and
+Staging checks the owner, hold, tombstone, audio job and media route. Before publishing a new receipt, Go and
 Python check both exact generations in the transaction that updates the
 route. A conflicting publisher must retry and refuse an outstanding erase.
 A published receipt prevents staging. Published replay only verifies the
@@ -41,12 +41,15 @@ A row records work. Before DELETE, a separate transaction requires the
 matching conversation tombstone and accepted `conversation_erasure_jobs`
 record. A non-cascade delete can hide a conversation without requesting
 audio erasure. A bare tombstone, deferred hold, unrelated gate or uncertain
-authority leaves work pending. Pushd never borrows another worker's gate.
+authority cannot create work. Pushd never borrows another worker's gate.
 
 The transaction checks the owner, hold and route, then acquires
 `legal_hold_deletion_gates/{uid}` with kind `pushd_audio_erasure` and
-`remote_inflight=true`. It binds the conversation, generation key and job
-acceptance time. Hold placement and cooperating publishers cannot overtake
+`remote_inflight=true`. It binds the conversation, generation key and the job's
+Firestore creation time. Reacceptance updates `accepted_at` in place. Settlement
+removes only the exact pending row and completes its gate, leaving the
+refreshed job untouched. A recreated job has a different creation time.
+Hold placement and cooperating publishers cannot overtake
 this claim. Only successful deletion or confirmed absence of the exact
 generation permits the settlement transaction to recheck authority, release
 the gate and remove the row. A timeout holds the window without a seal or
@@ -55,11 +58,32 @@ ACK. A create collision checks for pending cleanup before reuse.
 A fresh writer can call `RetryErase` on a discovered row. The test supplies
 that call. No automatic consumer runs here. An ambiguous remote result can
 keep the account gate closed indefinitely, including to legal hold placement
-and other deletion work. A concurrent wipe admission or changed acceptance
+and other deletion work. A concurrent wipe admission or replacement job
 can also block settlement. Never clear this gate by age. Keep rollout off
 until the privacy executor can reconcile these cases and every writer uses
 the same authority. Firestore cannot serialize a direct storage mutation or
 an out-of-protocol hold or route write.
+
+### Pending collection budget for review
+
+Bounded M1 emulator counts per attempt for one generation, with the collection
+label separated in the SDK meter. The discovery query used a separate raw
+client and returned one row, counted once below.
+
+| Operation | Pending reads/writes | All reads/writes (media, manifest) |
+| --- | --- | --- |
+| Immediate erase through cut | 3/2 | 30/7, 36/7 |
+| Stalled erase through cut | 2/1 | 23/4, 29/4 |
+| Collection-group discovery | 1/0 | 1/0, 1/0 |
+| Supplied successful retry | 3/1 | 16/3, 16/3 |
+| Stall through recovery | 6/2 | 40/7, 46/7 |
+
+Each fresh regional receipt also reads two pending keys in either language.
+Each duplicate generation check reads one key. Charge additional attempts
+separately, including transaction retries and at least one read per empty
+discovery query. No periodic scan runs. The registry uses 1,000 generation
+attempts per day for planning only. Revisit volume and retries with the cost
+owner before enabling traffic. This budget does not relax the full-path caps.
 
 ## Late completions still require a deletion owner
 

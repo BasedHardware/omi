@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -42,11 +41,10 @@ func (s Store) StageErase(ctx context.Context, uid string, e pushd.CustodyErase,
 		if exists {
 			return nil
 		}
-		signal := s.checkWrite(tx, uid, e.ConversationID)
-		if !errors.Is(signal, ErrConversationDeleted) && !errors.Is(signal, ErrDestructiveOperation) {
-			return ErrAuthority
+		if err = audioAuthority(tx, uid, e); err != nil {
+			return err
 		}
-		if err = unpublished(tx, uid, e); err != nil {
+		if _, err = audioJob(tx, uid, e.ConversationID); err != nil {
 			return err
 		}
 		return tx.Create(ref, e)
@@ -102,11 +100,11 @@ func (s Store) changeErase(ctx context.Context, uid string, e pushd.CustodyErase
 		if err = audioAuthority(tx, uid, e); err != nil {
 			return err
 		}
-		accepted, err := audioJob(tx, uid, e.ConversationID)
+		created, err := audioJob(tx, uid, e.ConversationID)
 		if err != nil {
 			return err
 		}
-		return s.claim(tx, gate, ref, uid, e, accepted, settle)
+		return s.claim(tx, gate, ref, uid, e, created, settle)
 	})
 }
 
@@ -159,18 +157,18 @@ func audioJob(tx *docstore.Tx, uid, cid string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	var row map[string]any
-	exists, err := tx.Get(ref, &row)
+	created, err := tx.GetCreationTime(ref, &row)
 	if err != nil {
 		return time.Time{}, err
 	}
 	accepted, ok := row["accepted_at"].(time.Time)
-	if !exists || !ok || accepted.IsZero() || row["uid"] != uid || row["conversation_id"] != cid {
+	if created.IsZero() || !ok || accepted.IsZero() || row["uid"] != uid || row["conversation_id"] != cid {
 		return time.Time{}, ErrAuthority
 	}
-	return accepted, nil
+	return created, nil
 }
 
-func (s Store) claim(tx *docstore.Tx, gate, ref docstore.Ref, uid string, e pushd.CustodyErase, accepted time.Time, settle bool) error {
+func (s Store) claim(tx *docstore.Tx, gate, ref docstore.Ref, uid string, e pushd.CustodyErase, created time.Time, settle bool) error {
 	var g map[string]any
 	exists, err := tx.Get(gate, &g)
 	if err != nil {
@@ -182,7 +180,7 @@ func (s Store) claim(tx *docstore.Tx, gate, ref docstore.Ref, uid string, e push
 			return ErrAuthority
 		}
 		if g["state"] == "running" || g["remote_inflight"] != nil && g["remote_inflight"] != false {
-			if !ownsErase(g, key, e.ConversationID) || g["erase_accepted_at"] != accepted {
+			if !ownsErase(g, key, e.ConversationID) || g["erase_job_created_at"] != created {
 				return ErrAuthority
 			}
 			if !settle {
@@ -199,7 +197,7 @@ func (s Store) claim(tx *docstore.Tx, gate, ref docstore.Ref, uid string, e push
 	}
 	now := s.Clock.Now()
 	return tx.Set(gate, map[string]any{"uid": uid, "schema_version": gateSchema, "kind": eraseKind, "state": "running", "token": key, "started_at": now,
-		"remote_inflight": true, "remote_inflight_at": now, "remote_target": key, "remote_unit": e.ConversationID, "erase_accepted_at": accepted})
+		"remote_inflight": true, "remote_inflight_at": now, "remote_target": key, "remote_unit": e.ConversationID, "erase_job_created_at": created})
 }
 
 func ownsErase(g map[string]any, key, cid string) bool {

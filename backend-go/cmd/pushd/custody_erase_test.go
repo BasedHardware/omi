@@ -32,6 +32,10 @@ func TestPendingEraseRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			target := pushd.CustodyErase{Bucket: "private", ConversationID: "a", MediaPath: "raw-live/u/a/m.bin", Path: prefix + "/u/a/m.bin", Generation: 123}
+			if err := owner.StageErase(ctx, "u", target, false); !errors.Is(err, pushdowner.ErrAuthority) {
+				t.Fatal("bare tombstone staged work", err)
+			}
+			seedEraseJob(t, b)
 			if err := owner.StageErase(ctx, "u", target, false); err != nil {
 				t.Fatal(err)
 			}
@@ -48,10 +52,6 @@ func TestPendingEraseRestart(t *testing.T) {
 			}
 			var attempts atomic.Int32
 			w := eraseTestWriter(t, b, recovered, &attempts)
-			if err = w.RetryErase(ctx, "u", recovered); !errors.Is(err, pushdowner.ErrAuthority) {
-				t.Fatal("bare tombstone authorized delete", err)
-			}
-			seedEraseJob(t, b)
 			checkEraseBlocks(t, b, w, recovered)
 			if attempts.Load() != 0 {
 				t.Fatal("DELETE while blocked")
