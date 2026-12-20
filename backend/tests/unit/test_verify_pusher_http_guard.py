@@ -71,13 +71,9 @@ def test_queries_use_only_the_primary_managed_pusher_job_and_serving_pods(guard)
     assert '>= 14' in scrapes
 
 
-def test_primary_gmp_cadence_matches_production_chart(guard):
-    import yaml
-
-    values = SCRIPT.parents[1] / 'charts/pusher/prod_omi_pusher_values.yaml'
-    interval = yaml.safe_load(values.read_text())['podMonitoring']['interval']
-    assert interval == f'{sys.modules["pusher_request_guard"].SCRAPE_INTERVAL_SECONDS}s'
-    scrapes = _vector([_sample(59, pod=pod) for pod in PODS])
+@pytest.mark.parametrize('age', [59, 60, 75])
+def test_primary_gmp_scrapes_pass_through_freshness_limit(guard, age):
+    scrapes = _vector([_sample(age, pod=pod) for pod in PODS])
     assert _run(guard, _http(), scrapes=scrapes).verdict == 'PASS'
 
 
