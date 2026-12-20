@@ -440,3 +440,45 @@ def test_info_burst_is_shared_and_high_severities_bypass(monkeypatch, mode):
     monkeypatch.setenv('OMI_LOG_INFO_CAP_ENABLED', 'false')
     logs.configure_logging('backend', stdout=output, stderr=output)
     assert not any(isinstance(item, logs.InfoBurstFilter) for item in logging.getLogger().handlers[0].filters)
+
+
+def test_info_burst_exempts_only_fixed_memory_search_outcomes_when_exhausted():
+    info_cap = logs.InfoBurstFilter(rate=0, burst=1)
+    info_cap.tokens = 0
+
+    for outcome in ('complete', 'truncated'):
+        event = logging.LogRecord(
+            'routers.memory_product',
+            logging.INFO,
+            'memory_product.py',
+            1,
+            'memory search outcome route=/memory/search outcome=%s',
+            (outcome,),
+            None,
+        )
+        assert info_cap.filter(event)
+        assert info_cap.tokens == 0
+
+    ordinary = logging.LogRecord('routers.memory_product', logging.INFO, 'memory_product.py', 2, 'ordinary', (), None)
+    wrong_logger = logging.LogRecord(
+        'routers.other',
+        logging.INFO,
+        'other.py',
+        3,
+        'memory search outcome route=/memory/search outcome=%s',
+        ('complete',),
+        None,
+    )
+    wrong_outcome = logging.LogRecord(
+        'routers.memory_product',
+        logging.INFO,
+        'memory_product.py',
+        4,
+        'memory search outcome route=/memory/search outcome=%s',
+        ('failed',),
+        None,
+    )
+    assert not info_cap.filter(ordinary)
+    assert not info_cap.filter(wrong_logger)
+    assert not info_cap.filter(wrong_outcome)
+    assert info_cap.tokens == 0

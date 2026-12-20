@@ -924,3 +924,93 @@ def test_pinned_manifest_reuses_encoded_body_but_requires_live_generation(
     monkeypatch.setenv('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED', 'true')
     with pytest.raises(NotFound):
         read()
+
+
+def _shift(frames, start):
+    base = frames[0][0]
+    return [(start + (at - base), pcm) for at, pcm in frames]
+
+
+def test_admission_listing_rejects_middle_gapped_pack_without_manifest(remote, monkeypatch, native_opus):
+    # LC-4: a middle gapped pack whose manifest is missing is silently skipped by the
+    # tolerant listing, leaving a hole no unit covers. Admission must refuse instead.
+    wire(remote, monkeypatch)
+    receipts = []
+    for index, frames in enumerate(
+        [
+            [(1000.0, tone(320, 1)), (1000.02, tone(320, 2))],
+            _shift(gapped_frames(), 2000.0),
+            [(3000.0, tone(320, 1)), (3000.02, tone(320, 2))],
+        ]
+    ):
+        monkeypatch.setattr(sys.modules[__name__], 'NAME', f'{CID}/0/0/session/{index}')
+        receipts.append(build_pack(remote, frames)[0])
+    remote.blobs[receipts[1].manifest_path].data = None
+
+    listing = dict(max_count=4096, require_archive=True, source_metadata=True, client=client(remote))
+    chunks = storage.list_audio_chunks(UID, CID, **listing)
+    assert 2000.0 not in {chunk['timestamp'] for chunk in chunks}
+    assert {chunk['timestamp'] for chunk in chunks} >= {1000.0, 3000.0}
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        storage.list_audio_chunks(UID, CID, strict_raw=True, **listing)
+
+
+@pytest.mark.asyncio
+async def test_partial_listing_passes_strict_raw(monkeypatch):
+    from utils.batch_pipeline import record_partial
+
+    calls = []
+
+    def listing(*args, **kwargs):
+        calls.append(kwargs)
+        raise ValueError('raw capture has no unique custody manifest')
+
+    monkeypatch.setattr(record_partial, 'list_audio_chunks', listing)
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        await record_partial.prepare_run(
+            None, {'owner_id': UID, 'conversation_id': CID}, {}, None, None, None, None, 0.0
+        )
+    assert calls[0]['strict_raw'] is True
+    assert calls[0]['require_archive'] is True
+    assert calls[0]['source_metadata'] is True
+
+
+def _refused_listing(start, end, reason='raw capture has no unique custody manifest'):
+    def list_raw(*args, refusals=None, **kwargs):
+        assert 'strict' not in kwargs
+        refusals.append(raw_audio_read._refusal(start, end, reason))
+        return []
+
+    return list_raw
+
+
+def _encoded(start, seconds):
+    return {'timestamp': start, 'span': {'start': start, 'samples': seconds * 16000, 'sample_rate': 16000}}
+
+
+def _strict_listing(list_raw, chunks):
+    return raw_audio_read.raw_chunks_for_listing(
+        None, UID, CID, chunks, enabled=True, require_archive=True, list_raw=list_raw, strict_raw=True
+    )
+
+
+def test_strict_listing_tolerates_a_refused_pack_that_encoded_chunks_cover():
+    # F2: a malformed or manifest-less raw pack fully covered by encoded audio is not needed.
+    assert _strict_listing(_refused_listing(2000.0, 2010.0), [_encoded(1990.0, 30)]) == []
+
+
+def test_strict_listing_raises_when_a_refused_pack_is_partly_uncovered():
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        _strict_listing(_refused_listing(2000.0, 2010.0), [_encoded(2000.0, 5)])
+
+
+def test_strict_listing_tolerates_an_unpositioned_invalid_pack():
+    # No capture bounds: never a placeable source, so it cannot leave a hole.
+    assert (
+        _strict_listing(_refused_listing(None, None, 'uncovered raw capture is invalid'), [_encoded(1990.0, 30)]) == []
+    )
+
+
+def test_strict_listing_raises_for_an_uncovered_invalid_pack():
+    with pytest.raises(ValueError, match='uncovered raw capture is invalid'):
+        _strict_listing(_refused_listing(2000.0, 2010.0, 'uncovered raw capture is invalid'), [])

@@ -34,6 +34,9 @@ from scripts.diff_prod_adapter import (
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
     RECORD_SEAL_RULE,
+    SCHEDULED_FLOOR_OFF_PEAK,
+    SCHEDULED_FLOOR_PEAK,
+    SCHEDULED_FLOOR_RULE,
     compare,
     expected_config,
     hpa_adapter_metric_names,
@@ -149,6 +152,11 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
         command.extend(['--show-only', template])
     if service == 'batch-pipeline-worker':
         command.extend(['--set-string', 'image.digest=sha256:' + 'b' * 64])
+    if service == 'diarizer':
+        # SCA-5987 step 2 stops the live T4 with no HPA; its rollback re-renders this HPA, so check that.
+        prod = yaml.safe_load(values.read_text())
+        assert prod['replicaCount'] == 0 and prod['autoscaling']['enabled'] is False
+        command.extend(['--set', 'replicaCount=1,autoscaling.enabled=true'])
     rendered = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     hpas = [obj for obj in yaml.safe_load_all(rendered) if obj and obj['kind'] == 'HorizontalPodAutoscaler']
     if service == 'parakeet':
@@ -840,3 +848,72 @@ def test_rollback_may_drop_the_gpu_stage_rule_only_while_no_live_hpa_reads_it():
     stage = {'items': [_live_hpa('prod-omi-backend', 'batch', _external_hpa_metric(GPU_STAGE))]}
     errors = rollback_errors(target, live, deployment, apiservices, stage)
     assert any('live HPAs consume' in error and GPU_STAGE in error for error in errors)
+
+
+def test_scheduled_floor_rule_is_pinned_in_both_sources():
+    """SCA-5987: one pinned rule in both sources, anchored on the claimable sampler's
+    own series so a stale fleet reads unavailable (the HPA then holds), never zero."""
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    name = SCHEDULED_FLOOR_RULE['name']['as']
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == name] == [SCHEDULED_FLOOR_RULE]
+    query = SCHEDULED_FLOOR_RULE['metricsQuery']
+    assert 'vector(' not in query and ' or ' not in query
+    assert (SCHEDULED_FLOOR_OFF_PEAK, SCHEDULED_FLOOR_PEAK) == (6, 10)
+
+
+def test_scheduled_floor_promql_follows_the_weekday_window(tmp_path):
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    scope = 'namespace="prod",worker_release="batch"'
+    expr = SCHEDULED_FLOOR_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
+    anchor = f'omi_batch_pipeline_claimable_refreshed_at_seconds{{{scope},pod="one"}}'
+    # promtool time 0 is Thursday 1970-01-01 00:00Z; the anchor is sampled every 5 m for 8 days.
+    expected = {
+        '0h': SCHEDULED_FLOOR_PEAK,  # Thu 00:00Z = Wed 19:00 EST
+        '3h59m': SCHEDULED_FLOOR_PEAK,
+        '4h': SCHEDULED_FLOOR_OFF_PEAK,  # Wed 23:00 EST
+        '7h59m': SCHEDULED_FLOOR_OFF_PEAK,
+        '8h': SCHEDULED_FLOOR_PEAK,  # Thu 03:00 EST
+        '51h': SCHEDULED_FLOOR_PEAK,  # Sat 03:00Z = Fri 22:00 EST
+        '52h': SCHEDULED_FLOOR_OFF_PEAK,  # Sat 04:00Z
+        '60h': SCHEDULED_FLOOR_OFF_PEAK,  # Sat 12:00Z
+        '84h': SCHEDULED_FLOOR_OFF_PEAK,  # Sun 12:00Z
+        '99h': SCHEDULED_FLOOR_OFF_PEAK,  # Mon 03:00Z = Sun 22:00 EST
+        '104h': SCHEDULED_FLOOR_PEAK,  # Mon 08:00Z = Mon 03:00 EST
+    }
+    tests = [
+        {
+            'interval': '5m',
+            'input_series': [{'series': anchor, 'values': '1+0x2400'}],
+            'promql_expr_test': [
+                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{' + scope + '}', 'value': floor}]}
+                for at, floor in expected.items()
+            ],
+        },
+        {
+            'interval': '5m',
+            'input_series': [{'series': anchor, 'values': '1 1 1'}],
+            'promql_expr_test': [{'expr': expr, 'eval_time': '8h', 'exp_samples': []}],  # stale: unavailable
+        },
+    ]
+    fixture = tmp_path / 'scheduled_floor.yaml'
+    fixture.write_text(yaml.safe_dump({'tests': tests}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
+
+
+def test_scheduled_floor_upgrade_rejects_drift_and_rollback_keeps_consumed_rule():
+    live = _live_config()
+    live['externalRules'].append({**copy.deepcopy(SCHEDULED_FLOOR_RULE), 'metricsQuery': 'vector(12)'})
+    with pytest.raises(ValueError, match='scheduled floor'):
+        expected_config(live)
+    name = SCHEDULED_FLOOR_RULE['name']['as']
+    assert name in ROLLBACK_REMOVABLE_RULES
+    target, live, deployment, apiservices = _rollback_target_without(name)
+    assert rollback_errors(target, live, deployment, apiservices, {'items': []}) == []
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    live['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(name))]}
+    assert any('live HPAs consume' in error for error in rollback_errors(target, live, deployment, apiservices, hpas))

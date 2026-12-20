@@ -17,7 +17,7 @@ from database import home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
-from utils.conversations.v3 import metrics as v3_metrics
+from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -102,7 +102,7 @@ from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
-from database import transcript_multipart, transcript_part_retirement, transcript_pointer
+from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
 from database.transcript_pointer import (
@@ -643,6 +643,27 @@ def decode_transcript_segments_verified(uid: str, raw_segments: Any, compressed:
     return _decode_transcript_segments_strict(uid, raw_segments, compressed, require_decryption=True)
 
 
+def end_record_repair(uid: str, row: Mapping[str, Any]) -> dict | None:
+    """Return the marker repair, or None while a marked row lacks readable stored speech."""
+    if not row.get(v3_policy.END_RECORD):
+        return {}
+    try:
+        segments = decode_transcript_segments_blob(
+            uid,
+            row.get('transcript_segments') or [],
+            bool(row.get('transcript_segments_compressed')),
+            require_decryption=True,
+        )
+    except (
+        TranscriptSegmentsDecodeError,
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
+        return None
+    return {v3_policy.END_RECORD: False} if content_units(segments) else None
+
+
 def _decode_public_transcript_segments_bounded(
     uid: str,
     raw_segments: Any,
@@ -826,7 +847,7 @@ def prepare_conversation_for_read(
     if not conversation_data:
         return None
 
-    data = copy.deepcopy(conversation_data)
+    data = conversation_headroom.restore_metadata(conversation_data)
     data.pop('transcription_admission', None)  # Only the current job lookup can supply this wire field.
     # Separate encrypted card data must not leak into hydrated detail or be
     # replayed as stale projection metadata by a logical-state writer.
@@ -1819,6 +1840,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
+        if conversation_headroom.enabled():
+            conversation_headroom.check_owner(transaction, db, uid)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
@@ -1901,6 +1924,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
             _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
             stamped = home_visibility_index.stamp(write_data, existing)
+            if not multipart:
+                conversation_headroom.make_space(transaction, conversation_ref, uid, existing, stamped)
             if masked_writes_enabled():
                 # The row exists in this transaction's read; a masked update of
                 # unchanged authority fields keeps the privacy token (SCA-3508).
@@ -1925,7 +1950,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             transaction, uid, conversation_data['id'], {}, write_data, firestore_client=db
         )
         terminal_settled.stamp({}, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
-        transaction.set(conversation_ref, home_visibility_index.stamp(with_creation_scope_index(write_data)))
+        stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
+        conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
+        transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
     if ledger_stages:
@@ -2106,12 +2133,13 @@ def persist_processing_result_with_lifecycle(
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
         handback = current_handback()
-        if handback is not None:
+        if handback is not None or (not multipart and conversation_headroom.enabled()):
             marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
             if account_deletion_marker_blocks_access(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
+        if handback is not None:
             if (
                 user_ref.collection('deleted_conversations')
                 .document(conversation_data['id'])
@@ -2230,6 +2258,16 @@ def persist_processing_result_with_lifecycle(
             ):
                 write_data.pop(field, None)
 
+        end_repair = {}
+        if existing.get(v3_policy.END_RECORD) and write_data.get('status') == ConversationStatus.completed:
+            end_repair = end_record_repair(uid, existing)
+            if end_repair is None or (
+                'transcript_segments' in write_data
+                and end_record_repair(uid, {**existing, **write_data, v3_policy.END_RECORD: True}) is None
+            ):
+                return declined('summary_transcript_pending', transient=True)
+            write_data.update(end_repair)
+
         # Restoring a legacy review row is an explicit user decision. A
         # processor that started before the restore may still carry the old
         # review/discarded verdict, so preserve the server-owned marker and
@@ -2329,7 +2367,7 @@ def persist_processing_result_with_lifecycle(
                         # clear it atomically with the new success classifier.
                         write_data['finalization_status'] = None
                     updates = claim_conversation_status_in_txn(
-                        existing,
+                        existing | end_repair,
                         expected_status=existing.get('status'),
                         claimed_status=ConversationStatus.completed.value,
                         extra_updates=write_data,
@@ -2374,6 +2412,8 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        if not multipart:
+            conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -2743,6 +2783,8 @@ def get_public_shared_conversation_bounded(
                 'visibility',
                 'deleted',
                 'is_locked',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2768,7 +2810,7 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw):
+    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
         return None
 
     visibility = raw.get('visibility')
@@ -3052,6 +3094,7 @@ def get_conversations_without_photos(
         fields = set(Conversation.model_fields) - {'transcript_segments', 'transcript_segments_compressed'}
         fields.update(
             {
+                v3_policy.END_RECORD,
                 list_transcript.FIELD,
                 list_transcript.SOURCE_VERSION,
                 'home_source_version',
@@ -4653,6 +4696,8 @@ def claim_conversation_status_in_txn(
     """
     if not _conversation_claim_matches(current, expected_status, expected_fields, allow_discarded=allow_discarded):
         return None
+    if claimed_status == ConversationStatus.completed and current.get(v3_policy.END_RECORD):
+        return None
     updates = {'status': claimed_status}
     if extra_updates:
         updates.update(extra_updates)
@@ -4710,8 +4755,11 @@ def claim_conversation_status(
                 uid, current, extra_updates, transcript_corrections=corrections
             )
         family_enabled = terminal_settled.serving(uid)
+        end_repair = end_record_repair(uid, current) if claimed_status == ConversationStatus.completed else {}
+        if end_repair is None:
+            return False
         updates = claim_conversation_status_in_txn(
-            current,
+            current | end_repair,
             expected_status=expected_status.value,
             claimed_status=claimed_status.value,
             extra_updates=bound_updates,
@@ -4730,7 +4778,7 @@ def claim_conversation_status(
             # Preserve the existing relevance metric outside the pure core.
             result = {**current, 'status': claimed_status.value, **(bound_updates or {})}
             stamp_terminal_decision(result, path='lifecycle_terminal')
-        transaction.update(conversation_ref, updates)
+        transaction.update(conversation_ref, updates | end_repair)
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.STATUS_TRANSITION):

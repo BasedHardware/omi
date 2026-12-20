@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from database import conversation_finalization_jobs as jobs_db
@@ -1321,6 +1321,7 @@ async def test_worker_forwards_processing_mode_from_the_durable_job(
         dispatch_generation=1,
         lease_epoch=1,
         trigger=trigger,
+        selfheal_pilot_id=None,
         background_flex_eligible=background_flex_eligible,
         final_attempt=False,
     )
@@ -1397,8 +1398,11 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('preview', [False, True], ids=['no_preview', 'with_preview'])
-async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview):
+@pytest.mark.parametrize('preview,owned', [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize('reason', ['recording_privacy_changed', 'account_deleted'])
+async def test_worker_drops_batch_recording_privacy_refusal_at_registration(
+    monkeypatch, caplog, preview, owned, reason
+):
     row = {
         'id': 'conversation-1',
         'record_lane_owner': 'batch_live_v1',
@@ -1430,11 +1434,21 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
         persisted_finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, conversation))
     )
     monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
-    register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
+    failure = MagicMock()
+    monkeypatch.setattr(persisted_finalizer, 'record_finalization_failure', failure)
+    refusal = BatchPrivacyBlocked(reason)
+    error: Exception = refusal
+    if preview:
+        wrapped = HTTPException(
+            status_code=500, detail=persisted_finalizer.GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+        )
+        wrapped.__cause__ = refusal
+        error = wrapped
+    register = MagicMock(side_effect=error)
     monkeypatch.setattr(persisted_finalizer, 'register_recording', register)
     fanout = MagicMock()
     monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'claim_finalization_fanout', fanout)
-    fenced_completion = MagicMock(return_value=True)
+    fenced_completion = MagicMock(return_value=owned)
     retryable = MagicMock()
     dead_letter = MagicMock()
     monkeypatch.setattr(jobs_db, 'mark_finalization_fenced', fenced_completion)
@@ -1445,11 +1459,17 @@ async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monk
         _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=2
     )
 
-    assert response.status_code == 200
-    assert json.loads(response.body) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
-    assert 'failure=batch_privacy_blocked reason=recording_privacy_changed' in caplog.text
+    failure.assert_not_called()
+    assert 'failure=processing_failed' not in caplog.text
+    if owned:
+        assert response.status_code == 200
+        assert json.loads(bytes(response.body)) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
+        assert f'failure=batch_privacy_blocked reason={reason}' in caplog.text
+    else:
+        assert response.status_code == 409
+        assert json.loads(bytes(response.body)) == {'status': 'completion_conflict'}
     register.assert_called_once()
-    fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_blocked=True)
+    fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_reason=refusal.reason)
     fanout.assert_not_called()
     retryable.assert_not_called()
     dead_letter.assert_not_called()
@@ -1569,7 +1589,8 @@ async def test_pusher_dead_peer_timeout_terminalizes_as_failure(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
+@pytest.mark.parametrize('rollover', [False, True])
+async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch, rollover):
     websocket = _PusherWebSocket()
     claim = MagicMock(return_value={'status': 'claimed', 'lease_epoch': 7, 'attempt_count': 1})
     completed = MagicMock(return_value=True)
@@ -1580,7 +1601,13 @@ async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
     monkeypatch.setattr(pusher_finalization, 'finalize_persisted_conversation', finalizer)
 
     await pusher_finalization.process_conversation_task(
-        'uid-1', 'conversation-1', 'en', websocket, finalization_job_id='job-1', dispatch_generation=3
+        'uid-1',
+        'conversation-1',
+        'en',
+        websocket,
+        finalization_job_id='job-1',
+        dispatch_generation=3,
+        background_rollover=rollover,
     )
 
     claim.assert_called_once_with(
@@ -1597,6 +1624,7 @@ async def test_pusher_claims_the_durable_job_before_finalizing(monkeypatch):
         finalization_job_id='job-1',
         dispatch_generation=3,
         lease_epoch=7,
+        background_structure=rollover,
         final_attempt=False,
     )
     completed.assert_called_once_with('job-1', 3, 7)

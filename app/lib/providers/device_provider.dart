@@ -89,6 +89,24 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   BtDevice? connectedDevice;
   BtDevice? pairedDevice;
 
+  /// The last connection of this run and who was signed in for it.
+  ({String id, String uid})? _connectedFor;
+
+  /// Who was signed in when [pairedDevice] was last read from storage. The saved device is the phone's and outlives
+  /// Sign Out, so a read says nothing about whose it is: it counts only when no account is known to have connected it.
+  String? _loadedFor;
+
+  /// [pairedDevice], only while it is the saved device and the signed-in account's to reconnect.
+  BtDevice? get accountPairedDevice {
+    final id = pairedDevice?.id ?? '';
+    if (id.isEmpty) return null;
+    final saved = SharedPreferencesUtil().savedDeviceOwnership;
+    if (saved == null || saved.id.toUpperCase() != id.toUpperCase()) return null;
+    final connected = _connectedFor?.id == id ? _connectedFor?.uid == saved.uid : null;
+    final offered = connected == true || (saved.paired ?? connected ?? _loadedFor == saved.uid);
+    return offered ? pairedDevice : null;
+  }
+
   /// Whether the app remembers any device, including before [getDeviceInfo] hydrates
   /// [pairedDevice] on the connect path. A cold start with a pendant that never reconnects
   /// still has the persisted pairing in `SharedPreferencesUtil().btDevice`.
@@ -492,6 +510,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     connectedDevice = device;
     pairedDevice = device;
+    if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
     _beginFirstChargeCheck();
     if (isNewConnection) {
       if (_firmwareUpdateDeviceId != null && _firmwareUpdateDeviceId != device.id) {
@@ -664,6 +683,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         pairedDevice = BtDevice.empty();
       } else {
         pairedDevice = SharedPreferencesUtil().btDevice;
+        _loadedFor = SharedPreferencesUtil().uid;
       }
     }
     if (!_isCurrent(generation)) return;
@@ -1322,15 +1342,27 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// migration declined or refused) cannot reconnect at all, so Connect first offers Apple's picker
   /// for it; picking it authorizes the saved identifier and the reconnect below then reaches it
   /// (SCA-6563).
+  ///
+  /// The picker can stay up while the account or the saved device changes, and the service reconnects whatever is
+  /// saved, so the request is dropped unless both are still the ones it was made for.
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    final generation = _sessionGeneration;
+    final request = ++_userReconnects;
+    final prefs = SharedPreferencesUtil();
+    final uid = prefs.uid;
+    final saved = prefs.btDevice;
     updateConnectingStatus(true);
     try {
-      await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
+      await AccessorySetup.instance.authorizeSaved(saved);
+      if (!_isCurrent(generation) || prefs.uid != uid || prefs.btDevice.id != saved.id) return;
       await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
-      updateConnectingStatus(false);
+      // A later session or a newer Connect owns the state now.
+      if (_isCurrent(generation) && request == _userReconnects) updateConnectingStatus(false);
     }
   }
+
+  int _userReconnects = 0;
 
   void setIsConnected(bool value) {
     isConnected = value;

@@ -243,6 +243,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/record_pause_custody.py:collection": {
+    "policy": "storage",
+    "reason": "Paused-capture custody telemetry: one transactional by-id read of lane, close and deletion flags to stamp an exposure marker; never reads transcript or user content and never serves a product read."
+  },
   "backend/database/record_notes_hold.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -618,6 +622,10 @@
   "backend/scripts/repair_recovery_dead_letter_untitled.py:document_path": {
     "policy": "operator",
     "reason": "Explicit offline repair/operator tool; no product read surface."
+  },
+  "backend/scripts/retain_closed_captures.py:collection_group": {
+    "policy": "operator",
+    "reason": "SCA-9909 one-time retention migration. Only projected lifecycle metadata and aggregate counts, with a revision fence on marker-only writes."
   },
   "backend/scripts/scan_wake_word_variants.py:collection": {
     "policy": "operator",
@@ -1127,6 +1135,10 @@
     "policy": "both",
     "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
   },
+  "backend/utils/sync/held_local_replay.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Owner-scoped held replay checks the stored deletion flag before creating a standalone conversation and verifies saved unit IDs before settling a rejoin. Both hidden recordings and completed conversations require these custody checks."
+  },
   "backend/utils/enrichment/held_backlog.py:collection": {
     "policy": "both",
     "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
@@ -1146,5 +1158,17 @@
   "backend/scripts/missing_target_release.py:collection": {
     "policy": "operator",
     "reason": "Operator release of one account's held missing-target units: lists that owner's cards of one placement run (recovery_run_id) by state, and undo or redo sets only their Home flag; never returns conversation content."
+  },
+  "backend/database/device_pairing_state.py:collection": {
+    "policy": "both",
+    "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set; never reads transcript or user content."
+  },
+  "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
+    "policy": "operator",
+    "reason": "Operator mixed daily-summary regeneration script: inspects carried conversation IDs solely to strip pre_pairing_quarantined IDs from preserved recap window metadata; never prints or exposes conversation content."
+  },
+  "backend/utils/screen_frames/writer.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Deletion fence: the screen-frame writer refuses a conversation that is missing, soft-deleted or tombstoned before writing bytes; reads only the deleted field, scoped to its owner."
   }
 }

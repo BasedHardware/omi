@@ -35,7 +35,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan
+from database import guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -2159,7 +2159,12 @@ StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
 
 @cache_writer('subscription_cache')
 def update_user_subscription(
-    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+    uid: str,
+    subscription_data: dict,
+    *,
+    expected_stripe_grace: Subscription | None = None,
+    checkout_token: str | None = None,
+    checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
@@ -2210,16 +2215,23 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None:
+        if not feature_enabled and guard is None and checkout_token is None:
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if checkout_token:
+                fields.append(stripe_checkout.FIELD)
             if feature_enabled:
                 fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
             data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            checkout_patch = {}
+            if checkout_token:
+                stripe_checkout.require_owner(data, checkout_token)
+                if checkout_customer:
+                    checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, stored)) is not None:
                 return refusal
@@ -2246,7 +2258,13 @@ def update_user_subscription(
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
             transaction.update(
                 user_ref,
-                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+                {
+                    'subscription': subscription_data_to_store,
+                    **paid_patch,
+                    **trialing_patch,
+                    **pending_patch,
+                    **checkout_patch,
+                },
             )
             return 'applied' if guard is not None else None
 

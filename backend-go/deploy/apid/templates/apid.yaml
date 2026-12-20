@@ -66,6 +66,8 @@
 {{- end }}
 {{- $extraNames = append $extraNames .name }}
 {{- end }}
+{{- /* APID_LOG_SUCCESS_REQUESTS=on restores the success request lines (SCA-3664). */}}
+{{- $envNames = append $envNames "APID_LOG_SUCCESS_REQUESTS" }}
 {{- range $canary.env }}
 {{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
 {{- fail (printf "canary.env entries are {name, value} with a string value and name in %s" (join ", " $envNames)) }}
@@ -194,6 +196,9 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- if $migration }}
       volumes:
         - name: migration-routes

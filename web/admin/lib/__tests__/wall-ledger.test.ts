@@ -21,7 +21,6 @@ import {
   ledgerThrough,
   ledgerSoftwareProfitByDay,
   ledgerVariableMargin,
-  softwareProfitMetrics,
   tvCostSource,
   usableLedger,
 } from "../wall-ledger";
@@ -339,6 +338,44 @@ describe("ledger → TV groups", () => {
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
   });
 
+  it("itemizes excluded spend without changing the stack, API cost or profit", () => {
+    const day = "2026-12-16";
+    const l = ledger(7, day);
+    for (const margin of l.margin) {
+      margin.trialCreditUsdDay = 50;
+      margin.prepaidBasisMonthlySoftwareProfitUsd7d = 1234.5;
+      margin.prepaidBasisGrossMarginPct7d = 40;
+      margin.profitHeadlineBasisVersion = "2026-12-18.1";
+    }
+    const [before] = ledgerCostFrame(l, 1);
+    expect(before).toMatchObject({
+      replicateMemo: null,
+      xaiMemo: null,
+      anthropicSeatsMemo: null,
+      codingPlansMemo: null,
+    });
+    const profit = ledgerSoftwareProfitByDay(l);
+    expect(profit.get(day)).toBe(1234.5);
+    l.lines.push(
+      line(day, "replicate", 78.19, "memo"),
+      line(day, "xai", 0, "memo"),
+      line(day, "saas_anthropic_seats", 0, "memo"),
+      { ...line(day, "saas_coding_plans", 1.92, "memo"), status: "estimated" }
+    );
+    l.margin[6].memoUsd = 130.11;
+    expect(ledgerCostFrame(l, 1)).toEqual([
+      {
+        ...before,
+        memoTotal: 130.11,
+        replicateMemo: 78.19,
+        xaiMemo: 0,
+        anthropicSeatsMemo: 0,
+        codingPlansMemo: 1.92,
+      },
+    ]);
+    expect(ledgerSoftwareProfitByDay(l)).toEqual(profit);
+  });
+
   it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
     const l = ledger(2);
     const [d0] = days(2);
@@ -492,11 +529,13 @@ describe("ledger variable margin", () => {
     expect(m.source).toBe("7d settled · Nov 26");
   });
 
-  it("carries profit basis 2026-12-18.1 beside the headline, as the view computed it", () => {
+  it("never headlines a row the view does not name on profit basis 2026-12-18.1", () => {
     const l = ledger(9);
     const last = days(9)[8];
     l.margin[8] = {
       ...l.margin[8],
+      monthlySoftwareProfitUsd7d: -10459.03,
+      trialAdjustedGrossMarginPct7d: -9.5,
       prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
       prepaidBasisGrossMarginPct7d: 4.712,
       profitHeadlineBasisVersion: "2026-11-28.1",
@@ -504,77 +543,80 @@ describe("ledger variable margin", () => {
     const m = ledgerVariableMargin(l, opts);
     expect(m.headlineDay).toBe(last);
     expect(m.rows.at(-1)).toMatchObject({
+      profitPerMonth: null,
+      grossMarginPct: null,
       profitPerMonthPrepaidBasis: 5965,
       grossMarginPctPrepaidBasis: 4.7,
-      profitPerMonthSide: 5965,
-      grossMarginPctSide: 4.7,
-      profitHeadlineBasis: "2026-11-28.1",
-      profitSideBasis: "2026-12-18.1",
+      profitHeadlineBasis: null,
     });
-    expect(m.source).toBe("7d settled · Nov 26 · 12-18.1 basis $6.0K/mo 4.7%");
+    expect(m.source).toBe("7d settled · Nov 26");
     // A view that predates the columns leaves the new basis empty, never $0.
     expect(m.rows.at(-2)).toMatchObject({
       profitPerMonthPrepaidBasis: null,
       grossMarginPctPrepaidBasis: null,
     });
-    expect(m.status).toContain("profit basis 2026-12-18.1");
+    expect(m.status).toContain(
+      "software profit unavailable (profit basis 2026-12-18.1)"
+    );
+    expect(m.status).not.toContain("10459");
   });
 
-  it("puts basis 2026-12-18.1 on the tile once the view names it the headline", () => {
+  it("puts basis 2026-12-18.1 on the tile once the view names it, and nothing of the old basis", () => {
     const l = ledger(9);
     l.margin[8] = {
       ...l.margin[8],
       monthlySoftwareProfitUsd7d: -10459.03,
       trialAdjustedGrossMarginPct7d: -9.5,
-    };
-    const before = ledgerVariableMargin(l, opts).rows.at(-1)!;
-    l.margin[8] = {
-      ...l.margin[8],
+      monthlySoftwareProfitMedianUsd7d: -10000,
+      trialAdjustedGrossMarginMedianPct7d: -9,
       prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
       prepaidBasisGrossMarginPct7d: 4.712,
       profitHeadlineBasisVersion: "2026-12-18.1",
     };
     const m = ledgerVariableMargin(l, opts);
-    expect(m.rows.at(-1)).toMatchObject({
+    const row = m.rows.at(-1)!;
+    expect(row).toMatchObject({
       profitPerMonth: 5965,
       grossMarginPct: 4.7,
-      profitPerMonthSide: before.profitPerMonth,
-      grossMarginPctSide: before.grossMarginPct,
       profitHeadlineBasis: "2026-12-18.1",
-      profitSideBasis: "2026-11-28.1",
     });
-    expect(before.profitPerMonth).toBe(-10459);
-    // David Zhang 2026-12-19: the previous basis is labelled "old basis" beside the headline.
-    expect(m.source).toBe("7d settled · Nov 26 · old basis -$10.5K/mo -9.5%");
+    // David Zhang 2026-12-20: no surface shows the old profit basis, not even labelled.
+    expect(m.source).toBe("7d settled · Nov 26");
     expect(m.status).toContain(
-      "Margin 50: trial-adjusted gross margin, 7-day, headline profit basis 2026-12-18.1, target ≥ 50%"
+      "Margin 50: trial-adjusted gross margin, 7-day, profit basis 2026-12-18.1, target ≥ 50%"
     );
-    // Panel F5: the status clause leads with the headline basis's figures.
     expect(m.status).toContain(
-      "software profit $5965/mo, gross margin 4.7% (headline profit basis 2026-12-18.1); old basis 2026-11-28.1 $-10459/mo, gross margin -9.5%"
+      "software profit $5965/mo, gross margin 4.7% (profit basis 2026-12-18.1)"
     );
-    // Panel F1: old-basis medians never sit beside new-basis headlines.
-    expect(m.rows.at(-1)).toMatchObject({
-      profitMedianPerMonth: null,
-      grossMarginMedianPct: null,
-    });
+    const shown = JSON.stringify([m.source, m.status, m.rows]);
+    expect(shown).not.toMatch(/old basis|10459|-10000|-9\.5\b/);
   });
 
-  it("keeps the previous basis on the tile when the switched view has no 7-day new-basis figures", () => {
+  it("shows the tile unavailable, never the old basis, when the 7-day new-basis figures are missing", () => {
     const l = ledger(9);
-    l.margin[8] = {
-      ...l.margin[8],
-      monthlySoftwareProfitUsd7d: -10459.03,
-      trialAdjustedGrossMarginPct7d: -9.5,
-      prepaidBasisMonthlySoftwareProfitUsd7d: null,
-      prepaidBasisGrossMarginPct7d: null,
-      profitHeadlineBasisVersion: "2026-12-18.1",
-    };
-    expect(ledgerVariableMargin(l, opts).rows.at(-1)).toMatchObject({
-      profitPerMonth: -10459,
-      grossMarginPct: -9.5,
-      profitHeadlineBasis: "2026-11-28.1",
-    });
+    for (const version of ["2026-12-18.1", null]) {
+      l.margin[8] = {
+        ...l.margin[8],
+        monthlySoftwareProfitUsd7d: -10459.03,
+        trialAdjustedGrossMarginPct7d: -9.5,
+        prepaidBasisMonthlySoftwareProfitUsd7d: null,
+        prepaidBasisGrossMarginPct7d: null,
+        profitHeadlineBasisVersion: version,
+      };
+      const m = ledgerVariableMargin(l, opts);
+      expect(m.rows.at(-1)).toMatchObject({
+        profitPerMonth: null,
+        grossMarginPct: null,
+        profitHeadlineBasis: null,
+      });
+      expect(m.source).toBe("7d settled · Nov 26");
+      expect(m.status).toContain(
+        "software profit unavailable (profit basis 2026-12-18.1)"
+      );
+      expect(JSON.stringify([m.source, m.status, m.rows])).not.toMatch(
+        /old basis|10459/
+      );
+    }
   });
 
   it("falls back to the previous usable day, dated, when the newest has no 7-day value", () => {
@@ -1223,22 +1265,9 @@ describe("monthly software profit, trial-adjusted", () => {
     };
   }
 
-  it("computes Real Prod COGS and the 7-day profit when the view columns are null", () => {
+  it("stacks Real Prod COGS and never re-derives profit when the view has no 2026-12-18.1 figures", () => {
     const l = profitLedger();
-    const metrics = softwareProfitMetrics(l);
-    const last = metrics.get("2026-11-26")!;
     // in-all-in 100 + Product SaaS 10 + PostHog 5. PT and the cross-check stay out.
-    expect(last.realProdCogsUsd).toBeCloseTo(115, 6);
-    expect(last.realProdCogsUsd7d).toBeCloseTo(115, 6);
-    // (250 − 115) × 30.44
-    expect(last.monthlySoftwareProfitUsd).toBeCloseTo(4109.4, 6);
-    expect(last.monthlySoftwareProfitUsd7d).toBeCloseTo(4109.4, 6);
-    expect(last.monthlySoftwareProfitMedianUsd7d).toBeCloseTo(4109.4, 6);
-    // 100 × (1 − 115 / 250)
-    expect(last.trialAdjustedGrossMarginPct).toBeCloseTo(54, 6);
-    expect(last.trialAdjustedGrossMarginPct7d).toBeCloseTo(54, 6);
-    expect(last.trialAdjustedGrossMarginMedianPct7d).toBeCloseTo(54, 6);
-
     const rows = ledgerCostFrame(l, 7);
     expect(rows.at(-1)).toMatchObject({
       gap: null,
@@ -1248,32 +1277,52 @@ describe("monthly software profit, trial-adjusted", () => {
       revenuePerDay: 200,
       trialAdjustedRevenuePerDay: 250,
     });
-    const tile = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
-    expect(tile.rows.at(-1)).toMatchObject({
-      profitPerMonth: 4109,
-      grossMarginPct: 54,
+    // The old basis's view columns are data only: never the tile or the health stat.
+    const old = profitLedger(7, {
+      monthlySoftwareProfitUsd7d: 999,
+      trialAdjustedGrossMarginPct7d: 54,
     });
+    for (const ledger of [l, old]) {
+      const tile = ledgerVariableMargin(ledger, { days: 60, targetPct: 50 });
+      expect(tile.rows.at(-1)).toMatchObject({
+        profitPerMonth: null,
+        grossMarginPct: null,
+      });
+      const headline = headlineFrames(
+        { ledger },
+        null,
+        new Date("2026-11-28T12:00:00Z")
+      );
+      expect(headline.softwareProfit).toEqual([
+        { date: "2026-11-27T00:00:00Z", value: null },
+      ]);
+      expect(
+        Array.from(ledgerSoftwareProfitByDay(ledger).values()).every(
+          (v) => v == null
+        )
+      ).toBe(true);
+    }
+  });
+
+  it("keeps Sw profit/mo on the tile's day: — when that day lacks 2026-12-18.1, never an older day's figure", () => {
+    const l = profitLedger(8);
+    l.margin[6] = {
+      ...l.margin[6],
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    const tile = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
+    expect(tile.headlineDay).toBe("2026-11-26");
+    expect(tile.rows.at(-1)?.profitPerMonth).toBeNull();
     const headline = headlineFrames(
       { ledger: l },
       null,
       new Date("2026-11-28T12:00:00Z")
     );
-    expect(headline.softwareProfit.at(-1)).toMatchObject({
-      date: "2026-11-26T00:00:00Z",
-      value: expect.closeTo(4109.4, 6),
-    });
-    expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBeCloseTo(
-      4109.4,
-      6
-    );
-  });
-
-  it("keeps a view column when the view has already published it", () => {
-    const l = profitLedger(7, { monthlySoftwareProfitUsd7d: 999 });
-    expect(
-      softwareProfitMetrics(l).get("2026-11-26")?.monthlySoftwareProfitUsd7d
-    ).toBe(999);
-    expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(999);
+    expect(headline.softwareProfit).toEqual([
+      { date: "2026-11-27T00:00:00Z", value: null },
+    ]);
   });
 
   it("puts the headline basis the view names on the Sw profit/mo health stat", () => {
@@ -1284,25 +1333,5 @@ describe("monthly software profit, trial-adjusted", () => {
       profitHeadlineBasisVersion: "2026-12-18.1",
     });
     expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(5964.65);
-  });
-
-  it("leaves the 7-day profit null when one day in the window has no trial credit", () => {
-    const l = profitLedger(8);
-    l.margin[7] = marginDay("2026-11-26", {
-      variableUsd: 80,
-      allInUsd: 100,
-      revenueDayUsd: 200,
-      trialCreditUsdDay: null,
-    });
-    const last = softwareProfitMetrics(l).get("2026-11-26")!;
-    expect(last.monthlySoftwareProfitUsd).toBeNull();
-    expect(last.monthlySoftwareProfitUsd7d).toBeNull();
-    expect(last.trialAdjustedGrossMarginPct7d).toBeNull();
-    // The day before still has a complete window of its own.
-    expect(
-      softwareProfitMetrics(l).get("2026-11-25")?.monthlySoftwareProfitUsd7d
-    ).toBeCloseTo(4109.4, 6);
-    const tile = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
-    expect(tile.rows.at(-1)?.profitPerMonth).toBeNull();
   });
 });

@@ -47,6 +47,7 @@ from database.legal_holds import external_write_fence
 from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import (
     ListReadBudget,
@@ -434,6 +435,10 @@ _MEMORY_LIST_INDEX_FIELDS = (
     'invalid_at',
     'visibility',
     'capture_device_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'hidden',
+    'suppressed',
 )
 _MEMORY_LIST_CANDIDATE_WINDOW_MAX = 5000
 # Cap for the scoring_desc visible-page scan. Covers skip+page plus slack for
@@ -1231,7 +1236,23 @@ def get_memory(
     snapshot = budgeted_document_get(memory_ref, budget)
     raw: object = snapshot.to_dict()
     memory_data: Optional[Dict[str, Any]] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
+    if memory_data is not None and (
+        is_pre_pairing_quarantined(memory_data)
+        or memory_data.get('hidden') is True
+        or memory_data.get('suppressed') is True
+    ):
+        return None
     return memory_data
+
+
+def _is_hidden_memory_dict(memory_data: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(memory_data, dict):
+        return False
+    return (
+        is_pre_pairing_quarantined(memory_data)
+        or memory_data.get('hidden') is True
+        or memory_data.get('suppressed') is True
+    )
 
 
 HISTORICAL_SEARCH_WINDOW = 32
@@ -1244,7 +1265,7 @@ def recent_search_memories(uid: str, *, budget: Optional[ListReadBudget], firest
     rows = budgeted_stream_list(query, budget)
     if not rows and budget is not None and not budget.strict_documents:
         budget.charge(1)
-    return [{**_typed_doc(row), 'id': row.id} for row in rows]
+    return [{**payload, 'id': row.id} for row in rows if not _is_hidden_memory_dict((payload := _typed_doc(row)))]
 
 
 def get_memories_by_ids(
@@ -1271,8 +1292,11 @@ def get_memories_by_ids(
         memories: List[Dict[str, Any]] = []
         for doc in docs:
             if doc.exists:
-                memory_data = _prepare_memory_for_read(_typed_doc(doc), uid)
-                if memory_data:
+                raw_doc = _typed_doc(doc)
+                if _is_hidden_memory_dict(raw_doc):
+                    continue
+                memory_data = _prepare_memory_for_read(raw_doc, uid)
+                if memory_data and not _is_hidden_memory_dict(memory_data):
                     memories.append(memory_data)
         return memories
 

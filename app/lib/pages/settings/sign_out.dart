@@ -19,11 +19,13 @@ import 'package:omi/utils/wal_file_manager.dart';
 ///
 /// Keep this list to device pairing, device behaviour and display preferences. Never add
 /// credentials (auth tokens, OTA Wi-Fi password) or account data. The local
-/// pendant question receipts are opaque digests that prevent repeat prompts.
+/// pendant question receipts are opaque digests that prevent repeat prompts; the
+/// paired device receipts are digests that tell an owner's return from the next account.
 const Set<String> kPreferencesKeptOnSignOut = {
   // Paired device
   'btDevice',
   'btDevices',
+  SharedPreferencesUtil.pairedDeviceReceiptsKey,
   'deviceName',
   'deviceIsV2',
   'deviceSupportsMultiFileSync',
@@ -57,7 +59,10 @@ const Set<String> kPreferencesKeptOnSignOut = {
 };
 
 /// Clears the preferences store except [kPreferencesKeptOnSignOut] (see there).
-Future<void> clearPreferencesForSignOut() => SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
+Future<void> clearPreferencesForSignOut() async {
+  await SharedPreferencesUtil().keepPairedDeviceReceipts();
+  await SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
+}
 
 /// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
 /// the auth screen. The message says what happens: sign in again; the paired device and app

@@ -227,6 +227,8 @@ worker:
   liveAdmissionEnabled: false
   workerSilenceDispositionEnabled: false
   workerValidationDispositionEnabled: true
+  # Ship-on INFO-to-stdout logging (SCA-3664); false restores basicConfig on stderr.
+  splitLoggingEnabled: true
   # Ship-on speech-only diarization; false restores full-unit diarization.
   diarizeSpeechOnlyEnabled: true
   # Default off until a paired run on the prod pyannote revision qualifies it
@@ -311,6 +313,11 @@ autoscaling:
   # it must not hold replicas either. Needs the adapter's
   # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
   claimableExcludesDeep: false
+  # SCA-5987: a third HPA signal, the adapter's time-of-day replica floor
+  # (omi_batch_pipeline_scheduled_floor_replicas, read with target 1). It holds
+  # weekday capacity before the peak, because an L4 released at night may not come
+  # back during a stockout. The schedule lives in the adapter rule. HPA-only switch.
+  scheduledFloor: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model
@@ -348,7 +355,7 @@ cpuCanary:
   replicas: 1
   # Request and limit alike; fixed at "3" (the name and label say cpu3).
   cpu: "3"
-  # Required when enabled, e.g. 5 when the primary floor is 6.
+  # Required when enabled, e.g. 2 when the primary floor is 3.
   mainReplicasWhenEnabled: null
 # SCA-5987 live speaker embedding on the batch L4s. When on, every primary
 # worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)

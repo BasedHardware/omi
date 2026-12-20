@@ -1375,7 +1375,7 @@ class AuthService {
   /// Called by AppDelegate when the app receives an OAuth callback URL
   @MainActor
   func handleOAuthCallback(url: URL) {
-    NSLog("OMI AUTH: Received OAuth callback: %@", url.absoluteString)
+    NSLog("OMI AUTH: Received OAuth callback: %@", Self.safeURLLog(url))
 
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
       NSLog("OMI AUTH: Failed to parse callback URL")
@@ -2134,6 +2134,32 @@ class AuthService {
     let localId: String
   }
 
+  /// Connector grants stored once per Mac, not per uid. Sign-out deletes them so the
+  /// next account on this install cannot export into the previous user's workspace.
+  nonisolated static func clearMachineWideConnectorGrants() {
+    NotionMCPConnector.shared.disconnect()
+  }
+
+  /// Scheme, host and path only. An OAuth callback's query carries the code and state,
+  /// so a full URL must never reach the unified log.
+  nonisolated static func safeURLLog(_ url: URL) -> String {
+    var components = URLComponents()
+    components.scheme = url.scheme
+    components.host = url.host
+    components.path = url.path
+    return components.string ?? (url.scheme.map { "\($0)://" } ?? "<url>")
+  }
+
+  /// Which token fields a Firebase response lacks, for a parse-failure log line that
+  /// never carries the body (a partial body can still hold a live token).
+  nonisolated static func firebaseParseFailureSummary(_ data: Data) -> String {
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return "not_json bytes=\(data.count)"
+    }
+    let missing = ["idToken", "refreshToken", "localId"].filter { !(json[$0] is String) }
+    return "missing=\(missing.isEmpty ? "none" : missing.joined(separator: ","))"
+  }
+
   nonisolated static func decodeFirebaseTokenResult(
     from data: Data,
     requireLocalId: Bool = false
@@ -2203,7 +2229,7 @@ class AuthService {
       }
       return tokens
     } catch {
-      NSLog("OMI AUTH: Failed to parse Firebase response: %@", String(data: data, encoding: .utf8) ?? "nil")
+      NSLog("OMI AUTH: Failed to parse Firebase response: %@", Self.firebaseParseFailureSummary(data))
       throw error
     }
   }
@@ -2530,6 +2556,7 @@ class AuthService {
     sessionCoordinator.resetAfterNuclearSignOut()
     CredentialHealthManager.shared.reset()
     APIKeyService.shared.clear()
+    Self.clearMachineWideConnectorGrants()
     ChatDraftStore.shared.clearAll(ownerID: signingOutUserID)
 
     // Stop trial polling and reset banner state for this user session

@@ -35,10 +35,9 @@ from utils.llm.action_item_normalization import normalize_action_item_due_dates
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
-# A background summary may wait out the gateway's whole Flex budget (SUMMARY_FLEX_MAX_SECONDS), as outline does.
+# Only a leased background summary can use the longer transport and gateway window.
 BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS = 115
-# llm_gateway BACKGROUND_FLEX_MAX_BUDGET_MS; a larger budget is ignored there.
-SUMMARY_FLEX_MAX_SECONDS = 110
+SUMMARY_FLEX_MAX_SECONDS = 147  # 105 Flex + 42 Standard
 # Gateway transport left inside the pass after the summary's Flex budget.
 SUMMARY_FLEX_PASS_RESERVE_SECONDS = 5
 # Leave room to commit even under Firestore's 20-second transaction lock deadline.
@@ -105,7 +104,25 @@ class SectionEvents(BaseCallbackHandler):
 def notes_mode(uid, *, foreground=False, emit=None, backfilled=False, background_lease=None):
     token = _notes_mode.set((uid, foreground, emit, backfilled, background_lease))
     try:
-        yield
+        deadline = pass_budget.deadline()
+        if (
+            foreground
+            or backfilled
+            or background_lease is None
+            or deadline is None
+            or not background_outline_flex_enabled()
+        ):
+            yield
+            return
+        # The summary model's narrower nested scope restores this deadline on exit. App
+        # fanout inherits the original clock, including time already spent on notes.
+        with background_flex.background_flex(
+            background_lease[2],
+            features=frozenset({'conv_action_items', 'conv_app_result'}),
+            max_seconds=deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS,
+            after_deadline=True,
+        ):
+            yield
     finally:
         _notes_mode.reset(token)
 
@@ -153,6 +170,12 @@ async def within_notes_admission(invoke: Callable[[], Awaitable[_T]]) -> _T:
     """Cancel provider I/O when the shared admission budget expires."""
     deadline = _backfill_notes_deadline.get()
     if deadline is None:
+        # Extend before bound_provider fixes its cancellation timer. Subsequent
+        # memory work sees the same pass deadline and retains its own admission.
+        if lease := _background_summary_lease():
+            with _summary_window(lease[2]):
+                if background_flex.budget_ms('conversation_v3_summary') > 54_000:
+                    pass_budget.extend_for_summary()
         return await pass_budget.bound_provider(invoke)
     remaining = deadline - monotonic()
     if remaining <= 0:
@@ -164,6 +187,39 @@ async def within_notes_admission(invoke: Callable[[], Awaitable[_T]]) -> _T:
         raise BackfillNotesAdmissionTimeout('backfill_notes_budget_exhausted') from error
 
 
+def _background_summary_lease() -> tuple[str, str, datetime | None] | None:
+    mode = _notes_mode.get()
+    if mode is None:
+        return None
+    _, foreground, emit, backfilled, lease = mode
+    if (
+        foreground
+        or emit is not None
+        or backfilled
+        or not background_outline_flex_enabled()
+        or not pass_budget.active()
+    ):
+        return None
+    return lease
+
+
+def _summary_window(closed_at):
+    # Check the same pass and publication limits at admission and again at dispatch.
+    pass_deadline = pass_budget.deadline()
+    window = (
+        {}
+        if pass_deadline is None
+        else {
+            'max_seconds': min(
+                SUMMARY_FLEX_MAX_SECONDS, pass_deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS
+            )
+        }
+    )
+    return background_flex.background_flex(
+        closed_at, features=frozenset({'conversation_v3_summary'}), after_deadline=True, **window
+    )
+
+
 def notes_client():
     mode = _notes_mode.get()
     if mode is None:
@@ -171,14 +227,15 @@ def notes_client():
     uid, foreground, emit, backfilled, _ = mode
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
     require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
-    options = {
-        'request_timeout': (
-            BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
-            if backfilled
-            else SUMMARY_REQUEST_TIMEOUT_SECONDS if foreground else BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS
-        ),
-        'max_retries': 0,
-    }
+    if backfilled:
+        timeout = BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
+    elif foreground:
+        timeout = SUMMARY_REQUEST_TIMEOUT_SECONDS
+    elif _background_summary_lease():
+        timeout = SUMMARY_FLEX_MAX_SECONDS + SUMMARY_FLEX_PASS_RESERVE_SECONDS
+    else:
+        timeout = BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS
+    options = {'request_timeout': timeout, 'max_retries': 0}
     model = get_or_create_omi_gateway_llm(
         feature_auto_lane_id(feature), streaming=bool(emit), options=options, feature=feature
     )
@@ -197,33 +254,21 @@ async def summary_model_attempt():
     if mode is None:
         yield
         return
-    uid, foreground, _, _, background_lease = mode
-    if foreground or background_lease is None:
-        yield
-        return
-    # Only authenticated, bounded Cloud Tasks deliveries can opt in.
-    if not (background_outline_flex_enabled() and pass_budget.active()):
+    uid = mode[0]
+    background_lease = _background_summary_lease()
+    if background_lease is None:
         yield
         return
     cid, token, closed_at = background_lease
     feature = 'conversation_v3_summary'
     key = 'summary-' + cid
-    # A Cloud Tasks pass already bounds this call (pass_budget.PASS_SECONDS), so its budget spans the rest of
-    # the pass instead of the 57s shared-worker window: Flex then gets what the 42s Standard reserve leaves.
-    pass_deadline = pass_budget.deadline()
-    window = (
-        {}
-        if pass_deadline is None
-        else {
-            'max_seconds': min(
-                SUMMARY_FLEX_MAX_SECONDS, pass_deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS
-            )
-        }
-    )
-    with background_flex.background_flex(closed_at, features=frozenset({feature}), after_deadline=True, **window):
+    with _summary_window(closed_at):
         # The gateway needs 42s Standard reserve plus 12s of Flex headroom.
         if background_flex.budget_ms(feature) <= 54_000:
-            yield
+            # A short positive header would truncate Standard without making
+            # the lease preemptible. Keep the original pass cancellation instead.
+            with background_flex.background_flex(None, features=frozenset({feature})):
+                yield
             return
         await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, True)
         try:

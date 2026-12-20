@@ -53,13 +53,17 @@ MAX_UNRAMPED_PER_OWNER = 2
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
-    # Needed only while SCA-9157 adds its flags (merged flags are base keys); the Pipeline goal owner
-    # approves them with DESIGN: OK and ramps or retires the stale Goal: Pipeline rows separately. The
-    # owner-cohort rule is the same rollout as the switch (one ramp, both retire together).
+    # Only new keys need admission. SCA-2520 stays off pending serving and rollback reader proof.
     "goal: pipeline": {
         "expires": "2026-12-21",
-        "reason": "SCA-9157 Parakeet phrase-boosting switch and its owner-cohort rule (ramp due 2027-01-31) behind stale rows",
-        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost",
+        "reason": (
+            "SCA-9157 Parakeet phrase-boosting switch and owner cohort (ramp due 2027-01-31), "
+            "SCA-2520 default-off conversation writes and empty extension list (David T3 593dd317)"
+        ),
+        "keys": (
+            "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost,"
+            "CONVERSATION_HEADROOM_WRITES,CONVERSATION_BINARY_EXTENSIONS"
+        ),
     },
     # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
     # stale Goal: Margin rows separately.
@@ -435,6 +439,16 @@ def base_read_keys(root: Path, base_sha: str, candidates: set[str], known: set[s
     return found & candidates
 
 
+# Count each live spelling once, including aliases and grandfathered code-only reads.
+GO_BATCH_CAP = 12
+
+
+def check_go_batch_cap(keys: set[str], errors: list[str]) -> None:
+    count = sum(key.startswith("GO_BATCH_") for key in keys)
+    if count > GO_BATCH_CAP:
+        errors.append(f"GO_BATCH_* flag cap exceeded ({count}/{GO_BATCH_CAP}): retire an existing flag and its reads")
+
+
 def known_keys(registry: dict[str, Any]) -> set[str]:
     return (
         {entry["key"] for entry in registry["flags"]}
@@ -540,6 +554,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    check_go_batch_cap(set(flags) | set(alias_to_key) | present, errors)
     # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
     # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
     for key in sorted(baseline.keys() - flags.keys()):

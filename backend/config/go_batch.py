@@ -116,12 +116,18 @@ def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
 
 
-def external_native_record_enabled(uid: str) -> bool:
+def external_native_record_candidate(uid: str) -> bool:
+    """Static prerequisites only. A current runtime bucket grant is still required."""
     return (
         os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
         and not step0_session_cohort_contains(uid)
-        and external_session_cohort_contains(uid)
+        and production_session_cohort()
+        and valid_uid(uid)
     )
+
+
+def external_native_record_enabled(uid: str) -> bool:
+    return external_native_record_candidate(uid) and external_session_cohort_contains(uid)
 
 
 def native_record_cohort_contains(uid: str) -> bool:
@@ -154,5 +160,15 @@ def compute_endpoint() -> tuple[str, str] | None:
     return url, audience
 
 
+def backfill_route_enabled() -> bool:
+    """Only explicit opt-in may enroll a new held or journal upload."""
+    return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'
+
+
 def record_wal_route_enabled() -> bool:
     return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'
+
+
+def declared_server_batch_native_record_enabled() -> bool:
+    """Opt in to new declared Record claims. Existing claims settle independently."""
+    return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'

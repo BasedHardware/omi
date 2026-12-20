@@ -211,6 +211,20 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      # Prefer the zone with the fewest workers of this revision (SCA-5987: live
+      # embedding wants an endpoint in each of us-central1-a/b/c). Soft on purpose:
+      # on-demand L4 stocks out one zone at a time (a and b, 2026-12-12 to 12-17),
+      # and DoNotSchedule would then hold every scale-up pod, and a roll's
+      # replacement beside its freed GPU, Pending for the starved zone.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: batch-pipeline-worker
+              app.kubernetes.io/instance: {{ .instance.name }}
+          matchLabelKeys: [pod-template-hash]
       containers:
         - name: worker
           image: "{{ required "image.repository required" .Values.image.repository }}@{{ $imageDigest }}"
@@ -282,7 +296,12 @@ spec:
             # SCA-9157: per-owner phrase boosting; the flag store rule batch_parakeet_phrase_boost picks the owners.
             # Preserved from the live Deployment where listed: only worker-env-primary moves it.
             {{- if not (has "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" $preserveLiveEnv) }}
+            {{- /* With no live binding to preserve, only the primary gets the reviewed value. */}}
+            {{- if eq .instance.name .Release.Name }}
             - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}
+            {{- else }}
+            - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: ""}
+            {{- end }}
             {{- end }}
             {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
             {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
@@ -292,6 +311,7 @@ spec:
             {{- end }}
             - {name: BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED, value: {{ .Values.worker.workerSilenceDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_VALIDATION_DISPOSITION_ENABLED, value: {{ .Values.worker.workerValidationDispositionEnabled | quote }}}
+            - {name: BATCH_WORKER_SPLIT_LOGGING_ENABLED, value: {{ .Values.worker.splitLoggingEnabled | quote }}}
             - {name: BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED, value: {{ .Values.worker.diarizeSpeechOnlyEnabled | quote }}}
             - {name: BATCH_HELD_DEAD_LETTER_ENABLED, value: {{ .Values.worker.heldDeadLetterEnabled | quote }}}
             {{- if not (has "RECORD_SEAL_REPAIR_FRESH_ENABLED" $preserveLiveEnv) }}

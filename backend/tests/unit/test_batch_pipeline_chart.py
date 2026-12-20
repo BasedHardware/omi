@@ -274,13 +274,13 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             'synthetic-worker',
             'synthetic-worker-t4',
         ]
-        assert deployment['spec']['replicas'] == 6  # Preserve the approved live floor for HPA.
+        assert deployment['spec']['replicas'] == 3  # Preserve the approved live floor for HPA.
         hpa = next(
             doc['spec']
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+        assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -387,7 +387,8 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
-        assert 'topologySpreadConstraints' not in pod['spec']
+        # No hard spread: a zonal stockout must never hold a pool's scale-up Pending.
+        assert {c['whenUnsatisfiable'] for c in pod['spec']['topologySpreadConstraints']} == {'ScheduleAnyway'}
         assert d['spec']['strategy'] == NO_SURGE_ROLL
         assert pod['spec']['terminationGracePeriodSeconds'] == 480
         env = {v['name']: v.get('value') for v in pod['spec']['containers'][0]['env']}
@@ -526,17 +527,58 @@ def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
         assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
 
 
-def test_production_cutover_preserves_single_od_hpa_min6_max12():
-    # Production uses one HPA on the on-demand pool, with a floor of 6 and ceiling of 12.
+def test_production_hpa_reads_the_scheduled_floor_and_rolls_back_without_it():
+    """SCA-5987: prod adds the adapter's time-of-day floor as a third HPA signal at
+    target 1 (the value is the replica count); false is the HPA-only rollback."""
+    metrics = {}
+    for setting in ('true', 'false'):
+        result = render_prod('--set', f'autoscaling.scheduledFloor={setting}')
+        assert result.returncode == 0, result.stderr
+        hpa = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'HorizontalPodAutoscaler')
+        metrics[setting] = hpa['synthetic-worker']['spec']['metrics']
+    assert metrics['true'][:2] == metrics['false'] and len(metrics['false']) == 2
+    floor = metrics['true'][2]['external']
+    assert floor['metric']['name'] == 'omi_batch_pipeline_scheduled_floor_replicas'
+    # Same release scope as the backlog signal, so the one fleet floor is read once.
+    assert floor['metric']['selector'] == metrics['true'][0]['external']['metric']['selector']
+    assert floor['target'] == {'type': 'AverageValue', 'averageValue': '1'}
+    borrow = by_name([d for d in yaml.safe_load_all(render_prod().stdout) if d], 'HorizontalPodAutoscaler')
+    assert len(borrow['synthetic-worker-borrow']['spec']['metrics']) == 2  # one fleet floor, read once
+    assert (
+        yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['autoscaling'][
+            'scheduledFloor'
+        ]
+        is True
+    )
+    assert yaml.safe_load((CHART / 'values.yaml').read_text())['autoscaling']['scheduledFloor'] is False
+
+
+def test_scheduled_floor_refuses_balanced_pools():
+    result = render(
+        *enabled_arguments(),
+        '--set',
+        'autoscaling.enabled=true,autoscaling.scheduledFloor=true,autoscaling.balancedPools.enabled=true,'
+        'autoscaling.minReplicas=2,autoscaling.maxReplicas=24',
+    )
+    assert result.returncode != 0 and 'scheduledFloor' in result.stderr
+
+
+def test_production_cutover_preserves_single_od_hpa_min3_max12():
+    # Production uses one HPA on the on-demand pool, with a floor of 3 (one L4 per zone) and ceiling of 12.
     # The floor is config: replicaCount and minReplicas move together.
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 6
+    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 3
+    # The floor keeps one worker per zone (a/b/c) and alone carries the 7-day live /v2/embedding
+    # peak (16.05 req/s, ro-prod 2026-12-19) inside the 6 req/s per-L4 Bench B proof (SCA-5987).
+    assert values['autoscaling']['minReplicas'] >= len(('us-central1-a', 'us-central1-b', 'us-central1-c'))
+    assert values['liveEmbedding']['enabled'] is True
+    assert 16.05 / values['autoscaling']['minReplicas'] <= 6.0
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
-    assert hpas['synthetic-worker']['spec']['minReplicas'] == 6
+    assert hpas['synthetic-worker']['spec']['minReplicas'] == 3
     assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
@@ -711,11 +753,44 @@ def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     hpa = by_name(docs, 'HorizontalPodAutoscaler')['synthetic-worker-borrow']['spec']
     od_hpa = by_name(docs, 'HorizontalPodAutoscaler')['synthetic-worker']['spec']
     assert (hpa['minReplicas'], hpa['maxReplicas']) == (1, 3)
-    assert hpa['metrics'] == od_hpa['metrics']
+    # Same demand signals as OD; the scheduled floor stays on the OD HPA only.
+    assert hpa['metrics'] == od_hpa['metrics'][:2]
     assert 'synthetic-worker-borrow' in by_name(docs, 'PodMonitoring')
     # Parakeet itself never gets a class, so it keeps priority 0 over borrowers.
     parakeet = yaml.safe_load((CHART.parent / 'parakeet' / 'prod_omi_parakeet_values.yaml').read_text())
     assert not parakeet.get('priorityClassName')
+
+
+def test_prod_workers_prefer_zone_spread_but_never_wait_on_a_zonal_stockout():
+    # SCA-5987: workers lean toward an even a/b/c spread, but a zonal L4 stockout
+    # must never hold a scale-up or a roll replacement Pending, so the spread is soft.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    workers = {
+        name: d
+        for name, d in by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment').items()
+        if d['spec']['template']['spec']['containers'][0]['name'] == 'worker'
+    }
+    assert set(workers) == {'synthetic-worker', 'synthetic-worker-t4', 'synthetic-worker-borrow'}
+    for name, deployment in workers.items():
+        assert deployment['spec']['template']['spec']['topologySpreadConstraints'] == [
+            {
+                'maxSkew': 1,
+                'topologyKey': 'topology.kubernetes.io/zone',
+                'whenUnsatisfiable': 'ScheduleAnyway',
+                'labelSelector': {
+                    'matchLabels': {
+                        'app.kubernetes.io/name': 'batch-pipeline-worker',
+                        'app.kubernetes.io/instance': name,
+                    }
+                },
+                'matchLabelKeys': ['pod-template-hash'],
+            }
+        ]
+        assert deployment['spec']['selector']['matchLabels'] == {
+            'app.kubernetes.io/name': 'batch-pipeline-worker',
+            'app.kubernetes.io/instance': name,
+        }
 
 
 def test_borrowing_off_renders_exactly_the_od_worker():
@@ -849,9 +924,9 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_API_URL'] == config['worker']['apiUrl'] == config['worker']['audience']
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
-    assert docs['Deployment']['spec']['replicas'] == 6  # Keep the HPA floor through Helm upgrades.
+    assert docs['Deployment']['spec']['replicas'] == 3  # Keep the HPA floor through Helm upgrades.
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+    assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -870,6 +945,15 @@ def test_worker_silence_disposition_flag_renders_explicitly(enabled):
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env['BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED'] == str(enabled).lower()
+
+
+@pytest.mark.parametrize('arguments,expected', [((), 'true'), (('--set', 'worker.splitLoggingEnabled=false'), 'false')])
+def test_worker_split_logging_kill_switch_renders(arguments, expected):
+    result = render(*enabled_arguments(), *arguments)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_WORKER_SPLIT_LOGGING_ENABLED'] == expected
 
 
 def test_worker_validation_disposition_kill_switch_renders_false():
@@ -1056,6 +1140,17 @@ def test_worker_dispatch_scope_can_be_bound_without_changing_other_admission():
     assert env['STT_CAP_DISPATCH_COHORT'] == 'uid:synthetic'
     assert env['STT_CAP_DISPATCH_LANES'] == 'batch'
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
+
+
+def test_fresh_production_render_arms_phrase_boosting_only_on_primary():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    key = 'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'
+    assert {name: env[key] for name, env in worker_envs(result).items()} == {
+        'synthetic-worker': 'true',
+        'synthetic-worker-t4': '',
+        'synthetic-worker-borrow': '',
+    }
 
 
 def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
@@ -1382,7 +1477,7 @@ def test_t4_fallback_refuses_three_processes():
 
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
-CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=5')
+CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=2')
 PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
     'preserveLiveEnv'
 ]
@@ -1571,6 +1666,8 @@ def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector(tmp
         spec.pop('selector')
         spec['template']['metadata']['labels'].pop('app.kubernetes.io/instance')
         spec['template']['metadata']['labels'].pop('canary', None)
+        for spread in spec['template']['spec']['topologySpreadConstraints']:
+            spread['labelSelector']['matchLabels'].pop('app.kubernetes.io/instance')
         pod = spec['template']['spec']['containers'][0]
         for bound in ('requests', 'limits'):
             pod['resources'][bound].pop('cpu')
@@ -1588,11 +1685,11 @@ def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path)
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
-    assert primary_on == primary_off.replace('  replicas: 6\n', '  replicas: 5\n', 1)
+    assert primary_on == primary_off.replace('  replicas: 3\n', '  replicas: 2\n', 1)
     assert primary_on != primary_off
     hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
     hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
-    assert hpa_on['spec']['minReplicas'] == 5
+    assert hpa_on['spec']['minReplicas'] == 2
     hpa_on['spec']['minReplicas'] = hpa_off['spec']['minReplicas']
     assert hpa_on == hpa_off
     # Every other workload renders byte for byte as before.
@@ -1697,7 +1794,7 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
     expected = rendered()
     hpas = by_name(expected, 'HorizontalPodAutoscaler')
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
-        ready, chain = hpas[name]['spec']['metrics']
+        ready, chain = hpas[name]['spec']['metrics'][:2]
         queue = ready['external']['metric']
         # SCA-5987: prod sizes the backlog on FRESH + RECENT; idle-only DEEP never buys a GPU.
         assert queue['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
@@ -1731,7 +1828,7 @@ def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_st
     prod = [d for d in yaml.safe_load_all(render_prod().stdout) if d]
     hpas = by_name(prod, 'HorizontalPodAutoscaler')
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
-        ready, chain = hpas[name]['spec']['metrics']
+        ready, chain = hpas[name]['spec']['metrics'][:2]
         assert ready['external']['metric']['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
         assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
         if not excludes_deep:
@@ -1753,7 +1850,7 @@ def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
     expected = rendered()
     hpas = by_name(expected, 'HorizontalPodAutoscaler')
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
-        _, chain = hpas[name]['spec']['metrics']
+        _, chain = hpas[name]['spec']['metrics'][:2]
         metric = chain['external']['metric']
         assert metric['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
         assert metric['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}

@@ -789,6 +789,75 @@ def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
     assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
 
 
+def _bucket(uid):
+    return int(hashlib.sha256(uid.encode()).hexdigest()[:8], 16) % 100
+
+
+def test_owner_u_bucket_is_pinned():
+    # The pct cases below are written against this bucket; a hash change must fail loudly.
+    assert _bucket('u') == 46
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        'pct:47',
+        'pct:0047',
+        'pct:' + '0' * 5000 + '47',
+        'pct:100',
+        ' PCT:47 ',
+        'pct: 47',
+        'other,pct:47',
+        f"pct:1,{hashlib.sha256(b'u').hexdigest()[:12]}",
+    ],
+)
+def test_a_percent_cohort_owner_keeps_the_source(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        'pct:46',  # bucket 46 is not below 46
+        'pct:0',
+        'pct:5,144988748e30',  # the cohort plus someone else's tag
+        'pct:101',
+        'pct:-1',
+        'pct:4.7e1',
+        'pct:47.0',
+        'pct:',
+        'pct',
+        'pct:abc',
+        'pct:٤٧',  # non-ASCII digits
+        'pct:' + '9' * 5000,  # beyond int()'s digit limit: still fails closed
+        '47',
+        'percent:47',
+    ],
+)
+def test_an_owner_outside_the_percent_cohort_keeps_the_refusal(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+@pytest.mark.parametrize('n', [0, 5, 50, 100])
+def test_percent_cohort_admits_exactly_the_hash_buckets_below_n(monkeypatch, n):
+    from config.sync_finalize import sync_bridge_custody_keeps_source
+
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', f'pct:{n}')
+    uids = [f'owner-{i}' for i in range(2000)]
+    assert [sync_bridge_custody_keeps_source(uid) for uid in uids] == [_bucket(uid) < n for uid in uids]
+    assert not sync_bridge_custody_keeps_source('')
+
+
 def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
     _admit(monkeypatch)  # even for a listed owner, only v3_custody keeps the source
     store, _, _, _ = pending

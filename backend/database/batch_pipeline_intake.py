@@ -1,6 +1,6 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
-from database import batch_privacy_cert
+from database import batch_privacy_cert, record_pause_custody as custody
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
 from config import batch_pipeline_ambient as ambient
@@ -76,6 +76,7 @@ def admit(
     silent_results: dict[str, WorkResult] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
+    record_handback: dict | None = None,
     coalescing_group: dict | None = None,
     source_aliases: dict | None = None,
     packing_observations: dict | None = None,
@@ -140,6 +141,8 @@ def admit(
     result_retirement = bool(source_aliases) and result_attach_retirement_enabled()
 
     def commit(tx) -> dict[str, Any]:
+        paused_outcome = None
+        paused_parent = None
         created_units = 0
         silence_drops = 0
         overlap_units = overlap_samples = 0
@@ -180,10 +183,34 @@ def admit(
             held = tx.get('intakes', binding.job_id)
             if held.get('coalesce_group') == coalescing_group['id'] and not held.get('coalesce_target'):
                 existing = {}  # Fenced conversion of this exact original receipt.
+        if record_handback is not None:
+            # A rollback drain observed failure or confirmed absence. Transfer
+            # custody only from that exact accepted, unbilled receipt. Never
+            # overwrite a concurrent reseal, usage debit or replacement.
+            if (
+                not binding.native_record
+                or binding.partial_record
+                or existing != record_handback
+                or existing.get('engine') != 'go'
+                or existing.get('kind') != 'native_record'
+                or existing.get('server_batch_only') is not True
+                or existing.get('submit_state') != 'submitted'
+                or existing.get('usage_committed_at') is not None
+            ):
+                return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+            existing = {}
         if existing.get('dispatch_protocol') == PROTOCOL:
-            return {'outcome': 'batch', 'job_id': existing['job_id']}
+            return {
+                'outcome': 'batch',
+                'job_id': existing['job_id'],
+                '_paused_replay': custody.existing(binding, row, existing),
+            }
         if existing.get('status') == 'completed' and is_valid_completed_sync_content_result(existing.get('result')):
-            return {'outcome': 'completed', 'result': existing['result']}
+            return {
+                'outcome': 'completed',
+                'result': existing['result'],
+                '_paused_replay': custody.existing(binding, row, existing),
+            }
         if existing and not (adopt is not None and adopt(existing)):
             # Never take a legacy content owner, including ambiguous/expired
             # Redis ownership. Its existing recovery path remains authoritative.
@@ -264,6 +291,17 @@ def admit(
                 and pending.get('privacy_generation') == binding.privacy_generation
                 and all(item.conversation_id == binding.target_conversation_id for item in items)
             )
+        if record_handback is not None:
+            marker = pending.get('go_native_record') or {}
+            if (
+                not native_reservation
+                or not marker.get('handle')
+                or not marker.get('claim_token')
+                or marker['claim_token'] != record_handback.get('claim_token')
+                or marker.get('handle') != record_handback.get('job_id')
+                or record_handback.get('upload_revision') != row.get('record_upload_revision')
+            ):
+                return {'outcome': 'busy', 'job_id': record_handback.get('job_id')}
         if native_reservation and partial_parent:
             # A page has its own content ID. Its parent may have been claimed
             # by Go since the drain checked the coordinator.
@@ -387,12 +425,22 @@ def admit(
                 previous_binding.pop('partial_record')
             if not created and previous_binding != serialized_binding:
                 raise ValueError('existing segment cannot change its immutable intake binding')
+            if native_reservation and not partial_parent and item.segment_id == binding.segment_ids[0]:
+                # The scheduler replaces record_pending with unit zero. Preserve the exposure.
+                if custody.OUTCOME in pending and custody.exposed(pending):
+                    job.update({custody.EXPOSED: True, custody.OUTCOME: pending[custody.OUTCOME]})
+                else:
+                    paused_outcome = custody.stamp(
+                        job, pending if custody.exposed(pending) else row, 'python_fallback_fresh'
+                    )
             job['projection_binding'] = serialized_binding
             job['record_origin'] = binding.record_origin or binding.native_record
             if record_lane_owner is not None:
                 job['record_lane_owner'] = record_lane_owner
             if created and packing_observations and item.segment_id in packing_observations:
                 job['packing_observation'] = packing_observations[item.segment_id]
+            if created and record_handback is not None:
+                job['record_go_handback'] = True
             if created and binding.native_record:
                 # Admission commits after staging. Reuse the pending-job and
                 # conversation snapshots already read in this transaction.
@@ -420,17 +468,17 @@ def admit(
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    # A sealed recording with one GPU unit has no sibling to
-                    # reorder, even if a merge writer still has its guard off.
-                    single_gpu_unit = (
+                    # Every on-time GPU sibling, including unit 0 of a multi-unit
+                    # recording whose own end is older than the fresh-capture lag;
+                    # otherwise ordered merge holds it as catch-up at the depth cap.
+                    gpu_sibling = (
                         not binding.partial_record
-                        and len(binding.segment_ids) == 1
                         and enqueue is None
                         and proposal is None
                         and item.priority == Priority.FRESH
                         and record_intake_extended_fresh_enabled()
                     )
-                    if single_gpu_unit or record_fresh_merge_enabled():
+                    if gpu_sibling or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')
@@ -442,6 +490,10 @@ def admit(
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             sync_input_age_deleted(job)
             tx.put('jobs', item.segment_id, job)
+        if native_reservation and partial_parent and not pending.get('lease_recovery'):
+            # Only the canonical coordinator counts, regardless of page count or retries.
+            if custody.OUTCOME not in pending and (custody.exposed(pending) or custody.exposed(row)):
+                paused_parent = partial_parent
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})
         timestamp = datetime.fromtimestamp(now, timezone.utc)
@@ -471,6 +523,8 @@ def admit(
         return {
             'outcome': 'batch',
             'job_id': binding.job_id,
+            '_paused_outcome': paused_outcome,
+            '_paused_parent': paused_parent,
             '_policy_id': admission.policy_id,
             '_admitted_seconds': sum(i.duration_seconds for i in items),
             '_reused_seconds': sum(i.duration_seconds for i in items if i.segment_id in (source_aliases or {})),
@@ -486,6 +540,11 @@ def admit(
     # even when an admission runs inside a post-intake scope.
     with batch_privacy_cert.intake_scope():
         outcome = store.run(commit)
+    if replay := outcome.pop('_paused_replay', None):
+        custody.reconcile(store, binding, *replay)
+    if parent := outcome.pop('_paused_parent', None):
+        custody.reconcile(store, binding, parent, 'python_fallback_fresh')
+    custody.finalized(outcome.pop('_paused_outcome', None))
     silence_drops = outcome.pop('_silence_drops', 0)
     if silence_drops:
         upload_metrics.INTAKE_SILENCE_DROPS.inc(silence_drops)

@@ -79,3 +79,34 @@ while the phone reports serious thermal pressure, charger or not (see
 `.github/agent-docs/on-device-speech.md`, Heat); how often that happens in the
 field is also unmeasured. Mac benchmark numbers
 are disagreement with cloud, not truth-labelled accuracy.
+
+## Server-held replay
+
+The server keeps audio while the phone attempts transcription. A separate
+per-owner SQLite queue in backup-excluded storage keeps hashed job references,
+timing and retry state. Its per-owner key in secure storage seals prepared
+transcripts and exact commit bodies. No WAV is added to the queue. Sign-out
+fences work by session. Accepted account deletion erases the owner's queue
+and key, including on interrupted deletion recovery.
+
+Before a GET or commit, a claim reserves the next attempt. Failures and
+interruptions retry silently after one hour, then 24 hours, each with up to
+five minutes of positive jitter. Further retries wait 72 hours each. Longer
+server delays survive restart. Version 0 receipts keep their elapsed time,
+jitter and attempt counts. A retry is eligible on the next ordinary drain.
+Empty, invalid and oversized output leaves the recording held.
+
+Only a full acknowledgement releases the frozen request. After a lost response
+the same authenticated owner can repeat the exact request once, even when the
+job disappeared from the manifest. A conflict or missing entry cannot confirm
+settlement. A digest retained for one hour suppresses stale concurrent reads.
+
+The scheduling rollback flag is `mobile-held-replay-backoff-disabled`.
+It restores GET cadence without discarding claims, receipts, server delays
+or pending commits. There is no Activity action or automatic deletion.
+
+When tracking is enabled, the next first-page manifest request carries four
+best-effort counts in `X-Omi-Held-Failures` in the order empty, invalid,
+quarantined, interrupted. Expired claims count once. Counts are capped at
+9,999 per reason and carry no text or identifiers. A lost request can drop
+a sample. Use server job records to measure custody.

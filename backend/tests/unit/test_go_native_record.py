@@ -245,7 +245,7 @@ def test_finish_evidence_binds_job_revision_and_seal():
         ({'record_wal_handoff_present': True}, {}, 'wal_present'),
         ({'record_upload_revision': 0}, {}, 'revision'),
         ({'record_lane_owner': 'batch_sync_v1'}, {}, 'not_native'),
-        ({'server_batch_only': True}, {}, 'server_batch_only_declared'),
+        ({'server_batch_only': True, 'language': 'ja'}, {}, 'server_batch_only_declared'),
         ({'server_batch_only': True, 'language': 'multi'}, {}, 'server_batch_only_auto'),
     ],
 )
@@ -342,8 +342,12 @@ def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkey
 
     monkeypatch.setattr(go_session, '_call', workerd([], admit=admit, status=lambda handle: pytest.fail('no poll')))
     store = store_with()
+    from database import record_pause_custody as custody
+
+    store.rows[TARGET][custody.EXPOSED] = True
     before = routed('fallback_refused')
     outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert store.rows[JOB][custody.EXPOSED] and custody.OUTCOME not in store.rows[JOB]
     assert outcome is None
     assert store.rows[FENCE] == {}
     assert go_native_record.MARKER not in store.rows[JOB]
@@ -553,12 +557,12 @@ def test_admit_recording_settles_a_go_owned_recording_before_any_listing(monkeyp
     assert result is not None and result['outcome'] == ('go_completed' if status == 'completed' else 'go_pending')
 
 
-def _serving_off_admission(monkeypatch, row):
+def _serving_off_admission(monkeypatch, row, store=None):
     from unittest.mock import MagicMock
 
     from utils.batch_pipeline import live
 
-    store = store_with()
+    store = store or store_with()
     store.client = MagicMock()
     snapshot = store.client.collection.return_value.document.return_value.collection.return_value.document
     snapshot.return_value.get.return_value.to_dict.return_value = row
@@ -591,14 +595,9 @@ def test_serving_off_refuses_before_any_audio_io_when_go_cannot_take_it(request,
     assert store.rows[JOB]['state'] == 'record_pending'
 
 
-@pytest.mark.parametrize('skip', [False, True])
-def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatch, skip):
+def _stub_record_audio(monkeypatch, live):
     from unittest.mock import AsyncMock, MagicMock
 
-    from config.record_drain import PYTHON_SERVING_OFF
-
-    row = conversation(status='completed', record_audio_closed=True)
-    live, store, pending = _serving_off_admission(monkeypatch, row)
     monkeypatch.setattr(live, 'create_storage_client', MagicMock)
     monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
     monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
@@ -609,6 +608,17 @@ def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatc
     monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
     monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
     monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+
+
+@pytest.mark.parametrize('skip', [False, True])
+def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatch, skip):
+    from unittest.mock import AsyncMock
+
+    from config.record_drain import PYTHON_SERVING_OFF
+
+    row = conversation(status='completed', record_audio_closed=True)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    _stub_record_audio(monkeypatch, live)
     checks = iter([True, not skip])
     monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid: next(checks))
     skipped = go_native_record._SKIPPED.labels('caller')
@@ -634,7 +644,7 @@ def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(coh
     [
         (True, 'en', 'profile_distrust'),
         (True, 'multi', 'profile_distrust'),
-        (False, 'en-US', 'server_batch_only_declared'),
+        (False, 'ja', 'server_batch_only_declared'),
         (False, 'auto', 'server_batch_only_auto'),
         (False, None, 'server_batch_only_auto'),
     ],
@@ -1345,6 +1355,82 @@ def external_record(cohort, monkeypatch):
     return store
 
 
+@pytest.fixture
+def record_ramp(external_record, monkeypatch):
+    from database import rollout_cohorts
+    from utils.rollout import runtime_percent as rp
+
+    reads = []
+    control = {'percent': 100}
+
+    def read():
+        reads.append(1)
+        if control['percent'] is None:
+            raise RuntimeError('unavailable')
+        entry = {
+            'percents': {go_batch.GO_BATCH_BUCKET_PERCENT: control['percent']},
+            'legacy_sync': 'dark',
+            'locked_by': None,
+        }
+        return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
+
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
+    monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
+    return rp, reads, control
+
+
+@pytest.mark.parametrize('python_admission', [True, False])
+def test_external_record_caller_awaits_fresh_grant_after_audio(
+    external_record, record_ramp, monkeypatch, python_admission
+):
+    rp, reads, _ = record_ramp
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
+    # Serving off needs a cold grant before I/O. Either way, preparation can outlive the grant.
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *args: rp._cache.invalidate())
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    outcome = asyncio.run(
+        live.admit_recording(store, pending, now=SEALED.timestamp() + 1, python_admission=python_admission)
+    )
+    assert outcome['outcome'] == 'go' and len(posts) == 1
+    assert len(reads) == (1 if python_admission else 2)
+    assert store.rows[FENCE]['submit_state'] == 'submitted'
+
+
+@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
+def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
+    from config.record_drain import PYTHON_SERVING_OFF
+
+    rp, reads, control = record_ramp
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
+    if case == 'off':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
+    elif case == 'step0':
+        monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    elif case == 'route_off':
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
+    elif case == 'timeout':
+        monkeypatch.setattr(rp, '_background_submitter', lambda fn: None)
+        monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.001)
+    else:
+        asyncio.run(rp.warm_ramp())
+        rp._cache.invalidate()
+        control['percent'] = None if case == 'error' else 0
+    with pytest.raises(ValueError, match=PYTHON_SERVING_OFF):
+        asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
+    assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'
+    if case in ('route_off', 'step0'):
+        assert not reads
+    if case == 'timeout':
+        assert rp._cache.inflight is not None and not rp._cache.inflight.cancelled()
+
+
 def external_submit(store):
     return asyncio.run(
         go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=SEALED.timestamp() + 1)
@@ -1588,3 +1674,743 @@ def test_record_custody_marker_merges_without_replacing_revocation_state():
     view.put('go_custody', PIN[1], {'go_batch_custody': True})
     view.flush()
     assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}
+
+
+def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_record, monkeypatch, caplog):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    go_native_record.reset_serving_effect()
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[TARGET]['external_data'] = {'server_batch_only': True}
+    posts = []
+
+    def fake_workerd(method, path, uid, body=None, **kwargs):
+        if method == 'GET' and path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if method == 'GET' and path.startswith('/internal/batch/session-status/'):
+            handle = path.removeprefix('/internal/batch/session-status/')
+            return {'job_id': handle, 'status': 'completed', 'speech_seconds': 42.5}
+        return workerd(posts)(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', fake_workerd)
+    conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
+    result = asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+    )
+    assert result and result['outcome'] == 'go'
+    assert len(posts) == 1 and store.rows[FENCE]['server_batch_only'] is True
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+
+    before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed')._value.get()
+    with caplog.at_level('INFO'):
+        settled = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert settled == {'outcome': 'go_completed', 'job_id': result['job_id']}
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[FENCE]['usage_committed_seconds'] == 42.5
+    assert store.rows[FENCE]['usage_committed_at'] is not None
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed')._value.get() == before + 1
+    assert any(
+        'event=go_native_record_completion mode=server_batch_declared outcome=completed speech_seconds=42.500' in m
+        for m in caplog.messages
+    )
+
+
+@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo'])
+def test_declared_record_requires_exact_opt_in(monkeypatch, raw):
+    key = 'GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'
+    if raw is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, raw)
+    assert not go_batch.declared_server_batch_native_record_enabled()
+    pending = pending_row(record_snapshot={'language': 'en', 'server_batch_only': True})
+    assert go_native_record.ineligible(pending, conversation(), units()) == 'server_batch_only_declared'
+
+
+def test_declared_server_batch_kill_switch_and_readiness_fence(external_record, monkeypatch):
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    conv = conversation(server_batch_only=True)
+
+    # Ops kill switch disables new claims immediately.
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('kill switch off must not call workerd'))
+    assert (
+        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        is None
+    )
+    assert FENCE not in store.rows
+
+    # Re-enable switch, but old workerd lacks declared_server_batch readiness: refuses before claim.
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    monkeypatch.setattr(go_session, '_call', lambda method, path, *a, **kw: {'version': 1, 'native_record': True})
+    assert (
+        asyncio.run(go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1))
+        is None
+    )
+    assert FENCE not in store.rows
+
+
+def test_declared_server_batch_holds_if_speech_seconds_missing(external_record, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[TARGET]['server_batch_only'] = True
+    conv = conversation(server_batch_only=True)
+
+    def fake_workerd(method, path, uid, body=None, **kwargs):
+        if method == 'GET' and path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        if method == 'GET' and path.startswith('/internal/batch/session-status/'):
+            return {'job_id': path.removeprefix('/internal/batch/session-status/'), 'status': 'completed'}
+        return workerd([])(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', fake_workerd)
+    result = asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+    )
+    assert result and result['outcome'] == 'go'
+    resumed = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert resumed == {'outcome': 'go_held'}
+    assert store.rows[JOB]['state'] == 'record_pending'
+
+
+def test_zero_completions_watchdog_emits_alarm_after_30m(caplog):
+    go_native_record.reset_serving_effect()
+    before = go_native_record.ZERO_COMPLETION_ALARMS._value.get()
+    with caplog.at_level('WARNING'):
+        assert go_native_record.observe_serving_effect(1000.0) is False
+        assert go_native_record.observe_serving_effect(2799.0) is False
+        assert go_native_record.observe_serving_effect(2800.0) is True
+        # Rate-limited inside 10m window.
+        assert go_native_record.observe_serving_effect(2900.0) is False
+        # Cleared once any completion arrives.
+        assert go_native_record.observe_serving_effect(3500.0, completed=True) is False
+        assert go_native_record.observe_serving_effect(4000.0) is False
+    assert go_native_record.ZERO_COMPLETION_ALARMS._value.get() == before + 1
+    assert any('event=go_native_record_zero_completions_alarm' in m for m in caplog.messages)
+
+
+def _track_usage(monkeypatch, client):
+    import database.batch_pipeline_backfill_usage as backfill_usage
+    import database.llm_usage as llm_usage
+    import database.monthly_usage_totals as monthly_usage
+    import utils.batch_pipeline.speech_steps as speech_steps_mod
+
+    monthly_calls = []
+    fair_use_calls = []
+    hourly_writes = []
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda uid, firestore_client=None: 'pro')
+    orig_tx = client.transaction
+
+    def run_tx(c, u, write):
+        tx = orig_tx()
+        orig_set = tx.set
+
+        def set_with_hourly(ref, data, merge=False):
+            if merge and len(ref.path) == 4 and ref.path[2] == 'hourly_usage':
+                hourly_writes.append((ref.path, data))
+                c.rows[ref.path] = dict(data)
+                return
+            return orig_set(ref, data, merge=merge)
+
+        tx.set = set_with_hourly
+        return write(tx)
+
+    monkeypatch.setattr(backfill_usage, 'publish', run_tx)
+    monkeypatch.setattr(
+        monthly_usage, 'queue_increment', lambda tx, owner, hour, updates: monthly_calls.append((hour, updates))
+    )
+    monkeypatch.setattr(
+        speech_steps_mod,
+        'record_speech_steps',
+        lambda binding, source, steps, times, now: fair_use_calls.append((source, list(steps))),
+    )
+
+    return hourly_writes, monthly_calls, fair_use_calls
+
+
+def test_declared_usage_commits_firestore_hourly_monthly_and_fair_use_on_firestore_store(monkeypatch):
+    from database.batch_pipeline_store import FirestoreStore
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    handle = 'bp_go_' + 'e' * 64
+    token = 'tok-declared-1'
+    ledger_key = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    client = StrictFirestore(
+        {
+            ('users', OWNER): {'uid': OWNER},
+            ledger_key: {
+                'engine': 'go',
+                'kind': go_native_record.KIND,
+                'job_id': handle,
+                'claim_token': token,
+                'server_batch_only': True,
+            },
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev')
+    store._client = client
+    assert not hasattr(store, 'ref')
+
+    hourly_writes, monthly_calls, fair_use_calls = _track_usage(monkeypatch, client)
+
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
+    # Hourly usage, monthly increment, ledger usage_committed_at, and fair-use all committed.
+    stamp = datetime.fromtimestamp(NOW, timezone.utc)
+    hour_key = ('users', OWNER, 'hourly_usage', stamp.strftime('%Y-%m-%d-%H'))
+    assert hour_key in client.rows and len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+    assert client.rows[ledger_key]['usage_committed_seconds'] == 37.5
+    assert client.rows[ledger_key]['usage_committed_at'] is not None
+    assert client.rows[ledger_key]['allowance_billed_seconds'] == 37
+    assert fair_use_calls == [('record_batch', [0.0, 37.5])]
+
+    # Replay is idempotent: zero second hourly/monthly debit, replays existing charge chain only.
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle, token, 37.5, NOW) is True
+    assert len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+    assert len(fair_use_calls) == 2
+
+    # Reseal with new handle/token carrying preserved usage fields: unchanged speech bills zero.
+    handle2 = 'bp_go_' + 'f' * 64
+    token2 = 'tok-declared-2'
+    client.rows[ledger_key] = {
+        **{
+            k: client.rows[ledger_key][k]
+            for k in go_native_record._PRESERVED_USAGE_FIELDS
+            if k in client.rows[ledger_key]
+        },
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'job_id': handle2,
+        'claim_token': token2,
+        'server_batch_only': True,
+    }
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle2, token2, 37.5, NOW + 60) is True
+    assert len(hourly_writes) == 1
+    assert len(monthly_calls) == 1
+
+    # Reseal with additional speech bills ONLY the incremental whole-second delta (50 - 37 = 13s).
+    assert go_native_record._settle_declared_usage(store, OWNER, CONTENT, handle2, token2, 50.2, NOW + 120) is True
+    assert len(hourly_writes) == 2
+    assert len(monthly_calls) == 2
+    assert client.rows[ledger_key]['usage_committed_seconds'] == 50.2
+    assert client.rows[ledger_key]['allowance_billed_seconds'] == 50
+    assert fair_use_calls[-1] == ('record_batch', [0.0, 37.5, 50.2])
+
+
+def test_claim_preserves_prior_committed_usage_across_reseal(external_record, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'server_batch_only': True, 'language': 'en'}
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[TARGET]['record_upload_revision'] = 2
+    store.rows[PIN]['batch_engine'] = 'go'
+    store.rows[PIN]['batch_engine_epoch'] = 7
+    store.rows[PIN]['go_batch_external_pin'] = True
+    prior_handle = 'bp_go_' + '1' * 64
+    prior_token = 'tok-prior'
+    committed_at = datetime.fromtimestamp(NOW - 30, timezone.utc)
+    store.rows[FENCE] = {
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'server_batch_only': True,
+        'engine_epoch': 7,
+        'job_id': prior_handle,
+        'claim_token': prior_token,
+        'submit_state': 'submitted',
+        'submit_lease_until': NOW - 20,
+        'status': 'go_session_receipt',
+        'upload_revision': 1,
+        'routed_at': NOW - 60,
+        'usage_committed_at': committed_at,
+        'usage_committed_seconds': 30.0,
+        'usage_steps': [0.0, 30.0],
+        'usage_step_times': [NOW - 30],
+        'allowance_billed_seconds': 30,
+        'allowance_billing_started_at': committed_at,
+    }
+    marker = {
+        'handle': 'bp_go_' + '2' * 64,
+        'claim_token': 'tok-reseal',
+        'engine_epoch': 7,
+        'upload_revision': 2,
+        'routed_at': SEALED.timestamp() + 1,
+        'byok': False,
+    }
+    claimed = go_native_record._claim(
+        store,
+        OWNER,
+        CONTENT,
+        SEGMENT,
+        marker,
+        SEALED.timestamp() + 1,
+        prior_handle,
+        prior_token,
+        lease_until=SEALED.timestamp() + 181,
+        external_evidence=(4, 'en', False),
+        declared_server_batch=True,
+    )
+    assert claimed == 'claimed'
+    new_fence = store.rows[FENCE]
+    assert new_fence['job_id'] == marker['handle']
+    assert new_fence['usage_committed_at'] == committed_at
+    assert new_fence['usage_committed_seconds'] == 30.0
+    assert new_fence['usage_steps'] == [0.0, 30.0]
+    assert new_fence['allowance_billed_seconds'] == 30
+
+
+def test_partial_failure_settles_declared_capture_and_is_terminal(external_record, monkeypatch):
+    store = external_record
+    handle = 'bp_go_' + 'd' * 64
+    token = 'tok-partial-fail'
+    store.rows[JOB]['record_snapshot'] = {'server_batch_only': True, 'language': 'en'}
+    store.rows[JOB][go_native_record.MARKER] = {
+        'handle': handle,
+        'claim_token': token,
+        'upload_revision': 3,
+        'routed_at': NOW - 20,
+    }
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[FENCE] = {
+        'engine': 'go',
+        'kind': go_native_record.KIND,
+        'server_batch_only': True,
+        'byok': False,
+        'engine_epoch': 1,
+        'job_id': handle,
+        'claim_token': token,
+        'submit_state': 'submitted',
+        'submit_lease_until': NOW - 5,
+        'status': 'go_session_receipt',
+        'upload_revision': 3,
+        'routed_at': NOW - 20,
+    }
+    monkeypatch.setattr(
+        go_session,
+        'status',
+        lambda uid, h: {
+            'job_id': h,
+            'status': 'partial_failure',
+            'failed_segments': 1,
+            'successful_segments': 2,
+            'speech_seconds': 24.5,
+        },
+    )
+    conv = conversation(server_batch_only=True, external_data={'server_batch_only': True})
+    before = go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get()
+    assert asyncio.run(go_native_record._terminal(OWNER, store.rows[FENCE], NOW))[0] is True
+    # Lose the worker after the debit but before closing the job.
+    with monkeypatch.context() as crash:
+
+        def fail_close(*args):
+            raise RuntimeError('crash before close')
+
+        crash.setattr(go_native_record, '_close', fail_close)
+        with pytest.raises(RuntimeError, match='crash before close'):
+            asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW - 1))
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert store.rows[FENCE]['usage_committed_seconds'] == 24.5
+    committed_at = store.rows[FENCE]['usage_committed_at']
+    outcome = asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW))
+    assert outcome == {'outcome': 'go_completed', 'job_id': handle}
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[JOB][go_native_record.MARKER]['failed_segments'] == 1
+    assert store.rows[FENCE]['usage_committed_seconds'] == 24.5
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get() == before + 1
+
+    assert store.rows[JOB]['native_record_handback_pending'] is True
+    expected = {handle: {'upload_revision': 3, 'created_at': NOW}}
+    assert store.rows[JOB]['native_record_handbacks'] == expected
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conv, now=NOW + 1)) == outcome
+    assert store.rows[JOB]['native_record_handbacks'] == expected
+    assert store.rows[FENCE]['usage_committed_at'] == committed_at
+    assert go_native_record.COMPLETIONS.labels('server_batch_declared', 'completed_partial')._value.get() == before + 1
+
+
+def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store, _ = go_owned_store()
+    store.rows[FENCE]['server_batch_only'] = True
+    store.rows[TARGET]['record_upload_revision'] = 4
+    current = conversation(record_upload_revision=4)
+    reply = {'job_id': H1, 'status': 'partial_failure', 'failed_segments': 1, 'speech_seconds': 7.5}
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: reply))
+    for at in (NOW, NOW + 10):
+        proof = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=at))
+        assert proof and proof['outcome'] == go_native_record.REROUTE
+        assert store.rows[JOB]['state'] == 'record_pending'
+        assert store.rows[FENCE]['usage_committed_seconds'] == 7.5
+        assert store.rows[JOB]['native_record_handbacks'] == {H1: {'upload_revision': 3, 'created_at': NOW}}
+    result = asyncio.run(
+        go_native_record.route(
+            store,
+            store.rows[JOB],
+            current,
+            units(),
+            reader(),
+            verified_terminal_handle=H1,
+            verified_terminal_token=T1,
+            now=NOW + 10,
+        )
+    )
+    assert result and result['outcome'] == 'go'
+    assert H1 in store.rows[JOB]['native_record_handbacks']
+    assert store.rows[FENCE]['usage_committed_seconds'] == 7.5
+
+
+@pytest.fixture
+def declared_drains(external_record, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from database.sync_content_documents import collection_name
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.batch_pipeline import live
+    import database.batch_pipeline_backfill_usage as usage
+
+    store = external_record
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB]['available_at'] = SEALED.timestamp()
+    client = StrictFirestore({('users', OWNER): {'uid': OWNER}})
+    store.client = client
+    hourly, monthly, fair_use = _track_usage(monkeypatch, client)
+    ledger = ('users', OWNER, collection_name('sync_content_ledger'), CONTENT)
+    publish = usage.publish
+
+    def publish_ledger(c, uid, write):
+        # The memory store and the Firestore debit address the same document.
+        client.rows[ledger] = store.rows[FENCE]
+        result = publish(c, uid, write)
+        store.rows[FENCE] = client.rows[ledger]
+        return result
+
+    monkeypatch.setattr(usage, 'publish', publish_ledger)
+    monkeypatch.setattr(live, 'create_storage_client', MagicMock)
+    monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
+    )
+    monkeypatch.setattr(live, 'native_finish_route', lambda *a: None)
+    monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **k: reader()(ref))
+    monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
+
+    def retained(*args, **kwargs):
+        yield from units()
+        if store.rows[TARGET]['record_upload_revision'] == 4:
+            yield (102.25, 0.5, [ref(SOURCE_B, 'b', 0, 0, 8000)])
+
+    monkeypatch.setattr(live, 'retained_record_units', retained)
+    run = SimpleNamespace(
+        store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
+    )
+
+    def drain(status='completed'):
+        run.now = max(run.now + 1, store.rows[JOB]['available_at'] + 1)
+        monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: run.now, monotonic=live.time.monotonic))
+        client.rows['users', OWNER, 'conversations', CID] = store.rows[TARGET]
+
+        def call(method, path, uid, body=None, **kwargs):
+            if path == '/internal/batch/session-native-ready':
+                return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+            if method == 'GET':
+                run.polls += 1
+                if status == 'absent':
+                    return None
+                return {
+                    'job_id': path.rsplit('/', 1)[1],
+                    'status': 'completed' if status == 'refused' else status,
+                    'speech_seconds': 1.1,
+                }
+            if status == 'refused':
+                raise GoAdmissionRefused('403')
+            return workerd(run.posts)(method, path, uid, body)
+
+        monkeypatch.setattr(go_session, '_call', call)
+        asyncio.run(live.drain_recordings(store))
+
+    run.drain = drain
+    drain()
+    assert len(run.posts) == 1
+    return run
+
+
+@pytest.mark.parametrize('failure', ['failed', 'absent', 'refused'])
+def test_billed_reseal_keeps_go_recovery_through_drain_and_replay(declared_drains, failure):
+    run = declared_drains
+    store = run.store
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    receipt = store.rows[FENCE]['usage_committed_at']
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain('refused' if failure == 'refused' else 'completed')
+    handle = store.rows[FENCE]['job_id']
+    token = store.rows[FENCE]['claim_token']
+    assert store.rows[FENCE]['upload_revision'] == 4
+    if failure != 'refused':
+        run.drain(failure)
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert store.rows[JOB][go_native_record.MARKER]['claim_token'] == token
+    assert store.rows[FENCE]['engine'] == 'go'
+    if failure == 'failed':
+        assert store.rows[JOB]['native_record_handback_pending']
+        handback = store.rows[JOB]['native_record_handbacks'][handle].copy()
+        run.drain('failed')
+        assert store.rows[JOB]['native_record_handbacks'][handle] == handback
+        assert len(run.posts) == 2
+    else:
+        assert store.rows[FENCE]['submit_state'] == 'retry'
+        polls = run.polls
+        run.drain()
+        assert run.polls == polls
+        assert store.rows[FENCE]['claim_token'] != token
+        assert store.rows[FENCE]['submit_state'] == 'submitted'
+        assert len(run.posts) == (2 if failure == 'refused' else 3)
+    # The retried upload (or the operator-recovered failed session) now completes.
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    asyncio.run(go_native_record.resume(store, store.rows[JOB], store.rows[TARGET], now=run.now + 1))
+    assert store.rows[FENCE]['usage_committed_at'] == receipt
+    assert store.rows[FENCE]['allowance_billed_seconds'] == 1
+    assert len(run.hourly) == len(run.monthly) == 1
+    assert run.fair_use and all(steps == [0.0, 1.1] for _, steps in run.fair_use)
+
+
+@pytest.mark.parametrize('reseal_first', [True, False])
+def test_completed_declared_seal_debits_once_during_rollback(declared_drains, monkeypatch, reseal_first):
+    run = declared_drains
+    store = run.store
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    if not reseal_first:
+        run.drain()
+        assert store.rows[JOB]['state'] == 'committed'
+        store.rows[JOB]['state'] = 'record_pending'
+    store.rows[TARGET]['record_upload_revision'] = 4
+    for _ in range(2):
+        run.drain()
+        assert store.rows[JOB]['state'] == 'record_pending'
+        assert store.rows[FENCE]['upload_revision'] == 3
+        assert store.rows[FENCE]['usage_committed_seconds'] == 1.1
+        assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
+
+
+@pytest.mark.parametrize('change', ['switch', 'deleted', 'pin', 'audio'])
+def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains, monkeypatch, change):
+    run = declared_drains
+    store = run.store
+    run.drain()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain('refused')
+    assert store.rows[FENCE]['submit_state'] == 'retry'
+    original = store.rows[FENCE].copy()
+    if change == 'switch':
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    elif change == 'deleted':
+        store.rows[TARGET]['deleted'] = True
+    elif change == 'pin':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    else:
+        from utils.batch_pipeline import live
+
+        monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
+    run.drain()
+    assert store.rows[FENCE] == original
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
+
+
+def test_cold_declared_grant_selects_lookup_on_first_lease(record_ramp, declared_drains):
+    _, reads, _ = record_ramp
+    assert reads == [1]
+    assert declared_drains.store.rows[JOB][go_native_record.MARKER] == {'lookup': True}
+    assert len(declared_drains.posts) == 1
+
+
+def test_lookup_lease_recovers_accepted_receipt_with_flags_off(declared_drains, monkeypatch):
+    run = declared_drains
+    job = run.store.rows[JOB]
+    fence = run.store.rows[FENCE]
+    assert job[go_native_record.MARKER] == {'lookup': True}
+    assert fence['submit_state'] == 'submitted'
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    run.drain()
+    closed = run.store.rows[JOB]
+    assert closed['state'] == 'committed'
+    assert closed[go_native_record.MARKER]['claim_token'] == fence['claim_token']
+    assert closed[go_native_record.MARKER]['handle'] == fence['job_id']
+    assert len(run.hourly) == len(run.posts) == 1
+
+
+@pytest.mark.parametrize('state', ['submitting', 'ambiguous'])
+def test_lookup_absence_cannot_release_unconfirmed_submission(declared_drains, monkeypatch, state):
+    run = declared_drains
+    run.store.rows[FENCE]['submit_state'] = state
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    run.drain('absent')
+    assert run.store.rows[JOB]['state'] == 'record_pending'
+    assert run.store.rows[FENCE]['submit_state'] == state
+    assert len(run.posts) == 1
+    assert not run.hourly
+
+
+def test_lookup_refusal_preserves_privacy_and_releases_before_staging(external_record, monkeypatch):
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB][go_native_record.MARKER] = {'lookup': True}
+    checks = []
+
+    def check(tx, uid, ids, generation):
+        checks.append((uid, ids, generation))
+        return generation
+
+    def call(method, path, uid, body=None, **kwargs):
+        if method == 'GET':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        assert store.rows[FENCE]['submit_state'] == 'submitting'
+        raise GoAdmissionRefused('403')
+
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', check)
+    monkeypatch.setattr(go_session, '_call', call)
+    assert (
+        asyncio.run(
+            go_native_record.route(
+                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+            )
+        )
+        is None
+    )
+    assert checks == [(OWNER, (CID,), 4)] * 2
+    assert not store.rows[FENCE]
+    job = store.rows[JOB].copy()
+    store.run(lambda tx: go_native_record.prepare_drain_marker(tx, job, False))
+    assert go_native_record.MARKER not in job
+
+
+def test_lookup_claim_privacy_revoked_before_send(external_record, monkeypatch):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store.rows[TARGET]['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(store.rows[TARGET])
+    store.rows[JOB][go_native_record.MARKER] = {'lookup': True}
+
+    def denied(*args):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    def call(method, path, uid, **kwargs):
+        assert method == 'GET'
+        return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', denied)
+    monkeypatch.setattr(go_session, '_call', call)
+    with pytest.raises(BatchPrivacyBlocked):
+        asyncio.run(
+            go_native_record.route(
+                store, store.rows[JOB], store.rows[TARGET], units(), reader(), now=SEALED.timestamp() + 1
+            )
+        )
+    assert FENCE not in store.rows
+
+
+@pytest.mark.parametrize('age', [1800, 1801, 3601])
+@pytest.mark.parametrize('blocker', ['pin', 'switch'])
+def test_unsubmitted_billed_revision_recovers_after_rollback(declared_drains, monkeypatch, age, blocker):
+    run = declared_drains
+    store = run.store
+    store.rows[TARGET]['record_upload_revision'] = 4
+    if blocker == 'pin':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    else:
+        monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    run.drain()
+    original = store.rows[FENCE].copy()
+    assert original['upload_revision'] == 3
+    assert original['usage_committed_seconds'] == 1.1
+    pointer = store.rows[JOB]['native_record_reseal'].copy()
+    assert pointer['upload_revision'] == 4
+    assert pointer['claim_token'] == original['claim_token']
+    assert 'native_record_handbacks' not in store.rows[JOB]
+    assert len(run.posts) == len(run.hourly) == 1
+    # A repeated hold must not reset the pointer or duplicate the first debit.
+    store.rows[JOB]['available_at'] = run.now
+    run.drain()
+    assert store.rows[JOB]['native_record_reseal'] == pointer
+    assert store.rows[FENCE] == original
+    store.rows[PIN]['batch_engine'] = 'go'
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    run.now = SEALED.timestamp() + age - 1
+    store.rows[JOB]['available_at'] = run.now
+    run.drain()
+    assert run.now == SEALED.timestamp() + age
+    assert len(run.posts) == 2
+    assert store.rows[FENCE]['upload_revision'] == 4
+    assert store.rows[FENCE]['usage_committed_at'] == original['usage_committed_at']
+    assert 'native_record_reseal' not in store.rows[JOB]
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    run.drain()
+    assert len(run.posts) == 2
+    assert len(run.hourly) == len(run.monthly) == 1
+
+
+@pytest.mark.parametrize('source', ['claim', 'conversation', 'off', 'broken_metric'])
+def test_paused_resume_commits_once_after_ambiguous_submit(monkeypatch, source):
+    from database import record_pause_custody as custody
+
+    store, marker = go_owned_store(state='ambiguous')
+    current = conversation(record_audio_closed=True)
+    if source == 'claim':
+        store.rows[JOB][custody.EXPOSED] = True
+    else:
+        current[custody.EXPOSED] = True
+    if source == 'off':
+        monkeypatch.setenv('LISTEN_BACKGROUND_STT_CUSTODY_METRICS_ENABLED', 'off')
+    counter = custody.FINALIZED.labels(outcome='go_claimed')
+    before = counter._value.get()
+    if source == 'broken_metric':
+        monkeypatch.setattr(counter, 'inc', lambda: 1 / 0)
+    status = {'job_id': marker['handle'], 'status': 'completed', 'failed_segments': 0}
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: status))
+    pending = dict(store.rows[JOB])
+    for _ in range(2):
+        result = asyncio.run(go_native_record.resume(store, pending, current, now=NOW + 700))
+        assert result['outcome'] == 'go_completed'
+    assert store.rows[JOB]['state'] == 'committed'
+    assert store.rows[JOB].get(custody.OUTCOME) == (None if source == 'off' else 'go_claimed')
+    assert counter._value.get() == before + int(source in ('claim', 'conversation'))
+
+
+def test_paused_lookup_keeps_claim_exposure_through_rollback(external_record, monkeypatch, request):
+    from database import record_pause_custody as custody
+
+    external_record.rows[TARGET][custody.EXPOSED] = True
+    run = request.getfixturevalue('declared_drains')
+    assert run.store.rows[JOB][go_native_record.MARKER] == {'lookup': True}
+    assert run.store.rows[FENCE][custody.EXPOSED] is True
+    run.store.rows[TARGET].pop(custody.EXPOSED)
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    counter = custody.FINALIZED.labels(outcome='go_claimed')
+    before = counter._value.get()
+    run.drain()
+    run.drain()
+    assert run.store.rows[JOB][custody.OUTCOME] == 'go_claimed'
+    assert counter._value.get() == before + 1
+    assert len(run.posts) == len(run.hourly) == 1

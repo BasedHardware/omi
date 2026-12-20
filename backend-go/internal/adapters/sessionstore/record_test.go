@@ -74,22 +74,24 @@ func TestRecordKindsKeepTheirOwnSessionsAndEvidence(t *testing.T) {
 	refused := map[string]struct {
 		details session.UploadDetails
 		chunk   session.Chunk
+		detail  string
 	}{
-		"unknown kind":           {session.UploadDetails{Files: 1, Lane: "fresh", Kind: "phone"}, recordChunk(103, "a", "")},
-		"external with ranges":   {session.UploadDetails{Files: 1, Lane: "fresh", RecordRanges: ranges}, recordChunk(103, "b", "")},
-		"native without ranges":  {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord}, recordChunk(103, "c", "recording")},
-		"WAL without ranges":     {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL}, recordChunk(103, "c2", "")},
-		"native all silent":      {native, session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, 103, sha256.Sum256([]byte("silent"))), CaptureStart: 103, CaptureEnd: 104, State: session.Silent}},
-		"native without target":  {native, recordChunk(103, "d", "")},
-		"outside the seal":       {native, recordChunk(500, "e", "recording")},
-		"WAL with a Finish":      {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 9}}, recordChunk(103, "f", "")},
-		"Finish of another seal": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 2, SealedAt: 9}}, recordChunk(103, "g", "recording")},
-		"replay as another kind": {native, recordChunk(101, "wal", "recording")},
-		"target of another kind": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges}, recordChunk(103, "h", "recording")},
+		"unknown kind":           {session.UploadDetails{Files: 1, Lane: "fresh", Kind: "phone"}, recordChunk(103, "a", ""), "store_envelope"},
+		"external with ranges":   {session.UploadDetails{Files: 1, Lane: "fresh", RecordRanges: ranges}, recordChunk(103, "b", ""), "record_external"},
+		"native without ranges":  {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord}, recordChunk(103, "c", "recording"), "record_ranges"},
+		"WAL without ranges":     {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL}, recordChunk(103, "c2", ""), "record_ranges"},
+		"native all silent":      {native, session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, 103, sha256.Sum256([]byte("silent"))), CaptureStart: 103, CaptureEnd: 104, State: session.Silent}, "record_unbound"},
+		"native without target":  {native, recordChunk(103, "d", ""), "bind_target"},
+		"outside the seal":       {native, recordChunk(500, "e", "recording"), "record_coverage"},
+		"WAL with a Finish":      {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 9}}, recordChunk(103, "f", ""), "record_finish"},
+		"Finish of another seal": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 2, SealedAt: 9}}, recordChunk(103, "g", "recording"), "record_finish"},
+		"replay as another kind": {native, recordChunk(101, "wal", "recording"), "chunk_kind"},
+		"target of another kind": {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges}, recordChunk(103, "h", "recording"), "bind_kind"},
 	}
 	for name, c := range refused {
-		if _, err := admitRecord(t, s, q, c.details, c.chunk); !errors.Is(err, session.ErrInvalid) {
-			t.Errorf("%s: %v", name, err)
+		_, err := admitRecord(t, s, q, c.details, c.chunk)
+		if !errors.Is(err, session.ErrInvalid) || session.AdmissionDetail(err) != c.detail {
+			t.Errorf("%s: %v, detail %q, want %q", name, err, session.AdmissionDetail(err), c.detail)
 		}
 	}
 }
@@ -139,7 +141,7 @@ func TestNativeFinishIsOrderedAndPromotionIsRecordedOnce(t *testing.T) {
 	}
 	conflict := first
 	conflict.JobID = "other"
-	if _, err := admitRecord(t, s, q, details(&conflict), chunk); !errors.Is(err, session.ErrInvalid) {
+	if _, err := admitRecord(t, s, q, details(&conflict), chunk); !errors.Is(err, session.ErrFinishConflict) {
 		t.Fatalf("conflicting Finish: %v", err)
 	}
 	resealed := first
@@ -251,5 +253,41 @@ func TestExternalPartsCannotAcquireRecordEvidence(t *testing.T) {
 	rows, err := appendPart(last, details)
 	if err != nil || len(rows) != 2 || rows[0].Kind != session.ExternalUpload || rows[1].Kind != session.ExternalUpload {
 		t.Fatalf("external retry lost original custody: %+v %v", rows, err)
+	}
+}
+
+func TestNativeRecordStatusReportsSettledSpeechSeconds(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	spoken := recordChunk(100, "spoken", "conv-sb")
+	byok := recordChunk(110, "byok", "conv-sb")
+	byok.Metadata = json.RawMessage(`{"engine_epoch":1,"conversation_id":"conv-sb","funding":"byok"}`)
+	details := session.UploadDetails{
+		Files: 2, Lane: "fresh", EngineEpoch: 1, Kind: session.NativeRecord,
+		RecordRanges: []session.RecordRange{{Start: 100, End: 120, Revision: 1}},
+	}
+	handle := spoken.Key.UploadID()
+	if err := q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), handle, []session.Chunk{spoken, byok}, details)
+		return err
+	}); err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete', speech_seconds=CASE WHEN chunk_key=$2 THEN 12.5 ELSE 9.0 END, result='{"words":[]}'::jsonb WHERE uid=$1`, recordOwner, spoken.Key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET conversation_id='conv-sb', flushed=revision WHERE uid=$1`, recordOwner); err != nil {
+		t.Fatal(err)
+	}
+	var st UploadStatus
+	if err := q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+		var err error
+		st, err = s.Status(ctx, sc.Admitting(), handle)
+		return err
+	}); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Status != "completed" || st.SpeechSeconds == nil || *st.SpeechSeconds != 12.5 {
+		t.Fatalf("expected completed with 12.5 non-BYOK speech seconds, got %+v", st)
 	}
 }

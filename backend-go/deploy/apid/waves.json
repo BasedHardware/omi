@@ -19,7 +19,7 @@
         "unset": ["SYNC_CONTENT_ID_SECRET"],
         "secretRefs": ["GO_BATCH_SESSION_UID_ALLOWLIST", "ENCRYPTION_SECRET"]
       },
-      "byHand": ["Verify workerd receipt lookup and backend-sync replay, the direct backend-sync origin, matching protected-owner and encryption secret references, SQL admission grants and staging bucket permissions before loading."]
+      "byHand": ["Verify workerd receipt lookup and backend-sync replay, the direct backend-sync origin, matching protected-owner and encryption secret references, apid-upload-grants.sql applied for apid-runtime@ (SQL admission) and staging bucket permissions before loading."]
     },
     "review-surface": {
       "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
@@ -568,6 +568,7 @@
         {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
         {"name": "HTTP_GET_TIMEOUT", "value": "30"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
         {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
@@ -588,7 +589,7 @@
         {"name": "SYNC_LEDGER_FENCE_MODE", "value": "legacy"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "true"}
       ],
-      "iam": ["Requires independently verified SQL admission and GCS staging access. Reader grants alone are insufficient."],
+      "iam": ["roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only, and IAM database user apid-runtime@based-hardware.iam (held since receipts-wait)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (held since receipts-wait)", "apid-upload-grants.sql applied to that user as workerd_migrator, after apid-reader-grants.sql and before apid-install: applied 2026-12-20T16:12:53Z (David-approved, SCA-4373). Without it openUploads fails startup (session_privacy_refresh) and every admission is refused (cmd/apid TestUploadGrants)", "GCS staging access for apid-runtime@ on based-hardware-batch-pipeline-staging (applied before the #29399 re-land, SCA-4373)"],
       "routes": [
         {"unit": "synchttp-upload", "method": "POST", "pattern": "/v2/sync-local-files"}
       ],

@@ -101,7 +101,9 @@ conversation's summary.
 ## Reconcile pass budget
 
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
-summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
+summaries and subsequent work. A leased background summary with Flex headroom can extend that pass
+once by 42 seconds (162 seconds total). Retries and later rows share the same deadline.
+See the [Flex budget](conversation-flex-replay.md). Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
 original payload. A delivery that settled a summary before the budget ran out instead re-creates the task 3 s ahead
 (`CONTINUATION_DELAY_SECONDS`) so the current handler unwinds cleanly, on the queue that delivered it—or back

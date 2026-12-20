@@ -200,6 +200,23 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
 
+// Save the debit in the same transaction that removes its only evidence.
+// The session is already fenced, so use its last flushed revision here.
+const savePurgeReceiptSQL = `WITH part AS (
+ SELECT c.metadata,c.speech_seconds,c.upload_ids,
+ c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
+ (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
+ FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+ WHERE c.uid=$1 AND c.chunk_key=$2)
+ UPDATE session_external_receipts r SET cancelled=true,
+ purged_count=COALESCE(purged_count,0)+1,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
+ purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
+ FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
@@ -221,8 +238,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true
-			WHERE uid=$1 AND $2=ANY(keys)`, uid, key); err != nil {
+		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {

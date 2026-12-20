@@ -77,11 +77,12 @@ def test_historical_volume_capacity_retains_the_retune_witness():
 
 def test_current_volume_capacity_stays_cool_and_at_the_audited_floor():
     result = FRONTIER.stats(FRONTIER.series, FRONTIER.cfg)
-    # The production floor is six. This fixture never asks for a seventh worker.
-    assert FRONTIER.cfg['min_replicas'] == 6
+    # The production floor is three (SCA-5987, 2026-12-19; six before). This quiet
+    # fixture rests on the floor and never needs more than two workers above it.
+    assert FRONTIER.cfg['min_replicas'] == 3
     assert FRONTIER.cfg['max_replicas'] == 12
-    assert result['mean'] == 6
-    assert result['max'] == 6
+    assert result['mean'] == pytest.approx(3.89, abs=0.01)
+    assert result['max'] <= FRONTIER.cfg['min_replicas'] + 2
     assert result['hot'] == 0
     assert result['floor']
 
@@ -105,12 +106,13 @@ def test_historical_full_volume_step_has_bounded_wait_and_catch_up():
 
 
 def test_full_volume_model_with_a_ceiling_of_24_uses_the_room_above_twelve():
-    # The same synthetic 3.7x model at the production floor of 6 with the ceiling of 24 (pinned
+    # The same synthetic 3.7x model at the production floor of 3 with the ceiling of 24 (pinned
     # here, so a ceiling rollback in the values leaves this reading in place). A fleet capped
-    # at 12 has twelve hot minutes; with room to 24 the model peaks at 18 workers and has two.
-    # What the floor costs in this model: starting from 12 instead of 6 gives ten hot minutes
-    # capped and none with room to 24 (mean 14.64), and the step below is caught in 12 minutes
-    # with a worst wait under one minute.
+    # at 12 has fifteen hot minutes (twelve from a floor of 6); with room to 24 the model peaks
+    # at 18 workers and has five (two from 6). What the floor costs in this model (read at the
+    # floor of 6): starting from 12 instead of 6 gave ten hot minutes capped and none with room
+    # to 24 (mean 14.64), and the step below was caught in 12 minutes with a worst wait under
+    # one minute.
     # The model adds two workers a minute and they serve at once. Production L4 nodes arrived
     # at about one an hour while the fleet was short (16-30 Nov 2026), so this shows what the
     # ceiling permits, not what a real peak gets, and it is not full-volume qualification.
@@ -118,15 +120,18 @@ def test_full_volume_model_with_a_ceiling_of_24_uses_the_room_above_twelve():
     ceiling_cfg = dict(FRONTIER.cfg, max_replicas=24)
     capped = FRONTIER.stats(FRONTIER.full, capped_cfg)
     assert capped['max'] == 12
-    assert capped['hot'] == 12
+    assert capped['hot'] == 15
     result = FRONTIER.stats(FRONTIER.full, ceiling_cfg)
-    assert result['mean'] == pytest.approx(12.30, abs=0.01)
+    assert result['mean'] == pytest.approx(11.85, abs=0.01)
     assert result['max'] == 18
-    assert result['hot'] == 2
+    assert result['hot'] == 5
     assert result['floor']
+    # Room to 24 still beats the 12 cap from the lower floor.
+    assert result['hot'] < capped['hot']
     # The 4.05 -> 12 chain s/s step that a fleet held at 12 never catches up with (12 workers
-    # serve 11.16) is caught in 13 minutes here, under the model's five-minute provisioning.
+    # serve 11.16) is caught in 15 minutes here (13 from a floor of 6), under the model's
+    # five-minute provisioning.
     assert FRONTIER.r._step_load(capped_cfg['ready_target'], 10, capped_cfg, base=4.05, high=12)[1] is None
     worst, caught = FRONTIER.r._step_load(ceiling_cfg['ready_target'], 10, ceiling_cfg, base=4.05, high=12)
-    assert worst <= 4
-    assert caught == 13
+    assert worst <= 6
+    assert caught == 15

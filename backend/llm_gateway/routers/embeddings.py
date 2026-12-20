@@ -8,6 +8,7 @@ as explicit pass-through parameters for retrieval-tuned Gemini embeddings.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -18,6 +19,7 @@ from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
 from llm_gateway.gateway.auth import ServiceAuthDependency
 from llm_gateway.gateway.config_loader import GatewayConfig
 from llm_gateway.gateway.errors import GatewayError
+from llm_gateway.gateway.pilot_budget import pilot_fields
 from llm_gateway.gateway.executor import ProviderRegistry, execute_embedding
 from llm_gateway.gateway.metrics import (
     observe_error,
@@ -67,6 +69,10 @@ async def create_embedding(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved.lane.lane_id,
         )
+        attribution = pilot_fields(request, caller)
+        if attribution:
+            accounting_context = replace(accounting_context, **attribution)
+            attempt_trace.pilot_context = accounting_context
         response = await execute_embedding(
             resolved,
             credentials,

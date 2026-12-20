@@ -365,3 +365,34 @@ def test_short_tasks_action_items_reject_retries(reply):
 
     with pytest.raises(ValueError):
         v3_models._action_items(reply)
+
+
+@pytest.mark.asyncio
+async def test_legacy_end_first_landing_reopens_notes_on_same_row(builder, monkeypatch):
+    from utils.conversations.v3 import end_record, policy, summary
+
+    committed, _ = builder
+    recording = source()
+    end = recording['finished_at']
+    start = AT.timestamp()
+    cut = {
+        'at': end,
+        'lines': [[['live words for this synthetic recording', start, start + 9]]],
+        'recording': recording,
+    }
+    (prior,) = end_record.rows('u', [cut], [], {})
+    prior.update(
+        status='completed',
+        tile_state='done',
+        v3_notes_written=True,
+        summary_covers_through=end,
+        structured={'title': 'Old', 'overview': 'Live only'},
+    )
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {prior['id']: prior}, []))
+    await service.reconcile('u')
+    (rebuilt,) = committed[-1][4]
+    assert rebuilt['id'] == prior['id']
+    assert rebuilt['transcript_segments'] and not rebuilt[policy.END_RECORD]
+    assert rebuilt['v3_process_pending'] and not rebuilt['v3_notes_written']
+    assert not rebuilt['structured']['overview']
+    assert summary.summary_eligible(rebuilt) and not summary.fresh(rebuilt)
