@@ -246,17 +246,23 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     )
     assert ensured == ['plan_revenue_daily']
     assert res == {'plan_revenue_daily_trials': 1}
-    assert len(bq_calls) == 3
-    assert bq_calls[0][0][0] == 'load'
-    assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in bq_calls[1][1]
-    assert 'SET standard_trialing_subs = s.standard_trialing_subs' in bq_calls[1][1]
+    create, load_call, trials, prepaid = bq_calls
+    assert load_call[0][:3] == ['load', '--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
+    ref = load_call[0][3]
+    stage = ref.replace(':', '.', 1)
+    assert stage.startswith('based-hardware.omi_finops._stage_trial_conv_')
+    assert create[1].startswith(f'CREATE TABLE `{stage}` (`date` DATE, ')
+    assert 'expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)' in create[1]
+    assert all(f'FROM `{stage}` AS s' in call[1] for call in (trials, prepaid))
+    assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in trials[1]
+    assert 'SET standard_trialing_subs = s.standard_trialing_subs' in trials[1]
     # Fill-only: a settled day keeps the credit written beside its own mrr_usd (audit F1).
-    assert 'WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;' in bq_calls[1][1]
+    assert 'WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;' in trials[1]
     # Profit basis 2026-12-18.1 columns fill on their own NULL test and never touch the credit.
-    assert 'SET prepaid_revenue_usd_day = s.prepaid_revenue_usd_day' in bq_calls[2][1]
-    assert 't.trial_credit_organic_delta_usd_day IS NULL' in bq_calls[2][1]
-    assert 'trial_credit_usd_day =' not in bq_calls[2][1]
-    assert removed  # temp stage table cleaned up
+    assert 'SET prepaid_revenue_usd_day = s.prepaid_revenue_usd_day' in prepaid[1]
+    assert 't.trial_credit_organic_delta_usd_day IS NULL' in prepaid[1]
+    assert 'trial_credit_usd_day =' not in prepaid[1]
+    assert [cmd[-4:] for cmd in removed] == [['rm', '-f', '-t', ref]]
 
 
 def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():

@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -656,9 +657,10 @@ def test_source_scoped_replacement_is_idempotent_and_preserves_live_writer(modul
         modules.loader.load_spend_daily(FIXTURE, tmp_path, 'run', 't', lambda _: None, replace)
 
 
+@pytest.mark.parametrize('failure', ['create', 'load', 'dml'])
 @pytest.mark.parametrize('trial', [False, True])
 def test_stage_cleanup_uses_real_stub_flags_and_preserves_primary_failure(
-    modules, monkeypatch, tmp_path, capsys, trial
+    modules, monkeypatch, tmp_path, capsys, trial, failure
 ):
     loader, stub = modules.loader, load('bq_stub')
     monkeypatch.setattr(loader, 'AUTH_MODE', 'cloudrun')
@@ -680,11 +682,19 @@ def test_stage_cleanup_uses_real_stub_flags_and_preserves_primary_failure(
 
     monkeypatch.setattr(loader.subprocess, 'run', run)
     stages = []
+    expected = 1 if trial else 2
 
     def bq(args, stdin=None):
-        if args[0] == 'load':
-            stages.append(args[3].replace(':', '.', 1))
+        if args[0] == 'query' and stdin.startswith('CREATE TABLE'):
+            if failure == 'create' and len(stages) == expected - 1:
+                raise RuntimeError('primary failure')
+            stages.append(stdin.split('`')[1])
+        elif args[0] == 'load':
+            assert args[3].replace(':', '.', 1) == stages[-1]
+            if failure == 'load' and len(stages) == expected:
+                raise RuntimeError('primary failure')
         else:
+            assert failure == 'dml'
             raise RuntimeError('primary failure')
 
     monkeypatch.setattr(loader, 'bq', bq)
@@ -696,9 +706,38 @@ def test_stage_cleanup_uses_real_stub_flags_and_preserves_primary_failure(
             loader.load_replace(
                 'spend_daily', [dict(date=DAY)], [DAY], related=('spend_daily_gcp_sku', [dict(date=DAY)], [DAY])
             )
-    assert len(stages) == (1 if trial else 2)
-    assert deleted == stages
+    assert len(stages) == expected - (failure == 'create')
+    assert sorted(deleted) == sorted(stages)
     assert capsys.readouterr().err.count('WARNING: FinOps stage cleanup failed') == len(stages)
+
+
+def test_stub_load_appends_only_to_the_existing_expiring_stage(modules, monkeypatch, tmp_path):
+    stub = load('bq_stub')
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'example')
+    bigquery = SimpleNamespace(
+        LoadJobConfig=SimpleNamespace,
+        SourceFormat=SimpleNamespace(NEWLINE_DELIMITED_JSON='NEWLINE_DELIMITED_JSON'),
+        CreateDisposition=SimpleNamespace(CREATE_NEVER='CREATE_NEVER'),
+        WriteDisposition=SimpleNamespace(WRITE_APPEND='WRITE_APPEND'),
+    )
+    monkeypatch.setitem(sys.modules, 'google.cloud', SimpleNamespace(bigquery=bigquery))
+    jobs = []
+
+    def load_file(fh, ref, *, job_config, job_id_prefix):
+        assert json.load(fh) == {'date': DAY}
+        assert ref == 'example.omi_finops._stage_spend_daily_123456789abc'
+        assert job_config.create_disposition == 'CREATE_NEVER'
+        assert job_config.write_disposition == 'WRITE_APPEND'
+        return SimpleNamespace(result=lambda: jobs.append(ref))
+
+    monkeypatch.setattr(stub, 'client', lambda: SimpleNamespace(load_table_from_file=load_file))
+    path = tmp_path / 'rows.json'
+    write(path, dict(date=DAY))
+    flags = ['--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
+    stub.cmd_load(stub.parse_args([*flags, 'example:omi_finops._stage_spend_daily_123456789abc', str(path)]))
+    assert len(jobs) == 1
+    with pytest.raises(SystemExit):
+        stub.cmd_load(stub.parse_args([*flags, 'example:omi_finops.spend_daily', str(path)]))
 
 
 def test_stub_rm_refuses_permanent_table_or_different_project(modules, monkeypatch):
@@ -1183,7 +1222,15 @@ def test_billing_and_sku_detail_commit_in_the_same_transaction(modules, monkeypa
         extra_delete=" AND source = 'billing_export'",
         related=('spend_daily_gcp_sku', detail, [DAY]),
     )
-    assert [call[0][0] for call in calls] == ['load', 'load', 'query']
+    assert [call[0][0] for call in calls] == ['query', 'load', 'query', 'load', 'query']
+    for create, load_call in (calls[:2], calls[2:4]):
+        args = load_call[0]
+        assert args[1:3] == ['--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
+        stage = args[3].replace(':', '.', 1)
+        assert stage.startswith('based-hardware.omi_finops._stage_spend_daily_')
+        assert create[1].startswith(f'CREATE TABLE `{stage}` (`date` DATE, ')
+        assert 'expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)' in create[1]
+        assert f'FROM `{stage}`' in calls[-1][1]
     sql = calls[-1][1]
     assert sql.count('BEGIN TRANSACTION') == sql.count('COMMIT TRANSACTION') == 1
     assert 'INSERT INTO `based-hardware.omi_finops.spend_daily`' in sql
