@@ -112,12 +112,8 @@ ownership and conversation/segment scope checks still apply. Pending-upload rows
 retain an erasure outbox without TTL so later uploads remain erasable. Stale
 cleanup snapshots cannot overwrite a newer privacy request.
 
-The rollout lead deploys this image after T3b, covering API privacy-purge services
-before sync/backfill and batch cleanup workers. Audit every staging bucket's
-lifecycle/retention policy first: application custody cannot override GCS lifecycle
-deletion. Verify the serving release identity, hold/progress logs and approved
-synthetic privacy canary separately. See the [custody runbook](../runbooks/audio-cleanup-custody.md)
-for release checks and the retained legacy-data reconciliation obligation.
+Application custody cannot override GCS bucket lifecycle deletion. Deploy order,
+release checks and legacy reconciliation live in the [custody runbook](../runbooks/audio-cleanup-custody.md).
 
 At a new recording reservation during a partial batch ramp, the owner-load
 predicate in `config/policy/ramp.py` keeps heavy owners on the legacy route.
@@ -600,9 +596,6 @@ coalesced and may run immediately on explicit demand. See the
 
 ### Offline upload status ownership
 
-For Go session uploads, `POST /v2/sync-local-files/receipts/wait` preserves workerd's optional
-`speech_seconds`, including zero on terminal receipts. If workerd omits it, apid omits it too.
-
 `GET /v2/sync-local-files/{job_id}` limits each UID to 40 polls per 20 seconds
 (HTTP 429 with `Retry-After: 20`). It reads the job without mutation and checks
 the authenticated owner before attempting stale Cloud Tasks recovery under the worker's run lease.
@@ -948,7 +941,7 @@ unchanged. Batch jobs freeze that stored clock with their audio; legacy queued
 jobs carry receipt time in their durable payload. Setting the switch to `false`
 restores pre-2024 rejection; deprecated V1 keeps its original rejection policy.
 
-The future-clock V2 batch extension defaults off in code and all twelve bindings until every reader and admitter is upgraded and drained. The quality lead enables everyone in one config change on the image-rollout day. Only stamps more than 24 hours ahead recover; the 600-second-to-24-hour band stays refused. Unmarked sources keep immutable owner/content receipt anchors; marked future runs preserve relative offsets. Retained provenance survives clock-window changes and missing-input repair. Untrusted parts use distinct stable identities and cannot join trusted conversations, episodes or temporal duplicate groups. Stale conversation targets are ignored for recovery. Details and ramp metrics: [future capture recovery](changes/2026-11-15-future-capture-recovery.md).
+The future-clock V2 batch extension defaults off in code and bindings. Only stamps more than 24 hours ahead recover; the 600-second-to-24-hour band stays refused. Unmarked sources keep immutable owner/content receipt anchors; marked future runs preserve relative offsets. Retained provenance survives clock-window changes and missing-input repair. Untrusted parts use distinct stable identities and cannot join trusted conversations, episodes or temporal duplicate groups. Stale conversation targets are ignored for recovery. Details and ramp metrics: [future capture recovery](changes/2026-11-15-future-capture-recovery.md).
 
 `omi_sync_lane_admissions_total{lane,trust,reason}` and `sync_lane_admission`
 record the final fresh-gate decision. Reasons include `recent_legacy_capture`,
@@ -1063,12 +1056,7 @@ acknowledgement belongs only to the legacy post-persistence callback. The shared
 synchronous and async batch callers retain their privacy/receipt fences. Roll back recovery with
 the kill switch on every sync-intake service; classification remains internal.
 
-Production routing-off rollout (2026-10-18): backend-listen restores static
-selection with `STT_ROUTING_MODE=off`; recovery and account quarantine remain
-enforced. Rollback and baseline outcome watches live in
-[the routing runbook](../runbooks/live-stt-routing.md#production-routing-off-rollout-2026-10-18).
-Transport-open and settlement are independent: their arithmetic difference is
-an accounting diagnostic, not a serving-failure abort.
+`STT_ROUTING_MODE=off` restores static selection on `backend-listen` while keeping recovery and quarantine enforced ([routing runbook](../runbooks/live-stt-routing.md#production-routing-off-rollout-2026-10-18)); transport-open minus settlement is diagnostic only.
 
 ## Operator minimal sync redrive
 
@@ -1418,10 +1406,7 @@ deletion custody on either row) keeps the source as its own conversation and log
 `event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment already does
 without an explicit target. Re-raising kept the projection follow-up and its enrichment
 retrying forever (#28140). The marker is not cleared, so a later bridge still retries the
-merge. Unlisted owners keep the raise. Pilot order: the blocked paid owners, about 20
-accounts checked on Home, a `pct:5` hash cohort, then the fleet. A Dec 13 read-only
-measure found no second summaries, tasks, pushes or exports: the
-sources are v3 recordings (no-model path) and the 72 h age gate parks old ones.
+merge. Unlisted owners keep the raise.
 
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
 
@@ -1486,7 +1471,7 @@ A builder can load an ordinary recording just before a historical append. Each p
 
 ### Server-held backfill custody
 
-Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the external cohort. Existing Go pins still route holds. Keep [receipt settlement](changes/2026-12-18-go-backfill-receipts.md) active after rollback so projected speech is debited once and reservations are released.
+See [Go backfill receipts](changes/2026-12-18-go-backfill-receipts.md).
 
 ### One-shot phone WAL sample
 

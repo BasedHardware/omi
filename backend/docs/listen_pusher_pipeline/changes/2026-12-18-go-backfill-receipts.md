@@ -10,6 +10,8 @@ can close journal dispatch and release cap reservations after deletion.
 
 ## Enrollment and settlement
 
+Only `GO_BATCH_BACKFILL_ROUTE=on` enrolls stored journals and unspent holds in the external cohort; existing Go pins still route holds. Keep receipt settlement active after rollback so projected speech is debited once and reservations are released. For Go session uploads, `POST /v2/sync-local-files/receipts/wait` preserves workerd's optional `speech_seconds` (including zero on terminal receipts) and omits it when workerd omits it.
+
 Install sessionstore migrations 016 and 017 and upgrade workerd before enrollment. The edge registers possible staging inputs in the same erasable batch bucket and bounds submission by the reader and work leases. Production workerd verifies `journal_bucket`, transient `journal_claim` and per-chunk `journal_generation`. Separate sessions recheck generation at dispatch and publication.
 
 Owner-authenticated `GET /internal/batch/session-backfill/{content}` reads the committed manifest by work ID or hold hash. Only the inserting hold owns the debit via `hold_content`, `hold_period` and optional `hold_release` (trial or conversion). Full projection for the matching handle permits atomic debit and reservation release before erasure.
