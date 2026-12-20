@@ -105,6 +105,57 @@ or historical Helm rollback for this switch.
    the subsequent 24h equal-session CPU, pod and cost readback. No expansion
    is authorized here.
 
+### Arm before edge-one
+
+Release runs this observer from the reviewed public checkout under its
+existing writer custody. Use the production Helm context, read-only GMP
+and Grafana access (the existing `OMI_PROMETHEUS_TOKEN`), GitHub dispatch
+access, Python 3.11 with PyYAML and the reviewed release workspace's
+`infra/rollout/bin/canary_comparator.py` on `PYTHONPATH`. Set the four
+pins from step 1 above. Use a fresh absolute stop-file path secured to
+the operator. Keep the process supervised until it exits.
+
+```sh
+PYTHONPATH="$RELEASE_WORKSPACE/infra/rollout/bin" python3 .github/scripts/listend_edge_guard.py \
+  --image "$LIVE_IMAGE" --source "$LIVE_SOURCE_SHA" --control "$REVIEWED_MAIN_SHA" \
+  --revision "$LIVE_HELM_REVISION" --kill-file "$GUARD_STOP_FILE"
+```
+
+Wait for `ARMED` before dispatching edge-one with those pins. Confirm
+`OBSERVED` for the next deployed revision within 20 minutes. An expired
+arm, drift, unexpected exit or unknown dispatch requires immediate
+Release reconciliation, including any queued forward run. Creating the
+stop file revokes automatic dispatch and transfers rollback to Release.
+It cannot recall a submitted run. Keep the production writer slot clear.
+
+The guard samples 10-minute windows every two minutes for 90 minutes,
+with a 90-second limit per read. Local Listen Prometheus retains first-text
+buckets filtered from GMP. GMP supplies relay health. Compare session
+failure fraction, first-text p95, classified reconnect fraction and close
+errors with interpolated p90 at the same UTC time on the previous seven
+days (at least five samples). Mask reconnect and close noise for windows
+starting before 60 minutes after deployment and require accompanying
+session or upgrade errors. Session and latency regressions, upgrade 5xx
+above 0.5% on at least 100 requests, missing evidence, failed scrapes,
+zero batches or comparisons, and mismatch at or above 0.1% remain active.
+Before arming, roll out the receiver metrics to every accounting replica.
+At 1%, compare LEP1 live session failures, windowed first-text p95 and
+classified reconnects separately against those same historical limits.
+Reconnects belong to the socket that ended, even if it resumes directly.
+Require at least 20 classified LEP1 sessions, 20 first-text observations
+and 20 classified LEP1 ends per window. This minimum gives one observation
+in the upper 5% of a latency sample. Sparse reads count as unhealthy from
+the first poll, so low traffic can trigger edge-zero.
+
+LEP1 batch sessions owe no live text. An internal batch close (1011) is a user fault.
+Allow at most two confirmation reads after the deadline if the final read
+is unhealthy. Three consecutive unhealthy reads dispatch
+one edge-zero with the same image and source at the newly verified revision.
+The workflow requires fresh main. A change to the reviewed writer or chart
+stops the guard for Release intervention. Follow the printed run ID through
+step 4 above. Dispatch alone does not establish recovery. A healthy result
+ends verification at 1% and grants no expansion.
+
 ## Live image upgrade and its inverse (SCA-9683)
 
 Omi Control Release runs this under the same lock. It replaces only the relay

@@ -135,7 +135,7 @@ def precision_diagnostic(summary: dict) -> dict | None:
 def query_for(selector: str, minutes: int) -> str:
     metric, _, filters = selector.partition('{')
     matchers = ','.join(filter(None, (INCUMBENT, filters.removesuffix('}'))))
-    if metric == 'omi_listen_rollout_socket_ends_total':
+    if metric in ('omi_listen_rollout_socket_ends_total', 'omi_listen_edge_socket_ends_total'):
         # The shared counters are replicated across pods, with a settlement delay.
         series = f'max by (backend,revision,outcome) ({metric}{{{matchers},backend="a"}})'
         return f'sum(increase(({series})[{minutes}m:15s] offset -150s))'
