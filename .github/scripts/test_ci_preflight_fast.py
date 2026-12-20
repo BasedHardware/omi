@@ -172,6 +172,34 @@ class SparseCheckoutTests(unittest.TestCase):
             self.assertTrue((clone / "backend/utils/pkg/sibling.py").is_file(), "a touched package is whole")
             self.assertFalse((clone / "backend/utils/big/blob.bin").exists(), "unrelated paths stay sparse")
 
+    def test_widens_and_hydrates_base_blobs_in_a_blobless_clone(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            origin, base = self.make_repo(Path(temp))
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            clone = Path(temp) / "clone"
+            git(Path(temp), "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+            git(clone, "sparse-checkout", "set", "--cone", ".github")
+            git(clone, "checkout", "-q", "main")
+            no_fetch_env = {**clean_env(), "GIT_NO_LAZY_FETCH": "1"}
+
+            def has_local_blob(spec: str) -> bool:
+                return (
+                    subprocess.run(
+                        ["git", "cat-file", "-e", spec], cwd=clone, env=no_fetch_env, check=False
+                    ).returncode
+                    == 0
+                )
+
+            self.assertFalse(has_local_blob(f"{base}:app/lib/main.dart"), "partial clone starts without base blobs")
+            result = subprocess.run(
+                [sys.executable, str(clone / ".github/scripts/ci_preflight_fast.py"), "--base", base],
+                cwd=clone, env=clean_env(), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed file's base blob is hydrated")
+            self.assertTrue(has_local_blob(f"{base}:backend/utils/pkg/changed.py"), "every changed base blob is hydrated")
+            self.assertFalse(has_local_blob(f"{base}:backend/utils/big/blob.bin"), "unchanged out-of-diff paths stay sparse")
+
     def test_a_missing_origin_base_is_fetched_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             origin, base = self.make_repo(Path(temp))

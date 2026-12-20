@@ -176,6 +176,34 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     return len(patterns) - len(existing)
 
 
+def hydrate_base_blobs(root: Path, base: str, head: str) -> int:
+    """Fetch the base-side blobs of changed files in one promisor request.
+
+    Widening the sparse checkout materializes the changed files at HEAD, but a
+    blobless clone still lacks their blobs at the diff base. Every fast check
+    that inspects a changed file's base version (new-file-headers,
+    deferred-work-markers, deployment-secret-boundary, ...) otherwise triggers
+    its own lazy promisor fetch per file: dozens of sequential HTTPS round
+    trips, which in Backend Emulator Proofs run 50422072258 attempt 1 pushed
+    the 3-minute Stage 1 step past its timeout on a commit that passed on
+    attempt 2. One diff over the changed paths makes git batch all missing
+    base blobs into a single fetch. Returns the number of changed paths read;
+    a full checkout has nothing to hydrate.
+    """
+    if not git_config_bool(root, "core.sparseCheckout"):
+        return 0
+    changed = changed_paths(root, base, head)
+    if not changed:
+        return 0
+    subprocess.run(
+        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", base, "--", *changed],
+        cwd=root,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    return len(changed)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="Diff base (a ref or SHA reachable in this checkout)")
@@ -193,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ensure_base(root, args.base)
         added = widen_sparse_checkout(root, args.base, args.head)
+        hydrate_base_blobs(root, args.base, args.head)
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
         return 2
