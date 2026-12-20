@@ -801,9 +801,12 @@ overlay:
           # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
           # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
           # SCA-9980 (chief of staff, Dec 19): plus pct:5, owners whose int(sha256(uid)[:8], 16) % 100 < 5.
+          # SCA-9980 (Dec 20, David overnight GO event:ev-a9130a8e60ebaa5090ac): pct:5 -> pct:25 after a clean guard soak.
           # See config/feature-flags.yaml. Roll back by setting the value to the exact 25 tags (or '') on all
           # four services; never delete the line (Cloud Run keeps omitted env entries).
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25', category: rollout}
+          GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+          GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           # SCA-4373: BYOK sync uploads enter Go only inside this percent; 0 keeps them on Python.
@@ -859,6 +862,9 @@ overlay:
           # alone, owner percent unset; omi-deployer guarded canary, 60-min readback before the 5/25/100 owner ramp.
           # Rollback: delete this line (unset).
           OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
+          # SCA-7207 step 2b (same authority): stable owner percent 5 -> 25 -> 100, 60-min readback each step.
+          # Rollback: delete this line (unset restores digest-only admission).
+          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '5', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -1376,6 +1382,10 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-6050 Phase 1 stage 2 (David overnight GO 2026-12-20, ANX event:ev-a9130a8e60ebaa5090ac): 'passes' turns on
+          # only C2/C3 (one ordinary wake per committed pass, named continuations) on the reconcile runtime; C1/C4 stay
+          # off. Read per call. Rollback: remove this line (unset), or 'off' by hand and fold it back.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1383,14 +1393,17 @@ overlay:
           # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25', category: rollout}
+          GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+          GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
-          # SCA-4373. Enable only after workerd serves the receipt endpoint, before any apid upload ramp.
-          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
+          # SCA-4373 (David approved 2026-12-19): enable workerd receipt lookup on backend-sync once workerd serves #28956,
+          # before ramping apid sync-upload 0->10->100%. Rollback: return sync-upload weight to 0 first, drain retries, then set 'off'.
+          GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'on', category: rollout}
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
           GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
@@ -1970,7 +1983,9 @@ overlay:
           # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25', category: rollout}
+          GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+          GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_BYOK_SYNC_PERCENT: *go_batch_byok_sync_percent
@@ -2475,13 +2490,15 @@ overlay:
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           IMPORT_JOBS_TASKS_QUEUE: *import_jobs_queue
           IMPORT_JOBS_HANDLER_URL: *import_jobs_url
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+          GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+          GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
           GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE:
             value: 'on'

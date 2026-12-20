@@ -180,10 +180,10 @@ def test_prod_values_render_the_weight_zero_release():
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
-        # Keep the secret references fixed and match all literals through status-poll.
+        # Keep the secret references fixed and match all literals through D1.
         **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
            for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET")},
-        **{e["name"]: e["value"] for e in wave_plan.wave("status-poll")["env"]},
+        **{e["name"]: e["value"] for e in wave_plan.wave("D1")["env"]},
     }
     # Rolls under live traffic: a new pod is Ready before an old one stops, and one always stays.
     assert deployment["spec"]["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}

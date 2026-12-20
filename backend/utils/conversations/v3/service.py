@@ -210,6 +210,8 @@ def recording_short_path(fn):
         if kwargs.get('derived_effects_disposition_observer'):
             kwargs['derived_effects_disposition_observer'](DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
 
+        if kwargs.get('before_persist'):
+            kwargs['before_persist'](conversation)
         persisted = lifecycle.complete(uid, conversation.id)
         current = conversations_db.get_conversation(uid, conversation.id)
         if current is not None and not python_owns_finalization(current):

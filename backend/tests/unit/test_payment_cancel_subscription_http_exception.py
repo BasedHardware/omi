@@ -15,6 +15,7 @@ These tests verify that:
 """
 
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -78,6 +79,7 @@ def cancellation(monkeypatch):
         client=TestClient(app),
         read=Mock(return_value=payment.Subscription(stripe_subscription_id='sub_123')),
         retrieve=Mock(return_value={'status': 'active', 'customer': 'cus_123'}),
+        schedule=Mock(return_value={'phases': [{'start_date': 1, 'discounts': [{'coupon': 'old'}]}]}),
         release=Mock(),
         modify=Mock(return_value={'status': 'active', 'cancel_at_period_end': True}),
         update=Mock(return_value=True),
@@ -90,6 +92,7 @@ def cancellation(monkeypatch):
     monkeypatch.setattr(payment.stripe.Subscription, 'list', MagicMock())
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', mocks.schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', mocks.renewal_state)
@@ -120,15 +123,15 @@ def test_terminal_subscription_reconciles_without_a_stripe_write(cancellation, c
 
 @pytest.mark.parametrize('scheduled', [False, True])
 @pytest.mark.parametrize('terminal_race', [False, True])
-def test_active_subscription_cancels_on_either_path(cancellation, scheduled, terminal_race):
+def test_active_subscription_cancels_on_either_path(monkeypatch, cancellation, scheduled, terminal_race):
     if scheduled:
-        cancellation.retrieve.return_value['schedule'] = 'sub_sched_123'
+        end = int(time.time()) + 86400
+        cancellation.retrieve.return_value.update(schedule='sub_sched_123', current_period_end=end)
+        cancellation.schedule.return_value['phases'][0]['end_date'] = end
     if terminal_race:
         cancellation.retrieve.side_effect = [cancellation.retrieve.return_value, {'status': 'canceled'}]
 
     def modify(*args, **kwargs):
-        if scheduled:
-            cancellation.release.assert_called_once_with('sub_sched_123')
         if terminal_race:
             raise payment.stripe.InvalidRequestError(
                 'A canceled subscription can only update its cancellation_details and metadata',
@@ -136,17 +139,25 @@ def test_active_subscription_cancels_on_either_path(cancellation, scheduled, ter
                 http_status=400,
                 headers={'request-id': 'req_123'},
             )
+        if scheduled:
+            return {**cancellation.schedule.return_value, 'end_behavior': 'cancel'}
         return cancellation.modify.return_value
 
-    cancellation.modify.side_effect = modify
+    if scheduled:
+        monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', Mock(side_effect=modify))
+    else:
+        cancellation.modify.side_effect = modify
 
     response = cancellation.client.delete('/v1/payments/subscription')
     assert response.status_code == 200
     message = 'Subscription already canceled.' if terminal_race else 'Subscription scheduled for cancellation.'
     assert response.json() == {'status': 'ok', 'message': message}
-    if not scheduled:
-        cancellation.release.assert_not_called()
-    cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
+    cancellation.release.assert_not_called()
+    if scheduled:
+        payment.stripe.SubscriptionSchedule.modify.assert_called_once_with('sub_sched_123', end_behavior='cancel')
+        cancellation.modify.assert_not_called()
+    else:
+        cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
     if terminal_race:
         cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
         cancellation.update.assert_not_called()

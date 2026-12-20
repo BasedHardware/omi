@@ -9,6 +9,16 @@ envStage: prod
 rateLimitBoost: 100
 trafficEnabled: false
 trafficDistribution: PreferClose
+# SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop
+# from it crosses zones). Rollback: delete this block.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values: [us-central1-f]
 # The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
 # Prometheus: one 15 s scrape target per pod.
 podMonitoring:
@@ -45,7 +55,7 @@ canary:
   firestoreDatabase: omi-uc1
   flagsFirestoreProject: based-hardware
   flagsFirestoreDatabase: omi-flags
-  # Load through 2E ahead of routing (wave_plan.py values --wave 2E). Loading a
+  # Load through D1 ahead of routing (wave_plan.py values --wave D1). Loading a
   # unit routes nothing: only wave_plan.py plan moves URL-map traffic. Every secret is an existing
   # prod-omi-backend-secrets key; the literals are the incumbent Cloud Run backend's values.
   allowlist: [desktop, updates, edge, entitlements, goals, insights, staged-tasks, users, action-items,

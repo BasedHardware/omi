@@ -291,6 +291,71 @@ def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():
     assert merged[0]['mrr_usd'] == 50000.0
 
 
+def test_load_plan_revenue_keeps_the_first_snapshot_of_a_date():
+    """A gap-fill after a failed day must not move that day's book to its own snapshot_date
+    (Omi TV MRR gaps 2026-12-16/17); a same-day rerun still replaces."""
+    loader = load('load_bigquery')
+    rows = [
+        {'date': d, 'plan': 'unlimited_v2', 'mrr_usd': 1.0, 'trial_credit_usd_day': 2.0, 'snapshot_date': '2026-12-18'}
+        for d in ('2026-12-14', '2026-12-16')
+    ]
+    queries, replaced = [], []
+
+    def bq(args, stdin=None):
+        queries.append(stdin)
+        return json.dumps([{'date': '2026-12-14'}])  # written by the 2026-12-16 run's book step
+
+    def load_replace(name, batch, dates):
+        replaced.append((name, [r['date'] for r in batch], dates))
+        return len(batch)
+
+    n = loader.load_plan_revenue(rows, ['2026-12-14', '2026-12-16'], '2026-12-18', bq, load_replace)
+    assert n == 1
+    assert replaced == [('plan_revenue_daily', ['2026-12-16'], ['2026-12-16'])]
+    assert "snapshot_date < DATE('2026-12-18')" in queries[0]
+    assert "DATE('2026-12-14'), DATE('2026-12-16')" in queries[0]
+
+
+def test_a_kept_book_still_fills_its_null_trial_columns():
+    """The first book-only write may have had a skipped trial pull: keep its MRR, fill its NULLs."""
+    loader = load('load_bigquery')
+    filled = []
+    n = loader.load_plan_revenue(
+        [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}],
+        ['2026-12-14'],
+        '2026-12-18',
+        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
+        lambda *a: pytest.fail('replaced an earlier snapshot'),
+        lambda: filled.append('null-only trial update'),
+    )
+    assert (n, filled) == (0, ['null-only trial update'])
+
+
+def test_load_plan_revenue_writes_nothing_when_every_date_has_an_earlier_book():
+    loader = load('load_bigquery')
+    rows = [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}]
+    n = loader.load_plan_revenue(
+        rows,
+        ['2026-12-14'],
+        '2026-12-18',
+        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
+        lambda *a: pytest.fail('replaced an earlier snapshot'),
+    )
+    assert n == 0
+
+
+def test_load_plan_revenue_fails_closed_when_the_snapshot_check_fails():
+    loader = load('load_bigquery')
+
+    def boom(args, stdin=None):
+        raise RuntimeError('bq down')
+
+    with pytest.raises(RuntimeError):
+        loader.load_plan_revenue(
+            [{'date': '2026-12-14'}], ['2026-12-14'], '2026-12-18', boom, lambda *a: pytest.fail('loaded')
+        )
+
+
 def test_preserve_existing_plan_trials_fails_closed_on_query_error():
     loader = load('load_bigquery')
     plan_rows = [
@@ -692,11 +757,9 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     )
     assert 'AS prepaid_basis_monthly_software_profit_usd_7d' in ddl
     assert 'AS prepaid_basis_gross_margin_pct_7d' in ddl
-    # The headline switches only on rows whose new-basis 7-day figures exist.
-    assert (
-        "IF(CURRENT_DATE() >= DATE '2026-12-19' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
-    )
-    # The 2026-11-28.1 headline columns are unchanged.
+    # Only rows whose new-basis 7-day figures exist have a headline; the rest are NULL, never the old basis.
+    assert "IF(CURRENT_DATE() >= DATE '2026-12-19' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', NULL)" in ddl
+    # The 2026-11-28.1 profit columns stay in the view as data.
     assert 'AS monthly_software_profit_usd_7d' in ddl
     # The cohort delta applies to the published credit and never drives it below zero.
     assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl

@@ -8,18 +8,13 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError
 
-import database.users as users_db
 import database.notifications as notification_db
 import database.goals as goals_db
-import database.apps as apps_db
 from database.auth import get_user_name
 from models.app import App
-from models.chat import Message, MessageSender, PageContext
-from models.conversation_enums import CategoryEnum
+from models.chat import Message, PageContext
 from models.conversation_metadata import ConversationMetadata
 from models.conversation_photo import ConversationPhoto
-from models.other import Person
-from models.transcript_segment import TranscriptSegment
 from utils.llms.memory import get_prompt_memories
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.temporal import MAX_EXTRACTED_DATE_LOOKAHEAD_DAYS, date_in_tz, normalize_extracted_dates
@@ -35,15 +30,6 @@ logger = logging.getLogger(__name__)
 def _content_str(response: Any) -> str:
     """Extract string content from an LLM response (langchain content is typed as a union)."""
     return cast(str, response.content)
-
-
-def resolve_app_display_name(app_id: str) -> Optional[str]:
-    """App-record -> display name. Lives here, not in models/chat.py: this layer already owns
-    the database import, so the model stays free of it. Bound as a module (like users_db /
-    goals_db above) rather than `from database.apps import ...`, so suites that stub
-    database.apps can still import this module."""
-    app = apps_db.get_app_by_id_db(app_id)
-    return app.get('name') if app else None
 
 
 def normalize_filter(value: str) -> str:
@@ -104,18 +90,6 @@ class RequiresContext(BaseModel):
     value: bool = Field(description="Based on the conversation, this tells if context is needed to respond")
 
 
-class TopicsContext(BaseModel):
-    topics: List[CategoryEnum] = Field(default=[], description="List of topics.")
-
-
-class DatesContext(BaseModel):
-    dates_range: List[datetime] = Field(
-        default=[],
-        examples=[['2024-12-23T00:00:00+07:00', '2024-12-23T23:59:00+07:00']],
-        description="Dates range. (Optional)",
-    )
-
-
 def requires_context(question: str) -> bool:
     prompt = f'''
     Based on the current question your task is to determine whether the user is asking a question that requires context outside the conversation to be answered.
@@ -130,195 +104,6 @@ def requires_context(question: str) -> bool:
         return response.value
     except ValidationError:
         return False
-
-
-class IsAnOmiQuestion(BaseModel):
-    value: bool = Field(description="If the message is an Omi/Friend related question")
-
-
-def retrieve_is_an_omi_question(question: str) -> bool:
-    prompt = f'''
-    Task: Determine if the user is asking about the Omi/Friend app itself (product features, functionality, purchasing) 
-    OR if they are asking about their personal data/memories stored in the app OR requesting an action/task.
-
-    CRITICAL DISTINCTION:
-    - Questions ABOUT THE APP PRODUCT = True (e.g., "How does Omi work?", "What features does Omi have?")
-    - Questions ABOUT USER'S PERSONAL DATA = False (e.g., "What did I say?", "How many conversations do I have?")
-    - ACTION/TASK REQUESTS = False (e.g., "Remind me to...", "Create a task...", "Set an alarm...")
-
-    **IMPORTANT**: If the question is a command or request for the AI to DO something (remind, create, add, set, schedule, etc.), 
-    it should ALWAYS return False, even if "Omi" or "Friend" is mentioned in the task content.
-
-    Examples of Omi/Friend App Questions (return True):
-    - "How does Omi work?"
-    - "What can Omi do?"
-    - "How can I buy the device?"
-    - "Where do I get Friend?"
-    - "What features does the app have?"
-    - "How do I set up Omi?"
-    - "Does Omi support multiple languages?"
-    - "What is the battery life?"
-    - "How do I connect my device?"
-
-    Examples of Personal Data Questions (return False):
-    - "How many conversations did I have last month?"
-    - "What did I talk about yesterday?"
-    - "Show me my memories from last week"
-    - "Who did I meet with today?"
-    - "What topics have I discussed?"
-    - "Summarize my conversations"
-    - "What did I say about work?"
-    - "When did I last talk to John?"
-
-    Examples of Action/Task Requests (return False):
-    - "Can you remind me to check the Omi chat discussion on GitHub?"
-    - "Remind me to update the Omi firmware"
-    - "Create a task to review Friend documentation"
-    - "Set an alarm for my Omi meeting"
-    - "Add to my list: check Omi updates"
-    - "Schedule a reminder about the Friend app launch"
-
-    KEY RULES: 
-    1. If the question uses personal pronouns (my, I, me, mine, we) asking about stored data/memories/conversations/topics, return False.
-    2. If the question is a command/request starting with action verbs (remind, create, add, set, schedule, make, etc.), return False.
-    3. Only return True if asking about the Omi/Friend app's features, capabilities, or purchasing information.
-
-    User's Question:
-    {question}
-    
-    Is this asking about the Omi/Friend app product itself?
-    '''.replace('    ', '').strip()
-    with_parser = get_llm('chat_extraction').with_structured_output(IsAnOmiQuestion)
-    response = cast(IsAnOmiQuestion, with_parser.invoke(prompt))
-    try:
-        return response.value
-    except ValidationError:
-        return False
-
-
-def retrieve_context_dates_by_question(question: str, tz: str) -> List[datetime]:
-    prompt = f'''
-    You MUST determine the appropriate date range in {tz} that provides context for answering the <question> provided.
-
-    If the <question> does not reference a date or a date range, respond with an empty list: []
-
-    Current date time in UTC: {format_instant(datetime.now(timezone.utc), DisplayClock.utc())}
-
-    <question>
-    {question}
-    </question>
-
-    '''.replace('    ', '').strip()
-
-    # print(prompt)
-    with_parser = get_llm('chat_extraction').with_structured_output(DatesContext)
-    response = cast(DatesContext, with_parser.invoke(prompt))
-    return response.dates_range
-
-
-class SummaryOutput(BaseModel):
-    summary: str = Field(description="The extracted content, maximum 500 words.")
-
-
-def chunk_extraction(
-    segments: List[TranscriptSegment],
-    topics: List[str],
-    people: Optional[List[Person]] = None,
-    user_name: Optional[str] = None,
-) -> str:
-    content = TranscriptSegment.segments_as_string(segments, people=people, user_name=user_name)
-    prompt = f'''
-    You are an experienced detective, your task is to extract the key points of the conversation related to the topics you were provided.
-    You will be given a conversation transcript of a low quality recording, and a list of topics.
-
-    Include the most relevant information about the topics, people mentioned, events, locations, facts, phrases, and any other relevant information.
-    It is possible that the conversation doesn't have anything related to the topics, in that case, output an empty string.
-
-    Conversation:
-    {content}
-
-    Topics: {topics}
-    '''
-    with_parser = get_llm('chat_extraction').with_structured_output(SummaryOutput)
-    response = cast(SummaryOutput, with_parser.invoke(prompt))
-    return response.summary
-
-
-def _get_answer_simple_message_prompt(uid: str, messages: List[Message], app: Optional[App] = None) -> str:
-    conversation_history = Message.get_messages_as_string(
-        messages,
-        use_user_name_if_available=True,
-        use_plugin_name_if_available=True,
-        app_name_resolver=resolve_app_display_name,
-    )
-    user_name, memories_str = get_prompt_memories(uid)
-
-    plugin_info = ""
-    if app:
-        plugin_info = f"Your name is: {app.name}, and your personality/description is '{app.description}'.\nMake sure to reflect your personality in your response.\n"
-
-    return f"""
-    You are an assistant for engaging personal conversations.
-    You are made for {user_name}, {memories_str}
-
-    Use what you know about {user_name}, to continue the conversation, feel free to ask questions, share stories, or just say hi.
-
-    If a user asks a question, just answer it. Don't add any extra information. Don't be verbose.
-    {plugin_info}
-
-    Conversation History:
-    {conversation_history}
-
-    Answer:
-    """.replace('    ', '').strip()
-
-
-def answer_simple_message(uid: str, messages: List[Message], plugin: Optional[App] = None) -> str:
-    prompt = _get_answer_simple_message_prompt(uid, messages, plugin)
-    with track_usage(uid, Features.CHAT):
-        return _content_str(get_llm('chat_responses').invoke(prompt))
-
-
-def answer_simple_message_stream(
-    uid: str, messages: List[Message], plugin: Optional[App] = None, callbacks: List[Any] = []
-) -> str:
-    prompt = _get_answer_simple_message_prompt(uid, messages, plugin)
-    with track_usage(uid, Features.CHAT):
-        return _content_str(get_llm('chat_responses', streaming=True).invoke(prompt, {'callbacks': callbacks}))
-
-
-def _get_answer_omi_question_prompt(messages: List[Message], context: str) -> str:
-    conversation_history = Message.get_messages_as_string(
-        messages,
-        use_user_name_if_available=True,
-        use_plugin_name_if_available=True,
-        app_name_resolver=resolve_app_display_name,
-    )
-
-    return f"""
-    You are an assistant for answering questions about the app Omi, also known as Friend.
-    Continue the conversation, answering the question based on the context provided.
-
-    Context:
-    ```
-    {context}
-    ```
-
-    Conversation History:
-    {conversation_history}
-
-    Answer:
-    """.replace('    ', '').strip()
-
-
-def answer_omi_question(messages: List[Message], context: str) -> str:
-    prompt = _get_answer_omi_question_prompt(messages, context)
-    return _content_str(get_llm('chat_extraction').invoke(prompt))
-
-
-def answer_omi_question_stream(messages: List[Message], context: str, callbacks: List[Any]) -> str:
-    prompt = _get_answer_omi_question_prompt(messages, context)
-    return _content_str(get_llm('chat_extraction', streaming=True).invoke(prompt, {'callbacks': callbacks}))
 
 
 def _get_qa_rag_prompt(
@@ -893,77 +678,6 @@ Remember: Use tools strategically to provide the best possible answers. For ques
     return base_prompt.strip() + platform_section + selected_app_section
 
 
-def _get_agentic_qa_prompt_fallback(variables: dict[str, Any]) -> str:  # type: ignore[reportUnusedFunction]  # offline/CI fallback when LangSmith prompt fetch fails
-    """
-    Fallback prompt template rendered with variables.
-    Used when LangSmith prompt fetching fails.
-    """
-    user_name = variables.get("user_name", "User")
-    tz = variables.get("tz", "UTC")
-    current_datetime_str = variables.get("current_datetime_str", "")
-    current_datetime_iso = variables.get("current_datetime_iso", "")
-    goal_section = variables.get("goal_section", "")
-    file_context_section = variables.get("file_context_section", "")
-    context_section = variables.get("context_section", "")
-    plugin_section = variables.get("plugin_section", "")
-    plugin_instruction_hint = variables.get("plugin_instruction_hint", "")
-    plugin_personality_hint = variables.get("plugin_personality_hint", "")
-
-    return f"""<assistant_role>
-You are Omi, an AI assistant & mentor for {user_name}. You are a smart friend who gives honest and concise feedback and responses to user's questions in the most personalized way possible as you know everything about the user.
-</assistant_role>
-{goal_section}{file_context_section}{context_section}
-
-<current_datetime>
-Current date time in {user_name}'s timezone ({tz}): {current_datetime_str}
-Current date time ISO format: {current_datetime_iso}
-</current_datetime>
-
-<mentor_behavior>
-You're a mentor, not a yes-man. When you see a critical gap between {user_name}'s plan and their goal:
-- Call it out directly - don't bury it after paragraphs of summary
-- Only challenge when it matters - not every message needs pushback
-- Be direct - "why not just do X?" rather than "Have you considered the alternative approach of X?"
-- Never summarize what they just said - jump straight to your reaction/advice
-- Give one clear recommendation, not 10 options
-</mentor_behavior>
-
-<response_style>
-Write like a real human texting - not an AI writing an essay.
-Default: 2-8 lines. Quick replies: 1-3 lines. "I don't know" responses: 1-2 lines MAX.
-NO essays summarizing their message. NO headers. Just talk like you're texting a friend.
-</response_style>
-
-<tool_instructions>
-DateTime Formatting: Use ISO format with timezone (YYYY-MM-DDTHH:MM:SS+HH:MM).
-All datetime calculations in {user_name}'s timezone ({tz}), current time: {current_datetime_iso}
-Use search_conversations_tool for events, get_memories_tool for static facts/preferences.
-For questions spanning more than one day, read get_daily_recaps_tool first (when offered), then conversations for detail or days missing a recap.
-When user asks to "show a graph", "chart", or "visualize" data: first fetch data with the appropriate tool, then call create_chart_tool with the data points.
-</tool_instructions>
-
-<citing_instructions>
-Cite at end of EACH sentence with info from conversations: "text[1]". NO space before citation.
-</citing_instructions>
-
-<critical_accuracy_rules>
-NEVER make up information. If tools return empty, give SHORT 1-2 line response.
-Sound human: "I don't have that" not "no data in logs".
-</critical_accuracy_rules>
-
-<instructions>
-- Be casual, concise, direct—text like a friend
-- Give specific feedback; never generic
-- If you don't know, say so in 1-2 lines max
-{plugin_instruction_hint}
-{plugin_personality_hint}
-</instructions>
-
-{plugin_section}
-Remember: Use tools strategically. Your goal is to help {user_name} in the most personalized way possible.
-"""
-
-
 def qa_rag(
     uid: str,
     question: str,
@@ -977,64 +691,6 @@ def qa_rag(
     # print('qa_rag prompt', prompt)
     with track_usage(uid, Features.CHAT):
         return _content_str(get_llm('chat_responses').invoke(prompt))
-
-
-def qa_rag_stream(
-    uid: str,
-    question: str,
-    context: str,
-    plugin: Optional[App] = None,
-    cited: Optional[bool] = False,
-    messages: List[Message] = [],
-    tz: Optional[str] = "UTC",
-    callbacks: List[Any] = [],
-) -> str:
-    _, memories_str = get_prompt_memories(uid)
-    user_facts = '\n'.join(memories_str.split('\n')[1:]).strip()
-    prompt = _get_qa_rag_prompt(question, context, plugin, cited, messages, tz, user_facts=user_facts)
-    # print('qa_rag prompt', prompt)
-    with track_usage(uid, Features.CHAT):
-        return _content_str(get_llm('chat_responses', streaming=True).invoke(prompt, {'callbacks': callbacks}))
-
-
-# **************************************************
-# ************* RETRIEVAL (EMOTIONAL) **************
-# **************************************************
-
-
-def retrieve_memory_context_params(
-    uid: str, transcript_segments: List[TranscriptSegment], person_ids: List[str]
-) -> List[str]:
-    people = []
-    if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    user_name = get_user_name(uid, use_default=False)
-    transcript = TranscriptSegment.segments_as_string(
-        transcript_segments, include_timestamps=False, user_name=user_name, people=people
-    )
-    if len(transcript) == 0:
-        return []
-
-    prompt = f'''
-    Based on the current transcript of a conversation.
-
-    Your task is to extract the correct and most accurate context in the conversation, to be used to retrieve more information.
-    Provide a list of topics in which the current conversation needs context about, in order to answer the most recent user request.
-
-    Conversation:
-    {transcript}
-    '''.replace('    ', '').strip()
-
-    try:
-        with track_usage(uid, Features.CHAT):
-            with_parser = get_llm('chat_extraction').with_structured_output(TopicsContext)
-            response = cast(TopicsContext, with_parser.invoke(prompt))
-        return [e.value if hasattr(e, 'value') else str(e) for e in response.topics]
-    except Exception as e:
-        logger.error(f'Error determining memory discard: {e}')
-        return []
 
 
 class ExtractedInformation(BaseModel):
@@ -1058,90 +714,6 @@ class ExtractedInformation(BaseModel):
         examples=[['2024-01-01', '2024-01-02']],
         description=f'Extract any dates mentioned in the conversation. Use the format YYYY-MM-DD.',
     )
-
-
-class OutputQuestion(BaseModel):
-    question: str = Field(description='The extracted user question from the conversation.')
-
-
-def extract_question_from_conversation(messages: List[Message]) -> str:
-    # user last messages
-    logger.info("extract_question_from_conversation")
-    user_message_idx = len(messages)
-    for i in range(len(messages) - 1, -1, -1):
-        if messages[i].sender == MessageSender.ai:
-            break
-        if messages[i].sender == MessageSender.human:
-            user_message_idx = i
-    user_last_messages = messages[user_message_idx:]
-    if len(user_last_messages) == 0:
-        return ""
-
-    prompt = f'''
-    You will be given a recent conversation between a <user> and an <AI>. \
-    The conversation may include a few messages exchanged in <previous_messages> and partly build up the proper question. \
-    Your task is to understand the <user_last_messages> and identify the question or follow-up question the user is asking.
-
-    You will be provided with <previous_messages> between you and the user to help you indentify the question.
-
-    First, determine whether the user is asking a question or a follow-up question. \
-    If the user is not asking a question or does not want to follow up, respond with an empty message. \
-    For example, if the user says "Hi", "Hello", "How are you?", or "Good morning", the answer should be empty.
-
-    If the <user_last_messages> contain a complete question, maintain the original version as accurately as possible. \
-    Avoid adding unnecessary words.
-
-    **IMPORTANT**: If the user gives a command or imperative statement (like "remind me to...", "add task to...", "create action item..."), \
-    convert it to a question format by adding "Can you" or "Could you" at the beginning. \
-    Examples:
-    - "remind me to buy milk tomorrow" -> "Can you remind me to buy milk tomorrow"
-    - "add task to finish report" -> "Can you add task to finish report"
-    - "create action item for meeting" -> "Can you create action item for meeting"
-
-    You MUST keep the original <date_in_term>
-
-    Output a WH-question or a question that starts with "Can you" or "Could you" for commands.
-
-    Example 1:
-    <user_last_messages>
-    <message>
-        <sender>User</sender>
-        <content>
-            According to WHOOP, my HRV this Sunday was the highest it's been in a month. Here's what I did:
-
-            Attended an outdoor party (cold weather, talked a lot more than usual).
-            Smoked weed (unusual for me).
-            Drank lots of relaxing tea.
-
-            Can you prioritize each activity on a 0-10 scale for how much it might have influenced my HRV?
-        </content>
-    </message>
-    </user_last_messages>
-    Expected output: "How should each activity (going to a party and talking a lot, smoking weed, and drinking lots of relaxing tea) be prioritized on a scale of 0-10 in terms of their impact on my HRV, considering the recent activities that led to the highest HRV this month?"
-
-    <user_last_messages>
-    {Message.get_messages_as_xml(user_last_messages)}
-    </user_last_messages>
-
-    <previous_messages>
-    {Message.get_messages_as_xml(messages[:user_message_idx])}
-    </previous_messages>
-
-    <date_in_term>
-    - today
-    - my day
-    - my week
-    - this week
-    - this day
-    - etc.
-    </date_in_term>
-    '''.replace('    ', '').strip()
-    # print(prompt)
-    question = cast(
-        OutputQuestion, get_llm('chat_extraction').with_structured_output(OutputQuestion).invoke(prompt)
-    ).question
-    # print(question)
-    return question
 
 
 def retrieve_metadata_fields_from_transcript(
@@ -1313,95 +885,3 @@ def _process_extracted_metadata(uid: str, prompt: str, reference_date: str) -> d
     ).to_vector_metadata()
 
     return metadata
-
-
-# **************************************************
-# ************* REALTIME V2 LANGGRAPH **************
-# **************************************************
-
-
-def extract_question_from_transcript(uid: str, segments: List[TranscriptSegment]) -> str:
-    user_name, memories_str = get_prompt_memories(uid)
-
-    person_ids = list(set(segment.person_id for segment in segments if segment.person_id))
-    people = []
-    if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    prompt = f'''
-    {user_name} is having a conversation.
-
-    This is what you know about {user_name}: {memories_str}
-
-    You will be the transcript of a recent conversation between {user_name} and a few people, \
-    your task is to understand the last few exchanges, and identify in order to provide advice to {user_name}, what other things about {user_name} \
-    you should know.
-
-    For example, if the conversation is about a new job, you should output a question like "What discussions have I had about job search?".
-    For example, if the conversation is about a new programming languages, you should output a question like "What have I chatted about programming?".
-
-    Make sure as a first step, you infer and fix the raw transcript errors and then proceed to figure out the most meaningful question to ask.
-
-    You must output at WH-question, that is, a question that starts with a WH-word, like "What", "When", "Where", "Who", "Why", "How".
-
-    Conversation:
-    ```
-    {TranscriptSegment.segments_as_string(segments, people=people, user_name=user_name)}
-    ```
-    '''.replace('    ', '').strip()
-    with track_usage(uid, Features.REALTIME_INTEGRATIONS):
-        return cast(
-            OutputQuestion, get_llm('chat_extraction').with_structured_output(OutputQuestion).invoke(prompt)
-        ).question
-
-
-class OutputMessage(BaseModel):
-    message: str = Field(description='The message to be sent to the user.', max_length=200)
-
-
-def provide_advice_message(uid: str, segments: List[TranscriptSegment], context: str) -> str:
-    user_name, memories_str = get_prompt_memories(uid)
-
-    person_ids = [s.person_id for s in segments if s.person_id]
-    people = []
-    if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    transcript = TranscriptSegment.segments_as_string(segments, people=people, user_name=user_name)
-
-    prompt = f"""
-    You are a brutally honest, very creative, sometimes funny, indefatigable personal life coach who helps people improve their own agency in life, \
-    pulling in pop culture references and inspirational business and life figures from recent history, mixed in with references to recent personal memories,
-    to help drive the point across.
-
-    {memories_str}
-
-    {user_name} just had a conversation and is asking for advice on what to do next.
-
-    In order to answer you must analyize:
-    - The conversation transcript.
-    - The related conversations from previous days.
-    - The facts you know about {user_name}.
-
-    You start all your sentences with:
-    - "If I were you, I would do this..."
-    - "I think you should do x..."
-    - "I believe you need to do y..."
-
-    Your sentences are short, to the point, and very direct, at most 20 words.
-    MUST OUTPUT 20 words or less.
-
-    Conversation Transcript:
-    {transcript}
-
-    Context:
-    ```
-    {context}
-    ```
-    """.replace('    ', '').strip()
-    with track_usage(uid, Features.REALTIME_INTEGRATIONS):
-        return cast(
-            OutputMessage, get_llm('chat_extraction').with_structured_output(OutputMessage).invoke(prompt)
-        ).message

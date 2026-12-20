@@ -271,9 +271,9 @@ SPEND_SOURCES = {
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
 # Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, the
-# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH), with 2026-11-28.1 beside
-# it as the labelled old basis. David Zhang 2026-12-19 moved the switch from 2026-12-25; rollback: set it to a
-# date after today (the view compares CURRENT_DATE() to it) and rerun the job.
+# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH). David Zhang 2026-12-19 moved
+# the switch from 2026-12-25. A row without the new-basis 7-day figures has no headline basis (NULL): the old
+# profit basis is never a headline (David Zhang 2026-12-20); its columns stay in the view as data.
 PROFIT_BASIS_VERSION = "2026-12-18.1"
 PROFIT_BASIS_SWITCH = "2026-12-19"
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
@@ -433,8 +433,9 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
          AS prepaid_basis_monthly_software_profit_usd_7d,
        IF(prepaid_basis_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(prepaid_basis_cogs_sum_7d, prepaid_basis_revenue_sum_7d)), NULL)
          AS prepaid_basis_gross_margin_pct_7d,
-       -- Switch only a row whose new-basis 7-day figures exist; otherwise the previous basis stays.
-       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', '{v}')
+       -- Only a row whose new-basis 7-day figures exist has a headline; otherwise NULL (unavailable),
+       -- never the old profit basis (David Zhang 2026-12-20).
+       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', NULL)
          AS profit_headline_basis_version
 FROM windowed AS w
 """.replace("{cur}", MARGIN_CURRENT_BASIS).replace("{real_prod}", _REAL_PROD_COGS)
@@ -871,6 +872,20 @@ def ensure_columns(name: str, show=None, run=None) -> list[str]:
     return missing
 
 
+def remove_stage(stage_ref: str) -> None:
+    """Report cleanup failures without masking a failed load or retrying a committed transaction."""
+    try:
+        subprocess.run(
+            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        sys.stderr.write(f"WARNING: FinOps stage cleanup failed for {stage_ref} ({error})\n")
+
+
 def load_replace(
     name: str,
     rows: list[dict],
@@ -925,9 +940,7 @@ def load_replace(
         bq(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
     finally:
         for stage_ref in stages:
-            subprocess.run(
-                _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref], capture_output=True, text=True
-            )
+            remove_stage(stage_ref)
     sys.stderr.write("  %s: replaced %d dates, inserted %d rows\n" % (name, len(dates), len(rows)))
     return len(rows)
 
@@ -1003,6 +1016,12 @@ def build_rows(
         for r in userday
     ]
 
+    out["plan_revenue_daily"] = plan_revenue_rows(raw, dates, run_id, computed_at, snapshot_date)
+    return out, dates
+
+
+def plan_revenue_rows(raw: pathlib.Path, dates: list[str], run_id: str, computed_at: str, snapshot_date: str):
+    """The Stripe book (`stripe_plan_mrr.json`) as plan_revenue_daily rows for each date."""
     trial_by_date: dict[str, dict] = {}
     tp = raw / "trial_conversion_daily.json"
     if tp.exists():
@@ -1043,8 +1062,7 @@ def build_rows(
                         "computed_at": computed_at,
                     }
                 )
-    out["plan_revenue_daily"] = plan_rows
-    return out, dates
+    return plan_rows
 
 
 TRIAL_COLUMNS = (
@@ -1106,6 +1124,45 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
         else:
             out.append(row)
     return out
+
+
+def dates_with_earlier_snapshot(dates: list[str], snapshot_date: str, bq_fn) -> set[str]:
+    """Dates whose plan_revenue_daily rows come from a snapshot taken before `snapshot_date`."""
+    if not dates:
+        return set()
+    in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in dates)
+    sql = (
+        "SELECT DISTINCT FORMAT_DATE('%F', date) AS date FROM `{p}.{ds}.plan_revenue_daily` "
+        "WHERE date IN ({in_list}) AND snapshot_date < DATE('{snap}')"
+    ).format(p=PROJECT, ds=DATASET, in_list=in_list, snap=dt.date.fromisoformat(snapshot_date).isoformat())
+    raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
+    return {row["date"] for row in json.loads(raw_json or "[]") if row.get("date")}
+
+
+def load_plan_revenue(
+    rows: list[dict], dates: list[str], snapshot_date: str, bq_fn, load_replace_fn, fill_trials=None
+) -> int:
+    """First snapshot wins: a date's book is the first run that reached it (its snapshot day).
+
+    Stripe is not replayable, so a later run (a gap-fill after a failed day, an explicit rerun)
+    holds a later book, not that date's. Replacing the earlier rows moved them to the later
+    snapshot_date and left the failed day with no book on Omi TV (2026-12-16/17). Same-day
+    reruns still replace. Fails closed: an unreadable table fails the load. A kept date still
+    takes this run's trial/prepaid columns where its own are NULL (`fill_trials`, the NULL-only
+    update), so a skipped trial pull on the first run does not leave them NULL for good.
+    """
+    if not rows:
+        return load_replace_fn("plan_revenue_daily", rows, dates)  # no book pulled: nothing changes
+    kept = dates_with_earlier_snapshot(dates, snapshot_date, bq_fn)
+    fresh = [d for d in dates if d not in kept]
+    if kept:
+        sys.stderr.write("  plan_revenue_daily: kept the earlier snapshot for %s\n" % ", ".join(sorted(kept)))
+        if fill_trials is not None:
+            fill_trials()
+    if not fresh:
+        return 0
+    rows = preserve_existing_plan_trials([r for r in rows if r["date"] in fresh], fresh, bq_fn)
+    return load_replace_fn("plan_revenue_daily", rows, fresh)
 
 
 def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dict[str, int]:
@@ -1171,11 +1228,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))
         return {"plan_revenue_daily_trials": len(rows)}
     finally:
-        subprocess.run(
-            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
-            capture_output=True,
-            text=True,
-        )
+        remove_stage(stage_ref)
 
 
 def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:
@@ -1253,7 +1306,7 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--derived", required=True)
+    ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--settled-through", default=None)
@@ -1265,10 +1318,37 @@ def main() -> None:
         "refresh only the 4 nullable trial columns on existing plan_revenue_daily rows, and re-pin existing "
         "unit_cost_daily ledger_*_total plan allocations (never restating historical MRR or base unit-cost rows)",
     )
+    ap.add_argument(
+        "--book-only",
+        metavar="DATE",
+        default=None,
+        help="load only that date's plan_revenue_daily rows from the raw Stripe book (the daily job's "
+        "first step, so a later failure keeps the day's snapshot); first snapshot wins",
+    )
     a = ap.parse_args()
     acct = assert_writer_identity()
     computed_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     snapshot_date = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    if a.book_only:
+        if a.spend_only:
+            raise SystemExit("--book-only and --spend-only are exclusive")
+        raw = pathlib.Path(a.raw)
+        if not (raw / "stripe_plan_mrr.json").exists():
+            raise SystemExit("--book-only: no Stripe book in %s" % raw)
+        dates = [dt.date.fromisoformat(a.book_only).isoformat()]
+        rows = plan_revenue_rows(raw, dates, a.run_id, computed_at, snapshot_date)
+        sys.stderr.write("writer identity: %s | book-only %s: %d rows\n" % (acct, dates[0], len(rows)))
+        if a.dry_run:
+            sys.stderr.write("dry run: nothing written\n")
+            return
+        ensure_dataset()
+        ensure_table("plan_revenue_daily")
+        fill = lambda: update_plan_revenue_trials(raw, ensure_table, bq)  # noqa: E731
+        loaded = {"plan_revenue_daily": load_plan_revenue(rows, dates, snapshot_date, bq, load_replace, fill)}
+        print(json.dumps({"run_id": a.run_id, "dates": dates, "rows_loaded": loaded}, indent=1))
+        return
+    if not a.derived:
+        ap.error("--derived is required")
     if a.spend_only:
         spend = json.loads((pathlib.Path(a.derived) / "spend_daily.json").read_text())
         tables, dates = {}, list(spend["modelled_window"])
@@ -1323,7 +1403,15 @@ def main() -> None:
         ensure_table(name)
         rows = tables[name]
         if name == "plan_revenue_daily":
-            rows = preserve_existing_plan_trials(rows, dates, bq)
+            loaded[name] = load_plan_revenue(
+                rows,
+                dates,
+                snapshot_date,
+                bq,
+                load_replace,
+                lambda: update_plan_revenue_trials(pathlib.Path(a.raw), ensure_table, bq),
+            )
+            continue
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
         loaded[name] = load_replace(name, rows, dates)

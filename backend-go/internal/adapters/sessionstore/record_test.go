@@ -255,3 +255,39 @@ func TestExternalPartsCannotAcquireRecordEvidence(t *testing.T) {
 		t.Fatalf("external retry lost original custody: %+v %v", rows, err)
 	}
 }
+
+func TestNativeRecordStatusReportsSettledSpeechSeconds(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	spoken := recordChunk(100, "spoken", "conv-sb")
+	byok := recordChunk(110, "byok", "conv-sb")
+	byok.Metadata = json.RawMessage(`{"engine_epoch":1,"conversation_id":"conv-sb","funding":"byok"}`)
+	details := session.UploadDetails{
+		Files: 2, Lane: "fresh", EngineEpoch: 1, Kind: session.NativeRecord,
+		RecordRanges: []session.RecordRange{{Start: 100, End: 120, Revision: 1}},
+	}
+	handle := spoken.Key.UploadID()
+	if err := q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), handle, []session.Chunk{spoken, byok}, details)
+		return err
+	}); err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete', speech_seconds=CASE WHEN chunk_key=$2 THEN 12.5 ELSE 9.0 END, result='{"words":[]}'::jsonb WHERE uid=$1`, recordOwner, spoken.Key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET conversation_id='conv-sb', flushed=revision WHERE uid=$1`, recordOwner); err != nil {
+		t.Fatal(err)
+	}
+	var st UploadStatus
+	if err := q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+		var err error
+		st, err = s.Status(ctx, sc.Admitting(), handle)
+		return err
+	}); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Status != "completed" || st.SpeechSeconds == nil || *st.SpeechSeconds != 12.5 {
+		t.Fatalf("expected completed with 12.5 non-BYOK speech seconds, got %+v", st)
+	}
+}

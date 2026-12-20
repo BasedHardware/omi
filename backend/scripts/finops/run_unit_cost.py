@@ -144,6 +144,8 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
 # `stt` is pull_hourly_usage.py, a Firestore collection-group scan; measured STT dollars come
 # from pull_providers.py (stt_vendor_cost_daily.json).
 SPEND_ONLY_SKIP = {"ledger", "users", "stt", "balance", "posthog"}
+# --book-only pulls the Stripe book and nothing else.
+BOOK_ONLY_SKIP = {"gcp", "ledger", "users", "stt", "prom", "modulate", "providers", "mercury", "balance", "posthog"}
 SPEND_ONLY_RUN_PREFIX = "spend-only_"
 # The fixed 90-day Mercury and Stripe windows ending at --date must cover 30 posted days
 # before the first date, so one spend-only run prices at most 60 days (cloudrun_entry too).
@@ -280,6 +282,12 @@ def main() -> None:
         "assemble and load spend_daily and its source tables; no users snapshot, gateway ledger, Firestore, "
         "PostHog, unit-cost allocation or plan-revenue rows",
     )
+    ap.add_argument(
+        "--book-only",
+        action="store_true",
+        help="Stripe plan book only: pull stripe and (with --load) write that date's plan_revenue_daily "
+        "rows under today's snapshot_date. The daily job runs it first, so a later failure keeps the snapshot",
+    )
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
@@ -299,12 +307,17 @@ def main() -> None:
             % (end, frontier, SETTLEMENT_LAG_DAYS)
         )
     dates = daterange(start, end)
-    run_id = ("spend-only_" if a.spend_only else "") + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
+    if a.book_only and (a.spend_only or start != end):
+        raise SystemExit("--book-only takes one --date and no --spend-only/--backfill-from")
+    prefix = "spend-only_" if a.spend_only else "book-only_" if a.book_only else ""
+    run_id = prefix + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
     run = pathlib.Path(a.run_dir) if a.run_dir else RUN_ROOT / ("%s_%s" % (start, end))
     raw, derived = run / "raw", run / "derived"
     raw.mkdir(parents=True, exist_ok=True)
     log = run / "pull.log"
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
+    if a.book_only:
+        skip |= BOOK_ONLY_SKIP
     if a.spend_only:
         skip |= SPEND_ONLY_SKIP
         if len(dates) > SPEND_ONLY_MAX_DAYS:
@@ -405,6 +418,8 @@ def main() -> None:
     if modulate_modelled.exists() and json.loads(modulate_modelled.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Modulate modelled STT line unavailable; see pull.log\n")
 
+    if a.book_only:
+        return book_only(a, raw, run_id, end)
     if a.spend_only:
         return spend_only(a, raw, derived, run, run_id, start, end, frontier, t0)
 
@@ -527,6 +542,24 @@ def main() -> None:
         + ", ".join("%s %.2f" % (k, v[0] / v[1]) for k, v in sorted(by_plan.items(), key=lambda kv: -kv[1][0])[:8])
     )
     print("  run dir: %s" % run)
+
+
+def book_only(a, raw, run_id, date) -> None:
+    """Write (with --load) only `date`'s Stripe plan book rows; fail when the book was not pulled."""
+    if not (raw / "stripe_plan_mrr.json").exists():
+        raise SystemExit("Stripe book unavailable; see pull.log")
+    if not a.load:
+        print("Omi plan book %s  (run %s)  not loaded" % (date, run_id))
+        return
+    p = subprocess.run(
+        [sys.executable, str(HERE / "load_bigquery.py"), "--raw", str(raw), "--run-id", run_id, "--book-only", date],
+        capture_output=True,
+        text=True,
+    )
+    sys.stderr.write(p.stderr)
+    if p.returncode != 0:
+        raise SystemExit("BigQuery book load failed")
+    print("Omi plan book %s  (run %s)  LOADED %s" % (date, run_id, json.loads(p.stdout)["rows_loaded"]))
 
 
 def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:
