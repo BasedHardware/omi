@@ -27,7 +27,7 @@ from fastapi import BackgroundTasks, Request, Header, HTTPException, APIRouter, 
 from google.api_core.exceptions import NotFound as FirestoreNotFound
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from typing import List, Mapping, Optional
+from typing import Callable, List, Mapping, Optional
 import uuid
 import time
 from urllib.parse import urljoin
@@ -512,6 +512,7 @@ def _confirm_checkout_replacement(
 ) -> str | None:
     """Validate the whole set before stopping any subscription."""
     live = {}
+    incoming_created = 0
     for sid in [incoming, *sorted(old_ids - {incoming})]:
         try:
             sub = stripe.Subscription.retrieve(sid)
@@ -519,6 +520,9 @@ def _confirm_checkout_replacement(
             if sid != incoming and error.code == 'resource_missing' and error.http_status == 404:
                 continue
             raise
+        if sid == incoming:
+            # A retry may arrive after the immediate cancellation succeeded.
+            incoming_created = sub.get('created') or 0
         if sub.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             if sid == incoming and incoming not in canceling:
                 return None
@@ -563,8 +567,27 @@ def _confirm_checkout_replacement(
         if result.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             raise stripe_utils.CancellationUnconfirmed
 
-    if winner and winner != incoming and winner != stored_id:
-        # A subscription.created delivery may already have moved the pointer.
+    # The ordinary replacement has stopped. End an older Shopify renewal at
+    # the paid boundary, never on a replay against a newer subscription.
+    stop_year_renewal = (
+        winner is not None
+        and winner != incoming
+        and winner in protected
+        and not prepaid_code_config.is_prepaid_subscription(live[winner])
+        and 0 < (live[winner].get('created') or 0) < incoming_created
+    )
+    if winner and stop_year_renewal:
+        year = live[winner]
+        keep_until = prepaid_year.cancel_end(year, int(time.time()))
+        updated = _stop_plan_renewal(
+            winner, year, before_write=lambda: stripe_checkout.renew(uid, token, set(live), losers)
+        )
+        if keep_until is not None and prepaid_year.kept_end(updated) != keep_until:
+            raise stripe_utils.CancellationUnconfirmed
+        live[winner] = updated
+
+    if winner and winner != incoming and (winner != stored_id or stop_year_renewal):
+        # Restore a displaced pointer or project the confirmed paid-through date.
         snapshot = live[winner].to_dict()
         plan = _build_subscription_from_stripe_object(snapshot)
         if plan is None:
@@ -1623,7 +1646,7 @@ class CancelSubscriptionRequest(BaseModel):
     reason_details: Optional[str] = None
 
 
-def _cancel_plan_target(subscription_id: str, stripe_sub) -> str:
+def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callable[[], None] | None = None):
     stripe_status = stripe_sub.get('status') or 'unknown'
     keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
     if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
@@ -1636,12 +1659,18 @@ def _cancel_plan_target(subscription_id: str, stripe_sub) -> str:
         schedule = stripe_sub.get('schedule')
         if schedule:
             # Stripe identifies the schedule attached to this exact subscription.
+            if before_write:
+                before_write()
             stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
 
+        if before_write:
+            before_write()
         stripe_sub = stripe_utils.cancel_subscription(subscription_id, keep_until=keep_until)
-        stripe_status = stripe_sub.get('status') or 'unknown'
+    return stripe_sub
 
-    return stripe_status
+
+def _cancel_plan_target(subscription_id: str, stripe_sub) -> str:
+    return _stop_plan_renewal(subscription_id, stripe_sub).get('status') or 'unknown'
 
 
 def _plan_target_owned(uid: str, sub, customers: set[str]) -> bool:

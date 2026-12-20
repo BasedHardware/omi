@@ -2499,7 +2499,7 @@ def test_expired_checkout_worker_cannot_release_new_worker(lane):
     assert stripe_checkout.claim(uid, 'next', 'sub-next') == ({'sub-new'}, set())
 
 
-@pytest.mark.parametrize('prepaid', ['code', 'year', 'newer'])
+@pytest.mark.parametrize('prepaid', ['code', 'newer'])
 def test_replacement_stops_incoming_and_keeps_survivor(lane, monkeypatch, prepaid):
     lane.event = _checkout_event()
     lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-survivor')
@@ -2513,17 +2513,55 @@ def test_replacement_stops_incoming_and_keeps_survivor(lane, monkeypatch, prepai
         'is_prepaid_subscription',
         lambda sub: prepaid == 'code' and sub['id'] == 'sub-survivor',
     )
-    monkeypatch.setattr(
-        payment.prepaid_year,
-        'year_end',
-        lambda sub: 4_000_000_000 if prepaid == 'year' and sub['id'] == 'sub-survivor' else None,
-    )
     assert _post_webhook().status_code == 200
     assert lane.calls == [('stripe_cancel', ('sub-current',))]
     assert lane.current.stripe_subscription_id == 'sub-survivor'
     state = lane.checkout_store.rows[('users', 'fixture-user')][stripe_checkout.FIELD]
     assert state['subscription_id'] == 'sub-survivor'
     assert 'token' not in state
+
+
+@pytest.mark.parametrize('scenario', ['trial', 'already_scheduled', 'retry', 'newer_year'])
+def test_shopify_replacement_preserves_paid_year_and_stops_renewal(lane, monkeypatch, scenario):
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-year')
+    incoming = event(EVENTS[1], 'active')['data']['object']
+    incoming.update(created=10, cancel_at_period_end=False)
+    year = event(EVENTS[1], 'trialing', sub_id='sub-year')['data']['object']
+    year.update(
+        created=20 if scenario == 'newer_year' else 5,
+        discount=CODE_YEAR_DISCOUNT,
+        cancel_at_period_end=False,
+        cancel_at=CODE_YEAR_END if scenario == 'already_scheduled' else None,
+    )
+    rows = {'sub-year': year, 'sub-current': incoming}
+    writes = []
+
+    def retrieve(sid):
+        return stripe.Subscription.construct_from(rows[sid], 'fixture')
+
+    def modify(sid, **params):
+        writes.append((sid, params))
+        if scenario == 'retry' and len(writes) == 1:
+            # A period-end flag alone would cut the year short at trial end.
+            return dict(year, cancel_at_period_end=True)
+        rows[sid].update(params)
+        return retrieve(sid)
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', retrieve)
+    monkeypatch.setattr(payment.stripe.Subscription, 'modify', modify)
+    if scenario == 'retry':
+        assert _post_webhook().status_code == 503
+        assert 'write' not in _call_names(lane)
+        incoming['status'] = 'canceled'
+    assert _post_webhook().status_code == 200
+    assert [args for name, args in lane.calls if name == 'stripe_cancel'] == [('sub-current',)]
+    assert lane.current.stripe_subscription_id == 'sub-year'
+    expected = {'trial': 1, 'already_scheduled': 0, 'retry': 2, 'newer_year': 0}[scenario]
+    assert writes == [('sub-year', {'cancel_at': CODE_YEAR_END, 'proration_behavior': 'none'})] * expected
+    if scenario != 'newer_year':
+        assert lane.current.current_period_end == CODE_YEAR_END
+        assert lane.current.cancel_at_period_end is True
 
 
 def test_expired_worker_cannot_cancel_after_takeover(lane, monkeypatch):
