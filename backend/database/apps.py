@@ -17,7 +17,11 @@ from .apps_catalog_cache import (
     get_public_approved_apps_cache,
     set_public_approved_apps_cache,
 )
-from .redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY
+from .redis_db import (
+    POPULAR_APPS_CACHE_KEY as POPULAR_APPS_CACHE_KEY,
+    PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
+    delete_generic_cache,
+)
 from ._client import db, get_firestore_client
 import json
 import logging
@@ -149,6 +153,13 @@ def invalidate_public_approved_apps_cache() -> None:
         memory_cache.delete(key)
     delete_public_approved_apps_cache()
     get_pubsub_manager().publish_invalidation(keys)
+
+
+def invalidate_popular_apps_cache_db() -> None:
+    """Drop the popular apps catalog cache here, in Redis, and on every other instance."""
+    get_memory_cache().delete(POPULAR_APPS_CACHE_KEY)
+    delete_generic_cache(POPULAR_APPS_CACHE_KEY)
+    get_pubsub_manager().publish_invalidation([POPULAR_APPS_CACHE_KEY])
 
 
 def get_popular_apps_db() -> List[Dict[str, Any]]:
@@ -370,8 +381,9 @@ def _tool_list_key(chat_tools: Any) -> str:
 
 def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Status fields an OAuth completion writes alongside the discovered tools."""
+    is_public = not current.get('private')
     if (
-        current.get('private') is False
+        is_public
         and current.get('approved')
         and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
     ):
@@ -380,9 +392,7 @@ def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str,
     if current.get('status') == 'pending_mcp_auth':
         # Released clients use this status to detect that a private connection is ready.
         # Marketplace approval is tracked separately by the approved flag.
-        return {
-            'status': 'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
-        }
+        return {'status': 'under-review' if is_public and not current.get('approved') else 'approved'}
     return {}
 
 

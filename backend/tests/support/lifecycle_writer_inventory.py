@@ -838,7 +838,7 @@ FIELD_SITES = {
         (
             '_oauth_completion_status',
             'status',
-            "'under-review' if current.get('private') is False and (not current.get('approved')) else 'approved'",
+            "'under-review' if is_public and (not current.get('approved')) else 'approved'",
             ('status',),
         ),
         ('apply_versioned_app_review', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),

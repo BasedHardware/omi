@@ -8,8 +8,19 @@ from fastapi import HTTPException
 from routers import apps
 
 
-@pytest.mark.parametrize('app_record', [None, {'id': 'fixture', 'private': True}])
-def test_public_reviews_require_a_public_app(app_record):
+@pytest.mark.parametrize(
+    'app_record',
+    [
+        None,
+        {'id': 'fixture', 'private': True},
+        {'id': 'fixture', 'uid': None, 'private': True, 'approved': True},
+        {'id': 'fixture', 'uid': None, 'private': False, 'approved': False},
+        {'id': 'fixture', 'uid': 'owner', 'private': True, 'approved': True},
+        {'id': 'fixture', 'uid': 'owner', 'private': False, 'approved': False},
+        {'id': 'fixture', 'uid': 'owner', 'private': False},
+    ],
+)
+def test_public_reviews_require_an_approved_public_app(app_record):
     with (
         patch.object(apps, 'get_app_by_id_db', return_value=app_record),
         patch.object(apps, 'get_app_reviews') as read,
@@ -19,13 +30,58 @@ def test_public_reviews_require_a_public_app(app_record):
     read.assert_not_called()
 
 
-def test_public_app_reviews_remain_available():
-    review = {'review': 'Example review'}
+def test_public_app_reviews_redact_third_party_uids_for_anonymous_and_other_viewers():
+    reviews = {
+        'reviewer-a': {'uid': 'reviewer-a', 'review': 'Example review', 'score': 5, 'rated_at': '2026-12-01T00:00:00Z'},
+        'reviewer-b': {'uid': 'reviewer-b', 'review': 'Another review', 'score': 4, 'rated_at': '2026-12-02T00:00:00Z'},
+        'rating_only': {'uid': 'reviewer-c', 'review': '', 'score': 5, 'rated_at': '2026-12-03T00:00:00Z'},
+    }
+    app_record = {'id': 'fixture', 'uid': 'owner', 'private': False, 'approved': True}
     with (
-        patch.object(apps, 'get_app_by_id_db', return_value={'id': 'fixture', 'private': False}),
-        patch.object(apps, 'get_app_reviews', return_value={'author': review, 'rating_only': {'review': ''}}),
+        patch.object(apps, 'get_app_by_id_db', return_value=app_record),
+        patch.object(apps, 'get_app_reviews', return_value=reviews),
     ):
-        assert apps.app_reviews('fixture') == [review]
+        anon = apps.app_reviews('fixture')
+        anon_uids = [r['uid'] for r in anon]
+        assert all(u.startswith('anon_') and len(u) > 5 for u in anon_uids)
+        assert len(set(anon_uids)) == 2
+        assert 'reviewer-a' not in anon_uids and 'reviewer-b' not in anon_uids
+        assert [r['review'] for r in anon] == ['Example review', 'Another review']
+
+        with patch.object(apps, '_resolve_optional_viewer_uid', return_value='reviewer-a'):
+            self_view = apps.app_reviews('fixture')
+        assert self_view[0]['uid'] == 'reviewer-a'
+        assert self_view[1]['uid'] == anon_uids[1]
+
+        with patch.object(apps, '_resolve_optional_viewer_uid', return_value='owner'):
+            owner_view = apps.app_reviews('fixture')
+        assert [r['uid'] for r in owner_view] == ['reviewer-a', 'reviewer-b']
+
+
+def test_owner_can_read_reviews_of_own_private_or_unapproved_app():
+    reviews = {
+        'reviewer-a': {'uid': 'reviewer-a', 'review': 'Draft feedback', 'score': 5, 'rated_at': '2026-12-01T00:00:00Z'},
+    }
+    for app_record in (
+        {'id': 'fixture', 'uid': 'owner', 'private': True, 'approved': False},
+        {'id': 'fixture', 'uid': 'owner', 'private': False, 'approved': False},
+    ):
+        with (
+            patch.object(apps, 'get_app_by_id_db', return_value=app_record),
+            patch.object(apps, 'get_app_reviews', return_value=reviews),
+            patch.object(apps, '_resolve_optional_viewer_uid', return_value='owner'),
+        ):
+            result = apps.app_reviews('fixture')
+        assert len(result) == 1
+        assert result[0]['uid'] == 'reviewer-a'
+
+        with (
+            patch.object(apps, 'get_app_by_id_db', return_value=app_record),
+            patch.object(apps, 'get_app_reviews') as read,
+            patch.object(apps, '_resolve_optional_viewer_uid', return_value='other'),
+        ):
+            assert apps.app_reviews('fixture') == []
+        read.assert_not_called()
 
 
 @pytest.fixture

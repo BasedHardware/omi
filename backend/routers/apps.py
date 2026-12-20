@@ -7,6 +7,7 @@ rather than in the stored documents.
 """
 
 from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
+import hashlib
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from datetime import datetime, timezone
 
 import httpx
 import jwt
-from typing import Annotated, List, Literal, Mapping, Optional
+from typing import Annotated, Any, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -1168,7 +1169,7 @@ async def update_persona(
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
-        if 'approved' in update_dict and persona.get('is_popular') and has_mcp_integration(persona):
+        if 'approved' in update_dict and persona.get('is_popular'):
             await run_blocking(db_executor, invalidate_popular_apps_cache)
     await run_blocking(db_executor, delete_app_cache_by_id, persona_id)
     username = data.get('username', persona.get('username'))
@@ -1369,6 +1370,8 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     delete_app_from_db(app_id)
     if app['approved']:
         invalidate_approved_apps_cache()
+    if app.get('is_popular'):
+        invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
@@ -1379,10 +1382,46 @@ _OWNER_ONLY_APP_FIELDS = (
     'email',
     'memory_prompt',
     'money_made',
+    'usage_count',
     'payment_product_id',
     'payment_price_id',
     'payment_link_id',
 )
+
+
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _project_review_for_viewer(
+    review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def _project_reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _project_review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
 
 
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
@@ -1398,6 +1437,8 @@ def get_app_details(
     if app.uid != uid:
         for field in _OWNER_ONLY_APP_FIELDS:
             setattr(app, field, None)
+        if app.reviews:
+            app.reviews = _project_reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1620,14 +1661,30 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
     return {'status': 'ok'}
 
 
+def _resolve_optional_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
+    if http_request is None:
+        return None
+    authorization = http_request.headers.get('authorization')
+    if not authorization:
+        return None
+    return auth.get_current_user_uid_readonly(authorization=authorization, request=http_request)
+
+
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
-def app_reviews(app_id: str):
+def app_reviews(
+    app_id: str,
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
+    viewer_uid = _resolve_optional_viewer_uid(http_request)
     app = get_app_by_id_db(app_id)
-    if not app or app.get('private'):
+    if not app:
+        return []
+    is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
+    if not is_owner and (app.get('private') or not app.get('approved')):
         return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return reviews
+    return _project_reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
