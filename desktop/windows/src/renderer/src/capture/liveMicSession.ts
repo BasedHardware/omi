@@ -154,6 +154,9 @@ export function startLiveMicSession(): LiveMicController {
   // When the current socket reached OPEN (null until it does). A drop resets the
   // reconnect budget only if this socket stayed up long enough to count as healthy.
   let connectedAt: number | null = null
+  // A reconnect is scheduled and has not fired yet. A failed reopen handshake
+  // reports both its error and its close; together they are one failure.
+  let retryPending = false
   let retainer = createSegmentRetainer()
 
   const clearSilence = (): void => {
@@ -297,6 +300,7 @@ export function startLiveMicSession(): LiveMicController {
           // failure, a startup failure) restarts the lane as before.
           // A transport error includes a reopen whose handshake failed: retry it in
           // place too, so the buffered PCM survives a longer outage.
+          if (retryPending && isRetryableDropError((e as Error).message, (e as Error).name)) return
           const reopenInPlace =
             ((e as Error).name === LISTEN_CLOSED_ERROR ||
               (e as Error).name === LISTEN_TRANSPORT_ERROR) &&
@@ -323,6 +327,7 @@ export function startLiveMicSession(): LiveMicController {
             // 429 handshake rejection backs off from a longer floor (don't hammer a
             // server that just rate-limited us); jitter decorrelates lanes in a storm.
             reconnectAttempt++
+            retryPending = true
             setControllerHealth(controllerId, 'connecting')
             const rateLimited = isRateLimitedDropError((e as Error).message)
             captureLiveStore.setStatus('connecting')
@@ -330,6 +335,7 @@ export function startLiveMicSession(): LiveMicController {
             timers.push(
               setTimeout(
                 () => {
+                  retryPending = false
                   if (cancelled) return
                   // A handle replaced meanwhile (finalize) already has its own socket.
                   if (reopen) {

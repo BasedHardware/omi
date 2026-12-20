@@ -339,6 +339,29 @@ describe('startLiveMicSession in-place reconnect', () => {
     ctrl.stop()
   })
 
+  it('a failed reopen reporting both error and close spends one retry attempt', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(reconnect).toHaveBeenCalledOnce()
+    // ws emits 'error' then 'close' for one failed handshake; the close of a session
+    // that was ready once arrives as a post-connect close.
+    latest().cb.onError(
+      Object.assign(new Error('connect ECONNREFUSED'), { name: LISTEN_TRANSPORT_ERROR })
+    )
+    latest().cb.onError(closed())
+    // One failure schedules one reopen (2nd backoff step, 4s); the duplicate schedules none.
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    expect(getLiveMicSessionHealth()).not.toBe('failed')
+    expect(stop).not.toHaveBeenCalled()
+    ctrl.stop()
+  })
+
   it('a quota close stops the handle and never reconnects', async () => {
     const ctrl = startLiveMicSession()
     await vi.advanceTimersByTimeAsync(0)
