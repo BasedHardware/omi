@@ -1,9 +1,14 @@
 """Safety boundaries for chat tool results passed back into model context."""
 
+import re
+
 from utils.memory.chat_memory_adapter import CHAT_MEMORY_BOUNDARY_NOTICE, CHAT_MEMORY_POLICY_MARKER
 
 CHAT_MEMORY_TOOL_NAMES = frozenset({'get_memories_tool', 'search_memories_tool'})
 CHAT_MEMORY_SAFE_NO_RESULT = "No memories available for this request."
+# JSON string literals hold quoted memory bodies (`format_memory_evidence` uses
+# `json.dumps`), so marker text inside them is user content, not adapter structure.
+_JSON_STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"')
 
 
 def preserve_chat_memory_tool_result_boundary(tool_name: str, result: str) -> str:
@@ -21,10 +26,11 @@ def preserve_chat_memory_tool_result_boundary(tool_name: str, result: str) -> st
         return result
 
     text = str(result)
-    if not _looks_like_memory_memory_evidence(text):
+    structure = _JSON_STRING_LITERAL.sub('""', text)
+    if not _looks_like_memory_memory_evidence(structure):
         return text
 
-    if _has_required_memory_memory_boundary(text):
+    if _has_required_memory_memory_boundary(structure):
         return text
 
     return CHAT_MEMORY_SAFE_NO_RESULT
