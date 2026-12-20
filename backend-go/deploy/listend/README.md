@@ -138,9 +138,16 @@ starting before 60 minutes after deployment and require accompanying
 session or upgrade errors. Session and latency regressions, upgrade 5xx
 above 0.5% on at least 100 requests, missing evidence, failed scrapes,
 zero batches or comparisons, and mismatch at or above 0.1% remain active.
-Require a positive LEP1 live-session denominator and compare its own
-no-transcript fraction with the historical live-session p90. LEP1 batch
-sessions owe no live text. An internal batch close (1011) is a user fault.
+Before arming, roll out the receiver metrics to every accounting replica.
+At 1%, compare LEP1 live session failures, windowed first-text p95 and
+classified reconnects separately against those same historical limits.
+Reconnects belong to the socket that ended, even if it resumes directly.
+Require at least 20 classified LEP1 sessions, 20 first-text observations
+and 20 classified LEP1 ends per window. This minimum gives one observation
+in the upper 5% of a latency sample. Sparse reads count as unhealthy from
+the first poll, so low traffic can trigger edge-zero.
+
+LEP1 batch sessions owe no live text. An internal batch close (1011) is a user fault.
 Allow at most two confirmation reads after the deadline if the final read
 is unhealthy. Three consecutive unhealthy reads dispatch
 one edge-zero with the same image and source at the newly verified revision.

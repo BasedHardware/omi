@@ -53,7 +53,13 @@ CURRENT = {
     "relay_up": 'min(up{cluster="prod-omi-gke",namespace="prod-omi-backend",job="prod-omi-listend"})',
 }
 EDGE_SESSIONS = "omi_listen_edge_sessions_total"
+MIN_EDGE_SAMPLES = 20
+EDGE_ENDS = "omi_listen_edge_socket_ends_total"
 EDGE = {
+    "edge_ends": increase(EDGE_ENDS, '{outcome=~"reconnected|ended"}'),
+    "edge_reconnects": ratio(EDGE_ENDS, '{outcome="reconnected"}', '{outcome=~"reconnected|ended"}'),
+    "edge_texts": increase("omi_listen_edge_first_text_seconds_count"),
+    "edge_first_text": f'histogram_quantile(0.95,sum by(le)(rate(omi_listen_edge_first_text_seconds_bucket{{{INCUMBENT}}}[10m])))',
     "edge_live": increase(EDGE_SESSIONS, '{outcome=~"transcribed|no_transcript"}'),
     "edge_failed": increase(EDGE_SESSIONS, '{outcome="no_transcript"}'),
     "batch_failed": increase(EDGE_SESSIONS, '{outcome="batch_failed"}'),
@@ -79,7 +85,7 @@ def observe(comparator, deployed):
     for name, query in (SOCKET | CURRENT | (EDGE if deployed else {})).items():
         # Redis publishes settled ends later. query_for offsets the scrape
         # forward to now while the event clock (and deploy mask) lags by 150s.
-        end = now - 150 if name == "reconnects" else now
+        end = now - 150 if name in ("reconnects", "edge_reconnects", "edge_ends") else now
         start = end - 7 * DAY if name in SOCKET else end
         points = samples(name, query, start, end, token)
         require(end in points, f"missing {name}")
@@ -98,9 +104,14 @@ def observe(comparator, deployed):
     # The fleet can hide even a complete failure of the 1% cohort. Use
     # the historical live SLI as the pre-edge baseline, never a pooled
     # denominator. A batch socket owes no live transcript.
-    if deployed and (not values["edge_live"] or values["edge_failed"] > limits["failures"] * values["edge_live"]
-                     or values["batch_failed"]):
-        faults.append("LEP1 session failure or missing cohort")
+    if deployed:
+        for name in ("edge_live", "edge_ends", "edge_texts"):
+            if values[name] < MIN_EDGE_SAMPLES:
+                faults.append("insufficient " + name)
+        if values["edge_failed"] > limits["failures"] * values["edge_live"] or values["batch_failed"]:
+            faults.append("LEP1 session failure")
+        if values["edge_first_text"] > limits["first_text"]:
+            faults.append("edge_first_text")
     # User-visible failures and latency are never hidden by a rollout. Retry
     # and close noise alone is not evidence of a user fault.
     for name in ("failures", "first_text"):
@@ -108,7 +119,10 @@ def observe(comparator, deployed):
             faults.append(name)
     for name in ("reconnects", "close_errors"):
         start = now - WINDOW - (150 if name == "reconnects" else 0)
-        if (values[name] > limits[name] and (values["failures"] or values["http_5xx"])
+        elevated = values[name] > limits[name]
+        if deployed and name == "reconnects":
+            elevated |= values["edge_reconnects"] > limits[name]
+        if (elevated and (values["failures"] or values["http_5xx"] or values.get("edge_failed") or values.get("batch_failed"))
                 and not (deployed and (start < deployed or comparator.masked(start, [deployed])))):
             faults.append(name)
     print(json.dumps(dict(values=values, p90=limits, faults=faults)), flush=True)

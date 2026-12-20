@@ -50,6 +50,8 @@ from utils.stt.live_metrics import (
     WINDOW_DECODER_LOOPS,
     WINDOW_EMISSION_DROPS,
     WINDOW_FORCED_CUTS,
+    EDGE_FIRST_TEXT,
+    current_listen_edge,
     WINDOW_FIRST_TEXT,
     WINDOW_HEAD_RECOVERIES,
     WINDOW_LATENCY,
@@ -317,6 +319,7 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._health_close: Callable[[], None] = lambda: None
         self._first_speech_at: float | None = None
         self._first_text_recorded = False
+        self._listen_edge = current_listen_edge.get()
         self._demand_cohort = demand_cohort()
         # Pin intent-to-treat identity before any POST/background callback. A
         # fallback leg keeps the session arm even if task context later changes.
@@ -924,6 +927,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                         # populate the next experiment's fresh lookback.
                         if self._routing_cohort is not None and self._shape_route.measured:
                             SHAPE_FIRST_TEXT.labels(arm=self._shape_route.arm).observe(first_text_seconds)
+                        if getattr(self, '_listen_edge', False):
+                            EDGE_FIRST_TEXT.observe(first_text_seconds)
                         record_metric(
                             WINDOW_FIRST_TEXT,
                             {'demand_cohort': getattr(self, '_demand_cohort', 'ineligible')},

@@ -14,3 +14,8 @@ The receiver also counts LEP1 session outcomes separately so a fleet
 average cannot hide a failing sample. Live sessions use the existing
 transcript classifier. Batch sessions record terminal internal closes
 separately and never enter the live transcript denominator.
+
+Windowed first-text latency follows the LEP1 flag captured when the STT
+socket opens. Settled reconnects follow the original socket even across
+a change of route. Both still contribute to the fleet totals. Roll out
+all accounting replicas before starting the sample.

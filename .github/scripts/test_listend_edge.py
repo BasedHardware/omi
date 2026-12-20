@@ -232,7 +232,8 @@ class Guard(unittest.TestCase):
         def samples(name, query, start, end, token):
             default = dict(failures=0.01, first_text=5, reconnects=0.1, close_errors=0, requests=1000,
                            http_5xx=0, receiver_up=1, relay_up=1, batches=200, compared=10000, mismatch=1,
-                           edge_live=100, edge_failed=1, batch_failed=0)
+                           edge_live=100, edge_failed=1, batch_failed=0, edge_ends=100,
+                           edge_texts=100, edge_reconnects=0.1, edge_first_text=5)
             point = default[name]
             series = {t: point for t in range(start, end, guard.DAY)}
             index = (self.clock - 1000000) // guard.POLL - 1
@@ -269,6 +270,23 @@ class Guard(unittest.TestCase):
                 self.posts.clear()
                 self.assertEqual(self.run_guard([change] * 3), 1)
                 self.assertEqual(len(self.posts), 1)
+
+    def test_edge_only_regressions_and_sparse_samples_trigger_inverse(self):
+        for name, value in dict(edge_first_text=8, edge_reconnects=0.5,
+                                edge_live=19, edge_ends=19, edge_texts=19).items():
+            with self.subTest(name=name):
+                self.clock = 1000000
+                self.posts.clear()
+                prefix = [{}] * 38 if name == "edge_reconnects" else []
+                self.assertEqual(self.run_guard(prefix + [{name: value}] * 3), 1)
+                self.assertEqual(len(self.posts), 1)
+
+    def test_edge_selectors_do_not_pool_direct_sessions(self):
+        for name, query in guard.EDGE.items():
+            self.assertIn("omi_listen_edge_", query, name)
+            self.assertNotIn("omi_listen_rollout_", query, name)
+        for name in ("edge_reconnects", "edge_ends"):
+            self.assertIn("max by (backend,revision,outcome)", guard.EDGE[name])
 
     def test_flapping_resets_streak(self):
         bad = dict(failures=0.02)

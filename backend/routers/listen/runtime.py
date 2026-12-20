@@ -105,6 +105,7 @@ from utils.observability.demand_cohort import (
 )
 from utils.stt.live_rollout import WindowSelection, managed_chain_enabled, window_allocation, window_selection_kwargs
 from utils.stt.live_metrics import (
+    current_listen_edge,
     COST_CANARY_OUTCOME,
     LIVE_SESSION_TERMINAL_AFTER_TEXT,
     WINDOW_CANARY_OUTCOME,
@@ -200,6 +201,7 @@ class ListenSessionRuntime:
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
         self.rollout_socket = rollout_socket_for(request.websocket)
         if self.rollout_socket is not None:
+            self.rollout_socket.listen_edge = getattr(request, 'listen_edge', False)
             self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
@@ -1175,6 +1177,7 @@ class ListenSessionRuntime:
             self.recovery_enabled = session_recovery_enabled(self)
         token = current_recovery_enabled.set(self.recovery_enabled)
         cohort_token = current_routing_cohort.set(None)
+        edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
         try:
@@ -1184,6 +1187,7 @@ class ListenSessionRuntime:
             unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
+            current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
 
