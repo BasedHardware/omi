@@ -237,3 +237,28 @@ disarm checks.
 ## Chart render tests
 
 With Helm on PATH, run `bash backend-go/deploy/workerd/test-render.sh` from the repository root.
+
+### Pinning intake during mixed worker revisions
+
+The protected prod variable `WORKERD_INTAKE_APPROVED_DIGEST` defaults to empty.
+Release can set it to the reviewed workerd image digest (`sha256:` and 64 lowercase
+hex digits). Include the same `intake.approvedDigest` in the admitted release
+identity. This affects **all** traffic on the shared intake Service, including
+privacy, session and compute traffic. Erase has its own Service. The pin adds
+the remaining 24 digits to the existing 40-digit pod revision and selects both.
+An earlier unlabelled pod cannot match. If no matching pod is ready, clients
+can see a connection failure or timeout. Never retry on an unpinned endpoint.
+
+Keep Record admission and new claims closed during cutover. Matching the
+Service selector governs new connections only. Release must verify ready
+endpoints, drain existing connections and reconcile pending, reserved and
+in-flight work before allowing Record. Install 015 and manual 018 first and
+retain both through rollback. Do not infer a drain from zero reservations.
+
+The workflow checks the selector before install and refuses a rollback or
+failed-install restore to an unpinned or differently pinned listener while
+the variable is set. Prepare a reviewed recovery image before enabling the
+pin. A failed install may require a forward repair. A digest change can leave
+the shared listener with no endpoints during rollout. After custody handback
+and confirmed drain, clearing the variable permits only an explicitly disarmed
+listener-off rollback from a pinned listener. Never bypass this via direct Helm.

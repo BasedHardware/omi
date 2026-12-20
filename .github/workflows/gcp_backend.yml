@@ -1365,6 +1365,7 @@ jobs:
     timeout-minutes: 30
     env:
       NAMESPACE: prod-omi-backend
+      WORKERD_INTAKE_APPROVED_DIGEST: ${{ vars.WORKERD_INTAKE_APPROVED_DIGEST }}
       # The mode allowlists the release; no other release can be named.
       RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}
       CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
@@ -1376,6 +1377,17 @@ jobs:
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           persist-credentials: false
+
+      # A rollback or older admitted source must not supply its own downgrade policy.
+      - name: Checkout intake transition policy
+        if: env.RELEASE == 'prod-omi-workerd' && env.ACTION != 'migrate'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: .github/workerd-policy
+          sparse-checkout: /backend-go/deploy/workerd/check-intake-transition.sh
+          sparse-checkout-cone-mode: false
 
       - name: Release values
         env:
@@ -1405,6 +1417,7 @@ jobs:
           elif [[ "$ACTION" == install || "$ACTION" == migrate ]]; then
             jq -n --arg erase "$ENABLE_WORKERD_ERASE" --arg eraseAddress "$ERASE_ADDRESS" \
               --arg eraseTLS "$ERASE_TLS_SECRET" --arg eraseAudience "$ERASE_AUDIENCE" --arg eraseSubject "$ERASE_CALLER_SUBJECT" \
+              --arg approved "$WORKERD_INTAKE_APPROVED_DIGEST" \
               --arg intake "$ENABLE_WORKERD_INTAKE" --arg intakeAddress "$INTAKE_ADDRESS" \
               --arg intakeTLS "$INTAKE_TLS_SECRET" --arg edge "$INTAKE_EDGE_SECRET" \
               --arg bucket "$INTAKE_BUCKET" --arg namespace "$INTAKE_NAMESPACE" \
@@ -1416,7 +1429,8 @@ jobs:
                 (if $intake == "true" then {intake:{enabled:true,loadBalancerIP:$intakeAddress,
                   tlsSecret:$intakeTLS,edgeSecret:$edge,bucket:$bucket,namespace:$namespace,
                   computeAudience:$audience,computeSubject:$compute,privacySubject:$privacy,
-                  summaryQueue:$queue,summaryHandler:$handler,summaryInvoker:$invoker}} else {} end)
+                  summaryQueue:$queue,summaryHandler:$handler,summaryInvoker:$invoker}} else {} end) |
+                if $approved != "" then .intake.approvedDigest = $approved else . end
               ' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
           else
@@ -1494,7 +1508,7 @@ jobs:
           elif [[ -n "$RELEASE_VALUES" ]]; then
             target_values="$(cat "$RELEASE_VALUES")"
           fi
-          bash backend-go/deploy/workerd/check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"
+          bash .github/workerd-policy/backend-go/deploy/workerd/check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"
           if [[ "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
             if ! jq -e --argjson live "$live_values" '
               def listener: .erase | {enabled, loadBalancerIP, tlsSecret, audience, callerSubject};
@@ -1557,6 +1571,18 @@ jobs:
             --show-only templates/deployment.yaml |
             kubectl create --dry-run=client -f - -o json > "$RUNNER_TEMP/candidate.json"
           kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json > "$RUNNER_TEMP/live.json"
+          # Older charts ignore unknown values. Verify the actual selector before installation.
+          if [[ -n "$WORKERD_INTAKE_APPROVED_DIGEST" ]]; then
+            [[ "$WORKERD_DIGEST" == "$WORKERD_INTAKE_APPROVED_DIGEST" ]]
+            helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" -f "$CHART/values-prod.yaml" \
+              -f "$RELEASE_VALUES" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false \
+              --show-only templates/intake-service.yaml |
+              kubectl create --dry-run=client -f - -o json |
+              jq -e --slurpfile pod "$RUNNER_TEMP/candidate.json" --arg pin "${WORKERD_DIGEST#sha256:}" '
+                .spec.selector as $s | ($pod[0].spec.template.metadata.labels) as $labels |
+                $s.omi_image_revision == $pin[:40] and $s.omi_intake_revision_tail == $pin[40:] and
+                ($s | to_entries | all(. as $entry | $labels[$entry.key] == $entry.value))' >/dev/null
+          fi
           # Compare actual rendered inputs, including literal allowlists and Secret references. No raw env in receipts.
           jq -e --slurpfile target "$RUNNER_TEMP/candidate.json" --arg image "$REPOSITORY@$WORKERD_DIGEST" \
             --arg admission "$LISTENER_ADMISSION" --argjson identity "$EXPECTED_IDENTITY" '
@@ -1808,7 +1834,7 @@ jobs:
           if [[ "$RELEASE" == prod-omi-workerd ]]; then
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"
-            bash backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
+            bash .github/workerd-policy/backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
           fi
           helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m

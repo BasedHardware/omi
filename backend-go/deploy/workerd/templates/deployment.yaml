@@ -19,6 +19,9 @@ spec:
       labels:
         {{- include "workerd.labels" . | nindent 8 }}
         service_name: workerd
+        {{- if .Values.intake.approvedDigest }}
+        omi_intake_revision_tail: {{ substr 47 71 .Values.image.digest | quote }}
+        {{- end }}
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ .Release.Name }}

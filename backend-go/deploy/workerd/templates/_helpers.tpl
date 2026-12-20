@@ -54,6 +54,12 @@ capabilities:
 {{- if not (kindIs "bool" $intake.enabled) -}}
 {{- fail "intake.enabled must be a boolean" -}}
 {{- end -}}
+{{- if not (kindIs "string" $intake.approvedDigest) -}}
+{{- fail "intake.approvedDigest must be a string" -}}
+{{- end -}}
+{{- if and $intake.approvedDigest (or (not $intake.enabled) (ne $intake.approvedDigest .Values.image.digest)) -}}
+{{- fail "guarded intake requires the approved workerd image and an enabled listener" -}}
+{{- end -}}
 {{- if $intake.enabled -}}
 {{- if or (ne .Release.Name "prod-omi-workerd") (ne .Values.environment "prod") (ne .Values.firestoreDatabaseId "omi-uc1") -}}
 {{- fail "intake requires prod-omi-workerd with firestoreDatabaseId=omi-uc1" -}}

@@ -22,6 +22,8 @@ erase:
   audience: ""
   callerSubject: ""
 intake:
+  # Release-approved compute image. Empty preserves the shared intake selector.
+  approvedDigest: ""
   enabled: false
   loadBalancerIP: ""
   tlsSecret: ""

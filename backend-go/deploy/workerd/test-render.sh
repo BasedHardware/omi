@@ -117,6 +117,7 @@ claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the nativ
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
   { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }
 
+unset WORKERD_INTAKE_APPROVED_DIGEST
 transition="$chart/check-intake-transition.sh"
 off='{}'
 # Release values supply the listener fields. Helm get values --all also includes chart defaults.
@@ -154,6 +155,45 @@ if bash "$transition" install "" "$on" "$off" >/dev/null 2>&1 ||
   echo 'intake transition allowed unsafe enable, removal or change' >&2
   exit 1
 fi
+
+# SCA-9678: the Service pin applies to every connection, even across rollback.
+(
+  export WORKERD_INTAKE_APPROVED_DIGEST="$digest"
+  other="sha256:$(printf '%064d' 2)"
+  pin=(--set-string "intake.approvedDigest=$digest")
+  service="$(render "${intake[@]}" "${pin[@]}" --show-only templates/intake-service.yaml)"
+  deployment="$(render "${intake[@]}" "${pin[@]}" --show-only templates/deployment.yaml)"
+  [[ "$intake_render" != *omi_intake_revision_tail* ]]
+  for label in "omi_image_revision: \"${digest:7:40}\"" "omi_intake_revision_tail: \"${digest:47}\""; do
+    [[ "$service" == *"$label"* && "$deployment" == *"$label"* ]] ||
+      { echo "intake pin missing $label" >&2; exit 1; }
+  done
+  if render "${intake[@]}" "${pin[@]}" --set-string "image.digest=$other" >/dev/null 2>&1 ||
+     render "${pin[@]}" >/dev/null 2>&1; then
+    echo 'guarded intake accepted another image or disabled listener' >&2
+    exit 1
+  fi
+  pinned="$(jq --arg d "$digest" '.intake.approvedDigest=$d | .image.digest=$d' <<<"$on")"
+  stale="$(jq --arg d "$other" '.image.digest=$d' <<<"$pinned")"
+  bash "$transition" install "" "$live" "$pinned"
+  for action in restore rollback; do
+    bash "$transition" "$action" "" "$pinned" "$pinned"
+    for target in "$on" "$off" "$stale"; do
+      if bash "$transition" "$action" true "$pinned" "$target" >/dev/null 2>&1; then
+        echo "$action admitted an unapproved intake revision" >&2
+        exit 1
+      fi
+    done
+  done
+  unset WORKERD_INTAKE_APPROVED_DIGEST
+  for action in install restore rollback; do
+    if bash "$transition" "$action" "" "$pinned" "$on" >/dev/null 2>&1; then
+      echo "missing environment pin silently widened $action" >&2
+      exit 1
+    fi
+  done
+  bash "$transition" rollback true "$pinned" "$off"
+)
 
 # SCA-9488: the deploy workflow reads the Job through `kubectl create --dry-run=client` without -n,
 # which fills a missing namespace with "default" and then fails `kubectl -n prod-omi-backend create`.

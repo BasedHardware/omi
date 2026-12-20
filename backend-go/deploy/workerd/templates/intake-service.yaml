@@ -13,6 +13,11 @@ spec:
   loadBalancerIP: {{ .Values.intake.loadBalancerIP | quote }}
   selector:
     {{- include "workerd.labels" . | nindent 4 }}
+    {{- with .Values.intake.approvedDigest }}
+    # Complete the existing 40-character pod revision with the remaining 24 hex digits.
+    omi_image_revision: {{ . | trimPrefix "sha256:" | trunc 40 | quote }}
+    omi_intake_revision_tail: {{ substr 47 71 . | quote }}
+    {{- end }}
   ports:
     - name: https
       port: 443
