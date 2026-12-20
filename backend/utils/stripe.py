@@ -424,7 +424,7 @@ def _cancel_schedule(
     now: int,
     *,
     before_write: Callable[[], None] | None = None,
-) -> tuple[Optional[str], bool]:
+) -> tuple[Optional[str], Optional[int]]:
     """Set the final phase and cancellation together so a lost response never detaches a renewing plan."""
     phases = subscription_schedule_discounts.active_schedule_phases(schedule)
     if not phases or phases[0]['start_date'] > now:
@@ -454,7 +454,7 @@ def _cancel_schedule(
             phase['end_date'] = end_date
         retained.append(phase)
     end = retained[-1].get('end_date')
-    if not end or end <= now:
+    if not end or end <= now or (keep_until is not None and end < keep_until):
         raise CancellationUnconfirmed
 
     params: Dict[str, Any] = {'end_behavior': 'cancel'}
@@ -494,7 +494,7 @@ def _cancel_schedule(
     forfeited = (
         schedule_id if any(subscription_schedule_discounts.phase_has_discount(phase) for phase in removed) else None
     )
-    return forfeited, bool(prepaid_phases)
+    return forfeited, end if prepaid_phases or keep_until is not None else None
 
 
 def cancel_scheduled_subscription(
@@ -504,8 +504,8 @@ def cancel_scheduled_subscription(
     now: int,
     *,
     before_write: Callable[[], None] | None = None,
-) -> tuple[Mapping, Optional[str], bool]:
-    """Cancel self-serve, preserving purchased time and reporting any forfeited promotion."""
+) -> tuple[Mapping, Optional[str], Optional[int]]:
+    """Return the subscription, any forfeited promotion's schedule ID and the verified prepaid end."""
     schedule_id = _schedule_id(subscription['schedule'])
     # Releasing an unread schedule can forfeit a prepaid year. Keeping it can bill a paid phase.
     try:
@@ -517,15 +517,15 @@ def cancel_scheduled_subscription(
             raise CancellationUnconfirmed from error
 
     try:
-        forfeited, kept_prepaid = _cancel_schedule(
+        forfeited, prepaid_end = _cancel_schedule(
             schedule_id, attached, subscription, keep_until, now, before_write=before_write
         )
     except stripe.InvalidRequestError:
         live = stripe.Subscription.retrieve(subscription_id)
         if live.get('status') in TERMINAL_SUBSCRIPTION_STATUSES:
-            return live, None, False
+            return live, None, None
         raise
-    return subscription, forfeited, kept_prepaid
+    return subscription, forfeited, prepaid_end
 
 
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
