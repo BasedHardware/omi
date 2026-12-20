@@ -1419,8 +1419,8 @@ deletion custody on either row) keeps the source as its own conversation and log
 without an explicit target. Re-raising kept the projection follow-up and its enrichment
 retrying forever (#28140). The marker is not cleared, so a later bridge still retries the
 merge. Unlisted owners keep the raise. Pilot order: the blocked paid owners, about 20
-accounts checked on Home, a `pct:5` hash cohort, then the fleet. A Dec 13 read-only
-measure found no second summaries, tasks, pushes or exports: the
+accounts checked on Home, a `pct:5` then `pct:25` hash cohort, then the fleet. A Dec 13
+read-only measure found no second summaries, tasks, pushes or exports: the
 sources are v3 recordings (no-model path) and the 72 h age gate parks old ones.
 
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
