@@ -493,6 +493,22 @@ class WallV2Contract(unittest.TestCase):
             self.assertIn("band", panel["description"])
             self.assertNotIn("Oct 24", panel["description"])  # cohorts roll daily: no release date
 
+    def test_mrr_by_plan_names_a_carried_book_day_in_the_tooltip_only(self):
+        panel = next(p for p in load("omi-tv-v2")["panels"] if p["title"] == "MRR by plan")
+        columns = {c["selector"]: c["type"] for c in panel["targets"][0]["columns"]}
+        self.assertEqual(columns["carriedFrom"], "number")
+        props = next({x["id"]: x["value"] for x in o["properties"]} for o in panel["fieldConfig"]["overrides"]
+                     if o["matcher"]["options"] == "Carried from")
+        # a date on its own hidden scale, never stacked onto the plans or drawn
+        self.assertEqual(props["unit"], "time:YYYY-MM-DD")
+        self.assertEqual(props["custom.axisPlacement"], "hidden")
+        self.assertEqual(props["custom.stacking"]["mode"], "none")
+        self.assertEqual(props["custom.lineWidth"], 0)
+        self.assertEqual(props["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        # a long hole still breaks the line
+        self.assertFalse(panel["fieldConfig"]["defaults"]["custom"]["spanNulls"])
+        self.assertIn("up to 3 missing days", panel["description"])
+
     def test_uptime_by_journey_replaces_unit_economics(self):
         from build_wall_dashboard import PLATFORM, UPTIME_URL
         board = load("omi-tv-v2")

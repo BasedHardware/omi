@@ -277,6 +277,14 @@ settles, one-time rules are applied, or a fresher users snapshot is used; no all
 * **The ledger's `app_platform` header is written only by `desktop_proactivity`**, so request-level
   platform is unavailable; platform comes from the users cohort join.
 * **Stripe is a snapshot**, not history. `plan_revenue_daily.snapshot_date` says so on every row.
+  A date's book is written once, by the first run that reaches it (first snapshot wins, 2026-12-20):
+  a later gap-fill or explicit rerun keeps the earlier rows, and only a same-day rerun replaces
+  them. The scheduled run writes the frontier's book first (`run_unit_cost.py --book-only`), so a
+  run that fails later still leaves that day's `snapshot_date`. Before this, a failed run
+  (2026-12-05, 12-07, 12-16, 12-17) left its snapshot day empty and the next run's gap-fill moved
+  the date under its own `snapshot_date`; Omi TV's MRR by plan drew those days as holes. The board
+  also bridges up to 3 missing days between two books that differ by at most 3%, marked
+  "Carried from".
 
 ## Measured STT invoices (optional, company totals)
 
