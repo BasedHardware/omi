@@ -1399,7 +1399,9 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
 @pytest.mark.anyio
 @pytest.mark.parametrize('preview,owned', [(False, True), (True, True), (True, False)])
 @pytest.mark.parametrize('reason', ['recording_privacy_changed', 'account_deleted'])
-async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview, owned, reason):
+async def test_worker_drops_batch_recording_privacy_refusal_at_registration(
+    monkeypatch, caplog, preview, owned, reason
+):
     row = {
         'id': 'conversation-1',
         'record_lane_owner': 'batch_live_v1',
