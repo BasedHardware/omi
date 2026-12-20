@@ -44,6 +44,7 @@ STDLIB = {
 }
 
 HOSTILE_UID = 'x" onmouseover="alert(1)&admin=1'
+REQUEST = types.SimpleNamespace(cookies={})
 
 
 def _decorator(*args, **kwargs):
@@ -124,6 +125,21 @@ def _stub_modules_for(app_main: Path):
         'urllib_parse': None,  # placeholder, never used
     })
     stubs.pop('urllib_parse')
+    # Account binding is covered by test_omi_plugin_auth.py; here every check passes
+    # so the handlers render and the reflected values can be inspected.
+    plugin_auth = types.ModuleType('omi_plugin_auth')
+    plugin_auth.auth_ready = lambda: None
+    plugin_auth.page_account = lambda request, uid, omi_token=None: uid
+    plugin_auth.require_session = lambda request, uid: uid
+    plugin_auth.require_status = lambda request, uid: uid
+    plugin_auth.start_session = lambda response, uid: response
+    plugin_auth.clear_oauth = lambda response: response
+    plugin_auth.start_oauth = lambda response, uid, state=None: state or 'synthetic-state'
+    plugin_auth.finish_oauth = lambda request, state: None
+    plugin_auth.signin_required_page = lambda name: f'sign in to {name}'
+    for dependency in ('require_tool_call', 'require_query_delivery', 'require_query_raw_delivery'):
+        setattr(plugin_auth, dependency, lambda request: None)
+    stubs['omi_plugin_auth'] = plugin_auth
     exceptions = types.ModuleType('fastapi.exceptions')
     exceptions.RequestValidationError = type('RequestValidationError', (Exception,), {})
     stubs['fastapi.exceptions'] = exceptions
@@ -161,12 +177,12 @@ def test_dropbox_home_pages_encode_uid():
     hostile = HOSTILE_UID
     # connected branch renders the settings form action + disconnect href
     with mock.patch.object(module, 'get_dropbox_tokens', lambda uid: {'access_token': 't'}):
-        html = asyncio.run(module.home(uid=hostile))
+        html = asyncio.run(module.home(request=REQUEST, uid=hostile))
     assert_encoded(html, 'dropbox connected page')
     assert 'action="/settings?uid=' in html
     # unconnected branch renders the connect href
     with mock.patch.object(module, 'get_dropbox_tokens', lambda uid: None):
-        html = asyncio.run(module.home(uid=hostile))
+        html = asyncio.run(module.home(request=REQUEST, uid=hostile))
     assert_encoded(html, 'dropbox connect page')
 
 
@@ -174,19 +190,19 @@ def test_dropbox_disconnect_redirect_encodes_uid():
     module = load_app('omi-dropbox-app')
     deleted = []
     module.delete_dropbox_tokens = lambda uid: deleted.append(uid)
-    response = asyncio.run(module.disconnect(uid=HOSTILE_UID))
+    response = asyncio.run(module.disconnect(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(response.url, 'dropbox disconnect redirect')
 
 
 def test_gcal_pages_encode_uid():
     module = load_app('omi-google-calendar-app')
     with mock.patch.object(module, 'get_google_tokens', lambda uid: None):
-        html = asyncio.run(module.root(uid=HOSTILE_UID))
+        html = asyncio.run(module.root(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(html, 'gcal connect page')
     assert '/auth/google?uid=' in html
 
     module.delete_google_tokens = lambda uid: None
-    response = asyncio.run(module.disconnect(uid=HOSTILE_UID))
+    response = asyncio.run(module.disconnect(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(response.url, 'gcal disconnect redirect')
 
     async def fake_form():
@@ -199,7 +215,7 @@ def test_gcal_pages_encode_uid():
 
 def test_gcal_callback_error_page_escapes_error():
     module = load_app('omi-google-calendar-app')
-    html = asyncio.run(module.google_callback(code=None, state=None, error='<b>oops</b> & things'))
+    html = asyncio.run(module.google_callback(request=REQUEST, code=None, state=None, error='<b>oops</b> & things'))
     assert '<b>oops</b>' not in html, 'client-controlled error reflected raw'
     assert '&lt;b&gt;oops&lt;/b&gt;' in html, 'error not html-escaped'
 
@@ -207,7 +223,7 @@ def test_gcal_callback_error_page_escapes_error():
 def test_hive_disconnect_redirect_encodes_uid():
     module = load_app('omi-hive-app')
     module.delete_hive_api_key = lambda uid: True
-    response = asyncio.run(module.disconnect_hive(uid=HOSTILE_UID))
+    response = asyncio.run(module.disconnect_hive(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(response.url, 'hive disconnect redirect')
 
 
@@ -226,12 +242,12 @@ def test_linear_pages_encode_uid():
     async def fake_json():
         return {}
 
-    asyncio.run(module.home(request=types.SimpleNamespace(json=fake_json), uid=HOSTILE_UID))
+    asyncio.run(module.home(request=types.SimpleNamespace(json=fake_json, cookies={}), uid=HOSTILE_UID))
     oauth_url = captured['context']['oauth_url']
     assert_encoded(oauth_url, 'linear home oauth_url')
 
     module.delete_linear_tokens = lambda uid: True
-    response = asyncio.run(module.disconnect_linear(uid=HOSTILE_UID))
+    response = asyncio.run(module.disconnect_linear(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(response.url, 'linear disconnect redirect')
 
 

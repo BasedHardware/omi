@@ -49,6 +49,9 @@ class _ThrottledSync extends ChangeNotifier with WalDerivedSyncViews implements 
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   String get currentFirmwareVersion => 'Unknown';
   @override
   Future<void> refreshRingStorageStatus() async {}

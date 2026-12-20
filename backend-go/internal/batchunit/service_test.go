@@ -351,7 +351,7 @@ func TestAnOwnersUnitsRunInOrderOneAtATime(t *testing.T) {
 		t.Fatalf("got %d calls, want %d", len(operations), len(want))
 	}
 	for i, key := range want {
-		if operations[i] != queue.GuardedForTest(t, "owner", key).Operation(batchunit.StepSpeech) {
+		if operations[i] != queuetest.Guarded(t, "owner", key).Operation(batchunit.StepSpeech) {
 			t.Errorf("call %d was not for %s", i, key)
 		}
 	}
@@ -417,5 +417,30 @@ func TestDisabledConditionHoldDefersPaidSpeech(t *testing.T) {
 	})
 	if charges, calls := r.vendor.ledger(); charges != 0 || len(calls) != 0 {
 		t.Fatalf("unfunded speech: charges=%d calls=%d", charges, len(calls))
+	}
+}
+
+func TestForeignReceiptCannotCompleteUnit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	job := r.admit(t, unit("u1", "audio/u1"))
+	checkpoint, err := batchunit.Checkpoint(batchunit.Receipt{Operation: queue.OperationID("owner/u2", batchunit.StepSpeech), Result: "results/owner/u2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(t.Context(), r.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(t.Context(), "UPDATE queue_jobs SET checkpoint=$2 WHERE job_key=$1", job.Key, checkpoint)
+	if closeErr := conn.Close(context.WithoutCancel(t.Context())); err != nil || closeErr != nil {
+		t.Fatal(errors.Join(err, closeErr))
+	}
+	r.start()
+	if done := r.Settled(job.Key); done.State != queue.StateParked {
+		t.Errorf("foreign receipt settled as %s", done.State)
+	}
+	if charges, _ := r.vendor.ledger(); charges != 0 {
+		t.Errorf("charged %d times with conflicting evidence", charges)
 	}
 }

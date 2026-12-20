@@ -35,7 +35,6 @@ from typing import Any, Dict, Optional, Set, cast
 
 from config.home_processing import ownership_enabled
 from config.sync_telemetry import bounded_correlation_ref, bounded_exception_class, bounded_sync_phase
-from database import sync_dead_letters
 from database.redis_db import r
 from utils.observability.fallback import record_fallback
 from utils.sync import stage as sync_stage
@@ -441,29 +440,6 @@ def sync_job_run_lock_present(job_id: str) -> bool:
     return bool(r.exists(_key(f'{RUN_LOCK_KEY_PREFIX}{job_id}')))
 
 
-def _backfill_dead_letter_pending(job_id: str, job: Optional[Dict[str, Any]], reason_code: Any) -> None:
-    """Write the durable pending record before a backfill terminal Redis publish.
-
-    A Firestore failure must propagate: terminalizing Redis without the
-    durable record is worse than retrying the publish.
-    """
-    if not isinstance(job, dict) or job.get('lane') != 'backfill':
-        return
-    sync_dead_letters.record_dead_letter_pending(
-        job_id=job_id,
-        uid=job.get('uid'),
-        conversation_id=job.get('conversation_id'),
-        failure_code=sync_dead_letters.dead_letter_failure_code(reason_code),
-    )
-
-
-def _backfill_dead_letter_confirmed(job_id: str, job: Optional[Dict[str, Any]]) -> None:
-    """Confirm the pending record after a winning backfill terminal CAS."""
-    if not isinstance(job, dict) or job.get('lane') != 'backfill':
-        return
-    sync_dead_letters.confirm_dead_letter(job_id)
-
-
 # Match SyncLocalFilesResultResponse's wire fields. The two internal strike
 # fields must survive terminal polling/task cleanup races; they are not wire
 # fields but prevent repeated persistence failures from retrying indefinitely.
@@ -477,6 +453,7 @@ _TERMINAL_RESULT_FIELDS = frozenset(
         'repeat_failure_key',
         'repeat_failure_fingerprint',
         'frame_outcomes_v1',
+        'speech_detected_no_text',
     )
 )
 
@@ -949,14 +926,9 @@ def finalize_sync_job(
     written into the stored result or returned document.
     """
     status, total, failed, updates = _sync_job_finalization_updates(result, completed_at=time.time())
-    dead_letter = status in ('failed', 'partial_failure')
-    if dead_letter:
-        _backfill_dead_letter_pending(job_id, get_sync_job(job_id), result.get('reason_code'))
 
     finalized = update_sync_job(job_id, updates)
     if finalized is not None:
-        if dead_letter:
-            _backfill_dead_letter_confirmed(job_id, finalized)
         _publish_end_checkpoint(finalized, result, status, total)
         _log_sync_job_finalized(
             finalized=finalized,
@@ -993,9 +965,6 @@ def _fenced_finalize_sync_job(
     """
     completed_at = time.time() if now is None else now
     status, total, failed, updates = _sync_job_finalization_updates(result, completed_at=completed_at)
-    dead_letter = status in ('failed', 'partial_failure')
-    if dead_letter:
-        _backfill_dead_letter_pending(job_id, get_sync_job(job_id), result.get('reason_code'))
     mutation = fenced_update_sync_job(
         job_id,
         run_lock_token,
@@ -1004,8 +973,6 @@ def _fenced_finalize_sync_job(
         allowed_current_statuses=allowed_current_statuses,
     )
     if mutation.applied and mutation.job is not None:
-        if dead_letter:
-            _backfill_dead_letter_confirmed(job_id, mutation.job)
         _publish_end_checkpoint(mutation.job, result, status, total)
         _log_sync_job_finalized(
             finalized=mutation.job,
@@ -1090,7 +1057,6 @@ def mark_job_failed(
     retry_after: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Mark job as failed with error message."""
-    _backfill_dead_letter_pending(job_id, get_sync_job(job_id), reason_code)
     finalized = update_sync_job(
         job_id,
         {
@@ -1102,8 +1068,6 @@ def mark_job_failed(
             'retry_after': retry_after,
         },
     )
-    if finalized is not None:
-        _backfill_dead_letter_confirmed(job_id, finalized)
     return finalized
 
 
@@ -1118,7 +1082,6 @@ def fenced_mark_job_failed(
 ) -> FencedSyncJobMutation:
     """Publish an explicit failure only while the caller retains the run lock."""
     completed_at = time.time() if now is None else now
-    _backfill_dead_letter_pending(job_id, get_sync_job(job_id), reason_code)
     mutation = fenced_update_sync_job(
         job_id,
         run_lock_token,
@@ -1133,47 +1096,7 @@ def fenced_mark_job_failed(
         now=completed_at,
         allowed_current_statuses={'queued', 'processing'},
     )
-    if mutation.applied:
-        _backfill_dead_letter_confirmed(job_id, mutation.job)
     return mutation
-
-
-def mark_job_queued_for_retry(job_id: str, attempt: int, error: str) -> Optional[Dict[str, Any]]:
-    """Reset a job to 'queued' before a Cloud Tasks retry.
-
-    Queued jobs are exempt from stale finalization, so app polling during a
-    retry backoff cannot flip a pending Cloud Tasks retry to terminal failed.
-    """
-    return update_sync_job(
-        job_id,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-    )
-
-
-def fenced_mark_job_queued_for_retry(
-    job_id: str,
-    run_lock_token: str,
-    attempt: int,
-    error: str,
-    *,
-    now: Optional[float] = None,
-) -> FencedSyncJobMutation:
-    """Return a job to the Cloud Tasks queue only while its owner is current."""
-    return fenced_update_sync_job(
-        job_id,
-        run_lock_token,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-        now=now,
-        allowed_current_statuses={'queued', 'processing'},
-    )
 
 
 _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT = """
@@ -1307,19 +1230,6 @@ def release_job_run_lock(job_id: str, token: str) -> None:
         r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token)
     except Exception as e:
         logger.warning('release_job_run_lock failed for %s: %s', job_id, e)
-
-
-def release_job_run_lock_strict(job_id: str, token: str) -> bool:
-    """Confirmed compare-and-delete for callers that must prove the release.
-
-    Unlike :func:`release_job_run_lock` the EVAL's result is returned and
-    Redis errors propagate: ``True`` only when this token's lock key was
-    actually deleted. A caller that hands a redelivery a retry-only
-    obligation must not report success while the lock silently survives to
-    its TTL — every queue retry would then deflect off a 409 the caller
-    believed impossible.
-    """
-    return bool(r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token))
 
 
 def add_processed_segment(job_id: str, segment_path: str) -> None:

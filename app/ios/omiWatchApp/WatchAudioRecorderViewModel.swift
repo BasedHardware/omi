@@ -91,8 +91,7 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
 
             if success {
                 let now = Date()
-                let owner = UserDefaults.standard.string(forKey: "omiOwnerUID")
-                    ?? self.session.receivedApplicationContext["omiOwnerUID"] as? String ?? ""
+                let owner = self.recoveryOwnerUID
                 guard !owner.isEmpty else {
                     self.recoveryError = String(localized: "watch.recovery.openPhone")
                     return
@@ -475,10 +474,18 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
         drainRecoveryTransfers()
     }
 
+    private var recoveryOwnerUID: String {
+        WatchRecoveryTransferQueue.resolveOwnerUID(
+            saved: UserDefaults.standard.string(forKey: "omiOwnerUID"),
+            received: session.receivedApplicationContext["omiOwnerUID"] as? String
+        )
+    }
+
     private func drainRecoveryTransfers() {
         guard let archive else { return }
+        let owner = recoveryOwnerUID
         do {
-            pendingRecoverySegments = try archive.pending().count
+            pendingRecoverySegments = WatchRecoveryTransferQueue.filesForOwner(try archive.pending(), ownerUID: owner).count
             if archive.recoveryFailures > 0, !isRecording {
                 recoveryError = String(localized: "watch.recovery.savedAudioError")
             }
@@ -486,9 +493,8 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
             let inFlight = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
             try archive.pruneAcknowledged(excluding: inFlight)
             let files = try archive.pending()
-            pendingRecoverySegments = files.count
+            pendingRecoverySegments = WatchRecoveryTransferQueue.filesForOwner(files, ownerUID: owner).count
             lastTransferAttempt = lastTransferAttempt.filter { entry in files.contains { $0.0.lastPathComponent == entry.key } }
-            let owner = UserDefaults.standard.string(forKey: "omiOwnerUID") ?? ""
             let uptime = ProcessInfo.processInfo.systemUptime
             let candidates = WatchRecoveryTransferQueue.candidates(files, ownerUID: owner,
                 inFlight: inFlight, attempts: lastTransferAttempt, uptime: uptime)

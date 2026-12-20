@@ -52,7 +52,7 @@ def _run_create_persona(user_value):
     with patch.object(apps_mod, 'run_blocking', side_effect=fake_run_blocking), patch.object(
         apps_mod, 'get_user_from_uid', MagicMock()
     ), patch.object(apps_mod, 'increment_username', MagicMock()), patch.object(
-        apps_mod, 'save_username', MagicMock()
+        apps_mod, 'claim_username', MagicMock()
     ), patch.object(
         apps_mod, 'generate_persona_prompt', side_effect=fake_generate_persona_prompt
     ), patch.object(

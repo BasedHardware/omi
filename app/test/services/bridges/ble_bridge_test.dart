@@ -49,6 +49,63 @@ void main() {
     ]);
   });
 
+  test('prepares one normalized route and delivers its values before control', () {
+    final bridge = BleBridge.instance;
+    final events = <Object>[];
+    final release = bridge.registerPeripheral(
+      peripheralUuid: 'DEVICE',
+      prepareCharacteristicBatch: (service, characteristic) {
+        events.add((service, characteristic));
+        return (value) => events.add(value.toList());
+      },
+      onCharacteristicValue: (_, characteristic, value) => events.add((characteristic, value.single)),
+    );
+    addTearDown(release);
+
+    bridge.onCharacteristicValuesBatched('device', 'SeRViCe', 'AuDiO', [
+      Uint8List.fromList([1, 2]),
+      Uint8List(0),
+      Uint8List.fromList([3]),
+    ]);
+    bridge.onCharacteristicValueUpdated('device', 'SeRViCe', 'Button', Uint8List.fromList([4]));
+
+    expect(events, [
+      ('service', 'audio'),
+      [1, 2],
+      <int>[],
+      [3],
+      ('Button', 4),
+    ]);
+  });
+
+  test('a disposed batch route stops receiving values immediately', () {
+    final bridge = BleBridge.instance;
+    final received = <int>[];
+    final replacement = <int>[];
+    late void Function() release;
+    release = bridge.registerPeripheral(
+      peripheralUuid: 'device',
+      prepareCharacteristicBatch: (_, __) => (value) {
+        received.add(value.single);
+        bridge.registerPeripheral(
+          peripheralUuid: 'DEVICE',
+          onCharacteristicValue: (_, __, value) => replacement.add(value.single),
+        );
+        release();
+      },
+    );
+    addTearDown(() => bridge.clearPeripheralForTesting('device'));
+
+    bridge.onCharacteristicValuesBatched('device', 'service', 'audio', [
+      Uint8List.fromList([1]),
+      Uint8List.fromList([2]),
+    ]);
+    bridge.onCharacteristicValueUpdated('DEVICE', 'service', 'audio', Uint8List.fromList([3]));
+
+    expect(received, [1]);
+    expect(replacement, [3]);
+  });
+
   test('an owner replaced during a batch does not receive its trailing frames', () {
     final bridge = BleBridge.instance;
     final received = <int>[];

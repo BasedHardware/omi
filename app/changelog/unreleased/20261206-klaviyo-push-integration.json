@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal SDK integration for Klaviyo iOS (APNs) and Android (FCM) push notifications."
+}

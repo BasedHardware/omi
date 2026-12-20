@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -75,8 +75,11 @@ def users():
         "utils.subscription": _module("utils.subscription", get_default_basic_subscription=MagicMock()),
         "models.other": _module("models.other", Person=MagicMock()),
     }
+    users_path = str(BACKEND_DIR / "database" / "users.py")
+    # Name every import the hand-built stubs above stop serving, instead of an ImportError at setup.
+    assert stub_import_gaps("database.users", users_path, fakes) == []
     with stub_modules(fakes):
-        yield load_module_fresh("database.users", str(BACKEND_DIR / "database" / "users.py"))
+        yield load_module_fresh("database.users", users_path)
 
 
 def _db_for(to_dict_result):

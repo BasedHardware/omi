@@ -5,6 +5,7 @@ from datetime import datetime
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.sync import bridge_pending
 
 HIDDEN_LAYER_FIELDS = (
@@ -17,6 +18,8 @@ HIDDEN_LAYER_FIELDS = (
     'created_at',
     'recording',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
 )
 PENDING_LAYER_FIELDS = HIDDEN_LAYER_FIELDS + (
     'sync_bridge_pending',
@@ -136,6 +139,9 @@ def count_hidden(
         # Match the base count and skip donor redirects before streaming.
         deleted = deleted.where(filter=FieldFilter('discarded', '==', False))
     queries = [(deleted.select(HIDDEN_LAYER_FIELDS), False)]
+    if not hide_home:
+        quarantined = collection.where(filter=FieldFilter('pre_pairing_quarantined', '==', True))
+        queries.append((quarantined.select(HIDDEN_LAYER_FIELDS), False))
     if not include_discarded:
         duplicates = collection.where(filter=FieldFilter('dream_duplicate_of', '>', ''))
         queries.append((duplicates.select(HIDDEN_LAYER_FIELDS), False))
@@ -155,7 +161,11 @@ def count_hidden(
             if pending_only and not bridge_pending.hidden(data, now=now):
                 continue
             seen.add(identity)
-            if (not include_recordings and data.get('recording')) or (hide_home and data.get('home_hidden')):
+            if (
+                (not include_recordings and data.get('recording'))
+                or (hide_home and data.get('home_hidden'))
+                or (hide_home and is_pre_pairing_quarantined(data))
+            ):
                 continue
             if matches_list_predicates(
                 data,

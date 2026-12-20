@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-refresh-before.png",
+      "platform": "mobile-ios",
+      "description": "Before. Home shows two retry actions while saved conversations and a live row are visible. iOS Simulator with synthetic Home data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-refresh-after.png",
+      "platform": "mobile-ios",
+      "description": "After. Both refresh errors are gone while cached rows and Listening stay visible. iOS Simulator with synthetic Home data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-refresh-dark.png",
+      "platform": "mobile-ios",
+      "description": "After a second failed refresh in dark mode. All three saved conversations remain visible. iOS Simulator with synthetic Home data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-refresh-reconnected.png",
+      "platform": "mobile-ios",
+      "description": "After a successful refresh. A new conversation joins the list. iOS Simulator with synthetic Home data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

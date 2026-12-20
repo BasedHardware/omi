@@ -2,6 +2,19 @@
 // in the local-recordings view. The public types remain part of the WAL library.
 part of 'wal.dart';
 
+/// Uploaded pieces past their display-only confirmation window ([Wal.countsAsPendingWork]) and
+/// not held by the server: Offline Sync names them as waiting on the server, not transcribing.
+/// One fresh upload in the same recording keeps the transcribing label. Display only.
+bool walsAwaitServerConfirmation(Iterable<Wal> wals, {int? nowSeconds}) {
+  var stalled = false;
+  for (final w in wals) {
+    if (w.status != WalStatus.uploaded || w.serverHeld) continue;
+    if (w.countsAsPendingWork(nowSeconds: nowSeconds)) return false;
+    stalled = true;
+  }
+  return stalled;
+}
+
 /// User-facing sync state for a single recording, derived from [Wal.status],
 /// [Wal.isSyncing] and [Wal.retryCount]. This is what the sync UI renders so a
 /// recording is never shown as an indistinct row — every state is explicit.
@@ -107,6 +120,13 @@ const int walMaxAutoRetries = 3;
 /// thousands; their daily recovery then spreads over later drains instead of firing every
 /// single-file upload back to back (400s engage neither the 429 limiter nor the 5xx pause).
 const int walMaxRefusalRetriesPerDrain = 25;
+
+/// Record waits in a row that carry the server's longest hint before the phone slows its re-posts
+/// of one recording, and how long it then waits between them. The server repeats a compared answer
+/// for six hours and never hints more than 30 minutes, so without this the same file is posted
+/// again every half hour for good.
+const int walRecordWaitLongAfterAnswers = 3;
+const int walRecordWaitLongSeconds = 6 * 60 * 60;
 
 /// A recording young enough to still attach to a live conversation (matches
 /// the backend's fresh-lane cutoff, `SYNC_FRESH_MAX_AGE_SECONDS`).

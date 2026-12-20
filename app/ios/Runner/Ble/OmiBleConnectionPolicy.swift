@@ -151,6 +151,19 @@ struct OmiSavedReconnectIntent {
         try? SafeDefaults.store(.array(blocked.sorted().map { .string($0) }), forKey: Self.blockedKey, in: defaults)
     }
 
+    /// Account deletion: no saved target or manual block outlives the account that set it. Saved
+    /// targets go first, so a termination between writes cannot leave one armed and unblocked.
+    /// Returns the targets that were saved.
+    @discardableResult
+    mutating func clearAll() -> Set<String> {
+        let cleared = saved
+        saved.removeAll()
+        try? SafeDefaults.store(.array([]), forKey: Self.savedKey, in: defaults)
+        blocked.removeAll()
+        try? SafeDefaults.store(.array([]), forKey: Self.blockedKey, in: defaults)
+        return cleared
+    }
+
     /// A transport can be released by capture recovery. Only a prior explicit
     /// intent disarm turns that release into durable user suppression.
     mutating func releaseTransport(_ uuid: String) -> Bool {

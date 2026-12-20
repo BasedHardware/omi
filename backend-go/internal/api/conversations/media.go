@@ -1,0 +1,82 @@
+package conversations
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+// ErrPrivate refuses an unavailable public share.
+var ErrPrivate = errors.New("conversation is private")
+
+// Photo is the owner-only photo payload.
+type Photo struct {
+	ID          *string   `json:"id"`
+	Base64      string    `json:"base64"`
+	StorageID   *string   `json:"storage_id"`
+	ContentType *string   `json:"content_type"`
+	Description *string   `json:"description"`
+	CreatedAt   time.Time `json:"created_at"`
+	Discarded   bool      `json:"discarded"`
+	Protection  *string   `json:"data_protection_level"`
+}
+
+type mediaReader interface {
+	Photos(context.Context, apix.Call, string) ([]Photo, error)
+	Transcripts(context.Context, apix.Call, string) (map[string][]Segment, error)
+	Recording(context.Context, apix.Call, string) (bool, error)
+	Shared(context.Context, apix.Call, string) (Detail, error)
+}
+
+func mediaRoutes(reader mediaReader, policy apix.Policy) []apix.Route {
+	photoPolicy := policy
+	photoPolicy.RateLimit = apix.RateLimit{
+		Name: "frame_requests:read", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
+	}
+	public := policy
+	public.Auth = []apix.AuthClass{apix.AuthNone}
+	public.Deletion = apix.GateNone
+	public.Surface = apix.SurfaceSharedPublic
+	return []apix.Route{
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/photos", Policy: photoPolicy,
+			Handle: media(reader.Photos, jsonOutput)},
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/transcripts", Policy: policy,
+			Handle: media(reader.Transcripts, jsonOutput)},
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/recording", Policy: policy,
+			Handle: media(reader.Recording, func(exists bool) apix.Output {
+				return jsonOutput(map[string]bool{"has_recording": exists})
+			})},
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/shared", Policy: public,
+			Handle: media(reader.Shared, renderShared)},
+	}
+}
+
+func media[T any](read func(context.Context, apix.Call, string) (T, error), render func(T) apix.Output) apix.HandlerFunc {
+	return apix.Typed(func(in apix.Input) (string, *apix.Error) {
+		return in.Path("conversation_id"), nil
+	}, func(ctx context.Context, call apix.Call, id string) (T, error) {
+		result, err := read(ctx, call, id)
+		return result, responseError(err)
+	}, render)
+}
+
+func renderShared(row Detail) apix.Output {
+	full := Render(row)
+	body := make(map[string]any)
+	for _, key := range []string{"id", "created_at", "started_at", "finished_at", "language", "source",
+		"status", "visibility", "structured", "apps_results", "plugins_results"} {
+		body[key] = full[key]
+	}
+	segments := make([]map[string]any, 0, len(row.Segments))
+	for _, segment := range row.Segments {
+		segments = append(segments, map[string]any{
+			"id": segment.ID, "text": segment.Text, "speaker": segment.Speaker, "speaker_id": segment.SpeakerID,
+			"is_user": segment.IsUser, "person_id": segment.PersonID, "start": segment.Start, "end": segment.End,
+		})
+	}
+	body["transcript_segments"] = segments
+	body["people"] = []any{}
+	return jsonOutput(body)
+}

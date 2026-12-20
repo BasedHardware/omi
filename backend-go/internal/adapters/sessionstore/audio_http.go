@@ -1,0 +1,139 @@
+package sessionstore
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+// PlanReader reads the owner's server-side subscription under the deletion
+// fence. No upload field, first Go upload or monthly reset proves onboarding.
+type PlanReader struct {
+	Docs  *docstore.Store
+	Clock clock.Clock
+}
+
+func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, error) {
+	now := p.Clock.Now().UTC()
+	var plan AudioPlan
+	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		var user map[string]any
+		found, err := tx.Get(nil, &user)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return rules.ErrSubscription
+		}
+		observed, err := rules.ObserveAccountPlan(user, now)
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		return err
+	})
+	return plan, err
+}
+
+// Subscription is the dark session billing projection. The clock below
+// advertises quota renewal only. Reading it cannot initiate processing.
+func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Client) (userstail.Subscription, error) {
+	var v userstail.Subscription
+	err := s.queue.Tenant(ctx, c.Tenant(), func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		plan, err := s.Plans.read(ctx, a)
+		if err != nil {
+			return err
+		}
+		held, err := s.HeldAudio(ctx, a)
+		if err != nil {
+			return err
+		}
+		v.Plan = map[string]any{"plan": plan.Plan, "limits": map[string]any{}}
+		v.Allowance = &userstail.Allowance{Mode: "managed"}
+		if !plan.paid() {
+			remaining, err := available(ctx, s.pool, a.Tenant(), plan, false)
+			if err != nil {
+				return err
+			}
+			v.SecondsUsed = userstail.FreeSeconds - int64(remaining)
+			v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+			v.Allowance.Remaining = new(int64(remaining))
+			if remaining < 1 {
+				v.Allowance.Mode = "on_device"
+				v.Allowance.Reason = "plan_allowance_exhausted"
+			}
+		}
+		if held.Count > 0 {
+			held.State = "paused"
+			held.RetainLive = v.Allowance.Mode == "on_device"
+			held.ResetAt = time.Date(plan.Now.Year(), plan.Now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
+			v.Held = &held
+			v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
+			if held.RetainLive {
+				v.Backlog.State = "capped"
+				v.Backlog.Exhausted = true
+			}
+		}
+		return nil
+	})
+	return v, err
+}
+
+// Process is the only HTTP call that can unpark existing chunks.
+func (s *Store) Process(ctx context.Context, c apix.Call, key string) (*userstail.Backlog, error) {
+	var out userstail.Backlog
+	err := s.queue.Tenant(ctx, c.Tenant(), func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		plan, err := s.Plans.read(ctx, a)
+		if err != nil {
+			return err
+		}
+		out, err = s.ProcessHeld(ctx, a, key, plan)
+		return err
+	})
+	return &out, err
+}
+
+// PaidReleaseRate paces ReleasePaid: seconds of held audio made claimable per
+// wall-clock second, oldest first. Released chunks keep their intake priority
+// and sort ahead of newer work, so the pace bounds the vendor share one
+// release can take. Above real time (1), no chunk becomes claimable at an age
+// beyond the oldest chunk's age at release, so pacing cannot carry a chunk past
+// the staging deletion the oldest one beats.
+const PaidReleaseRate = 4.0
+
+// PaidRelease reports one ReleasePaid call. State "unpaid" means workerd does
+// not see a paid plan and nothing was released or recorded.
+type PaidRelease struct {
+	State   string
+	Chunks  int64
+	Seconds float64
+}
+
+// ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
+// statement, paced at PaidReleaseRate. It reads the plan itself and never acts
+// for an unpaid owner, so it cannot spend the free allowance. A repeated key
+// returns its first state and releases nothing. A dry run reports the same
+// answer and writes nothing.
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
+	out := PaidRelease{State: "unpaid"}
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		plan, err := s.Plans.read(ctx, a)
+		if errors.Is(err, rules.ErrSubscription) {
+			return nil
+		}
+		if err != nil || !plan.paid() {
+			return err
+		}
+		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
+		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
+		return err
+	})
+	return out, err
+}

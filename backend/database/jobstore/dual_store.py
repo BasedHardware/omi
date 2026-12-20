@@ -552,7 +552,7 @@ class DualStore:
             ('merge_holds', key),
             ('allowance_holds', key),
         }
-        rows.update(('queues', f'{priority}_{key}') for priority in range(3))
+        rows.update(('queues', f'{priority}_{key}') for priority in range(4))
         owner_match = sql().SQL("(doc->>'owner_key' = %s OR doc->>'owner_id' = %s)")
         jobs = conn.execute(
             sql().SQL('SELECT key FROM jobs WHERE namespace = %s AND {}').format(owner_match),

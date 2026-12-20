@@ -1,9 +1,12 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:clock/clock.dart';
+
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/ui/format/omi_date_format.dart';
+import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/note_citations.dart';
@@ -93,6 +96,26 @@ String presentableConversationTitleOrFallback(ServerConversation conversation, A
 String recordingFallbackTitle(ServerConversation conversation, AppLocalizations l10n, {OmiDateFormat? dates}) {
   final formatter = dates ?? OmiDateFormat(locale: Locale(l10n.localeName), use24HourFormat: false, l10n: l10n);
   return formatter.dateTime((conversation.startedAt ?? conversation.createdAt).toLocal());
+}
+
+/// A presentation-only title for a recording the server has not finished and has not named: when it
+/// started and how long it is, "6:02 AM · 14m" today and "Tue 6:02 AM · 14m" on an earlier day
+/// (then the feed [OmiDateFormat.timestamp]), so two unfinished rows never read alike. No length when
+/// it is unknown.
+String unfinishedRecordingTitle(ServerConversation conversation, AppLocalizations l10n, OmiDateFormat dates) {
+  final start = (conversation.startedAt ?? conversation.createdAt).toLocal();
+  final now = clock.now();
+  // Calendar days in UTC, so a daylight-saving change never makes yesterday read as today.
+  final daysAgo =
+      DateTime.utc(now.year, now.month, now.day).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
+  final time = dates.time(start);
+  final when = switch (daysAgo) {
+    <= 0 => time,
+    < 7 => '${dates.weekdayShort(start)} $time',
+    _ => dates.timestamp(start),
+  };
+  final seconds = conversation.getDurationInSeconds();
+  return [when, if (seconds > 0) OmiDuration.compact(seconds, l10n)].join(' · ');
 }
 
 /// Reports each missing-title/no-transcript fallback at most once per conversation, surface and

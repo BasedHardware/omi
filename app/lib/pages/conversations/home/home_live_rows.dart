@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -69,7 +70,7 @@ class HomeLiveRowView extends StatelessWidget {
     final Widget body = switch (row.kind) {
       HomeLiveKind.call => const _CallRow(),
       // The server's conversation in progress is its own row, as every conversation is: its live tile,
-      // "Listening" until it has a title, its length, and no snippet or date.
+      // "Listening" until it has a title, its running length, and the latest words from that window.
       HomeLiveKind.conversation => ConversationListItem(
           key: ValueKey(row.conversation!.id),
           conversation: row.conversation!,
@@ -115,10 +116,18 @@ class _CaptureRow extends StatelessWidget {
     final copy = captureCardCopy(l10n, state, micTaken: micTaken, socketDown: !socketReady);
     final listening = EpisodePresentation.isListening(state);
     final noAudio = state == CaptureDisplayState.noAudio;
+    final checking = source == null || state == CaptureDisplayState.connecting;
+    if (checking) {
+      return HomeRowShell(
+        key: const Key('home_live_row'),
+        tile: const HomeRowTile(child: QuietSpinner(size: OmiSpinnerSize.small)),
+        title: l10n.checkingRecording,
+        subtitle: l10n.connected,
+      );
+    }
     final title = copy.status;
 
-    final canShowPreview = source != null &&
-        source != 'phone' &&
+    final canShowPreview = source != 'phone' &&
         snap.deviceType == DeviceType.omi &&
         verified &&
         admitted &&
@@ -129,9 +138,9 @@ class _CaptureRow extends StatelessWidget {
     Widget subtitle() {
       if (!listening) {
         return Text(
-          copy.detail ?? l10n.live,
+          copy.detail ?? copy.status,
           key: const Key('home_live_row_subtitle'),
-          style: HomeRowShell.subtitleStyle.copyWith(color: copy.warning ? OmiColors.warning : null),
+          style: HomeRowShell.subtitleStyle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         );
@@ -139,15 +148,27 @@ class _CaptureRow extends StatelessWidget {
       return ListenableBuilder(
         listenable: preview ?? const AlwaysStoppedAnimation<double>(0),
         builder: (context, _) {
-          final latest = canShowPreview && preview?.admitted == true ? preview!.latestLine?.trim() : null;
-          // Only an admitted, verified pendant's preview words; anything else stays status-only.
-          return Text(
-            latest == null || latest.isEmpty ? l10n.live : latest,
-            key: const Key('home_live_row_subtitle'),
-            style: HomeRowShell.subtitleStyle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          );
+          final localLine = context.select<CaptureProvider, String?>((c) {
+            if (!listening || (source != 'phone' && !verified) || c.segments.isEmpty) return null;
+            // Ignore account-wide snapshots and lines from a closed capture.
+            final recording = c.activeRecordingId;
+            if (recording == null || c.hasClosedServerRecording(recording)) return null;
+            final last = c.segments.last;
+            return c.locallyReceivedSegmentIds.contains(last.id) ? last.text.trim() : null;
+          });
+          final latest =
+              localLine ?? (canShowPreview && preview?.admitted == true ? preview!.latestLine?.trim() : null);
+          final start = context.select<CaptureProvider, DateTime?>((c) => c.liveWindowStartedAt);
+          return LiveRunningLength(
+              startedAt: start,
+              builder: (context, elapsed) => Text(
+                    [if (elapsed.isNotEmpty) elapsed, latest == null || latest.isEmpty ? l10n.live : latest]
+                        .join(' · '),
+                    key: const Key('home_live_row_subtitle'),
+                    style: HomeRowShell.subtitleStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ));
         },
       );
     }
@@ -168,7 +189,8 @@ class _CaptureRow extends StatelessWidget {
       CaptureDisplayState.reconnecting ||
       CaptureDisplayState.connecting =>
         const QuietSpinner(size: OmiSpinnerSize.small),
-      _ when copy.warning || noAudio => Icon(Icons.circle, size: 10, color: OmiColors.warning),
+      // Only lost audio is a warning. Offline or not transcribing still records: the live dot.
+      _ when noAudio => Icon(Icons.circle, size: 10, color: OmiColors.warning),
       CaptureDisplayState.paused ||
       CaptureDisplayState.muted =>
         Icon(Icons.circle, size: 10, color: OmiColors.textTertiary),
@@ -179,10 +201,10 @@ class _CaptureRow extends StatelessWidget {
       message: captureStateLabel(l10n, state),
       child: HomeRowShell(
         key: const Key('home_live_row'),
-        tile: HomeRowTile(outline: copy.warning || noAudio ? OmiColors.warning : null, child: dot),
+        tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
         title: title,
         subtitleWidget: subtitle(),
-        semanticsLabel: [title, copy.detail ?? l10n.live].join(', '),
+        semanticsLabel: listening ? null : [title, if (copy.detail != null) copy.detail].join(', '),
         semanticsHint: l10n.liveTranscript,
         // No chevron: no Home row carries one; the row itself is the tap target.
         trailing: noAudio
@@ -234,8 +256,10 @@ class HomeFinishingRowView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final id = context.select<ConversationsV3Provider?, String?>((p) => p?.finishConversationId);
+    // Only its length: until the server's row is visible this phone does not know the step (the
+    // transcript may still be queued), and once it is, that row takes this one's place and says it.
     final seconds = row.conversation.getDurationInSeconds();
-    final parts = [if (seconds > 0) OmiDuration.compact(seconds, l10n), l10n.writingSummaryStatus];
+    final length = seconds > 0 ? OmiDuration.compact(seconds, l10n) : null;
 
     void open() {
       // Wherever Home found its row: the list, or the processing rows the list has not caught up with.
@@ -257,7 +281,7 @@ class HomeFinishingRowView extends StatelessWidget {
       key: const Key('home_finishing_row'),
       tile: const HomeRowTile(child: QuietSpinner(size: OmiSpinnerSize.small)),
       title: l10n.episodeFinishingUp,
-      subtitle: parts.join(' · '),
+      subtitle: length,
       onTap: open,
     );
   }

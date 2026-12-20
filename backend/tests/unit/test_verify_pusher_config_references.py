@@ -54,6 +54,21 @@ def test_extracts_object_and_key_names_without_values(preflight: SimpleNamespace
     assert refs == {("secret", "safe-name", "KEY")}
 
 
+def test_optional_secret_key_requires_only_the_secret_object(preflight: SimpleNamespace):
+    # SCA-8182: PUSHER_SHARED_SECRET is mounted optional before its key exists.
+    refs = preflight.references(
+        {"env": [{"valueFrom": {"secretKeyRef": {"name": "safe-name", "key": "LATER", "optional": True}}}]}
+    )
+    assert refs == {("secret", "safe-name", None)}
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_rendered_pusher_shared_secret_key_is_not_a_required_key(preflight: SimpleNamespace, environment: str):
+    refs = preflight.pusher_references(environment)
+    assert not any(key == "PUSHER_SHARED_SECRET" for _kind, _name, key in refs)
+    assert ("secret", f"{environment}-omi-backend-secrets", None) in refs
+
+
 def test_rejects_missing_required_configmap_fixture(monkeypatch, preflight: SimpleNamespace):
     monkeypatch.setitem(
         preflight.pusher_references.__globals__,
@@ -220,6 +235,7 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
     assert preflight.direct_pusher_bindings(deployment) == expected
     assert {name: preflight.literal_pusher_values(deployment)[name] for name in literals} == literals
     assert literals == {
+        "CLOUD_ADMISSION_GATE_ENABLED": "false",
         "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED": "true",
         "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true",
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
@@ -319,6 +335,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "MEETING_NOTES_EVIDENCE_WAIT_SECONDS": "25",
         "MEMORY_ENABLED": "on",
         "OMI_CUSTOMER_DATA_PROJECT": "based-hardware",
+        # SCA-6184: dev Pusher reads the single-region Firestore data plane (#27379).
+        "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID": "omi-uc1",
         "OMI_ENV_STAGE": "dev",
         "OMI_LLM_CHAT_AGENT_ROUTE": "gateway",
         "OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION": "false",

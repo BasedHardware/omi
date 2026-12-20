@@ -17,9 +17,12 @@ export 'package:omi/services/wals/ring_drain_policy.dart' show ringDrainRecovery
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/wals/ring_metadata.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/services/wals/wal_sqlite_index.dart';
+import 'package:omi/services/wals/ring_custody_progress.dart';
 
 part 'pendant_custody_validation.dart';
 
@@ -380,6 +383,7 @@ class _DeviceCustody {
   bool connected = false;
 
   bool incarnationInvalid = false;
+  bool hadPersistedCheckpoint = false;
 
   LivePacketOrdinals ordinals = LivePacketOrdinals();
 
@@ -424,7 +428,7 @@ class CustodyReadValidation {
   Future<bool> call(CustodyWalRef ref) async => isCurrent && await _validate(ref) && isCurrent;
 }
 
-class PendantRingCustody {
+class PendantRingCustody with RingCustodyProgress {
   final Map<String, _DeviceCustody> _devices = {};
   final PendantCustodyStore _store;
   final CustodyWalValidator _walValidator;
@@ -434,13 +438,22 @@ class PendantRingCustody {
 
   Future<void> _saveQueue = Future.value();
 
+  /// How long non-terminal checkpoint progress may stay only in memory. Every
+  /// ADVANCE, invalidation, restore, disconnect, pause and [flush] writes at once.
+  static const defaultDeferredPersistInterval = Duration(seconds: 3);
+  final Duration _deferredPersistInterval;
+  final Map<String, RingCustodyCheckpoint> _deferred = {};
+  Timer? _deferredTimer;
+
   PendantRingCustody(
       {PendantCustodyStore? store,
       CustodyWalValidator? walValidator,
       CustodyWalValidatorSnapshot? walValidatorSnapshot,
       Future<List<Wal>> Function()? indexLoader,
-      Future<String> Function(File)? fileDigest})
+      Future<String> Function(File)? fileDigest,
+      Duration deferredPersistInterval = defaultDeferredPersistInterval})
       : _store = store ?? PendantCustodyStore(),
+        _deferredPersistInterval = deferredPersistInterval,
         _customSnapshot = walValidatorSnapshot,
         _indexLoader = indexLoader,
         _fileDigest = fileDigest,
@@ -566,6 +579,9 @@ class PendantRingCustody {
     Future<int?> Function(int seq)? onAdvanceReady,
   }) async {
     final token = sessionToken ?? Object();
+    // A deferred write of a replaced session must reach the queue before any
+    // load below, and must never land after this session's own writes.
+    unawaited(_queueDeferred(deviceId));
     final existing = _devices[deviceId];
     final _DeviceCustody state;
     if (existing != null && existing.epoch == epoch && identical(existing.sessionToken, token)) {
@@ -581,6 +597,7 @@ class PendantRingCustody {
         ..epoch = epoch
         ..sessionToken = token;
       _devices[deviceId] = state;
+      if (existing != null) notifyLiveChanged(deviceId);
     }
     state.batchSessionId = const Uuid().v4();
     state.connected = true;
@@ -601,6 +618,11 @@ class PendantRingCustody {
       await _saveQueue;
       final persisted = await _store.load(deviceId);
       if (!_isSession(state, deviceId, epoch, token)) return;
+      state.hadPersistedCheckpoint = persisted != null &&
+          (persisted.ringRanges.isNotEmpty ||
+              persisted.liveRanges.isNotEmpty ||
+              persisted.lastAdvancedMarkSeq != null ||
+              persisted.lastMarkSeq != null);
       if (ringDrainRecoveryEnabled && persisted?.ringId == ringId) {
         persisted!.reportedReadSeq = info.readSeq;
         persisted.lastAdvancedSeq = info.readSeq;
@@ -622,6 +644,7 @@ class PendantRingCustody {
     }
     state.checkpoint.reportedReadSeq = info.readSeq;
     state.checkpoint.reportedWriteSeq = info.writeSeq;
+    if (state.liveEnabled) notifyLiveChanged(deviceId);
     if (ringDrainRecoveryEnabled) state.checkpoint.lastAdvancedSeq = info.readSeq;
     if (info.readSeq > state.checkpoint.durableSeq) state.checkpoint.durableSeq = info.readSeq;
 
@@ -661,18 +684,29 @@ class PendantRingCustody {
     if (sessionToken != null && !identical(state.sessionToken, sessionToken)) return;
     state.connected = false;
     _devices.remove(deviceId);
+    notifyLiveChanged(deviceId);
+    // Disconnect is a session boundary: deferred progress reaches disk now.
+    unawaited(_queueDeferred(deviceId));
   }
 
   void setLivePersistEnabled(String deviceId, int epoch, bool enabled) {
     final state = _state(deviceId, epoch);
-    state?.liveEnabled = enabled;
+    if (state == null || state.liveEnabled == enabled) return;
+    state.liveEnabled = enabled;
+    notifyLiveChanged(deviceId);
+  }
+
+  void _breakEvidence(_DeviceCustody state) {
+    if (state.evidenceBroken) return;
+    state.evidenceBroken = true;
+    notifyLiveChanged(state.checkpoint.deviceId);
   }
 
   LiveFrameObservation observeLiveFrame(String deviceId, int epoch, int packetCounter, int fragmentIndex) {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled) return null;
     final ordinal = state.ordinals.observe(packetCounter, fragmentIndex);
-    if (ordinal == null) state.evidenceBroken = true;
+    if (ordinal == null) _breakEvidence(state);
     return ordinal;
   }
 
@@ -680,7 +714,7 @@ class PendantRingCustody {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled || state.incarnationInvalid || state.evidenceBroken) return;
     if (state.checkpoint.ringId != mark.ringId) {
-      state.evidenceBroken = true;
+      _breakEvidence(state);
       return;
     }
     if (mark.ringSeq > state.checkpoint.reportedWriteSeq) {
@@ -711,7 +745,7 @@ class PendantRingCustody {
       }
     }
     if (boundary == null) {
-      state.evidenceBroken = true;
+      _breakEvidence(state);
       return;
     }
     if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
@@ -741,6 +775,7 @@ class PendantRingCustody {
 
     _foldProvenRanges(state);
     _queuePersistThenAdvance(state, deviceId, epoch);
+    notifyCustodyProgress(deviceId);
   }
 
   void _queuePersistThenAdvance(_DeviceCustody state, String deviceId, int epoch) {
@@ -750,7 +785,8 @@ class PendantRingCustody {
         token != null && _isSession(state, deviceId, epoch, token) && state.checkpoint.ringId == ringId;
     final task = state.markTask.then((_) async {
       if (!stillSession()) return;
-      await _persist(state.checkpoint);
+      // validatedAdvanceTarget writes durably before it returns a target.
+      _persistSoon(state.checkpoint);
       if (!stillSession()) return;
       final target = await validatedAdvanceTarget(deviceId, epoch, ringId);
       if (!stillSession()) return;
@@ -795,7 +831,8 @@ class PendantRingCustody {
     }
 
     _foldProvenRanges(state);
-    await _persist(state.checkpoint);
+    _persistSoon(state.checkpoint);
+    notifyCustodyProgress(deviceId);
   }
 
   Future<void> recordDurableRingRange(
@@ -823,7 +860,9 @@ class PendantRingCustody {
     }
     state.checkpoint.ringRanges.add(proof);
     _foldProvenRanges(state);
-    await _persist(state.checkpoint);
+    // The receipt above is the durable record of this range. The session
+    // checkpoint is rewritten durably before any ADVANCE can spend it.
+    _persistSoon(state.checkpoint);
   }
 
   bool get _customValidation => _customSnapshot != null || _walValidator != walFileManagerCustodyValidator;
@@ -1071,7 +1110,9 @@ class PendantRingCustody {
     }
     if (!ringDrainRecoveryEnabled) _noteDeviceReadFloor(state, seq);
     if (markSeq != null) state.checkpoint.lastAdvancedMarkSeq = markSeq;
-    await _persist(state.checkpoint);
+    // Post-ACK bookkeeping only: a stale file holds already-spent proofs, and
+    // the next connection takes the read position from the pendant's INFO.
+    _persistSoon(state.checkpoint);
   }
 
   /// The pendant acknowledged an advance to [seq], so its read pointer is at
@@ -1093,6 +1134,8 @@ class PendantRingCustody {
   }
 
   bool hasConnection(String deviceId, int epoch) => _state(deviceId, epoch)?.connected ?? false;
+
+  bool hasPersistedHistory(String deviceId) => _devices[deviceId]?.hadPersistedCheckpoint ?? false;
 
   int? acknowledgedReadSeqFor(String deviceId, int epoch, int ringId) {
     final state = _state(deviceId, epoch);
@@ -1116,6 +1159,19 @@ class PendantRingCustody {
       return null;
     }
     return s.ordinals.sourceMarks;
+  }
+
+  /// The connected pendant's firmware ring is holding every live frame until the app writes it to disk
+  /// and sends ADVANCE: the same conditions as [sourceMarks] for the current session. While this holds,
+  /// a frame still in the phone's memory buffer is also on the pendant, so the phone may flush less often.
+  bool livePersistActive(String deviceId) {
+    final s = _devices[deviceId];
+    return s != null &&
+        s.connected &&
+        s.liveEnabled &&
+        !s.incarnationInvalid &&
+        !s.evidenceBroken &&
+        s.checkpoint.ringId != null;
   }
 
   int? latestEpoch(String deviceId) {
@@ -1226,7 +1282,7 @@ class PendantRingCustody {
     }
     _foldBatchSession(s, session);
     _foldProvenRanges(s);
-    await _persist(s.checkpoint);
+    _persistSoon(s.checkpoint);
   }
 
   Future<void> _restoreBatchProofs(_DeviceCustody s, String device, int epoch, Object token) async {
@@ -1299,6 +1355,49 @@ class PendantRingCustody {
     return info.readSeq >= state.liveAnchorSeq! && liveMarksReach(deviceId, epoch, info.writeSeq);
   }
 
+  /// The latest INFO and marks agree that there is no older or unmarked audio.
+  /// A new INFO ahead of the last mark immediately makes this false.
+  bool liveTailOnly(String deviceId) {
+    final state = _devices[deviceId];
+    if (state == null ||
+        !state.connected ||
+        state.checkpoint.ringId == null ||
+        state.sourceInfo?.ringId != state.checkpoint.ringId) return false;
+    final anchor = liveProofStartSeq(deviceId, state.epoch);
+    return anchor != null &&
+        state.checkpoint.reportedReadSeq >= anchor &&
+        liveMarksReach(deviceId, state.epoch, state.checkpoint.reportedWriteSeq);
+  }
+
+  /// Whether native locked-park may intercept live BLE frames without risking
+  /// ring overwrite of unproven unread audio (`INV-CAP-1`).
+  ///
+  /// Native park skips Dart live-mark proofs and ring ADVANCE while locked, so
+  /// the firmware ring can fill and overwrite oldest records. That is safe only
+  /// when no pre-connection ring record remains unread (`reportedReadSeq >= liveAnchorSeq`),
+  /// live marks cover `reportedWriteSeq`, and every record through `reportedWriteSeq`
+  /// is already contiguously proved durable on disk.
+  bool canHandLiveToNativePark(String deviceId, {bool requireProvedToWriteHead = true}) {
+    final state = _devices[deviceId];
+    if (state == null || !state.connected || !state.liveEnabled) return false;
+    if (state.evidenceBroken || state.incarnationInvalid) return false;
+    final anchor = state.liveAnchorSeq;
+    final cp = state.checkpoint;
+    if (anchor == null || cp.ringId == null || state.marks.isEmpty) return false;
+    if (cp.reportedReadSeq < anchor) return false;
+    if (!requireProvedToWriteHead) return true;
+    if (state.marks.last.ringSeq < cp.reportedWriteSeq) return false;
+    final ranges = <(int, int)>[
+      for (final r in cp.ringRanges) (r.startSeq, r.endSeq),
+      for (final r in cp.liveRanges) (r.startSeq, r.endSeq),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    var frontier = cp.reportedReadSeq > cp.durableSeq ? cp.reportedReadSeq : cp.durableSeq;
+    for (final r in ranges) {
+      if (r.$1 <= frontier && r.$2 > frontier) frontier = r.$2;
+    }
+    return frontier >= cp.reportedWriteSeq;
+  }
+
   int? durableFrontierFor(String deviceId, int epoch) {
     final state = _state(deviceId, epoch);
     return state?.durableFrontier;
@@ -1308,7 +1407,7 @@ class PendantRingCustody {
     final state = _state(deviceId, epoch);
     if (state == null) return;
     state.liveEnabled = false;
-    state.evidenceBroken = true;
+    _breakEvidence(state);
     state.incarnationInvalid = true;
     state.durableLiveChunks.clear();
     state.marks.clear();
@@ -1349,6 +1448,7 @@ class PendantRingCustody {
       ncp.reportedReadSeq = info.readSeq;
       ncp.reportedWriteSeq = info.writeSeq;
       ncp.durableSeq = info.readSeq;
+      notifyLiveChanged(deviceId);
       unawaited(
         _persist(ncp).catchError((e) {
           Logger.debug('PendantRingCustody: reincarnation persist failed for $deviceId: $e');
@@ -1375,7 +1475,7 @@ class PendantRingCustody {
         final prev = state.marks[i - 1];
         final cur = state.marks[i];
         if (cur.ringSeq <= prev.ringSeq || cur.ordinalBoundary <= prev.ordinalBoundary) {
-          state.evidenceBroken = true;
+          _breakEvidence(state);
           break;
         }
         final already = cur.ringSeq <= state.checkpoint.reportedReadSeq ||
@@ -1523,13 +1623,15 @@ class PendantRingCustody {
   }
 
   /// Completes once every checkpoint write queued so far has settled (written or
-  /// failed), including writes queued while waiting and the persists that open
+  /// failed), including deferred progress (written now), writes queued while
+  /// waiting and the persists that open
   /// sessions' live-mark chains still owe. Mismatch invalidation, ring
   /// reincarnation and live marks persist without awaiting, so this is the
   /// completion a caller waits on before tearing the custody directory down
   /// (#20500). It also waits for any advance callback a mark chain is running.
   Future<void> flush() async {
     while (true) {
+      unawaited(flushDeferred());
       final saves = _saveQueue;
       final marks = _markTasks();
       await saves;
@@ -1539,7 +1641,8 @@ class PendantRingCustody {
       await _store.flush();
       // A mark step chained during these waits may not have queued its persist yet,
       // so an unchanged save queue alone does not prove every chain has drained.
-      if (identical(saves, _saveQueue) && _sameFutures(marks, _markTasks())) return;
+      // A mark step may also have deferred progress while we waited.
+      if (identical(saves, _saveQueue) && _sameFutures(marks, _markTasks()) && _deferred.isEmpty) return;
     }
   }
 
@@ -1553,7 +1656,44 @@ class PendantRingCustody {
     return true;
   }
 
+  /// Queues every deferred checkpoint now (pause, background, teardown).
+  /// Returns once those writes settle; failures are logged, never thrown.
+  Future<void> flushDeferred() {
+    _deferredTimer?.cancel();
+    _deferredTimer = null;
+    return Future.wait([for (final id in _deferred.keys.toList()) _queueDeferred(id)]);
+  }
+
+  @visibleForTesting
+  bool get hasDeferredCheckpoint => _deferred.isNotEmpty;
+
+  /// Latest-wins: bursts of non-terminal progress collapse into one encode and
+  /// one atomic write per interval. The live checkpoint is encoded when the
+  /// write is queued, so the write carries every change made before it.
+  void _persistSoon(RingCustodyCheckpoint cp) {
+    if (cp.ringId == null) return;
+    _deferred[cp.deviceId] = cp;
+    _deferredTimer ??= Timer(_deferredPersistInterval, () {
+      _deferredTimer = null;
+      for (final id in _deferred.keys.toList()) {
+        unawaited(_queueDeferred(id));
+      }
+    });
+  }
+
+  Future<void> _queueDeferred(String deviceId) {
+    final cp = _deferred[deviceId];
+    if (cp == null) return Future.value();
+    return _persist(cp).catchError((Object e) {
+      Logger.debug('PendantRingCustody: deferred checkpoint write failed for $deviceId: $e');
+    });
+  }
+
   Future<void> _persist(RingCustodyCheckpoint cp) {
+    // An immediate write supersedes deferred progress for this device: it
+    // encodes the same live checkpoint, or a replacement (reincarnation,
+    // mismatch) that a stale deferred snapshot must never overwrite.
+    if (identical(_deferred[cp.deviceId], cp) || cp.ringId != null) _deferred.remove(cp.deviceId);
     if (cp.ringId == null) return Future.value();
     final payload = cp.toJson();
     final task = _saveQueue.then((_) => _store.saveJson(cp.deviceId, payload));
@@ -1563,9 +1703,6 @@ class PendantRingCustody {
 }
 
 class PendantCustodyStore {
-  static const _dirName = 'pendant_ring_custody';
-  static const _fileVersion = 1;
-
   final Future<Directory> Function()? _directoryProvider;
 
   Future<void> _ioQueue = Future.value();
@@ -1576,11 +1713,10 @@ class PendantCustodyStore {
     final provider = _directoryProvider;
     if (provider != null) return provider();
     final dir = await getApplicationDocumentsDirectory();
-    return Directory('${dir.path}/$_dirName');
+    return Directory('${dir.path}/$pendantCustodyDirectoryName');
   }
 
-  String _filePath(Directory dir, String deviceId) =>
-      '${dir.path}/custody_${deviceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}.json';
+  String _filePath(Directory dir, String deviceId) => '${dir.path}/${pendantCustodyFileName(deviceId)}';
 
   /// Completes once the I/O queue is idle (every queued read or write settled,
   /// written or failed), including work queued while waiting.
@@ -1597,10 +1733,17 @@ class PendantCustodyStore {
     final task = _ioQueue.then((_) async {
       try {
         final dir = await _directory();
-        final file = File(_filePath(dir, deviceId));
-        if (!await file.exists()) return;
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is! Map<String, dynamic> || decoded['version'] != _fileVersion) return;
+        final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
+        Object? decoded = stored?.payload;
+        if (decoded == null && await file.exists()) {
+          final legacy = await readRingMetadata(
+            file,
+            () => {'version': pendantCustodyFileVersion, ...RingCustodyCheckpoint(deviceId: deviceId).toJson()},
+          );
+          // SQLite owns import decisions, even when its read returned no row.
+          if (stored == null) decoded = legacy;
+        }
+        if (decoded is! Map<String, dynamic> || decoded['version'] != pendantCustodyFileVersion) return;
         final cp = RingCustodyCheckpoint.fromJson(decoded);
         if (cp == null || cp.deviceId != deviceId) return;
         result = cp;
@@ -1614,11 +1757,12 @@ class PendantCustodyStore {
 
   Future<void> saveJson(String deviceId, Map<String, dynamic> payload) {
     final task = _ioQueue.then((_) async {
-      final dir = await _directory();
+      final dir = await _directory(), body = {'version': pendantCustodyFileVersion, ...payload};
+      if (await savePendantCheckpointToSqlite(dir, deviceId, body)) return;
       await dir.create(recursive: true);
       final target = File(_filePath(dir, deviceId));
       final tmp = File('${target.path}.tmp');
-      await tmp.writeAsString(jsonEncode({'version': _fileVersion, ...payload}), flush: true);
+      await tmp.writeAsString(jsonEncode(body), flush: true);
       await tmp.rename(target.path);
     });
     _ioQueue = task.catchError((_) {});
@@ -1638,7 +1782,7 @@ class PendantCustodyStore {
       final target = File('${_filePath(dir, deviceId)}.downloads.$ringId');
       if (await target.exists()) {
         try {
-          final json = jsonDecode(await target.readAsString());
+          final json = await readRingMetadata(target, () => {'device': deviceId, 'ring': ringId, 'ranges': []});
           if (json is Map && json['device'] == deviceId && json['ring'] == ringId && json['ranges'] is List) {
             for (final raw in json['ranges']) {
               final range = RingRangeProof.fromJson(raw);
@@ -1647,6 +1791,7 @@ class PendantCustodyStore {
           }
         } catch (error) {
           Logger.debug('PendantCustodyStore: unreadable download receipts: $error');
+          if (update != null) rethrow;
         }
       }
       if (update == null) return;
@@ -1670,6 +1815,7 @@ class PendantCustodyStore {
     final task = _ioQueue.then((_) async {
       try {
         final dir = await _directory();
+        if (await deletePendantCheckpointFromSqlite(dir, deviceId)) return;
         final file = File(_filePath(dir, deviceId));
         if (await file.exists()) await file.delete();
       } catch (e) {

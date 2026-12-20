@@ -697,3 +697,151 @@ async def test_a_request_pass_on_the_leader_never_asks_for_the_read(monkeypatch)
     await service.reconcile_async(run_held_expiry=False)  # POST /reconcile: the scheduler runs, the read does not
     assert projector.start_followups.await_count == 2
     assert projector.start_followups.await_args.kwargs == {}
+
+
+def test_slow_reconcile_refreshes_recent_lead_at_end_when_lease_still_held(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    clock = [100.0]
+    held = [True]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    projector = Mock()
+
+    def slow_sweep():
+        # Maintenance + sweep took longer than LEAD_FRESH_SECONDS while sibling loops kept the lease alive.
+        clock[0] += recent.LEAD_FRESH_SECONDS + 100.0
+
+    projector.sweep = Mock(side_effect=slow_sweep)
+    service = Serving(MemoryStore(), projector=projector, leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead._monotonic = lambda: clock[0]
+
+    service.reconcile(periodic=True, run_held_expiry=False)
+    assert service.recent_lead.current() is True
+
+    # If the lease lapsed before reconcile finished, the end-of-pass note clears leadership.
+    def lapse_during_sweep():
+        clock[0] += recent.LEAD_FRESH_SECONDS + 10.0
+        held[0] = False
+
+    projector.sweep = Mock(side_effect=lapse_during_sweep)
+    held[0] = True
+    service.reconcile(periodic=True, run_held_expiry=False)
+    assert service.recent_lead.current() is False
+
+
+def test_fresh_guard_and_allowance_hold_ticks_keep_recent_lead_fresh(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    clock = [50.0]
+    held = [True]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    metrics = SimpleNamespace(fresh_guard=SimpleNamespace(refresh=Mock(), deactivate=Mock()))
+    service = Serving(MemoryStore(), metrics=metrics, projector=Mock(), leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead._monotonic = lambda: clock[0]
+
+    assert service.refresh_serving_fresh_guard() is True
+    assert service.recent_lead.current() is True
+
+    clock[0] += recent.LEAD_FRESH_SECONDS + 5.0
+    assert service.recent_lead.current() is False
+    # Next fresh-guard tick refreshes recent_lead without waiting for reconcile().
+    assert service.refresh_serving_fresh_guard() is True
+    assert service.recent_lead.current() is True
+
+    # Losing leadership on fresh-guard tick clears recent_lead immediately.
+    held[0] = False
+    assert service.refresh_serving_fresh_guard() is False
+    assert service.recent_lead.current() is False
+
+    # Allowance-hold tick also updates recent_lead on the same lease.
+    held[0] = True
+    service.allowance_hold_due = float('inf')  # skip Firestore owner batch; test lease refresh only
+    assert service.tick_allowance_holds() == 0
+    assert service.recent_lead.current() is True
+
+
+@pytest.mark.asyncio
+async def test_tick_followup_recent_runs_on_leader_and_counts_follower_without_reconcile(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    rule(monkeypatch, on=False)
+    rig = Rig(monkeypatch, rows_aged(300), leads=False)
+    rig.followups.projector.followups = rig.followups
+    held = [False]
+    lease_ = SimpleNamespace(is_current_holder=lambda: held[0], acquire=lambda: held[0])
+    service = Serving(MemoryStore(), projector=rig.followups.projector, leader=lease_, legacy_metrics_leader=lease_)
+    service.recent_lead = rig.lead
+    rig.followups.recent.lead = rig.lead
+
+    # Rule off: does nothing, counts neither read nor follower.
+    reads_before = counted(recent.READS, 'read')
+    followers_before = counted(recent.READS, 'follower')
+    await service.tick_followup_recent()
+    assert counted(recent.READS, 'read') == reads_before
+    assert counted(recent.READS, 'follower') == followers_before
+
+    # Rule on, follower: counts follower and makes zero Firestore reads.
+    rule(monkeypatch, on=True)
+    await service.tick_followup_recent()
+    assert counted(recent.READS, 'follower') == followers_before + 1
+    assert counted(recent.READS, 'read') == reads_before
+    assert rig.pages_read() == []
+
+    # Rule on, leader (via held lease even without reconcile running): reads recent window.
+    held[0] = True
+    await service.tick_followup_recent()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert counted(recent.READS, 'read') == reads_before + 1
+    assert rig.recent_started() == ['age00300']
+    await rig.drain()
+
+    # Turning the rule back off resets the leader's in-memory recent state.
+    assert rig.followups.recent.led is True
+    rule(monkeypatch, on=False)
+    await service.tick_followup_recent()
+    assert rig.followups.recent.led is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_offer_recent_calls_do_not_overlap_reads(monkeypatch):
+    rule(monkeypatch, on=True)
+    rig = Rig(monkeypatch, rows_aged(300))
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+    calls = 0
+
+    async def slow_read(blocking):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await proceed.wait()
+        return ['age00300']
+
+    rig.followups.recent.read = slow_read
+    # Even if enough time elapsed for due() to return True again, the in-flight guard blocks overlap.
+    rig.followups.recent.due = lambda: True
+    first = asyncio.create_task(rig.followups.offer_recent(True))
+    await entered.wait()
+    await rig.followups.offer_recent(True)
+    assert calls == 1
+    proceed.set()
+    await first
+    assert calls == 1
+    await rig.drain()
+
+
+@pytest.mark.asyncio
+async def test_supervise_followup_recent_ticks_and_stops_cleanly(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    stop = asyncio.Event()
+    ticked = asyncio.Event()
+
+    async def tick():
+        ticked.set()
+        stop.set()
+
+    service = SimpleNamespace(tick_followup_recent=tick)
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    monkeypatch.setattr(serving, 'serving_tick_seconds', lambda: 0.01)
+    await asyncio.wait_for(serving._supervise_followup_recent(stop), timeout=5)
+    assert ticked.is_set()

@@ -48,9 +48,6 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from config.action_item_identity_key import identity_key
-from config.action_item_identity import (
-    action_item_identity_preserve_enabled,
-)
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.metrics import OMI_ACTION_ITEM_IDENTITY_TOTAL
 from utils.observability.fallback import record_fallback
@@ -196,10 +193,6 @@ def _plan(
     trigger: object = None,
 ) -> ReplacementPlan:
     new_items = list(items)
-    if not action_item_identity_preserve_enabled():
-        plan = _unchanged(new_items)
-        return _emit(plan, len(prior_rows), trigger)
-
     pools: Dict[str, List[Mapping[str, Any]]] = {}
     for row in prior_rows:
         key = identity_key(row.get('description'))

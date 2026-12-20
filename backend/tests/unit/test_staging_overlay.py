@@ -66,6 +66,19 @@ def test_staging_enrichment_routes_to_its_queue_on_backend_sync(composer):
         assert env['ENRICHMENT_TASKS_OIDC_AUDIENCE']['value'] == handler
 
 
+def test_staging_import_jobs_routes_to_its_queue_on_backend_integration(composer):
+    services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
+    for name in ('backend', 'backend-integration'):
+        env = services[name]['env']
+        assert env['IMPORT_JOBS_TASKS_QUEUE']['value'] == 'staging-import-jobs', name
+        handler = env['IMPORT_JOBS_HANDLER_URL']['value']
+        assert handler.startswith('https://backend-integration-staging-') and handler.endswith(
+            '/v2/internal/imports/limitless/run'
+        ), name
+    for name in ('backend-sync', 'backend-sync-backfill'):
+        assert 'IMPORT_JOBS_TASKS_QUEUE' not in services[name]['env'], name
+
+
 def test_staging_services_idle_at_min_zero_after_right_sizing(composer):
     # 2026-10-24 right-sizing (lead's live change, mirrored): staging idles at min 0
     # everywhere. The serving loop (reconcile, projection, recovery) still runs only
@@ -424,16 +437,11 @@ def test_full_deploy_preserves_integration_cadence(composer, environment, tick):
     assert 'backend-integration' in config['cloud_run']['services']
     for service, spec in config['cloud_run']['services'].items():
         actual = {key: entry['value'] for key, entry in spec['env'].items() if key in expected}
-        if service == 'backend-projection-pump':
-            # The dark pump retains its own tick while Integration follows the serving pin.
-            assert actual == {**expected, 'BATCH_PIPELINE_SERVING_TICK_SECONDS': '10'}
-        else:
-            assert actual == (expected if service == 'backend-integration' else {}), service
+        assert actual == (expected if service == 'backend-integration' else {}), service
 
 
-def test_staging_integration_keeps_the_serving_sweep_without_a_pump(composer):
-    """#25989 panel F1: prod hands the sweep to the projection pump; staging has no pump."""
+def test_staging_integration_keeps_the_serving_sweep(composer):
+    """#25989 panel F1: staging Integration owns the projection serving sweep."""
     services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
-    assert 'backend-projection-pump' not in services
     env = services['backend-integration']['env']
     assert env['BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'] == {'value': 'true', 'category': 'ops_kill'}

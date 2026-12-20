@@ -58,6 +58,19 @@ def test_execute_refuses_a_standalone_project_scan(runtime, monkeypatch):
     assert runtime.deleted == []
 
 
+def test_standalone_production_scan_reports_the_named_database(runtime, monkeypatch, capsys):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    standalone = MagicMock(return_value=runtime.client)
+    monkeypatch.setattr(cleanup.firestore, 'Client', standalone)
+
+    assert cleanup.main(['--project', 'based-hardware']) == 0
+    standalone.assert_called_once_with(project='based-hardware', database='omi-uc1')
+    assert (
+        'bindings={"firestore_database": "omi-uc1", "firestore_project": "based-hardware"}' in capsys.readouterr().out
+    )
+
+
 @pytest.mark.parametrize('confirm', [None, 'deadbeefdeadbeef'])
 def test_execute_refuses_without_the_matching_runtime_digest(runtime, confirm):
     argv = ['--execute'] + (['--confirm-runtime', confirm] if confirm else [])

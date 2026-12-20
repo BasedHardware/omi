@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-live-capture-stt-statuses.png",
+      "platform": "mobile-ios",
+      "description": "Live capture header: the existing Offline, buffering label, then the three new statuses (Check API key, Some audio not transcribed, Phone warm, pausing)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-on-device-settings-row.png",
+      "platform": "mobile-android",
+      "description": "Transcription settings row for a phone-first reader with a downloaded model and the storefront flag off: no opt-in subtitle or On/Off value",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-on-device-page-phone-first.png",
+      "platform": "mobile-android",
+      "description": "On-Device Transcription page without the storefront flag: schedule, speech model, waiting audio and Remove Speech Model; no opt-in switch or usage meter",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -24,6 +24,12 @@ EXPERIMENT = 'outline_keep_stored'
 LATER = AT + timedelta(hours=1)
 
 
+@pytest.fixture(autouse=True)
+def earlier_outline_path(monkeypatch):
+    """This file covers the path ``OMI_V3_OUTLINE_POLICY=off`` keeps as the kill switch."""
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+
+
 def row(fingerprint, **extra):
     return {'fingerprint': fingerprint, 'entries': [{'first_line': 1, 'title': fingerprint}], **extra}
 
@@ -216,7 +222,7 @@ async def test_a_third_visit_plans_from_the_model_outline_only_when_on(passes, m
     run, calls, _ = passes
     attempts = {}
 
-    def attempt(uid, token, fingerprint, **kwargs):
+    def attempt(uid, token, fingerprint, source_ids, **kwargs):
         attempts[fingerprint] = attempts.get(fingerprint, 0) + 1
         return attempts[fingerprint] <= 2
 

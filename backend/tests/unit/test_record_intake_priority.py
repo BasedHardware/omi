@@ -109,7 +109,8 @@ def test_new_recording_pulls_ahead_of_bulk_repair_even_for_the_same_owner(monkey
         record_barrier={'finished_at': datetime.fromtimestamp(NOW - 120, timezone.utc)},
     )
     assert queue.pull(NOW, 1)[0].item.segment_id == 'just-ended'
-    assert store.rows['jobs', 'old-0']['priority'] == int(Priority.RECENT)
+    assert store.rows['jobs', 'old-0']['priority'] == int(Priority.DEEP)
+    assert store.rows['jobs', 'old-0']['admitted_priority'] == int(Priority.RECENT)
     # The independent merge/guard cohort keeps its existing capture-age
     # semantics; changing scheduling class must not relabel old results fresh.
     assert store.rows['jobs', 'old-0']['fresh_capture'] is False

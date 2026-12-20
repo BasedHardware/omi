@@ -1,5 +1,5 @@
 # 1. Install dependencies only when needed
-FROM node:22-alpine AS deps
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 # Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
@@ -15,7 +15,7 @@ RUN \
 
 
 # 2. Rebuild the source code only when needed
-FROM node:22-alpine AS builder
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /app
 
 # Build-time ARGs for NEXT_PUBLIC_ vars (baked into JS bundle by Next.js)
@@ -54,7 +54,7 @@ RUN \
   fi
 
 # 3. Production image, copy all the files and run next
-FROM node:22-alpine AS runner
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runner
 WORKDIR /app
 
 ENV NODE_ENV production

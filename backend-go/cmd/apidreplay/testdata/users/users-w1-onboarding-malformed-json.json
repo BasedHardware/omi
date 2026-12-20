@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-w1-onboarding-malformed-json",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.validation-before-activity"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": "Expecting value"
+          },
+          "input": {},
+          "loc": [
+            "body",
+            14
+          ],
+          "msg": "JSON decode error",
+          "type": "json_invalid"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "iOS"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef01"
+      ],
+      [
+        "X-App-Version",
+        "1.0.5+240"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "method": "PATCH",
+    "path": "/v1/users/onboarding",
+    "query": [],
+    "text": "{\"completed\": tru"
+  }
+}

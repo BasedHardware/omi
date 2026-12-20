@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-superwall-cancel-follows-app-appearance.png",
+      "platform": "mobile-ios",
+      "description": "Phone set to Dark, app on its Light setting. Left, before: TestFlight 1.0.608 (1754) on an iPhone 16 Pro draws the Superwall cancel screen dark. Middle and right, this branch on the iOS simulator with the phone set to Dark: the reasons step and the last step are light like the app",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -102,7 +102,6 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         stubs["firebase_admin"] = firebase_admin
         stubs["firebase_admin.auth"] = firebase_admin_auth
 
-        stubs["redis"] = MagicMock()
         stubs["cachetools"] = MagicMock()
 
         generate_mock = ModuleType("utils.wrapped.generate_2025")

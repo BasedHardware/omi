@@ -29,44 +29,19 @@ derived-document diff, with the finalization disposition and queue binding check
 
 The approved timestamp, goal-event and Home-token rules for the 438-difference
 ordinary-sync report are recorded in [`comparison-rules.md`](comparison-rules.md).
-Each rule checks side-local evidence before explaining a difference. The
-`finalization_job_id` difference remains unexplained pending the required reader and
-queue-binding evidence. No rule treats null and absent as equivalent; Go must match
+Each rule checks side-local evidence before explaining a difference. A Go-only `finalization_job_id` can be explained by a verified completed folded
+conversation status binding. Other job ID differences remain unexplained. No rule treats null and absent as equivalent; Go must match
 Python's stored writes.
 
 ## Run
 
-From `backend-go/`, with the backend lock installed via
-`../backend/scripts/sync-python-deps.sh`, Postgres 16, Java 21 and firebase-tools 15:
+The live Python ordinary-sync replay driver (`backend/testing/finalization_replay/`),
+`./tools/replay/test.sh`, `oracle-diag.sh`, `r7-adapter.sh`, and `make oracle-diag`
+were retired when `ordinary_sync` Go rollout work was paused. Offline observation
+comparison (`go run ./tools/replay -corpus ... -observations ... -output ...`) and
+`verify.py` remain available for imported observation bundles.
 
-```sh
-../backend/.venv/bin/python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-large')"
-./tools/replay/test.sh
-```
-
-The test starts local emulators with the same wrappers as `make check`. It accepts
-`REPLAY_PYTHON` with an absolute path to a different backend interpreter.
-The first command primes the tokenizer dependency cache before network isolation. The
-existing Backend Go Checks workflow installs locked Python dependencies, primes the cache,
-and runs the replay test against its Postgres 16 service and Firestore emulator.
-
-### Workerd diagnostic (not the gate)
-
-The gate remains `test.sh` and its `cmd/jobd` driver. To measure the same pinned 41-case
-synthetic corpus against a draft that contains the ordinary-sync replay seam, run from the
-repo root with local Postgres 16, Java 21 and Firebase CLI available:
-
-```sh
-make oracle-diag WORKERD_REF=<full-workerd-commit-sha> \
-  ORACLE_DIAG_OUTPUT=../ordinary-sync-report.json
-```
-
-The default linked-checkout root is `/Volumes/scratch/worktrees`; set `OMI_WORKTREES`
-when the machine uses another managed Git-worktree root.
-
-This target builds the opt-in test binary from `WORKERD_REF`, runs the separate
-`ordinary_sync_diag.py` adapter, and compares its row-level observations with the same
-oracle comparator. The `-observations` input has a `corpus_sha256` digest of the exact
+The `-observations` input has a `corpus_sha256` digest of the exact
 source corpus bytes and a `cases` array containing each selected case name exactly once.
 The comparator checks both before recording any case comparisons. Invalid imports exit
 with status 2 and a value-free input-error report with the cohort gate closed and R7 invalid.
@@ -101,18 +76,6 @@ a synthetic authorization token and an emulator-backed wipe marker. The shared
 Firestore wipe path runs on both sides. The comparator reports pre-wipe findings
 under `/before_erasure`.
 
-To examine the active corpus interactively:
-
-```sh
-work=$(mktemp -d)
-go build -o "$work/jobd" ./cmd/jobd
-go build -o "$work/replay" ./tools/replay
-./scripts/with-postgres.sh ./scripts/with-firestore.sh \
-  "$work/replay" -jobd "$work/jobd" -commit "$(git rev-parse HEAD)" \
-  -corpus tools/replay/corpus/conformance-gaps.json \
-  -output "$work/report.json" -include-values
-```
-
 The tool requires a 40-character `-commit` SHA and records it beside the unexplained-
 difference count. Its JSON report has a cost-table row for each case and both paths:
 estimated LLM prompt/completion tokens, embedding input tokens, and Firestore request and
@@ -134,16 +97,9 @@ additional results, so streamed document counts are a lower bound.
 The tool exits **0** for parity, **1** for unexplained differences, and **2** for a setup,
 execution, or report error. It creates a new mode-0600 JSON file and refuses to overwrite a
 report. By default it reports paths, refusals and counts. The CLI rejects report locations inside Git worktrees.
-`-include-values` is available only for the reviewed synthetic fixtures pinned by digest.
 The CLI rejects changed or unreviewed in-repo corpora. Paths can include fixture document
 IDs even when values are omitted. Pass `-backend /absolute/path/to/omi/backend` when running
 from outside the checkout with an external corpus.
-
-The replay launches the conformance binary on an OS-assigned loopback port and reads
-the bound address from the process, avoiding a separate port probe.
-The replay driver validates both database endpoints as loopback and clears inherited
-credentials, vendor endpoints and proxy settings before launching either path. It
-cleans up both emulator projects and drops its disposable Postgres database.
 
 ## Add cases
 
@@ -185,31 +141,7 @@ contract-rule mapping are in `case-map.json`. It names every F01–F38 rule the 
 can drive and those it cannot. `corpus/held-out.json` contains four synthetic cases excluded
 from CI replay until the worker exposes the needed seams.
 
-The optional owner-corpus hook accepts 15–25 conversations (about 20) supplied by the lead,
-re-encrypted under a replay test key for unique synthetic `replay-*` UIDs. Keep
-`corpus.json` and the mode-0600 `-test-key-file` outside Git. The hook is enabled only on
-`m5-mbp`, rejects CI, and writes reports without observations. Example after the lead supplies
-both files:
-
-The m5 hostname and CI checks are operational guards against accidental use, not a security
-boundary. A process with access to the host and files can bypass them; the hook validates each
-enhanced transcript envelope with the external replay test key before opening the oracle.
-
 CI fixture content is read and then checked against its reviewed digest before it is parsed or used.
-
-```sh
-work=$(mktemp -d)
-go build -o "$work/jobd" ./cmd/jobd
-go build -o "$work/replay" ./tools/replay
-./scripts/with-postgres.sh ./scripts/with-firestore.sh \
-  "$work/replay" -owner-corpus-dir "$OWNER_CORPUS_DIR" -test-key-file "$REPLAY_TEST_KEY" \
-  -backend "$PWD/../backend" -jobd "$work/jobd" -output "$work/owner-report.json" \
-  -commit "$(git rev-parse HEAD)"
-```
-
-The hook never loads owner material in CI; no owner corpus is checked in. Adding or
-replacing cases in the supplied external `corpus.json` needs no code change. The oracle does
-not fetch conversations or read production keys.
 
 ## Checks and current coverage
 
@@ -241,3 +173,30 @@ or rollback durability; the shadow plan covers these behaviors. Separate cases a
 post-finalization erase removes the Go owner document and queue rows, and that malformed
 enhanced ciphertext produces a typed `transcript_unreadable` dead-letter without reaching
 note generation.
+
+### External paired observation import
+
+On M5 outside CI, run the stock comparator against a paired serving
+capture using the external corpus and its external replay test key:
+
+```sh
+cd backend-go
+go run ./tools/replay \
+  -corpus "$external_corpus" -test-key-file "$external_key" \
+  -observations "$private_capture" -commit "$candidate_sha" \
+  -output "$new_report"
+```
+
+Keep the corpus, key, capture, and report outside Git worktrees. The capture
+must be a regular 0600 file containing the import envelope
+(`commit_sha`, `corpus_sha256`, and `cases`). Use the capture’s candidate SHA and exact selected corpus bytes and include
+one comparator-schema observation pair or execution error for each corpus case.
+The gateway metrics report contains budget and entrypoint evidence. Use the paired
+capture for comparison so the stock comparator can evaluate the observed values
+in memory. The import applies the external corpus guard before reading the capture.
+
+The new 0600 report identifies each case by its one-based position in the selected
+corpus (`case-001`, etc.). It retains per-case costs, execution-error indicators,
+and reviewed or unexplained difference counts. Keep the paired capture on the
+authorized host. R7 also requires the separate serving-entrypoint audit and
+per-case operation and provider-call evidence.

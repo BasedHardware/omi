@@ -211,37 +211,19 @@ def test_fleet_snapshot_clears_when_empty_and_publishes_authoritative_totals():
     metrics.record_capture('not-a-kind')
     assert metrics.CAPTURE.labels(kind='lost')._value.get() == before + 1
     metrics.OLDEST_AGE.set(4)
-    metrics.PENDING_COUNT.set(4)
-    metrics.UNDATED_PENDING.set(4)
     metrics.BACKLOG.set(4)
     metrics.publish_fleet(
-        {
-            'pending_count': 0,
-            'pending_seconds': 0,
-            'oldest_listed_at': None,
-            'undated_pending': 0,
-            'backlog_items': 0,
-        },
+        {'oldest_listed_at': None, 'has_pending': False, 'backlog_items': 0},
         now=1_700_000_000,
     )
     assert metrics.OLDEST_AGE._value.get() == 0
-    assert metrics.PENDING_COUNT._value.get() == 0
-    assert metrics.UNDATED_PENDING._value.get() == 0
     assert metrics.BACKLOG._value.get() == 0
     assert metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() == 1_700_000_000
     metrics.publish_fleet(
-        {
-            'pending_count': 2,
-            'pending_seconds': 3.5,
-            'oldest_listed_at': 1_700_000_000,
-            'undated_pending': 0,
-            'backlog_items': 7,
-        },
+        {'oldest_listed_at': 1_700_000_000, 'has_pending': True, 'backlog_items': 7},
         now=1_700_000_010,
     )
-    assert metrics.PENDING_COUNT._value.get() == 2
     assert metrics.OLDEST_AGE._value.get() == 10
-    assert metrics.UNDATED_PENDING._value.get() == 0
     assert metrics.BACKLOG._value.get() == 7
     assert metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() == 1_700_000_010
     metrics.record_erasure('failure')
@@ -249,50 +231,56 @@ def test_fleet_snapshot_clears_when_empty_and_publishes_authoritative_totals():
     assert metrics.ERASURE.labels(outcome='post_delete_publication')._value.get() >= 1
 
 
-def test_undated_pending_publishes_its_count_and_never_age_zero():
+def test_undated_pending_publishes_the_age_sentinel_and_never_zero():
     metrics.OLDEST_AGE.set(0)
     metrics.publish_fleet(
-        {'pending_count': 3, 'pending_seconds': 9, 'oldest_listed_at': None, 'undated_pending': 3, 'backlog_items': 0},
-        now=1_700_000_000,
-    )
-    assert metrics.OLDEST_AGE._value.get() == metrics.UNDATED_OLDEST_AGE_SENTINEL
-    assert metrics.UNDATED_PENDING._value.get() == 3
-    assert metrics.PENDING_COUNT._value.get() == 3
-
-    metrics.OLDEST_AGE.set(0)
-    metrics.publish_fleet(
-        {'pending_count': 3, 'pending_seconds': 9, 'oldest_listed_at': 0, 'undated_pending': 0, 'backlog_items': 0},
+        {'oldest_listed_at': None, 'has_pending': True, 'backlog_items': 0},
         now=1_700_000_000,
     )
     assert metrics.OLDEST_AGE._value.get() == metrics.UNDATED_OLDEST_AGE_SENTINEL
 
+    metrics.OLDEST_AGE.set(0)
     metrics.publish_fleet(
-        {
-            'pending_count': 5,
-            'pending_seconds': 9,
-            'oldest_listed_at': 1_700_000_000,
-            'undated_pending': 2,
-            'backlog_items': 1,
-        },
+        {'oldest_listed_at': 0, 'has_pending': True, 'backlog_items': 0},
         now=1_700_000_000,
     )
+    assert metrics.OLDEST_AGE._value.get() == metrics.UNDATED_OLDEST_AGE_SENTINEL
+
+    # An empty population is age zero, never the sentinel.
+    metrics.publish_fleet({'oldest_listed_at': None, 'has_pending': False, 'backlog_items': 1}, now=1_700_000_000)
     assert metrics.OLDEST_AGE._value.get() == 0
-    assert metrics.UNDATED_PENDING._value.get() == 2
-    assert metrics.PENDING_COUNT._value.get() == 5
+    assert metrics.BACKLOG._value.get() == 1
 
 
-def _snapshot_client(*, pending, dated, oldest, backlog):
+def test_paid_oldest_age_is_a_rotating_sample_with_its_own_clock():
+    metrics.publish_paid_oldest(1_700_000_000, now=1_700_000_100)
+    assert metrics.PAID_OLDEST_AGE._value.get() == 100
+    assert metrics.PAID_OBSERVED_AT._value.get() == 1_700_000_100
+
+    # A sweep that examined no held audio reports a real zero, not a missing sample.
+    metrics.publish_paid_oldest(None, now=1_700_000_200)
+    assert metrics.PAID_OLDEST_AGE._value.get() == 0
+    assert metrics.PAID_OBSERVED_AT._value.get() == 1_700_000_200
+
+    # An undated row can never publish a healthy zero age.
+    metrics.publish_paid_oldest(0, now=1_700_000_300)
+    assert metrics.PAID_OLDEST_AGE._value.get() == metrics.UNDATED_OLDEST_AGE_SENTINEL
+    assert metrics.PAID_OBSERVED_AT._value.get() == 1_700_000_300
+
+    # A clock ahead of the sample is still age zero, never negative.
+    metrics.publish_paid_oldest(1_700_000_400, now=1_700_000_300)
+    assert metrics.PAID_OLDEST_AGE._value.get() == 0
+
+
+def _snapshot_client(*, oldest, backlog, pending_existence=False):
     from database import cap_hold_redrive as store
 
     class Aggregate:
         def __init__(self, values):
             self.values = values
 
-        def count(self, alias=None):
-            return self
-
         def sum(self, field, alias=None):
-            raise AssertionError("the fleet must not sum millions of hold rows")
+            return self
 
         def get(self, timeout=None):
             return [[SimpleNamespace(alias=key, value=value) for key, value in self.values.items()]]
@@ -312,18 +300,19 @@ def _snapshot_client(*, pending, dated, oldest, backlog):
         def limit(self, count):
             return self
 
-        def count(self, alias=None):
-            if len(self.filters) > 1:
-                return Aggregate({'dated': dated})
-            return Aggregate({'count': pending[0], 'seconds': pending[1]})
-
         def sum(self, field, alias=None):
             return Aggregate({'items': backlog})
 
         def stream(self, timeout=None):
-            if oldest is None:
-                return iter(())
-            return iter([SimpleNamespace(to_dict=lambda: {'listed_at': oldest, 'state': 'held'})])
+            if self.name == 'processing_backlog':
+                raise AssertionError('the fleet must not stream the backlog collection')
+            if len(self.filters) > 1:
+                # Dated holds: the oldest row, or none at all.
+                if oldest is None:
+                    return iter(())
+                return iter([SimpleNamespace(to_dict=lambda: {'listed_at': oldest, 'state': 'held'})])
+            # The undated existence probe: one row, never a count.
+            return iter([SimpleNamespace(to_dict=lambda: {'state': 'held'})] if pending_existence else ())
 
     class Client:
         def __init__(self):
@@ -337,39 +326,32 @@ def _snapshot_client(*, pending, dated, oldest, backlog):
     return store, Client()
 
 
-def test_fleet_snapshot_counts_undated_holds_apart_from_the_oldest_dated_row():
-    store, client = _snapshot_client(pending=(4, 8.5), dated=1, oldest=50, backlog=3)
+def test_fleet_snapshot_reads_one_oldest_row_and_one_existence_probe():
+    store, client = _snapshot_client(oldest=50, backlog=3)
     assert store.fleet_snapshot(client) == {
-        'pending_count': 4,
         'oldest_listed_at': 50.0,
-        'undated_pending': 3,
+        'has_pending': True,
         'backlog_items': 3,
     }
-    assert [query.name for query in client.queries] == [
-        'stt_cap_holds',
-        'stt_cap_holds',
-        'stt_cap_holds',
-        'processing_backlog',
-    ]
-    dated = client.queries[1]
+    # The dated row answered both questions, so no probe was needed.
+    assert [query.name for query in client.queries] == ['stt_cap_holds', 'processing_backlog']
+    dated = client.queries[0]
     assert len(dated.filters) == 2
     assert dated.filters[1].field_path == 'listed_at'
     assert dated.filters[1].op_string == '>'
     assert dated.filters[1].value == 0
-    assert len(client.queries[0].filters) == 1
 
-    _, empty = _snapshot_client(pending=(0, 0), dated=0, oldest=None, backlog=0)
-    assert store.fleet_snapshot(empty)['undated_pending'] == 0
-    assert store.fleet_snapshot(empty)['oldest_listed_at'] is None
+    _, empty = _snapshot_client(oldest=None, backlog=0, pending_existence=False)
+    assert store.fleet_snapshot(empty) == {'oldest_listed_at': None, 'has_pending': False, 'backlog_items': 0}
 
-    _, undated_only = _snapshot_client(pending=(4, 8.5), dated=0, oldest=None, backlog=0)
+    _, undated_only = _snapshot_client(oldest=None, backlog=0, pending_existence=True)
     snapshot = store.fleet_snapshot(undated_only)
-    assert snapshot['pending_count'] == 4
-    assert snapshot['oldest_listed_at'] is None
-    assert snapshot['undated_pending'] == 4
-
-    _, raced = _snapshot_client(pending=(1, 1), dated=3, oldest=50, backlog=0)
-    assert store.fleet_snapshot(raced)['undated_pending'] == 0
+    assert snapshot == {'oldest_listed_at': None, 'has_pending': True, 'backlog_items': 0}
+    assert [query.name for query in undated_only.queries] == [
+        'stt_cap_holds',
+        'stt_cap_holds',
+        'processing_backlog',
+    ]
 
 
 def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
@@ -381,11 +363,8 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
         def __init__(self, alias):
             self.alias = alias
 
-        def count(self, alias=None):
-            return self
-
         def sum(self, field, alias=None):
-            raise AssertionError("the fleet must not sum millions of hold rows")
+            return self
 
         def get(self, timeout=None):
             seen.append(timeout)
@@ -401,9 +380,6 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
         def limit(self, count):
             return self
 
-        def count(self, alias=None):
-            return Aggregate(alias)
-
         def sum(self, field, alias=None):
             return Aggregate(alias)
 
@@ -417,7 +393,7 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
 
     monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_TIMEOUT_SECONDS', '75')
     store.fleet_snapshot(Client())
-    assert len(seen) == 4 and set(seen) == {75.0}
+    assert len(seen) == 3 and set(seen) == {75.0}
     monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_TIMEOUT_SECONDS', '9999')  # clamped to the ceiling
     seen.clear()
     store.fleet_snapshot(Client())
@@ -432,8 +408,10 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
 
 
 def test_incomplete_fleet_response_does_not_publish_healthy_zero():
-    metrics.PENDING_COUNT.set(32)
+    metrics.BACKLOG.set(32)
     metrics.FLEET_SNAPSHOT_TIMESTAMP.set(1000)
     metrics.publish_fleet({}, now=2000)
-    assert metrics.PENDING_COUNT._value.get() == 32
+    metrics.publish_fleet({'oldest_listed_at': None, 'backlog_items': 5}, now=2000)
+    metrics.publish_fleet({'oldest_listed_at': None, 'has_pending': 'yes', 'backlog_items': 5}, now=2000)
+    assert metrics.BACKLOG._value.get() == 32
     assert metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() == 1000

@@ -53,9 +53,9 @@ class Artifacts:
         self.results[uri] = payload
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://synthetic/results/{item.segment_id}/{token}.enc'
-        return uri if uri in self.results else None
+        return (uri, self.load_result(item, uri)) if uri in self.results else None
 
     def load_result(self, item, uri):
         return self.results[uri]

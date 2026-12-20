@@ -1,10 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -14,14 +12,15 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/render_shells.dart';
 
 // Home's bottom bar is the Listening page's Ask Omi pill at full width (SCA-4440): the same height,
 // glass and resting line in both designs. Laid out the way HomePage lays it out, over an iPhone
-// home indicator. The layout check runs everywhere; with
-// --dart-define=HOME_ASK_OMI_RENDER_OUTPUT=<dir> the PNGs used as PR evidence are written there.
+// home indicator. The layout check runs everywhere; with --dart-define=OMI_RENDER_OUTPUT=<dir> (or
+// legacy HOME_ASK_OMI_RENDER_OUTPUT=<dir>) the PNGs used as PR evidence are written there.
 
-const _output = String.fromEnvironment('HOME_ASK_OMI_RENDER_OUTPUT');
+const _legacyOutput = String.fromEnvironment('HOME_ASK_OMI_RENDER_OUTPUT');
+const _output = _legacyOutput != '' ? _legacyOutput : omiRenderOutput;
 const _inset = 34.0;
 // The bottom of an iPhone screen: the bar and the home indicator below it.
 const _size = Size(393, 220);
@@ -29,33 +28,7 @@ const _size = Size(393, 220);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUpAll(() async {
-    final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-    for (final family in manifest) {
-      final loader = FontLoader(family['family'] as String);
-      for (final font in family['fonts'] as List) {
-        loader.addFont(rootBundle.load(font['asset'] as String));
-      }
-      await loader.load();
-    }
-    for (final family in [
-      '.SF UI Text',
-      '.SF UI Display',
-      '.SF Pro Text',
-      '.SF Pro Display',
-      'SF Pro Display',
-      'CupertinoSystemText',
-      'CupertinoSystemDisplay',
-      'FlutterTest',
-      'Roboto'
-    ]) {
-      final loader = FontLoader(family);
-      for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
-        loader.addFont(sfProFont('SFPRODISPLAY$font.OTF'));
-      }
-      await loader.load();
-    }
-  });
+  setUpAll(loadFonts);
 
   // The test engine draws glass flat, so both designs render alike: only the default one is written.
   for (final (experimental, file) in [(false, '003-mobile-ios-home-ask-omi-bar'), (true, null)]) {

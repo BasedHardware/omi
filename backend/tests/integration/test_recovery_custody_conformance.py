@@ -100,7 +100,7 @@ def held_recovery(h, monkeypatch, *, speech=1.0):
     monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', lambda _: spans)
     artifacts = Mock()
     artifacts.fetch_audio.return_value = synthetic_wav()
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/result#18'
     provider = Mock(side_effect=MultilingualEmpty(DURATION, spans))
     # An uncertain second-chance call (a866d27: one Soniox second chance for Modulate-empty held units).

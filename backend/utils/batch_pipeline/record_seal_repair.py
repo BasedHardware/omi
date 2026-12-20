@@ -14,8 +14,10 @@ from google.cloud import firestore
 from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_enabled
 from config import record_seal_repair as repair_config
 
+from database import record_pause_custody as custody
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
+from database.record_producer_marker import pushd_marker_patch
 from database import pipeline_ledger
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -74,6 +76,12 @@ def plan_digest(value):
     def encode(obj):
         if isinstance(obj, datetime):
             return obj.isoformat()
+        if isinstance(obj, frozenset):
+            # A reader-built producer proof records its own query coverage as a frozenset so the
+            # liveness predicate can tell it apart from a hand-built proof. Plans digest the whole
+            # proof, so keep that authority bound in the approval while hashing it as deterministic
+            # JSON. The in-memory type check in record_producer_proof is unchanged.
+            return sorted(obj)
         raise TypeError('unsupported plan value')
 
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=encode, separators=(',', ':')).encode()).hexdigest()
@@ -103,9 +111,14 @@ def seal_refusal(
         return 'already_closed'
     if row.get('status') != 'completed':
         return 'not_completed'
-    if row.get('deleted') or row.get('discarded') or not row.get('private_cloud_sync_enabled'):
+    if privacy_refused_row(row):
         return 'privacy_refused'
     return None
+
+
+def privacy_refused_row(row) -> bool:
+    """A deleted, discarded or private-sync-off row can never be sealed by producer proof."""
+    return bool(row.get('deleted') or row.get('discarded') or not row.get('private_cloud_sync_enabled'))
 
 
 def observe_orphan_parked(job, row, refusal, *, seal_path):
@@ -368,9 +381,13 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
                 patch['record_sealed_at'] = time.time()
             if row.get('record_upload_sessions'):
                 patch['record_upload_sessions'] = {}  # Only the exact proven-dead map.
+                patch.update(pushd_marker_patch(row, {}))
             if row.get('record_upload_failed'):
                 patch['record_upload_failed'] = False
             check_budget()
+            if fields := custody.seal_fields(row):
+                patch.update(fields)
+                sealed_observation['paused'] = True
             tx.update(ref, patch)
             enqueued = current_job.get('enqueued_at')
             if (
@@ -392,6 +409,8 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if sealed_observation.pop('paused', False):
+                custody.observe(custody.SEALS)
             if result in {'sealed', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
                 record_queue_rows('record_seal', 'done')
             elif observation:

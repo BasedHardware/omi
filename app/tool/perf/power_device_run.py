@@ -478,6 +478,8 @@ def ios_import(args, run=None):
         if impacts:
             value, unit, source = sum(impacts), 'power_impact', 'ProcessSubsystemPowerImpact'
     failure = ('charging' if rich['charging_intervals'] else 'charging_unverified') if not rich['verified_unplugged'] else None
+    if failure is None and any(phase.get('system_power', {}).get('rejected') for phase in rich['phases'].values()):
+        failure = 'system_power_coverage_exceeds_wall'
     if failure is None and value is None:
         failure = 'no_hardware_headline'
     if failure is None and args.scenario == 'pendant_fg_bg' and any(

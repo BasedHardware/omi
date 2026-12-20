@@ -2,6 +2,7 @@ name: Mobile PR Checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
@@ -63,7 +64,9 @@ jobs:
   priority:
     name: Priority
     needs: route
-    if: needs.route.outputs.matches_main == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.route.outputs.matches_main == 'true'
     # The organization runner group permits only the workflow definition on main.
     uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main
     permissions:
@@ -75,7 +78,10 @@ jobs:
   standard:
     name: Standard
     needs: route
-    if: ${{ !cancelled() && needs.route.outputs.matches_main != 'true' }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (!cancelled() && needs.route.outputs.matches_main != 'true')
+      }}
     uses: ./.github/workflows/mobile-app-checks.yml
     with:
       standard_runner: true
@@ -89,6 +95,7 @@ jobs:
     # Skipped required checks pass branch protection. Skip only after exactly
     # one worker and its real aggregate succeeded, including on fork PRs.
     if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       always() && !(
         (needs.priority.result == 'success' && needs.priority.outputs.eligibility == 'success' && needs.standard.result == 'skipped')
         || (needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success' && needs.priority.result == 'skipped'))

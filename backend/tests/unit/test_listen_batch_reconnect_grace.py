@@ -3,6 +3,7 @@
 import asyncio
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -20,6 +21,9 @@ from routers.listen.contracts import ListenRequest
 from routers.listen.runtime import ListenSessionRuntime
 from tests.unit.test_conversation_quiet_finalization import store, NOW, ROW, SESSION, _advance, _job
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from tests.unit.test_audio_durable_outbox import remote, host as archive_host  # noqa: F401
+from utils.other import live_audio_archive, storage
+from utils.other.audio_outbox import AudioReceipt, read_pcm
 from utils.batch_pipeline.live import register_recording, record_identity
 from utils.conversations import quiet_finalization as quiet
 
@@ -206,7 +210,7 @@ def test_competing_socket_and_aba_teardown_are_fenced(batch):
 
 def test_expired_producer_late_frames_cannot_mutate_replacement(batch):
     assert claim(batch, 'a') == 'claimed'
-    assert claim(batch, 'b', NOW + timedelta(seconds=120)) == 'claimed'
+    assert claim(batch, 'b', NOW + timedelta(seconds=config.LEASE_SECONDS)) == 'claimed'
     before = deepcopy(batch.rows[ROW])
     assert not server_batch_audio.note_server_batch_audio_received(
         'synthetic', 'old', producer_token='a', firestore_client=batch
@@ -298,12 +302,13 @@ def test_dark_rollout_switch_and_bounded_configuration(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_controller_claim_rejects_competing_socket(batch):
+async def test_controller_claim_rejects_competing_socket(batch, caplog):
     assert claim(batch, 'a') == 'claimed'
     controller = controller_for(batch, 'b')
     with pytest.raises(WebSocketException) as error:
         await controller._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
     assert error.value.code == 1013
+    assert 'event=listen_batch_reconnect code=1013 reason=producer_busy' in caplog.text
     assert batch.rows[ROW][config.FIELD]['token'] == 'a'
 
 
@@ -498,3 +503,157 @@ async def test_dark_deploy_is_legacy_until_enable_and_rollback_does_not_steal_li
         == 'queued'
     )
     assert batch.rows[ROW]['status'] == 'processing'
+
+
+@pytest.mark.parametrize(
+    'elapsed, current_docs, updated_docs',
+    [
+        (0, (), ()),
+        (config.RENEW_SECONDS, (), (ROW, SESSION)),
+        (config.RENEW_SECONDS, (ROW,), (SESSION,)),
+        (config.RENEW_SECONDS, (SESSION,), (ROW,)),
+    ],
+)
+def test_renew_writes_only_documents_with_changed_timestamps(batch, elapsed, current_docs, updated_docs):
+    assert claim(batch, 'producer') == 'claimed'
+    now = NOW + timedelta(seconds=elapsed)
+    lease = now + timedelta(seconds=config.LEASE_SECONDS)
+    if ROW in current_docs:
+        batch.rows[ROW][config.FIELD]['lease_expires_at'] = lease
+    if SESSION in current_docs:
+        batch.rows[SESSION].update(lease_expires_at=lease, updated_at=now)
+
+    assert reconnect.renew(
+        'synthetic', 'old', 'recording-old', 'producer', now=now.replace(tzinfo=None), firestore_client=batch
+    )
+
+    assert tuple(path for path, _ in batch.transactions[-1].updates) == updated_docs
+    assert config.utc(batch.rows[ROW][config.FIELD]['lease_expires_at']) == lease
+    assert config.utc(batch.rows[SESSION]['lease_expires_at']) == lease
+    assert config.utc(batch.rows[SESSION]['updated_at']) == now
+
+
+def test_renew_updates_session_when_only_updated_at_differs(batch):
+    assert claim(batch, 'producer') == 'claimed'
+    batch.rows[SESSION]['updated_at'] = NOW - timedelta(seconds=1)
+
+    assert reconnect.renew('synthetic', 'old', 'recording-old', 'producer', now=NOW, firestore_client=batch)
+
+    assert [path for path, _ in batch.transactions[-1].updates] == [SESSION]
+    assert batch.rows[SESSION]['updated_at'] == NOW
+
+
+@pytest.fixture
+def late_pack(batch, remote, monkeypatch):
+    assert claim(batch, 'producer') == 'claimed'
+    controller = controller_for(batch, 'producer')
+    h = archive_host()
+    h.request.uid = 'synthetic'
+    h.server_batch_only = True
+    h.conversations = controller
+    controller._batch_producer_tokens['retired'] = 'first'
+    controller.host.receiver.raw_archive = live_audio_archive.LiveAudioArchive(h)
+    row = deepcopy(batch.rows[ROW])
+    row.update(id='retired', transcript_segments=[], server_batch_audio_start=999, server_batch_audio_end=1000)
+    row[config.FIELD]['token'] = 'first'
+    batch.rows[(*ROW[:-1], 'retired')] = row
+    monkeypatch.setattr(server_batch_audio, 'get_firestore_client', lambda: batch)
+    controller._persist_policy_and_arm_quiet_check = AsyncMock(return_value=True)
+    return controller, controller.host.receiver.raw_archive, row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['processing', 'completed'])
+async def test_finalized_tail_is_recoverable_and_does_not_strand_successor_lease(batch, late_pack, status):
+    controller, archive, row = late_pack
+    pcm = b'\x01\x00' * 160
+    await archive.append(pcm, 'retired', 1000, 160, decoded=pcm)
+    row.update(status=status, finalization_job_id='job')
+    sealed = deepcopy(row)
+    assert claim(batch, 'new') == 'busy'
+    assert await controller.disconnect_batch_producer('old', reason=None) == 'held'
+    assert claim(batch, 'new', NOW + timedelta(seconds=1)) == 'claimed'
+    assert not archive.uncommitted and not archive.failed
+    assert batch.rows[(*ROW[:-1], 'retired')] == sealed
+    (event,) = archive.host.events
+    receipt = AudioReceipt(**event.receipt)
+    assert read_pcm('synthetic', receipt) == pcm
+    assert storage.download_audio_chunks_and_merge('synthetic', 'retired', [1000]) == pcm
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'status': 'in_progress', 'server_batch_audio_closed': True},
+        {'status': 'failed'},
+        {'finalization_job_id': None},
+        {config.FIELD: None},
+        {'private_cloud_sync_enabled': False},
+        {'deleted': True},
+        {'is_locked': True},
+        {'server_batch_audio_end': None},
+        {config.FIELD: {'version': 1, 'token': 'replacement', 'phase': 'active'}},
+    ],
+)
+async def test_ambiguous_refusal_keeps_exact_pack_and_lease_for_retry(batch, late_pack, changes):
+    controller, archive, row = late_pack
+    await archive.append(b'\x01\x00', 'retired', 1000, 1, decoded=b'\x01\x00')
+    pack = archive.packs[0]
+    original = deepcopy(row)
+    row.update(status='processing', finalization_job_id='job')
+    row.update(changes)
+    with pytest.raises(RuntimeError, match='desktop batch capture owner unavailable'):
+        await controller.disconnect_batch_producer('old', reason=None)
+    assert archive.uncommitted[id(pack)][0] is pack and not archive.host.events
+    assert claim(batch, 'new') == 'busy'
+    batch.rows[(*ROW[:-1], 'retired')] = original
+    assert await controller.disconnect_batch_producer('old', reason=None) == 'held'
+    assert not archive.uncommitted and len(archive.host.events) == 1
+
+
+@pytest.mark.asyncio
+async def test_finalized_row_cannot_ack_missing_manifest(batch, late_pack, monkeypatch):
+    controller, archive, row = late_pack
+    await archive.append(b'\x01\x00', 'retired', 1000, 1, decoded=b'\x01\x00')
+    row.update(status='completed', finalization_job_id='job')
+    write = storage.archive_capture_bytes
+
+    def fail_manifest(uid, raw, prefix, *args, **kwargs):
+        if prefix == 'audio-outbox':
+            raise OSError('manifest unavailable')
+        return write(uid, raw, prefix, *args, **kwargs)
+
+    monkeypatch.setattr(storage, 'archive_capture_bytes', fail_manifest)
+    with pytest.raises(OSError, match='manifest unavailable'):
+        await controller.disconnect_batch_producer('old', reason=None)
+    assert archive.uncommitted and not archive.host.events
+    assert claim(batch, 'new') == 'busy'
+    monkeypatch.setattr(storage, 'archive_capture_bytes', write)
+    assert await controller.disconnect_batch_producer('old', reason=None) == 'held'
+    assert not archive.uncommitted and len(archive.host.events) == 1
+
+
+@pytest.mark.asyncio
+async def test_finalized_row_cannot_ack_another_recordings_receipt(batch, late_pack, monkeypatch):
+    controller, archive, row = late_pack
+    await archive.append(b'\x01\x00', 'retired', 1000, 1)
+    row.update(status='completed', finalization_job_id='job')
+    commit = live_audio_archive.commit_capture
+
+    def wrong_receipt(*args):
+        return replace(commit(*args), conversation_id='other')
+
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', wrong_receipt)
+    with pytest.raises(RuntimeError, match='late audio receipt does not match recording'):
+        await controller.disconnect_batch_producer('old', reason=None)
+    assert archive.uncommitted and not archive.host.events
+    assert claim(batch, 'new') == 'busy'
+
+
+def test_crash_lease_matches_capture_session_bound_with_renew_margin():
+    from database.recording_sessions import RECORDING_SESSION_LEASE_DURATION
+
+    assert config.LEASE_SECONDS == RECORDING_SESSION_LEASE_DURATION.total_seconds()
+    assert config.LEASE_SECONDS >= 2.5 * config.RENEW_SECONDS
+    assert config.grace_seconds() <= 120  # Clean-disconnect grace is independent of the crash lease.

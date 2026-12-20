@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
@@ -56,9 +57,17 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (mounted) {
-        context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      if (!mounted) return;
+      // Android: no search before Nearby devices is allowed. A search started while Android's dialog
+      // is up raised the shared "Permissions Required" prompt behind it; the page asks first and
+      // starts the search itself once allowed.
+      final pairing = context.read<OnboardingProvider>();
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          !pairing.hasBluetoothPermission &&
+          !await pairing.readBluetoothPermission()) {
+        return;
       }
+      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
     });
   }
 

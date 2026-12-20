@@ -1,0 +1,4 @@
+{
+  "change": "An Omi set up before this version no longer keeps the iPhone pairing window from opening, the move of saved devices to iOS Accessories is offered again after errors, and a saved Omi that was never moved opens the pairing window when you tap Connect",
+  "platforms": ["ios"]
+}

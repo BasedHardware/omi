@@ -22,7 +22,7 @@ def _embeddings_gateway_mode() -> bool:
 
 
 def embed_query_once(text: str, *, deadline_monotonic: float) -> List[float]:
-    """Optional summary IO: one key, no fallback/retry, cancellable absolute deadline."""
+    """Optional summary IO with one key and a cancellable absolute deadline."""
     with context_stage('budget'):
         _require_client_budget('openai_embeddings', provider='openai')
         byok = get_byok_key('openai')

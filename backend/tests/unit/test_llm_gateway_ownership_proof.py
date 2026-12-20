@@ -17,19 +17,24 @@ CLUSTER_PREFIX = 'llm-gateway-ownership-proof-'
 EMPTY_DEFAULTS = 'default kube-node-lease kube-public kube-system'
 READS = {'config', 'version', 'get'}
 
+# One append per logged line. The proof pipes one fake into another (`kubectl version -o
+# json | jq`), so the fakes write this log concurrently; a line assembled from several
+# appends lets the two interleave, and the reader below then finds a blank or merged line
+# instead of a call. `printf -v` keeps the assembly in the shell, so a single small write
+# carries the whole line.
 _CALL_LOG = '''name="$(basename "$0")"
-printf '%s' "$name" >> "$FAKE_CALLS"
-for arg in "$@"; do printf ' %q' "$arg" >> "$FAKE_CALLS"; done
-printf '\\n' >> "$FAKE_CALLS"
+line="$name"
+for arg in "$@"; do printf -v quoted '%q' "$arg"; line="$line $quoted"; done
+printf '%s\\n' "$line" >> "$FAKE_CALLS"
 '''
 # Same log, with the kubeconfig the call was given: by flag, else by environment.
 _KUBECONFIG_CALL_LOG = '''name="$(basename "$0")"
 kubeconfig="${KUBECONFIG:-none}"
 if [[ "${1:-}" == --kubeconfig ]]; then kubeconfig="$2"; fi
-printf '%s' "$name" >> "$FAKE_CALLS"
-for arg in "$@"; do printf ' %q' "$arg" >> "$FAKE_CALLS"; done
-printf ' %s' "kubeconfig=$kubeconfig" >> "$FAKE_CALLS"
-printf '\\n' >> "$FAKE_CALLS"
+line="$name"
+for arg in "$@"; do printf -v quoted '%q' "$arg"; line="$line $quoted"; done
+line="$line kubeconfig=$kubeconfig"
+printf '%s\\n' "$line" >> "$FAKE_CALLS"
 '''
 _FAKE_KWOKCTL = _CALL_LOG + '''name='' kubeconfig='' prev=''
 for arg in "$@"; do

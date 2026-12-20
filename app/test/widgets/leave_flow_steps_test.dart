@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// A three-step flow built the way DeleteAccount and CancelSubscriptionFlow are: each step is its
@@ -102,6 +105,34 @@ void main() {
     expect(find.text('home'), findsOneWidget);
     expect(await result, isTrue);
     expect(exit.finished, isTrue);
+  });
+
+  testWidgets('reason options read as enabled before and after a choice', (tester) async {
+    String? picked;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => Column(children: [
+            for (final label in ['First', 'Second'])
+              LeaveFlowReasonTile(
+                icon: FontAwesomeIcons.wallet,
+                label: label,
+                selected: picked == label,
+                onTap: () => setState(() => picked = label),
+              ),
+          ]),
+        ),
+      ),
+    ));
+    Color? color(String label) => tester.widget<Text>(find.text(label)).style?.color;
+    expect(color('First'), OmiColors.textPrimary);
+    expect(color('Second'), OmiColors.textPrimary);
+
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(picked, 'First');
+    expect(color('First'), OmiColors.textPrimary);
+    expect(color('Second'), OmiColors.textPrimary, reason: 'an unpicked option must not look disabled');
   });
 
   testWidgets('a step that cannot pop blocks system back', (tester) async {

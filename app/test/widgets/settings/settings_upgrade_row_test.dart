@@ -42,6 +42,9 @@ class _TestEnvFields implements EnvFields {
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -73,9 +76,7 @@ UserSubscriptionResponse _response({required String plan, required bool trialEli
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: showUi,
       trialEligible: trialEligible,
     );

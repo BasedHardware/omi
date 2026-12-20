@@ -224,8 +224,7 @@ def test_uploaded_floor_result_reconciles_after_live_floor_is_lowered(setup, mon
     assert payload['recognition_evidence']['floor_seconds'] == 1.0
     assert result_vad_evidence(payload) == pytest.approx(0.4)
 
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/floor-result'
-    artifacts.load_result.return_value = payload
+    artifacts.recover_result.return_value = ('gs://synthetic/floor-result', payload)
     monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 0.3)
     monkeypatch.setattr(recovery.protocol, 'settle', settle)
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
@@ -245,8 +244,7 @@ def test_settlement_veto_uses_saved_floor_and_latest_census_after_floor_rises(se
     settle = _interrupt_first_floor_settlement(monkeypatch, recovery)
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
     payload = artifacts.persist_recovery_result.call_args.args[1]
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/floor-result'
-    artifacts.load_result.return_value = payload
+    artifacts.recover_result.return_value = ('gs://synthetic/floor-result', payload)
     monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 2.0)
 
     def race_with_newer_census(*args, **kwargs):
@@ -288,10 +286,9 @@ def test_late_floor_upload_uses_its_no_vendor_intent_without_paid_receipt_or_cal
     assert history['no_vendor_call']['reason'] == 'speech_floor'
     assert not history.get('recognizers')
 
-    artifacts.find_recovery_result.side_effect = lambda _item, token: (
-        'gs://synthetic/late-floor-result' if token == old_token else None
+    artifacts.recover_result.side_effect = lambda _item, token: (
+        ('gs://synthetic/late-floor-result', payload) if token == old_token else None
     )
-    artifacts.load_result.return_value = payload
     monkeypatch.setattr(floor_config, 'SPEECH_FLOOR_SECONDS', 0.5)
     monkeypatch.setattr(recovery.protocol, 'settle', settle)
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'

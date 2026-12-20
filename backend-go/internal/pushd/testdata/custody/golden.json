@@ -1,0 +1,214 @@
+{
+ "ack": "cb0000007b2274797065223a2022617564696f5f637573746f6479222c202276657273696f6e223a20312c202272656365697074223a207b226275636b6574223a2022707269766174652d6275636b6574222c202270617468223a20227261772d6c6976652f7569642d312f636f6e762d312f3438313631312f302f726f6f742f372f6162632e62696e2e656e63222c202267656e65726174696f6e223a202231373333383030303030313233343536222c2022736861323536223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161222c20226d616e69666573745f70617468223a2022617564696f2d6f7574626f782f7569642d312f636f6e762d312f3438313631312f302f726f6f742f372f6263642e62696e2e656e63222c20226d616e69666573745f67656e65726174696f6e223a202231373333383030303030313233393939222c20226d616e69666573745f736861323536223a202262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262222c202270636d5f736861323536223a202263636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363222c2022636f6e766572736174696f6e5f6964223a2022636f6e762d5c75303065395c75643833645c7564653030222c20227374617274223a20313733333830303030302e352c202273616d706c6573223a2031363030302c202273616d706c655f72617465223a2031363030307d7d",
+ "ack_none": "cb0000007b2274797065223a2022617564696f5f637573746f6479222c202276657273696f6e223a20312c202272656365697074223a207b226275636b6574223a2022707269766174652d6275636b6574222c202270617468223a20227261772d6c6976652f7569642d312f636f6e762d312f3438313631312f302f726f6f742f372f6162632e62696e2e656e63222c202267656e65726174696f6e223a202231373333383030303030313233343536222c2022736861323536223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161222c20226d616e69666573745f70617468223a2022617564696f2d6f7574626f782f7569642d312f636f6e762d312f3438313631312f302f726f6f742f372f6263642e62696e2e656e63222c20226d616e69666573745f67656e65726174696f6e223a202231373333383030303030313233393939222c20226d616e69666573745f736861323536223a202262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262222c202270636d5f736861323536223a206e756c6c2c2022636f6e766572736174696f6e5f6964223a206e756c6c2c20227374617274223a20313733333830303030302e302c202273616d706c6573223a2031363030302c202273616d706c655f72617465223a2031363030307d7d",
+ "audio_chunk": "00000029000102030405060708090a0b166d50b2da02be192eb9fa60c1d9d68abdfd6c96f7dfaf10f14a5a0e50",
+ "capture": {
+  "capture_end": 1733800000.53475,
+  "capture_session_id": "feedfacecafe",
+  "capture_start": 1733800000.5,
+  "channel_index": 0,
+  "channels": 1,
+  "clock_source": "server_projected",
+  "codec": "pcm16",
+  "consent_state": "private_cloud_sync_enabled",
+  "conversation_id": "conv-1",
+  "custody_schema": "audio_custody_v1",
+  "format": "pcm16le",
+  "gap_count": 0,
+  "pcm_sha256": "503c10cd1b501bb6e4b657bd312f1d2df57cb6bdf3ada3dcdcccb589dccb8efe",
+  "sample_rate": 16000,
+  "sequence_count": 1,
+  "source_position": "unknown"
+ },
+ "capture_unlinked": {
+  "capture_end": 7199.7875,
+  "capture_session_id": "root2",
+  "capture_start": 7199.75,
+  "channel_index": 0,
+  "channels": 1,
+  "clock_source": "arrival_estimate",
+  "codec": "pcm16",
+  "consent_state": "private_cloud_sync_enabled",
+  "conversation_id": null,
+  "format": "pcm16le",
+  "gap_count": 0,
+  "pcm_sha256": "5a892dbb22ed9962fe5be9adca8672492a36b14217b67c73dda4a94459aa100c",
+  "sample_rate": 8000,
+  "sequence_count": 1,
+  "source_position": "unknown"
+ },
+ "floats": [
+  [
+   "0x0.0p+0",
+   "0.0"
+  ],
+  [
+   "-0x0.0p+0",
+   "-0.0"
+  ],
+  [
+   "0x1.0000000000000p+0",
+   "1.0"
+  ],
+  [
+   "0x1.0000000000000p-1",
+   "0.5"
+  ],
+  [
+   "0x1.9d5ec10200000p+30",
+   "1733800000.5"
+  ],
+  [
+   "0x1.9d5ec10000000p+30",
+   "1733800000.0"
+  ],
+  [
+   "0x1.1c37937e08000p+53",
+   "1e+16"
+  ],
+  [
+   "0x1.c6bf526340000p+49",
+   "1000000000000000.0"
+  ],
+  [
+   "0x1.18b54f22aeb00p+50",
+   "1234567890123456.0"
+  ],
+  [
+   "0x1.5ee2a2eb5a5c4p+53",
+   "1.2345678901234568e+16"
+  ],
+  [
+   "0x1.a36e2eb1c432dp-14",
+   "0.0001"
+  ],
+  [
+   "0x1.4f8b588e368f1p-17",
+   "1e-05"
+  ],
+  [
+   "0x1.421f5f40d8376p-23",
+   "1.5e-07"
+  ],
+  [
+   "-0x1.2000000000000p+1",
+   "-2.25"
+  ],
+  [
+   "0x1.edd2f1a9fbe77p+6",
+   "123.456"
+  ],
+  [
+   "0x1.5555555555555p-2",
+   "0.3333333333333333"
+  ],
+  [
+   "0x1.0000000000000p+53",
+   "9007199254740992.0"
+  ],
+  [
+   "0x1.7e43c8800759cp+996",
+   "1e+300"
+  ],
+  [
+   "0x0.0000000000001p-1022",
+   "5e-324"
+  ]
+ ],
+ "floordiv": [
+  [
+   "0x1.9d5ec10200000p+30",
+   "481611"
+  ],
+  [
+   "0x1.c200000000000p+11",
+   "1"
+  ],
+  [
+   "0x1.c1ffffffff769p+11",
+   "0"
+  ],
+  [
+   "0x1.c1ffffffffbb4p+12",
+   "1"
+  ],
+  [
+   "0x0.0p+0",
+   "0"
+  ],
+  [
+   "0x1.d1a94a2000800p+39",
+   "277777777"
+  ]
+ ],
+ "frames": [
+  {
+   "byte_offset": 0,
+   "bytes": 512,
+   "gap_before": false,
+   "samples": 256,
+   "sequence": 7,
+   "sha256": "110009dcee21620b166f3abfecb5eff7a873be729d1c2d53822e7acc5f34eb9b",
+   "start": 1733800000.5
+  },
+  {
+   "byte_offset": 512,
+   "bytes": 600,
+   "gap_before": true,
+   "samples": 300,
+   "sequence": 8,
+   "sha256": "5a892dbb22ed9962fe5be9adca8672492a36b14217b67c73dda4a94459aa100c",
+   "start": 1733800000.516
+  }
+ ],
+ "manifest": "{\"capture\":{\"capture_end\":1733800000.53475,\"capture_session_id\":\"feedfacecafe\",\"capture_start\":1733800000.5,\"channel_index\":0,\"channels\":1,\"clock_source\":\"server_projected\",\"codec\":\"pcm16\",\"consent_state\":\"private_cloud_sync_enabled\",\"conversation_id\":\"conv-1\",\"custody_schema\":\"audio_custody_v1\",\"format\":\"pcm16le\",\"gap_count\":0,\"pcm_sha256\":\"503c10cd1b501bb6e4b657bd312f1d2df57cb6bdf3ada3dcdcccb589dccb8efe\",\"sample_rate\":16000,\"sequence_count\":1,\"source_position\":\"unknown\"},\"capture_end_checkpoint\":{\"byte_offset\":512,\"bytes\":600,\"gap_before\":true,\"samples\":300,\"sequence\":8,\"sha256\":\"5a892dbb22ed9962fe5be9adca8672492a36b14217b67c73dda4a94459aa100c\",\"start\":1733800000.516},\"frames\":[{\"byte_offset\":0,\"bytes\":512,\"gap_before\":false,\"samples\":256,\"sequence\":7,\"sha256\":\"110009dcee21620b166f3abfecb5eff7a873be729d1c2d53822e7acc5f34eb9b\",\"start\":1733800000.5},{\"byte_offset\":512,\"bytes\":600,\"gap_before\":true,\"samples\":300,\"sequence\":8,\"sha256\":\"5a892dbb22ed9962fe5be9adca8672492a36b14217b67c73dda4a94459aa100c\",\"start\":1733800000.516}],\"media\":{\"bucket\":\"private-bucket\",\"generation\":\"42\",\"path\":\"raw-live/uid-1/x.bin.enc\",\"sha256\":\"503c10cd1b501bb6e4b657bd312f1d2df57cb6bdf3ada3dcdcccb589dccb8efe\"},\"schema\":\"audio_custody_v1\"}",
+ "manifest_provenance": {
+  "app_version": "unknown",
+  "capture_end": "unknown",
+  "capture_start": "unknown",
+  "channels": "unknown",
+  "codec": "unknown",
+  "consent_state": "unknown",
+  "consent_version": "unknown",
+  "conversation_id": "unknown",
+  "custody_schema": "audio_custody_v1",
+  "device_model": "unknown",
+  "encrypted": "false",
+  "firmware": "unknown",
+  "format": "audio-custody-manifest-v1",
+  "frame_size": "unknown",
+  "gap_count": "unknown",
+  "sample_rate": "unknown",
+  "schema_version": "1",
+  "sequence_count": "unknown",
+  "sha256": "452b78e161444f956b7e4c68e4bf6bbe9270c4f463b2ad16fc46a5e07a8cbd00"
+ },
+ "media_provenance": {
+  "app_version": "unknown",
+  "capture_end": "1733800000.53475",
+  "capture_session_id": "feedfacecafe",
+  "capture_start": "1733800000.5",
+  "channel_index": "0",
+  "channels": "1",
+  "clock_source": "server_projected",
+  "codec": "pcm16",
+  "consent_state": "private_cloud_sync_enabled",
+  "consent_version": "unknown",
+  "conversation_id": "conv-1",
+  "custody_schema": "audio_custody_v1",
+  "device_model": "unknown",
+  "encrypted": "true",
+  "firmware": "unknown",
+  "format": "pcm16le",
+  "frame_size": "unknown",
+  "gap_count": "0",
+  "pcm_sha256": "503c10cd1b501bb6e4b657bd312f1d2df57cb6bdf3ada3dcdcccb589dccb8efe",
+  "sample_rate": "16000",
+  "schema_version": "1",
+  "sequence_count": "1",
+  "sha256": "503c10cd1b501bb6e4b657bd312f1d2df57cb6bdf3ada3dcdcccb589dccb8efe",
+  "source_position": "unknown"
+ },
+ "name": "conv-1/481611/0/feedfacecafe/7",
+ "name_unlinked": "unlinked/1/0/root2/0"
+}

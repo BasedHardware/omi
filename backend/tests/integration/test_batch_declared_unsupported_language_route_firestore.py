@@ -29,6 +29,12 @@ FLAG = 'declared_unsupported_language_route'
 JAPANESE_PROFILE = [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}]
 
 
+@pytest.fixture(autouse=True)
+def ordinary_intake_for_synthetic_audio(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:')):
@@ -142,7 +148,7 @@ def world(tmp_path, monkeypatch):
                 'private_cloud_sync_enabled': False,
                 'language': language,
                 'transcription_preferences': {'single_language_mode': False},
-                'live_stt_language_sessions': profile,
+                'live_stt_language_sessions_v2': profile,
             }
         )
         conversation_id = None

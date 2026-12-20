@@ -25,10 +25,16 @@ typedef DayConversationsFetcher = Future<({List<ServerConversation> items, bool 
 
 /// The server's conversations for a day, decoded row by row: one malformed conversation must not
 /// hide every other valid row behind an error. Rejected rows surface as partial data instead.
-DayConversationsFetcher fetchDayConversations(ConversationApi api) =>
+DayConversationsFetcher fetchDayConversations(ConversationApi api, {bool acceptHomeListTranscriptEvidence = false}) =>
     ({required endDate, limit = 50, offset = 0, required startDate}) async {
-      final result =
-          await api.list(limit: limit, offset: offset, includeDiscarded: false, startDate: startDate, endDate: endDate);
+      final result = await api.list(
+        limit: limit,
+        offset: offset,
+        includeDiscarded: false,
+        startDate: startDate,
+        endDate: endDate,
+        acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
+      );
       return switch (result) {
         ApiSuccess(:final data, :final truncated, :final rejectedRows) => (
             items: data,
@@ -38,6 +44,9 @@ DayConversationsFetcher fetchDayConversations(ConversationApi api) =>
         ApiFailure() => (items: <ServerConversation>[], ok: false, truncated: false),
       };
     };
+
+DayConversationsFetcher fetchRecapBackgroundConversations(ConversationApi api) =>
+    fetchDayConversations(api, acceptHomeListTranscriptEvidence: true);
 
 (DateTime start, DateTime end) dayDateBounds(DateTime day) {
   final start = DateTime(day.year, day.month, day.day);

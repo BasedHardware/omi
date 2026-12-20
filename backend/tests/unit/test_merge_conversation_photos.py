@@ -22,6 +22,7 @@ def test_merge_stores_photos_from_the_source_conversations(monkeypatch):
             'started_at': now - timedelta(minutes=offset),
             'finished_at': now - timedelta(minutes=offset - 1),
             'language': 'en',
+            'idle_backlog': {'mode': 'full', 'conversation_id': conv_id},
             'source': 'openglass',
             'transcript_segments': [],
         }
@@ -45,7 +46,8 @@ def test_merge_stores_photos_from_the_source_conversations(monkeypatch):
     monkeypatch.setattr(review_overlay_merge, 'transfer', lambda *args, **kwargs: True)
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [dict(photo)])
     monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)
-    monkeypatch.setattr(merge.lifecycle_service, 'create_processing_conversation', lambda *_a, **_k: None)
+    targets = []
+    monkeypatch.setattr(merge.lifecycle_service, 'create_processing_conversation', lambda uid, row: targets.append(row))
     monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *_a, **_k: None)
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *_a, **_k: None)
 
@@ -66,6 +68,7 @@ def test_merge_stores_photos_from_the_source_conversations(monkeypatch):
     merge.perform_merge_async('user-1', ['conv_a', 'conv_b'], reprocess=False)
 
     assert failures == []
+    assert len(targets) == 1 and 'idle_backlog' not in targets[0]
     assert len(completed) == 1
     stored = ref.photos.refs['photo-1'].set_calls[0][0]
     assert stored['id'] == 'photo-1'

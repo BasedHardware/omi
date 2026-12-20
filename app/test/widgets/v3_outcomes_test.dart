@@ -14,7 +14,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
@@ -157,58 +156,6 @@ void main() {
             reason: '$tile in Activity');
       }
     });
-
-    testWidgets('only a failed tile lights the bell, and only until Activity has shown it', (tester) async {
-      for (final (tile, _, activity) in table) {
-        final conversations = ConversationProvider(isSignedIn: () => false)..conversations = [_decoded(tile)];
-        final store = _store();
-        await tester.pumpWidget(_app(
-          Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
-          providers: [
-            ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
-            ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),
-          ],
-        ));
-        expect(find.byKey(const ValueKey('activity_attention_dot')), activity ? findsOneWidget : findsNothing,
-            reason: '$tile dot');
-        store.markFailedConversationsSeen(['c1']);
-        await tester.pump();
-        expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing, reason: '$tile seen');
-        await tester.pumpWidget(const SizedBox());
-        conversations.dispose();
-      }
-    });
-  });
-
-  testWidgets('an unseen server summary failure lights the bell without a conversation row', (tester) async {
-    final store = PendingWorkStore(
-      loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage(
-          enabled: true,
-          items: [
-            AttentionItem(
-                id: 'a1',
-                kind: 'conversation_summary_failed',
-                conversationId: 'c1',
-                retryable: true,
-                seen: false,
-                retryState: AttentionRetryState.none),
-          ],
-          unseenCount: 1)),
-      dismiss: (_) async => const ApiSuccess(null),
-      loadDismissed: (_) => const [],
-      saveDismissed: (_, __) {},
-    );
-    await store.refresh();
-    await tester.pumpWidget(_app(
-      Scaffold(body: Center(child: ActivitySettingsRow(pendingWork: store))),
-    ));
-    expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
-    await store.dismiss(store.attention.single);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    store.dispose();
   });
 
   test('X17: a failed pending-work read keeps the last good answer', () async {

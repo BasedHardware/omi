@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional
@@ -14,7 +15,7 @@ from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
     disable_user_webhook_db,
-    enable_user_webhook_db,
+    initialize_user_webhook_status_db,
 )
 from database.webhook_health import (
     record_dev_webhook_failure,
@@ -50,6 +51,13 @@ _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
 # returning 400 produced 3,282 delivery attempts in 30 minutes because every
 # delivery walked the full 4-attempt schedule.)
 _DEV_WEBHOOK_NO_RETRY_STATUSES = frozenset(range(400, 500)) - {408, 429}
+
+
+def _is_privacy_blocked(exc: BaseException) -> bool:
+    """True when an outbound webhook call was refused by the batch privacy authority."""
+    mod = sys.modules.get('database.batch_pipeline_privacy')
+    blocked_cls = getattr(mod, 'BatchPrivacyBlocked', None)
+    return isinstance(blocked_cls, type) and isinstance(exc, blocked_cls)
 
 
 def _is_deterministic_rejection(status_code: int) -> bool:
@@ -212,6 +220,8 @@ async def _post_dev_webhook(
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
+                        if _is_privacy_blocked(exc):
+                            raise
                         # Try the next safe resolved address before giving up
                         # on this attempt: dual-stack or multi-A records would
                         # otherwise see avoidable delivery outages.
@@ -243,6 +253,8 @@ async def _post_dev_webhook(
                     # auto-disable all fire off the final response unchanged.
                     break
         except Exception as e:
+            if _is_privacy_blocked(e):
+                raise
             last_response = None
             last_exception = e
             failure_reason = type(e).__name__
@@ -313,6 +325,50 @@ def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> 
     return payload
 
 
+async def _authorize_unsent_dispatch() -> None:
+    """Run the batch-privacy dispatch check a post would have run, for a payload stored instead of sent.
+
+    The check normally runs inside httpx's send hook; a DLQ write never reaches it.
+    Raises BatchPrivacyBlocked when the active permit refuses dispatch.
+    """
+    mod = sys.modules.get('database.batch_privacy_cert')
+    dispatch = getattr(mod, '_DISPATCH', None)
+    permit = dispatch.get() if dispatch is not None else None
+    if permit is None:
+        return
+    hold = await permit.at_dispatch_async()
+    if hold is not None:
+        hold.close()
+
+
+async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Conversation, webhook_url: str):
+    """Keep a conversation skipped by an open circuit breaker replayable.
+
+    Failed deliveries reach the DLQ inside ``_post_dev_webhook``; a skip by the
+    open breaker never gets there, so without this the conversation is lost.
+    """
+    try:
+        await _authorize_unsent_dispatch()
+        payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
+    except Exception as e:
+        if _is_privacy_blocked(e):
+            logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+        else:
+            logger.warning(f'memory_created_webhook: DLQ payload build failed ({type(e).__name__})')
+        return
+    await run_blocking(
+        db_executor,
+        enqueue_dev_webhook_dlq,
+        webhook_name='memory_created_webhook',
+        webhook_url=webhook_url,
+        status_code=0,
+        error='circuit_open',
+        idempotency_key=str(uuid.uuid4()),
+        uid=uid,
+        payload=payload,
+    )
+
+
 async def conversation_created_webhook(uid, memory: Conversation):
     if memory.is_locked:
         return
@@ -332,6 +388,7 @@ async def conversation_created_webhook(uid, memory: Conversation):
         if not cb.allow_request():
             journey_attempt.fail('dependency_unavailable')
             logger.info(f'memory_created_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            await _enqueue_conversation_created_dlq_on_open_circuit(uid, memory, webhook_url)
             return
         try:
             payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
@@ -359,6 +416,10 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.memory_created, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(
@@ -478,6 +539,10 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.realtime_transcript, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'realtime_transcript_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(
@@ -652,15 +717,8 @@ async def _button_event_webhook_serialized(
 
 
 def webhook_first_time_setup(uid: str, wType: WebhookType) -> bool:
-    res = False
     url = webhook_url_from_setting(wType, get_user_webhook_db(uid, wType))
-    if not url:
-        disable_user_webhook_db(uid, wType)
-        res = False
-    else:
-        enable_user_webhook_db(uid, wType)
-        res = True
-    return res
+    return initialize_user_webhook_status_db(uid, wType, bool(url))
 
 
 def send_webhook_notification(user_id: str, message: str):

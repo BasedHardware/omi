@@ -363,6 +363,7 @@ async def test_speech_first_skips_silent_windows_so_a_quiet_stretch_cannot_refus
     # (near-silence), which refused the whole English unit to und and sent it to multilingual vendor recovery.
     speech_first_on(monkeypatch)
     work, wav, vendor, own = classifiers(monkeypatch, seconds=65)
+    own.return_value = SelfVerdict('en', 0.999, 0.999, 12)
     strict_spans(monkeypatch, [{'start': 0, 'end': 12}])
     vendor.side_effect = [LanguageDecision('en', 0.99, 'audio_lid', 30), LanguageDecision('ja', 0.99, 'audio_lid', 30)]
     proof = await record_language.classify_wav(work, wav, Allowed())
@@ -372,7 +373,8 @@ async def test_speech_first_skips_silent_windows_so_a_quiet_stretch_cannot_refus
 
 async def test_speech_first_still_refuses_a_window_whose_speech_fails(monkeypatch):
     speech_first_on(monkeypatch)
-    work, wav, vendor, _ = classifiers(monkeypatch, seconds=65)
+    work, wav, vendor, own = classifiers(monkeypatch, seconds=65)
+    own.return_value = SelfVerdict('en', 0.999, 0.999, 12)
     strict_spans(monkeypatch, [{'start': 0, 'end': 12}, {'start': 40, 'end': 50}])
     vendor.side_effect = [LanguageDecision('en', 0.99, 'audio_lid', 30), LanguageDecision('ja', 0.99, 'audio_lid', 30)]
     assert (await record_language.classify_wav(work, wav, Allowed()))['stt_language'] == 'und'

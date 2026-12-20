@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-android-plugin-denial-read-as-askable",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "After a runtime permission request comes back denied on Android, the app must decide whether the system will show its dialog again from Android's own answer, not from permission_handler's status alone. permission_handler reports permanentlyDenied only when it saw a rationale for that permission earlier in the install, so a denial it never saw in between stays plain denied forever. The Connect page asked for BLUETOOTH_SCAN and then BLUETOOTH_CONNECT in two requests, so Android showed the Nearby devices dialog twice in a row: one Don't allow on each fixed BLUETOOTH_CONNECT on the first visit, every later request closed with no dialog, and the pairing card kept offering only Try Again (58 Android Connect users blocked in 14 days to 2026-12-13, 24% paired).",
+  "canonical_prevention": "Request permissions that share one Android permission group in a single request, so one refusal costs one ask, through the one shared helper (requestNearbyDevicesPermission) every caller uses. Right after a denied request, treat a permission Android shows no rationale for as one only the app's Settings page can grant, and lead with Open Settings there. Test the decision with the rationale both ways.",
+  "canonical_prevention_artifact": [
+    "app/test/providers/onboarding_provider_pairing_presentation_test.dart",
+    "app/test/pages/settings/permissions_page_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/providers/onboarding_provider.dart",
+    "app/lib/pages/onboarding/permissions/onboarding_permission_decision.dart",
+    "app/lib/pages/settings/permissions_page.dart"
+  ],
+  "status": "open"
+}

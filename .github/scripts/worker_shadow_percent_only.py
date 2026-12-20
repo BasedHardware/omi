@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Preview or change only the production batch workers' shadow percent."""
+"""Preview or change only the production batch workers' shadow percent.
+
+Runbook: .github/agent-docs/worker-shadow-percent.md
+"""
 
 from __future__ import annotations
 

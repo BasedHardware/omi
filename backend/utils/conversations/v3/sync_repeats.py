@@ -7,15 +7,20 @@ only on strong proof, merge dedupe needs an identical tokenisation of eight or m
 capture proof and a live window covering every word, and ``outline.stretches`` drops another recording's line
 only when it is 0.92 similar as a whole. The copy then shows beside the live lines it repeats.
 
-``hide`` compares each ``sync:`` line with the projection's other lines by three-word phrases, as
-``word_pieces.repeats_another_provider`` does (a contraction is one word), and in recorded time: a phrase counts
-only against the same phrase of another line at most ``WINDOW`` away (word times are spread evenly over each
-line's span). A repeat is a run of at least ``MIN_REPEAT_WORDS`` of the line's words that continues word by word
-through the other lines (from the end of one into the start of the next): two phrases from unrelated sentences
-never join into one. What is left of the line is kept when it is a run of at least ``MIN_KEPT_WORDS`` words
-(speech only the copy heard) and hidden with the repeat when it is only a cut-off word or two at a line break.
-Each phrase of another line accounts for one repeat, nearest first and in time order, so a sentence said again
-after the live stream dropped stays.
+``hide`` compares each device-sync line (``sync:`` scopes, or ``final:batch:`` segments from a device-sync
+upload identified by recording metadata so live ``batch_live_v1`` / ``batch_sync_v1`` captures are never
+treated as sync copies) with the projection's other covering lines by multi-token phrases (weighted so
+spaced words require 3 words and unspaced CJK/Thai/Hangul/Lao/Khmer/Myanmar scripts tokenize per character
+cluster including combining marks ``\\p{M}`` and require 4 characters), in recorded time: a phrase counts only
+against the same phrase of another line at most ``WINDOW`` away (word times are spread evenly over each
+line's span). A repeat is a run of at least ``_MIN_REPEAT_WEIGHT`` (6 spaced words or 12 unspaced characters)
+of the line's tokens that continues token by token through the other lines (from the end of one into the start
+of the next): two phrases from unrelated sentences never join into one. What is left of the line is kept when
+it is a run of at least ``_MIN_KEPT_WEIGHT`` (3 spaced words or 5 unspaced characters; speech only the copy
+heard) and hidden with the repeat when it is only a cut-off fragment at a line break. Each phrase of another
+line accounts for one repeat, nearest first and in time order, so a sentence said again after the live stream
+dropped stays. A sync recording's clock can run tens of seconds off the live one and drift: its instants are
+first corrected by the offset its anchor phrases agree on (``sync_offset``), else left as they are.
 
 Only what the conversation shows changes. A hidden line stays in the projection, marked ``HIDDEN``, and a trimmed
 line keeps its segment id and recorded span with shorter text, so grouping, ownership, audio claims and playback
@@ -25,14 +30,21 @@ next projection.
 """
 
 import bisect
-import re
-from datetime import datetime, timedelta
+import unicodedata
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Optional
 
+import regex
+
 from config.refactor_modes import default_on
+from utils.conversations.v3 import sync_offset
 
 SYNC_REPEAT_DEDUPE_ENV = 'CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE'
 SYNC_SCOPE = 'sync:'
+BATCH_SCOPE = 'final:batch:'
+BATCH_CONVERSATION_SCOPE = 'final:batch:conversation:'
+RECORD_LANE_OWNERS = frozenset({'batch_live_v1', 'batch_sync_v1'})
 # Lines that never cover a sync line: other sync copies, and speech moved over from a legacy conversation
 # (not known to be an independent capture).
 NOT_COVERING = (SYNC_SCOPE, 'legacy-conversation:')
@@ -40,11 +52,28 @@ NOT_COVERING = (SYNC_SCOPE, 'legacy-conversation:')
 # under 3 s; the even spread of words over a line adds a few seconds on a long line. A repeat said more than
 # this after the speech it repeats is never matched to it.
 WINDOW = timedelta(seconds=10)
-# Six words, counting a contraction as one: two people can say a common five-word phrase ("I don't know what
-# to") seconds apart, while a re-transcribed copy repeats whole clauses.
+# Six words, counting a contraction as one (twelve characters in unspaced scripts): two people can say a common
+# five-word phrase ("I don't know what to") or short CJK/Thai greeting seconds apart, while a re-transcribed
+# copy repeats whole clauses.
 MIN_REPEAT_WORDS = 6
 MIN_KEPT_WORDS = 3
-WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
+_MIN_PHRASE_TOKENS = 3
+_MIN_PHRASE_WEIGHT = 4
+_SPACED_WEIGHT = 2
+_UNSPACED_WEIGHT = 1
+_MIN_REPEAT_WEIGHT = MIN_REPEAT_WORDS * _SPACED_WEIGHT
+_MIN_KEPT_WEIGHT = MIN_KEPT_WORDS * _SPACED_WEIGHT - 1
+_UNSPACED_SCRIPTS = (
+    r'\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}' r'\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}'
+)
+# Each unspaced-script letter (plus any combining marks so Thai/Lao tone & vowel marks stay bound) is one token;
+# spaced scripts keep word runs with contractions.
+WORD = regex.compile(
+    rf'(?V1)[\p{{L}}&&[{_UNSPACED_SCRIPTS}]]\p{{M}}*'
+    rf'|[\p{{L}}\p{{M}}\p{{N}}--[{_UNSPACED_SCRIPTS}]]+'
+    rf"(?:['’][\p{{L}}\p{{M}}\p{{N}}--[{_UNSPACED_SCRIPTS}]]+)*"
+)
+_UNSPACED_CHAR = regex.compile(rf'(?V1)^[\p{{L}}&&[{_UNSPACED_SCRIPTS}]]')
 _CUT = ' … '
 
 
@@ -57,12 +86,46 @@ def _scope(segment: Mapping[str, Any]) -> str:
     return str(segment.get('speaker_id_scope') or '')
 
 
-def is_sync(segment: Mapping[str, Any]) -> bool:
-    return _scope(segment).startswith(SYNC_SCOPE)
+def _is_batch_unit_scope(scope: str) -> bool:
+    return scope.startswith(BATCH_SCOPE) and not scope.startswith(BATCH_CONVERSATION_SCOPE)
 
 
-def covers(segment: Mapping[str, Any]) -> bool:
-    return not _scope(segment).startswith(NOT_COVERING)
+def _is_record_lane(recording: Mapping[str, Any]) -> bool:
+    return (
+        recording.get('record_lane_owner') in RECORD_LANE_OWNERS
+        or bool(recording.get('server_batch_only'))
+        or recording.get('server_batch_audio_start') is not None
+    )
+
+
+def _is_batch_sync_recording(recording: Mapping[str, Any]) -> bool:
+    """True when ``recording`` is a device-sync upload landed via the batch lane, never a live Listen capture."""
+    if _is_record_lane(recording):
+        return False
+    if recording.get('sync_live_target') is False:
+        return True
+    revision = recording.get('sync_content_revision')
+    if type(revision) is int and revision > 0 and not recording.get('sync_live_target'):
+        return True
+    # A streaming live row (no record_lane_owner) that absorbed a batch-lane sync upload holds both its own
+    # non-batch live segments and the merged ``final:batch:`` segments.
+    return bool(
+        recording.get('sync_live_target')
+        and any(not _is_batch_unit_scope(_scope(s)) for s in recording.get('transcript_segments') or ())
+    )
+
+
+def is_sync(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None) -> bool:
+    scope = _scope(segment)
+    if scope.startswith(SYNC_SCOPE):
+        return True
+    if _is_batch_unit_scope(scope) and recording is not None:
+        return _is_batch_sync_recording(recording)
+    return False
+
+
+def covers(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None) -> bool:
+    return not is_sync(segment, recording) and not _scope(segment).startswith(NOT_COVERING)
 
 
 # Set on a projection line whose words another capture already shows: kept for grouping, ownership and audio,
@@ -74,29 +137,57 @@ _SPENT = '_sync_repeat_spent'
 STREAM_GAP = timedelta(seconds=3)
 
 
-def _timed_phrases(start: datetime, end: datetime, tokens: list[str]) -> list[tuple[tuple[str, ...], float]]:
-    """Each three-word phrase with the estimated instant (epoch seconds) of its first word."""
+def _token_weight(token: str) -> int:
+    return _UNSPACED_WEIGHT if not token.isascii() and _UNSPACED_CHAR.match(token) else _SPACED_WEIGHT
+
+
+def _phrase_end(weights: list[int], position: int) -> Optional[int]:
+    """End index of the phrase starting at ``position``, or None when too few tokens remain."""
+    n = len(weights)
+    if position + _MIN_PHRASE_TOKENS > n:
+        return None
+    end = position + _MIN_PHRASE_TOKENS
+    total = sum(weights[position:end])
+    while total < _MIN_PHRASE_WEIGHT and end < n:
+        total += weights[end]
+        end += 1
+    return end if total >= _MIN_PHRASE_WEIGHT else None
+
+
+def _timed_phrases(
+    start: datetime, end: datetime, tokens: list[str], weights: Optional[list[int]] = None
+) -> list[tuple[tuple[str, ...], float]]:
+    """Each phrase with the estimated instant (epoch seconds) of its first token."""
     origin, span = start.timestamp(), (end - start).total_seconds()
     step = span / len(tokens) if tokens else 0.0
-    return [(tuple(tokens[i : i + 3]), origin + step * (i + 0.5)) for i in range(len(tokens) - 2)]
+    if weights is None:
+        weights = [_token_weight(token) for token in tokens]
+    phrases: list[tuple[tuple[str, ...], float]] = []
+    for i in range(len(tokens)):
+        stop = _phrase_end(weights, i)
+        if stop is None:
+            break
+        phrases.append((tuple(tokens[i:stop]), origin + step * (i + 0.5)))
+    return phrases
 
 
 def _tokens(text: str) -> list[str]:
-    return [match.group().lower() for match in WORD.finditer(text or '')]
+    return [unicodedata.normalize('NFC', match.group()).casefold() for match in WORD.finditer(text or '')]
 
 
 class Cover:
     """A line that may hold a sync line's words: its recorded span, its length and its timed phrases."""
 
-    __slots__ = ('start', 'end', 'size', 'phrases')
+    __slots__ = ('start', 'end', 'size', 'phrases', 'tokens')
 
     def __init__(self, start: datetime, end: datetime, text: str):
         self.start, self.end = start, end
-        tokens = _tokens(text)
+        tokens = self.tokens = _tokens(text)
         self.size = len(tokens)
+        weights = [_token_weight(token) for token in tokens]
         # (phrase, instant of its first word, word position); ``hide`` indexes them by phrase and instant.
         self.phrases = [
-            (phrase, at, position) for position, (phrase, at) in enumerate(_timed_phrases(start, end, tokens))
+            (phrase, at, position) for position, (phrase, at) in enumerate(_timed_phrases(start, end, tokens, weights))
         ]
 
 
@@ -112,14 +203,15 @@ def _runs(flags: list[bool], value: bool) -> list[tuple[int, int]]:
     return runs
 
 
-def _trimmed(line: dict, words: list[re.Match], kept: list[tuple[int, int]]) -> dict:
+def _trimmed(line: dict, words: list[Any], kept: list[tuple[int, int]]) -> dict:
     """``line`` showing only the ``kept`` word runs. Its segment id and recorded span stay as stored."""
     text = line['text']
     pieces = []
     for begin, stop in kept:
         left, right = words[begin].start(), words[stop - 1].end()
-        while right < len(text) and not text[right].isspace():
-            right += 1  # closing punctuation of the last kept word
+        limit = words[stop].start() if stop < len(words) else len(text)
+        while right < limit and not text[right].isspace() and unicodedata.category(text[right]) not in ('Ps', 'Pi'):
+            right += 1  # closing punctuation of the last kept word, stopping before the next word or opener
         pieces.append(text[left:right])
     shown = _CUT.join(pieces)
     return {**line, 'text': shown, 'segment': dict(line['segment'], text=shown)}
@@ -199,29 +291,57 @@ def _streams(lines: list[dict]) -> list[list[dict]]:
     return streams
 
 
-def _repeated(stream: list[dict], index: _Index, quiet: bool) -> tuple[list[tuple[int, re.Match]], list[bool]]:
-    """Per word of ``stream`` (its lines' words in order): whether it is part of a repeat; spends what it repeats."""
-    words = [(owner, match) for owner, line in enumerate(stream) for match in WORD.finditer(line['text'])]
-    tokens = [match.group().lower() for _, match in words]
+def _timed_tokens(stream: list[dict]) -> tuple[list[str], list[float]]:
+    """The stream's words in order, each with its estimated instant (epoch seconds, spread evenly over its line)."""
+    tokens: list[str] = []
     times: list[float] = []
     for line in stream:
-        count = len(_tokens(line['text']))
+        mine = _tokens(line['text'])
         origin, span = line['start'].timestamp(), (line['end'] - line['start']).total_seconds()
-        times.extend(origin + span / count * (i + 0.5) for i in range(count))
+        tokens.extend(mine)
+        times.extend(origin + span / len(mine) * (i + 0.5) for i in range(len(mine)))
+    return tokens, times
+
+
+def _shifts(streams: list[list[dict]], covering: list[Cover]) -> dict[str, Any]:
+    """Per sync recording, its clock offset against the covering lines (``sync_offset``), where anchors agree."""
+    index = sync_offset.covering_index(
+        (c.start.timestamp(), c.tokens, (c.end - c.start).total_seconds() / c.size) for c in covering if c.size
+    )
+    by_recording: dict[str, list[tuple[list[str], list[float]]]] = {}
+    for stream in streams:
+        by_recording.setdefault(stream[0].get('conversation_id', ''), []).append(_timed_tokens(stream))
+    found = {key: sync_offset.agreeing(sync_offset.anchors(timed, index)) for key, timed in by_recording.items()}
+    return {key: sync_offset.shift(kept) for key, kept in found.items() if kept}
+
+
+def _repeated(
+    stream: list[dict], index: _Index, quiet: bool, shift=None
+) -> tuple[list[tuple[int, Any]], list[bool], list[int]]:
+    """Per word of ``stream`` (its lines' words in order): whether it is part of a repeat; spends what it repeats.
+    ``shift`` maps a word's instant to its recording's clock offset against the covering lines."""
+    words = [(owner, match) for owner, line in enumerate(stream) for match in WORD.finditer(line['text'])]
+    tokens, times = _timed_tokens(stream)
+    weights = [_token_weight(token) for token in tokens]
+    if shift is not None:
+        times = [at + shift(at) for at in times]
     taken: set = set()
-    matched: list[tuple[int, _Occurrence]] = []
+    matched: list[tuple[int, int, _Occurrence]] = []
     aligned: list[Optional[tuple[int, int]]] = [None] * len(tokens)  # the covering word each word repeats
     follows = None
-    for position in range(len(tokens) - 2):
-        found = index.match(tuple(tokens[position : position + 3]), times[position], taken, follows)
+    for position in range(len(tokens)):
+        stop = _phrase_end(weights, position)
+        if stop is None:
+            break
+        found = index.match(tuple(tokens[position:stop]), times[position], taken, follows)
         follows = None
         if found is None:
             continue
         taken.add(id(found))
-        matched.append((position, found))
+        matched.append((position, stop - position, found))
         order, start = found.word
         follows = (order, start + 1)  # a phrase lies inside one covering line
-        for offset in range(3):
+        for offset in range(stop - position):
             if aligned[position + offset] is None:
                 aligned[position + offset] = (order, start + offset)
     # A repeat is a chain of words that follow one another in the covering lines too.
@@ -232,17 +352,22 @@ def _repeated(stream: list[dict], index: _Index, quiet: bool) -> tuple[list[tupl
         current = aligned[at] if at < len(tokens) else None
         if previous is not None and current is not None and index.after(previous) == current:
             continue
-        if previous is not None and at - begin >= MIN_REPEAT_WORDS:
+        if previous is not None and sum(weights[begin:at]) >= _MIN_REPEAT_WEIGHT:
             repeated[begin:at] = [True] * (at - begin)
         begin = at
-    for position, occurrence in matched:
-        if quiet or all(repeated[position : position + 3]):
+    for position, size, occurrence in matched:
+        if quiet or all(repeated[position : position + size]):
             occurrence.spent = True  # this occurrence is accounted for
-    return words, repeated
+    return words, repeated, weights
 
 
 def hide(
-    lines: list[dict], covering: Iterable[Cover], *, spent: Iterable[dict] = (), report: Optional[dict] = None
+    lines: list[dict],
+    covering: Iterable[Cover],
+    *,
+    spent: Iterable[dict] = (),
+    report: Optional[dict] = None,
+    recordings: Optional[Mapping[str, Any]] = None,
 ) -> list[dict]:
     """``lines`` with each sync line's repeat of other lines hidden: the line marked ``HIDDEN`` when nothing new
     is left, else its text trimmed to the new words.
@@ -256,8 +381,12 @@ def hide(
     and are not returned, so a later genuine repeat is not taken for their copy. ``report`` counts ``hidden`` and
     ``trimmed`` lines. Each phrase lookup reads only its own ``WINDOW`` (``_Index``).
     """
+
+    def line_is_sync(line: Mapping[str, Any]) -> bool:
+        return is_sync(line['segment'], recordings.get(line.get('conversation_id', '')) if recordings else None)
+
     # The outline passes a lazy iterable so live-only stretches never tokenize covering lines.
-    if not any(is_sync(line['segment']) for line in lines):
+    if not any(line_is_sync(line) for line in lines):
         return lines
     covering = sorted(covering, key=lambda c: c.start)
     if not covering:
@@ -266,15 +395,17 @@ def hide(
     pending: list[dict[str, Any]] = [*lines, *({**line, _SPENT: True} for line in spent)]
     pending.sort(key=lambda l: (l['start'], l.get('conversation_id', '')))
     shown: dict[int, dict] = {}
-    for stream in _streams([line for line in pending if is_sync(line['segment'])]):
+    streams = _streams([line for line in pending if line_is_sync(line)])
+    shifts = _shifts(streams, covering)
+    for stream in streams:
         quiet = bool(stream[0].get(_SPENT))
-        words, repeated = _repeated(stream, index, quiet)
+        words, repeated, weights = _repeated(stream, index, quiet, shifts.get(stream[0].get('conversation_id', '')))
         if quiet or not any(repeated):
             continue
         # New words are kept when they make a run of MIN_KEPT_WORDS in the stream, across line breaks too.
         kept = [False] * len(words)
         for begin, stop in _runs(repeated, False):
-            if stop - begin >= MIN_KEPT_WORDS:
+            if sum(weights[begin:stop]) >= _MIN_KEPT_WEIGHT:
                 kept[begin:stop] = [True] * (stop - begin)
         positions: list[list[int]] = [[] for _ in stream]
         for position, (owner, _) in enumerate(words):
@@ -290,3 +421,107 @@ def hide(
             own = [words[position][1] for position in mine]
             shown[id(line)] = _trimmed(line, own, runs) if runs else {**line, HIDDEN: True}
     return [shown.get(id(line), line) for line in pending if not line.get(_SPENT)]
+
+
+def _utc(value: Any) -> Optional[datetime]:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) -> list[Cover]:
+    """Covering segments the user deleted from their recording: absent from ``lines``, still covering any copy."""
+    out: list[Cover] = []
+    for rid, rec in recordings.items():
+        if rid in paired or not isinstance(rec, Mapping):
+            continue
+        raw_spans = rec.get('deleted_spans') or ()
+        if not raw_spans:
+            continue
+        rec_origin = _utc(rec.get('started_at')) or _utc(rec.get('recorded_start'))
+        if rec_origin is None:
+            continue
+        spans = [
+            (s, e)
+            for span in raw_spans
+            if isinstance(span, Mapping)
+            and (s := _utc(span.get('start'))) is not None
+            and (e := _utc(span.get('end'))) is not None
+        ]
+        if not spans:
+            continue
+        for seg in rec.get('transcript_segments') or ():
+            if not isinstance(seg, Mapping) or not covers(seg, rec):
+                continue
+            text = str(seg.get('text') or '').strip()
+            if not text:
+                continue
+            start_off = float(seg.get('start') or 0)
+            end_off = max(float(seg.get('end') or 0), start_off)
+            start = rec_origin + timedelta(seconds=start_off)
+            end = rec_origin + timedelta(seconds=end_off)
+            if any(start < s_end and end > s_start for s_start, s_end in spans):
+                out.append(Cover(start, end, text))
+    return out
+
+
+def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: Mapping[str, Any]) -> list[dict]:
+    """A finished conversation's stored segments (a copy), with each sync line it stored whole hidden again or
+    trimmed against the covering lines of this conversation's own window (``lines``) and any covering segments the
+    user deleted from their recording (``deleted_spans``).
+
+    A sync copy that lands before the capture it repeats is stored whole; the finished conversation then keeps the
+    stored variant (``planner.present_in``), so the repeat showed once the covering capture joined. Only a stored
+    line that is still exactly its recording's text (never a user edit or a collapsed loop) and is no paired receipt
+    copy is judged, and it can only shrink or hide, never grow. Segment ids, recorded spans, claims, pieces and the
+    recordings are unchanged. Off (``SYNC_REPEAT_DEDUPE_ENV``) keeps every stored line as stored."""
+    segments = deepcopy(existing.get('transcript_segments') or [])
+    origin = _utc(existing.get('started_at'))
+    if not enabled() or origin is None:
+        return segments
+    from utils.conversations.v3 import receipt_copy
+
+    paired = receipt_copy.paired_sources(recordings.values())
+    rids = {
+        line['conversation_id'] for line in lines if is_sync(line['segment'], recordings.get(line['conversation_id']))
+    } - set(paired)
+    if not rids:
+        return segments
+    whole = {
+        s['id']: (rid, s.get('text'))
+        for rid in rids
+        for s in (recordings.get(rid) or {}).get('transcript_segments') or []
+        if s.get('id') and is_sync(s, recordings.get(rid))
+    }
+    candidates = [
+        (index, s)
+        for index, s in enumerate(segments)
+        if s.get('id') in whole
+        and s.get('text') == whole[s['id']][1]
+        and isinstance(s.get('start'), (int, float))
+        and isinstance(s.get('end'), (int, float))
+    ]
+    covering = [
+        Cover(line['start'], line['end'], line['text'])
+        for line in lines
+        if covers(line['segment'], recordings.get(line['conversation_id'])) and line['conversation_id'] not in paired
+    ]
+    covering.extend(_deleted_covering(recordings, paired))
+    if not candidates or not covering:
+        return segments
+    stored = [
+        {'start': origin + timedelta(seconds=s['start']), 'end': origin + timedelta(seconds=max(s['end'], s['start'])),
+         'text': s['text'], 'segment': s, 'conversation_id': whole[s['id']][0]}
+        for _, s in candidates
+    ]  # fmt: skip
+    judged = {line['segment']['id']: line for line in hide(stored, covering, recordings=recordings)}
+    hidden, shrunk = set(), {}
+    for index, s in candidates:
+        line = judged[s['id']]
+        if line.get(HIDDEN):
+            hidden.add(index)
+        elif len(_tokens(line['text'])) < len(_tokens(s['text'])):
+            shrunk[index] = line['text']
+    return [dict(s, text=shrunk[i]) if i in shrunk else s for i, s in enumerate(segments) if i not in hidden]

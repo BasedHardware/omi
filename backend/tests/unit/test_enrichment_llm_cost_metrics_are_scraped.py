@@ -23,6 +23,7 @@ from prometheus_client import REGISTRY
 import utils.llm.notes_agent  # noqa: F401
 import utils.llm.notes_agent_serving  # noqa: F401
 import utils.llm.shaped_agent  # noqa: F401
+from utils.observability import memory_call_reuse
 import utils.sync.repeat_work_metrics  # noqa: F401
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -103,6 +104,24 @@ def test_required_families_also_survive_the_shared_profile():
     assert not missing, missing
 
 
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_integration', 'backend_sync', 'sync'])
+def test_memory_reuse_decisions_and_skips_reach_every_worker_profile(profile):
+    relabels = _relabels(BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml')
+    samples = [
+        sample
+        for counter in (memory_call_reuse.SKIPPED, memory_call_reuse.DECISIONS)
+        for family in counter.collect()
+        for sample in family.samples
+        if sample.name.endswith('_total')
+    ]
+    # Three skip reasons and 7 + 6 + 6 decision outcomes per worker.
+    assert len(samples) == 22
+    for name in {sample.name for sample in samples}:
+        assert _kept(name, relabels), name
+    if profile != 'sidecar':
+        assert not _kept('omi_memory_model_other_total', relabels)
+
+
 def test_existing_retained_families_still_survive():
     relabels = _relabels(SYNC_PROFILE)
     for name in (
@@ -147,7 +166,7 @@ def test_service_identity_and_sample_ceiling_are_preserved():
     endpoint = config['spec']['endpoints'][0]
     # Service identity: the collector stamps the Cloud Run service on every sample.
     assert config['spec']['targetLabels'] == {'metadata': ['service']}
-    assert endpoint['interval'] == '60s'
+    assert endpoint['interval'] == '120s'
     # GMP drops the whole scrape above the ceiling; the addition must fit inside it.
     assert config['spec']['limits'] == {
         'samples': 15000,

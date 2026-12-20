@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store, redis_db
+from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
@@ -32,7 +32,7 @@ from database.conversation_effect_fence import (
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
-from utils.conversations import summary_delivery, terminal_settled
+from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
@@ -266,7 +266,13 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
-            patch['structured']['title'] = (current.get('structured') or {}).get('title', '')
+            # A stale or compound locked title may take the first settling notes title (retitle.polishes).
+            patch['structured']['title'] = quality_levers.synthesized_title(
+                current,
+                (current.get('structured') or {}).get('title', ''),
+                patch['structured'].get('title'),
+                overview=patch['structured'].get('overview') or '',
+            )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
@@ -304,25 +310,24 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
             )
         )
-        tx.update(
-            ref,
-            {
-                **patch,
-                **open_lock,
-                'summary_covers_through': covers,
-                **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
-                **(
-                    {'title_locked': True}
-                    if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
-                    else {}
-                ),
-                **({'v3_notes_written': True} if settled else {}),
-                **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
-                **({'v3_created_pending': True} if armed else {}),
-                **clearing,
-                **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
-            },
-        )
+        changes = {
+            **patch,
+            **open_lock,
+            'summary_covers_through': covers,
+            **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
+            **(
+                {'title_locked': True}
+                if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
+                else {}
+            ),
+            **({'v3_notes_written': True} if settled else {}),
+            **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
+            **({'v3_created_pending': True} if armed else {}),
+            **clearing,
+            **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
+        }
+        conversation_headroom.make_space(tx, ref, uid, current, changes)
+        tx.update(ref, changes)
         return armed
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
@@ -785,14 +790,28 @@ def release_memory_lock(uid, token) -> None:
         logger.warning('event=v3_memory_lock outcome=release_failed exception_type=%s', type(error).__name__)
 
 
-def pending_memory(uid, *, firestore_client=None):
+def pending_memory(uid, *, firestore_client=None, include_claimed=False):
     """Owed memory extractions for one owner: ``(conversation id, content hash, attempts)``, bounded.
 
     Collection-scoped like ``pending_created``. Left out: a row whose summary is owed again (that
-    summary's settle arms the extraction for the final text) and a row another worker is extracting now.
+    summary's settle arms the extraction for the final text). A queue drain includes live claims so
+    their retryable outcome goes back to Cloud Tasks.
     """
     client = firestore_client or store.get_firestore_client()
-    query = store.user_conversations(client, uid).where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+    query = (
+        store.user_conversations(client, uid)
+        .where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+        .select(
+            (
+                'v3_memory_claim_until',
+                'v3_process_pending',
+                'v3_memory_hash',
+                'v3_memory_attempts',
+                ENGINE_FIELD,
+                EPOCH_FIELD,
+            )
+        )
+    )
     now = datetime.now(timezone.utc)
     owed = []
     page = query
@@ -805,7 +824,7 @@ def pending_memory(uid, *, firestore_client=None):
             if (
                 python_owns_finalization(row)
                 and not row.get('v3_process_pending')
-                and not (isinstance(claimed, datetime) and claimed > now)
+                and (include_claimed or not (isinstance(claimed, datetime) and claimed > now))
             ):
                 owed.append((snapshot.id, row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)))
         if len(owed) >= MEMORY_PAGE or len(snapshots) < page_size:
@@ -1120,6 +1139,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
+            **({'v3_unopened': False} if current.get('v3_unopened') else {}),
             **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
             'v3_process_failed': False,
             'v3_process_failure_reason': None,

@@ -54,6 +54,7 @@ def _screen_activity_module():
     with stub_modules(stubs):
         globals()["_model_text"] = load_module_fresh("utils.model_text", str(BACKEND_DIR / "utils" / "model_text.py"))
         load_module_fresh("utils.user_clock", str(BACKEND_DIR / "utils" / "user_clock.py"))
+        load_module_fresh("utils.retrieval.chat_scope", str(BACKEND_DIR / "utils" / "retrieval" / "chat_scope.py"))
         module = load_module_fresh("screen_activity_tools_under_test", str(SOURCE))
         globals()["sat"] = module
         yield

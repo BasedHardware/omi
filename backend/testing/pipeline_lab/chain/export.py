@@ -67,6 +67,7 @@ def structured(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
         'title': value.get('title') or '',
         'overview': value.get('overview') or '',
+        **({'gist': value['gist']} if value.get('gist') else {}),
         'emoji': value.get('emoji') or '',
         'category': value.get('category') or '',
         'events': plain(value.get('events') or []),
@@ -89,6 +90,7 @@ def memory(row: Mapping[str, Any]) -> dict[str, Any]:
         'key': memory_key(content),
         'content': content,
         'category': str(row.get('category') or ''),
+        **{key: row[key] for key in ('subject_attribution', 'attribution') if key in row},
     }
 
 
@@ -101,7 +103,7 @@ def notification(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _live(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+def live_items(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return [
         row for row in rows if not row.get('deleted') and not row.get('invalid_at') and not row.get('superseded_by')
     ]
@@ -123,8 +125,8 @@ def normalize_conversation(
     items = list(action_items)
     if not items:
         items = list((row.get('structured') or {}).get('action_items') or [])
-    tasks = sorted((action_item(item) for item in _live(items)), key=lambda t: t['key'])
-    mems = sorted((memory(item) for item in _live(memories)), key=lambda m: m['key'])
+    tasks = sorted((action_item(item) for item in live_items(items)), key=lambda t: t['key'])
+    mems = sorted((memory(item) for item in live_items(memories)), key=lambda m: m['key'])
     return {
         'id': str(row.get('id')),
         'baseline_id': baseline_id,

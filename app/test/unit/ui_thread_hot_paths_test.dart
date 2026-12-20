@@ -70,6 +70,7 @@ void main() {
     expect(controller.isActive, isTrue);
 
     final prefs = SharedPreferencesUtil();
+    prefs.uid = 'owner';
     prefs.cachedConversations = [
       _conversation('c1', provenance: {'summary': 'phone'})
     ];
@@ -99,14 +100,18 @@ void main() {
   });
 
   test('provenance stays cached while the legacy cache migration rewrites rows on every read', () async {
-    // With migratedMemories set and cachedMemories non-empty, each cachedConversations read is a write.
+    // Legacy cachedMemories has no account stamp; migrate via the compatibility loader first so the
+    // owner-scoped sync getter can read it while cachedMemories remains populated.
     SharedPreferences.setMockInitialValues({
+      'uid': 'owner',
       'migratedMemories': true,
       'cachedMemories': [
         jsonEncode(_conversation('c1', provenance: {'summary': 'phone'}).toJson())
       ],
     });
     await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil();
+    await prefs.loadCachedConversations();
     final controller = OnDeviceTranscriptionController(
       model: FakeOnDeviceModel(),
       readGate: () async => true,
@@ -115,7 +120,6 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.ensureLoaded();
-    final prefs = SharedPreferencesUtil();
 
     expect(controller.provenanceFor('c1')?.summary, OnDeviceSummaryOrigin.phone, reason: 'loaded at startup');
     // Ids the startup load did not cover go through the cached map; the first one builds it.
@@ -154,19 +158,20 @@ void main() {
 
     final workers = offUiIsolateWorkerCompletions;
     await buffer.initialize();
-    expect(offUiIsolateWorkerCompletions, workers, reason: 'the first scan decides readiness inline');
+    expect(offUiIsolateWorkerCompletions, workers + 1,
+        reason: 'the first scan runs on a worker: inline it stalled the UI 1.8 s (SCA-9445)');
     expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
         reason: 'the one retained file fills a one-file budget');
 
     await retained.delete();
     await buffer.initialize();
-    expect(offUiIsolateWorkerCompletions, workers + 1, reason: 'a re-scan runs on a worker');
+    expect(offUiIsolateWorkerCompletions, workers + 2, reason: 'a re-scan runs on a worker');
     expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue,
         reason: 're-initialization sees the uploader deleted it');
     await buffer.close();
   });
 
-  test('a pending batch re-scan never refuses on counts the uploader has since freed', () async {
+  test('during a pending batch re-scan, account-change preservation still journals its frames', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
       ..writeAsBytesSync(List.filled(10, 1));
     final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
@@ -178,8 +183,10 @@ void main() {
     // before that scan lands (the account-switch path is synchronous and cannot wait).
     retained.deleteSync();
     final rescan = buffer.initialize();
-    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue,
-        reason: 'the refusal re-reads usage inline instead of trusting the stale count');
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
+        reason: 'an ordinary frame keeps its live/WAL path until the worker answers; no inline scan');
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now, preserveAccountChangeFrames: true), isTrue,
+        reason: 'preservation does not trust the stale count during a re-scan');
     await rescan;
     buffer.seal();
     expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,

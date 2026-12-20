@@ -24,7 +24,7 @@ from typing import Any, Callable, cast
 
 from config.batch_pipeline import Priority
 from config.batch_ready_count_cap import above
-from config.batch_pipeline_vendor_overflow import min_ready_units, thresholds
+from config.batch_pipeline_vendor_overflow import VENDOR_PRIORITIES, min_ready_units, thresholds
 from utils.batch_pipeline import vendor_route_metrics as metrics
 
 logger = logging.getLogger(__name__)
@@ -133,6 +133,8 @@ def saturated(store: Any, priority: int = Priority.FRESH) -> bool:
     try:
         priority = Priority(priority)
     except (ValueError, TypeError):
+        return False
+    if priority not in VENDOR_PRIORITIES:
         return False
     overflow = _overflows.get(priority)
     if overflow is None:

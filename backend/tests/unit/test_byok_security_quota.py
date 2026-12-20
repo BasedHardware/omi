@@ -191,9 +191,10 @@ class TestTranscriptionCreditBYOKBypass:
     # BYOK branch never fires. These tests previously did that and still passed --
     # they fell through to the plan-limits path and returned True for an unrelated
     # reason, so the bypass they are named for had no real coverage.
+    @patch('utils.subscription.deepgram_cloud_serves_streaming', return_value=True)
     @patch('utils.subscription.get_byok_key', return_value='dg-user-key')
     @patch('utils.subscription.users_db')
-    def test_has_transcription_credits_bypasses_for_byok(self, mock_users_db, _mock_get_key):
+    def test_has_transcription_credits_bypasses_for_byok(self, mock_users_db, _mock_get_key, _mock_dg_streaming):
         mock_users_db.is_byok_active.return_value = True
         from utils.subscription import has_transcription_credits
 
@@ -201,9 +202,10 @@ class TestTranscriptionCreditBYOKBypass:
         # Proves the bypass short-circuited: the subscription was never consulted.
         mock_users_db.get_user_valid_subscription.assert_not_called()
 
+    @patch('utils.subscription.deepgram_cloud_serves_streaming', return_value=True)
     @patch('utils.subscription.get_byok_key', return_value='dg-user-key')
     @patch('utils.subscription.users_db')
-    def test_remaining_seconds_is_none_for_byok(self, mock_users_db, _mock_get_key):
+    def test_remaining_seconds_is_none_for_byok(self, mock_users_db, _mock_get_key, _mock_dg_streaming):
         mock_users_db.is_byok_active.return_value = True
         from utils.subscription import get_remaining_transcription_seconds
 
@@ -212,20 +214,22 @@ class TestTranscriptionCreditBYOKBypass:
     @patch('utils.subscription.get_monthly_usage_for_subscription', return_value={'transcription_seconds': 10**9})
     @patch('utils.subscription.get_byok_key', return_value=None)
     @patch('utils.subscription.users_db')
+    @patch.dict('os.environ', {'CLOUD_ADMISSION_GATE_ENABLED': 'true'})
     def test_transcription_not_bypassed_when_no_deepgram_header(self, mock_users_db, _mock_get_key, _mock_usage):
         """BYOK active but no x-byok-deepgram header — should NOT bypass.
 
-        The proof that the bypass did not fire is that the plan path ran: the
-        active basic subscription was read, its usage was consulted, and the
-        exhausted allowance decided (one answer for both questions, shard S16).
+        Free reads its funding facts without consulting the old usage counter.
         """
         mock_users_db.is_byok_active.return_value = True
         mock_users_db.get_user_valid_subscription.return_value = SimpleNamespace(plan=PlanType.basic)
         from utils.subscription import has_transcription_credits
 
-        assert has_transcription_credits('fake-byok-uid') is False
+        from database import cloud_admission_grace
+
+        with patch.object(cloud_admission_grace, 'read_funding', return_value=(None, None)):
+            assert has_transcription_credits('fake-byok-uid') is False
         mock_users_db.get_user_valid_subscription.assert_called_once()
-        _mock_usage.assert_called_once_with('fake-byok-uid')
+        _mock_usage.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

@@ -110,29 +110,36 @@ class ProactiveDeliveryHealthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             health._posthog_endpoint("https://posthog.example", "project")
 
-    def test_workflow_has_a_scheduled_durable_alarm(self) -> None:
+    def test_workflow_keeps_manual_dispatch_and_requires_schedule_pause_marker(self) -> None:
         # omi-test-quality: source-inspection -- static workflow wiring cannot be exercised by the query evaluator.
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        scheduled_job = workflow.split("  proactive-health:\n", 1)[1]
-        self.assertIn("schedule:", workflow)
-        self.assertNotIn("environment: prod", scheduled_job)
-        self.assertIn("secrets.POSTHOG_PERSONAL_API_KEY", scheduled_job)
-        self.assertIn("vars.POSTHOG_PROJECT_ID", scheduled_job)
-        self.assertIn("vars.POSTHOG_HOST", scheduled_job)
-        self.assertIn("desktop_proactive_delivery_health.py", scheduled_job)
-        self.assertIn("gh issue create", scheduled_job)
-        self.assertIn("gh issue edit", scheduled_job)
-        self.assertIn("gh issue close", scheduled_job)
+        trigger = workflow.split("\njobs:\n", 1)[0]
+        pause_marker = "TEMPORARY_BETA_SCHEDULE_PAUSE"
+        if pause_marker in trigger:
+            self.assertNotIn("schedule:", trigger)
+        else:
+            self.assertIn("schedule:", trigger)
+        self.assertIn("workflow_dispatch:", trigger)
+        health_job = workflow.split("  proactive-health:\n", 1)[1]
+        self.assertIn("if: github.event_name == 'schedule'", health_job)
+        self.assertNotIn("environment: prod", health_job)
+        self.assertIn("secrets.POSTHOG_PERSONAL_API_KEY", health_job)
+        self.assertIn("vars.POSTHOG_PROJECT_ID", health_job)
+        self.assertIn("vars.POSTHOG_HOST", health_job)
+        self.assertIn("desktop_proactive_delivery_health.py", health_job)
+        self.assertIn("gh issue create", health_job)
+        self.assertIn("gh issue edit", health_job)
+        self.assertIn("gh issue close", health_job)
 
     def test_workflow_treats_missing_posthog_config_as_neutral(self) -> None:
-        # omi-test-quality: source-inspection -- the scheduled job must not turn missing Actions config into a red alarm.
+        # omi-test-quality: source-inspection -- missing Actions config must not turn the monitor into a red alarm.
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        scheduled_job = workflow.split("  proactive-health:\n", 1)[1]
-        self.assertIn("required_config=(POSTHOG_PERSONAL_API_KEY POSTHOG_PROJECT_ID POSTHOG_HOST)", scheduled_job)
-        self.assertIn("status=unconfigured", scheduled_job)
-        self.assertIn("No health alarm was created or updated.", scheduled_job)
-        self.assertIn('"status": "monitor_error"', scheduled_job)
-        self.assertNotIn("steps.health.outputs.status == 'unconfigured'", scheduled_job)
+        health_job = workflow.split("  proactive-health:\n", 1)[1]
+        self.assertIn("required_config=(POSTHOG_PERSONAL_API_KEY POSTHOG_PROJECT_ID POSTHOG_HOST)", health_job)
+        self.assertIn("status=unconfigured", health_job)
+        self.assertIn("No health alarm was created or updated.", health_job)
+        self.assertIn('"status": "monitor_error"', health_job)
+        self.assertNotIn("steps.health.outputs.status == 'unconfigured'", health_job)
 
 
 if __name__ == "__main__":

@@ -64,7 +64,23 @@ MIN_REASON_LENGTH = 12
 COLLECTION_SAFETY_GUIDANCE = (
     "Use Dictionary(lastWriteWins:) for data-driven collections. #6506 and #9288 "
     "were real duplicate-key crashes; this static tripwire supplements their behavioral coverage. "
-    "The static-unique-keys escape is reserved for uniqueness enforced by a type contract."
+    "The static-unique-keys escape is reserved for uniqueness enforced by a type contract "
+    "(runtime validation, backend expectations and 'should be unique' are not), with a local reason on "
+    "the same or preceding line:\n"
+    "  // omi-collection-safety: static-unique-keys -- <why the type guarantees uniqueness>"
+)
+
+SOURCE_INSPECTION_GUIDANCE = (
+    "Call the production API and assert outcomes; asserting that a production .swift file contains "
+    "a name or implementation string is not behavioral coverage. Only a forbidden-pattern or static "
+    "wiring tripwire that supplements behavioral coverage may read source, with a local reason:\n"
+    "  // omi-test-quality: source-inspection -- static contract: <what cannot be expressed behaviorally>"
+)
+
+WALL_CLOCK_GUIDANCE = (
+    "Inject a Clock/sleeper, drive a callback/continuation, or await a deterministic state signal. "
+    "Only an unavoidable real-scheduler integration wait may sleep, with a local reason:\n"
+    "  // omi-test-quality: wall-clock-wait -- <why injection cannot test this boundary>"
 )
 
 COLLECTION_ANNOTATION_RE = re.compile(r"//\s*omi-collection-safety:\s*static-unique-keys(?:\s*--\s*(.*?))?\s*$")
@@ -544,6 +560,11 @@ def main() -> int:
         print("FAIL: malformed desktop quality escape annotations:", file=sys.stderr)
         for finding in report.annotation_findings:
             print(f"{finding.path}:{finding.line}: {finding.message}: {finding.excerpt}", file=sys.stderr)
+        print(
+            "Escape templates:\n"
+            + "\n".join(g.rsplit("\n", 1)[1] for g in (COLLECTION_SAFETY_GUIDANCE, SOURCE_INSPECTION_GUIDANCE, WALL_CLOCK_GUIDANCE)),
+            file=sys.stderr,
+        )
     if source_files > SOURCE_INSPECTION_FILE_BASELINE or source_sites > SOURCE_INSPECTION_SITE_BASELINE:
         failed = True
         print(
@@ -552,22 +573,14 @@ def main() -> int:
             f"(baselines {SOURCE_INSPECTION_FILE_BASELINE} / {SOURCE_INSPECTION_SITE_BASELINE}).",
             file=sys.stderr,
         )
-        print(
-            "Exercise the production API behavior. For a genuine forbidden-pattern/static "
-            "contract only, add a local reasoned source-inspection annotation.",
-            file=sys.stderr,
-        )
+        print(SOURCE_INSPECTION_GUIDANCE, file=sys.stderr)
     if wait_sites > WALL_CLOCK_WAIT_BASELINE:
         failed = True
         print(
             f"FAIL: wall-clock waits in Swift tests rose to {wait_sites} " f"(baseline {WALL_CLOCK_WAIT_BASELINE}).",
             file=sys.stderr,
         )
-        print(
-            "Inject a Clock/sleeper or await a deterministic signal. Annotate only an "
-            "unavoidable integration wait and include the reason.",
-            file=sys.stderr,
-        )
+        print(WALL_CLOCK_GUIDANCE, file=sys.stderr)
     if defaults_sites > SHARED_DEFAULTS_MUTATION_BASELINE:
         failed = True
         print(

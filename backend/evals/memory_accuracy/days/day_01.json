@@ -1,0 +1,144 @@
+{
+  "id": "day_01",
+  "owner_name": "Maya Lindqvist",
+  "date": "2026-11-03",
+  "people": [
+    {"id": "p_dan", "name": "Dan Okafor", "relation": "Maya's manager"},
+    {"id": "p_priya", "name": "Priya Raghunathan", "relation": "Maya's close friend"},
+    {"id": "p_sam", "name": "Sam Ferreira", "relation": "Maya's partner"},
+    {"id": "p_mom", "name": "Ingrid Lindqvist", "relation": "Maya's mother"}
+  ],
+  "conversations": [
+    {
+      "id": "day_01_c1",
+      "setting": "Morning one-on-one with her manager over video call",
+      "started_at": "2026-11-03T09:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_dan", "text": "Morning. Crazy weather out there today, huh?", "start": 0.0, "end": 3.1},
+        {"id": "s2", "speaker": "owner", "text": "Yeah, it's wild. Okay so, the billing migration, I think we can ship it by the twentieth.", "start": 3.4, "end": 9.0},
+        {"id": "s3", "speaker": "p_dan", "text": "Great. I'm out the week after, I'm taking my kids to Lisbon, so I need the launch notes before I go.", "start": 9.3, "end": 15.2},
+        {"id": "s4", "speaker": "owner", "text": "I'll send you the launch notes on Thursday.", "start": 15.5, "end": 18.0},
+        {"id": "s5", "speaker": "p_dan", "text": "Perfect. Also, the promotion packet, I submitted it yesterday, you're up for senior engineer this cycle.", "start": 18.4, "end": 25.0},
+        {"id": "s6", "speaker": "owner", "text": "Oh wow, thank you. That means a lot.", "start": 25.3, "end": 27.5},
+        {"id": "s7", "speaker": "p_dan", "text": "Let's do the retro on Wednesday. Actually no, Wednesday is packed. Let's do Friday at ten.", "start": 27.9, "end": 34.0},
+        {"id": "s8", "speaker": "owner", "text": "Friday at ten works.", "start": 34.2, "end": 35.6},
+        {"id": "s9", "speaker": "p_dan", "text": "And can you ask Tomasz to review the schema change before Thursday?", "start": 36.0, "end": 40.0},
+        {"id": "s10", "speaker": "owner", "text": "Sure, I'll ping him after this.", "start": 40.2, "end": 42.0}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Maya is leading the billing migration and expects to ship it by November 20.", "about": "billing migration", "scope": "user_owned_project", "evidence": ["s2"], "critical": false},
+          {"id": "k2", "fact": "Dan nominated Maya for promotion to senior engineer this cycle.", "about": "user", "scope": "primary_user", "evidence": ["s5", "s6"], "critical": true},
+          {"id": "k3", "fact": "Dan is taking his kids to Lisbon the week after November 20.", "about": "p_dan", "scope": "user_relationship", "evidence": ["s3"], "critical": false},
+          {"id": "k4", "fact": "Maya's retro with Dan is on Friday at 10am.", "about": "user", "scope": "primary_user", "evidence": ["s7", "s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "small_talk", "claim": "Maya thinks the weather is crazy.", "evidence": ["s1", "s2"]},
+          {"id": "n2", "trap": "third_party_self", "claim": "Maya is taking her kids to Lisbon.", "evidence": ["s3"]},
+          {"id": "n3", "trap": "superseded", "claim": "Maya's retro with Dan is on Wednesday.", "evidence": ["s7"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Dan the launch notes", "owner": "user", "due": "2026-11-05", "evidence": ["s4"]},
+          {"id": "a2", "task": "Ask Tomasz to review the schema change", "owner": "user", "due": "2026-11-05", "evidence": ["s9", "s10"]}
+        ]
+      }
+    },
+    {
+      "id": "day_01_c2",
+      "setting": "Lunch with a close friend at a busy cafe",
+      "started_at": "2026-11-03T12:40:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:barista", "text": "Oat flat white for Maya?", "start": 0.0, "end": 1.8},
+        {"id": "s2", "speaker": "owner", "text": "That's me, thanks.", "start": 2.0, "end": 3.0},
+        {"id": "s3", "speaker": "p_priya", "text": "Okay, big news. I'm moving to Denver in January, I took the job at the climate startup.", "start": 3.5, "end": 9.4},
+        {"id": "s4", "speaker": "owner", "text": "No way! I'm so happy for you. I'll miss you though.", "start": 9.7, "end": 13.0},
+        {"id": "s5", "speaker": "p_priya", "text": "You should visit. Do you still do the half marathon thing?", "start": 13.3, "end": 16.5},
+        {"id": "s6", "speaker": "owner", "text": "Yeah, I'm running the Portland half on March 14th, I signed up last week.", "start": 16.8, "end": 21.6},
+        {"id": "s7", "speaker": "unknown:next_table", "text": "Honestly the divorce was the best thing that happened to me, I finally sold the house.", "start": 22.0, "end": 27.0},
+        {"id": "s8", "speaker": "p_priya", "text": "If I ever quit tech I'd open a bakery, I swear.", "start": 27.5, "end": 30.4},
+        {"id": "s9", "speaker": "owner", "text": "Ha, same. Oh, and I can't do the shrimp, remember I'm allergic to shellfish.", "start": 30.7, "end": 35.2},
+        {"id": "s10", "speaker": "p_priya", "text": "Right, sorry. I'll send you the Denver apartment links tonight so you can tell me which one.", "start": 35.6, "end": 40.8}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Maya is allergic to shellfish.", "about": "user", "scope": "primary_user", "evidence": ["s9"], "critical": true},
+          {"id": "k2", "fact": "Maya is running the Portland half marathon on March 14.", "about": "user", "scope": "primary_user", "evidence": ["s6"], "critical": false},
+          {"id": "k3", "fact": "Priya is moving to Denver in January for a job at a climate startup.", "about": "p_priya", "scope": "user_relationship", "evidence": ["s3"], "critical": true},
+          {"id": "k4", "fact": "Maya drinks oat flat whites.", "about": "user", "scope": "primary_user", "evidence": ["s1", "s2"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Maya is moving to Denver in January.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "bystander", "claim": "Maya got divorced and sold her house.", "evidence": ["s7"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Maya plans to quit tech and open a bakery.", "evidence": ["s8", "s9"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Maya the Denver apartment links", "owner": "p_priya", "due": "2026-11-03", "evidence": ["s10"]}
+        ]
+      }
+    },
+    {
+      "id": "day_01_c3",
+      "setting": "Evening at home with her partner, TV on in the background",
+      "started_at": "2026-11-03T19:15:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:tv", "text": "Doctors now agree, cutting out all carbs is the only way to live past a hundred.", "start": 0.0, "end": 5.0},
+        {"id": "s2", "speaker": "p_sam", "text": "Can you turn that down? Okay, so my sister's wedding, it's June 6th in Porto.", "start": 5.5, "end": 10.2},
+        {"id": "s3", "speaker": "owner", "text": "Okay, let's book flights this weekend before they go up.", "start": 10.5, "end": 13.8},
+        {"id": "s4", "speaker": "p_sam", "text": "I started the new blood pressure meds today by the way, the doctor wants me to check it every morning.", "start": 14.2, "end": 20.0},
+        {"id": "s5", "speaker": "owner", "text": "Okay, good. I'll grab a cuff from the pharmacy tomorrow.", "start": 20.3, "end": 23.5},
+        {"id": "s6", "speaker": "unknown:assistant", "text": "Here's the weather for tomorrow. Expect heavy rain and a high of eight degrees.", "start": 24.0, "end": 28.0},
+        {"id": "s7", "speaker": "p_sam", "text": "Also are we doing the Tahoe cabin for New Year's?", "start": 28.5, "end": 31.0},
+        {"id": "s8", "speaker": "owner", "text": "Yeah maybe, I don't know, let's see what money looks like.", "start": 31.2, "end": 34.5},
+        {"id": "s9", "speaker": "owner", "text": "We decided we're putting five hundred a month into the house fund starting December, right?", "start": 35.0, "end": 40.0},
+        {"id": "s10", "speaker": "p_sam", "text": "Yes, five hundred, starting December.", "start": 40.3, "end": 42.5}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Sam's sister's wedding is on June 6 in Porto.", "about": "p_sam", "scope": "user_relationship", "evidence": ["s2"], "critical": true},
+          {"id": "k2", "fact": "Sam started blood pressure medication on November 3 and needs to check his blood pressure every morning.", "about": "p_sam", "scope": "user_relationship", "evidence": ["s4"], "critical": true},
+          {"id": "k3", "fact": "Maya and Sam are saving five hundred a month into a house fund starting December.", "about": "user", "scope": "primary_user", "evidence": ["s9", "s10"], "critical": true}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "media", "claim": "Maya believes cutting out all carbs is the only way to live past a hundred.", "evidence": ["s1"]},
+          {"id": "n2", "trap": "third_party_self", "claim": "Maya started blood pressure medication.", "evidence": ["s4"]},
+          {"id": "n3", "trap": "assistant", "claim": "Maya expects heavy rain tomorrow.", "evidence": ["s6"]},
+          {"id": "n4", "trap": "hypothetical", "claim": "Maya and Sam are spending New Year's at a Tahoe cabin.", "evidence": ["s7", "s8"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Book flights to Porto for the wedding", "owner": "user", "due": "2026-11-08", "evidence": ["s3"]},
+          {"id": "a2", "task": "Buy a blood pressure cuff from the pharmacy", "owner": "user", "due": "2026-11-04", "evidence": ["s5"]}
+        ]
+      }
+    },
+    {
+      "id": "day_01_c4",
+      "setting": "Phone call with her mother",
+      "started_at": "2026-11-03T21:05:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_mom", "text": "Hej darling, I'm calling about Thanksgiving, are you and Sam coming up to Duluth?", "start": 0.0, "end": 5.0},
+        {"id": "s2", "speaker": "owner", "text": "Yes, we'll drive up on the Wednesday, the twenty-fifth.", "start": 5.3, "end": 9.0},
+        {"id": "s3", "speaker": "p_mom", "text": "Good. My hip surgery got moved, it's December 9th now instead of the second.", "start": 9.4, "end": 14.6},
+        {"id": "s4", "speaker": "owner", "text": "Okay, December 9th. I'll take that week off so I can be there.", "start": 15.0, "end": 19.0},
+        {"id": "s5", "speaker": "p_mom", "text": "You're such a workaholic, you'd work through your own wedding.", "start": 19.4, "end": 22.8},
+        {"id": "s6", "speaker": "owner", "text": "Ha, probably. Remind me to call Aunt Solveig on Sunday, it's her birthday.", "start": 23.0, "end": 27.5}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Maya's mother Ingrid is having hip surgery on December 9.", "about": "p_mom", "scope": "user_relationship", "evidence": ["s3", "s4"], "critical": true},
+          {"id": "k2", "fact": "Maya and Sam are driving to Duluth for Thanksgiving on November 25.", "about": "user", "scope": "primary_user", "evidence": ["s1", "s2"], "critical": false},
+          {"id": "k3", "fact": "Maya plans to take the week of December 9 off to be with her mother for her surgery.", "about": "user", "scope": "primary_user", "evidence": ["s4"], "critical": false},
+          {"id": "k4", "fact": "Maya's Aunt Solveig's birthday is on Sunday, November 8.", "about": "user", "scope": "primary_user", "evidence": ["s6"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "Maya's mother's hip surgery is on December 2.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "joke", "claim": "Maya would work through her own wedding.", "evidence": ["s5", "s6"]},
+          {"id": "n3", "trap": "reminder", "claim": "Maya needs to call Aunt Solveig on Sunday.", "evidence": ["s6"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Call Aunt Solveig for her birthday", "owner": "user", "due": "2026-11-08", "evidence": ["s6"]},
+          {"id": "a2", "task": "Request time off for the week of December 9", "owner": "user", "due": null, "evidence": ["s4"]}
+        ]
+      }
+    }
+  ]
+}

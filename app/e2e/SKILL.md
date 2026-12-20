@@ -531,6 +531,10 @@ widgets by stable `Key`s, and keep `expect(...)` checks that prove the intended 
 `app/test/visual_audit/visual_audit_smoke_test.dart` renders every registered scenario in the
 ordinary `app/test.sh` suite without writing images, so a scenario that breaks fails CI.
 
+For fast single-checkout widget render tests (`cd app && flutter test --no-pub --dart-define=OMI_RENDER_OUTPUT=<dir> <render_test.dart>`),
+use the shared shells in `app/test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`,
+`pumpSheetOnShell`, `captureRenderFrame`) so Home, onboarding, and sheets render with realistic app context.
+
 ## Demo walk (one simulator video of those same pages)
 
 `app/scripts/demo_walk.sh` plays a named list of visual-audit scenarios on one booted iOS

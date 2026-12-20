@@ -64,6 +64,7 @@ def _gmail_module():
     google_utils = _module(
         "utils.retrieval.tools.google_utils",
         GMAIL_READONLY_SCOPE="https://www.googleapis.com/auth/gmail.readonly",
+        GOOGLE_INTEGRATION_KEY="google_calendar",
         google_api_request=AsyncMock(),
         google_integration_has_scope=MagicMock(return_value=True),
         refresh_google_token=MagicMock(),
@@ -77,6 +78,7 @@ def _gmail_module():
     stubs = {
         "langchain_core": _package("langchain_core"),
         "langchain_core.tools": langchain_tools,
+        "utils.integrations_registry": _module("utils.integrations_registry", scope_consent_pending=lambda *_: False),
         "langchain_core.runnables": langchain_runnables,
         "database": _package("database"),
         "database.notifications": _module("database.notifications", get_user_time_zone=MagicMock(return_value="UTC")),

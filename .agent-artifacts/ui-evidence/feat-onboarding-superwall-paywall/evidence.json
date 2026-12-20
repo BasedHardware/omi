@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-superwall-paywall-yearly.png",
+      "platform": "mobile-ios",
+      "description": "Superwall onboarding paywall (arm superwall), yearly selected: billed yearly price largest, per-month under it",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-superwall-paywall-monthly.png",
+      "platform": "mobile-ios",
+      "description": "Superwall onboarding paywall after tapping Monthly",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-superwall-start-trial-checkout.png",
+      "platform": "mobile-ios",
+      "description": "Start free trial opens Omi's own checkout (offline Stripe stub)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-control-vs-superwall-yearly.png",
+      "platform": "mobile-ios",
+      "description": "Control and Superwall arm side by side at the top of the screen, same simulator and build",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-control-vs-superwall-plans.png",
+      "platform": "mobile-ios",
+      "description": "Control scrolled to the plan tiles next to the Superwall arm, yearly selected",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

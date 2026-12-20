@@ -33,4 +33,4 @@ telemetry.
 
 Release owns admission and rollback. SCA-3846 owns the production measurement
 of valid-attempt 503s, a previously cut retry returning 200, and two passing
-health ticks. See the [pipeline contract](../../listen_pusher_pipeline.mdx#continued-ios-from-segments-processing).
+health ticks. See the [pipeline contract](../sync-and-recovery.md#continued-ios-and-macos-from-segments-processing).

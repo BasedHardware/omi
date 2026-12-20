@@ -1,5 +1,6 @@
 """Select eligible scheduler write evidence and keep shadow observational."""
 
+from collections.abc import Mapping
 from math import isfinite
 import time
 from typing import Any
@@ -311,6 +312,15 @@ def _only_existing_leases(view) -> bool:
     return True
 
 
+def job_privacy_conversation_ids(job: Mapping[str, Any]) -> tuple[str, ...]:
+    """Conversation identities checked by the batch write-authority fence on one job row."""
+    return tuple(
+        dict.fromkeys(
+            value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value
+        )
+    )
+
+
 def authorize_buffered_writes(view) -> None:
     lease_mode = lever_percent('bpp_tokenless_write_cache') or lever_percent('bpp_tokenless_write_shadow')
     lease_only = lease_mode > 0 and _only_existing_leases(view)
@@ -324,17 +334,22 @@ def authorize_buffered_writes(view) -> None:
             job.get('conversation_id'),
             job.get('capture_source_conversation_id'),
             job.get('privacy_generation'),
+            job.get('journal_generation'),
         )
         if identity in guarded:
             continue
         guarded.add(identity)
         generation = view._check_privacy(
             job['owner_id'],
-            conversation_ids=tuple(
-                value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value
-            ),
+            conversation_ids=job_privacy_conversation_ids(job),
             expected_generation=job.get('privacy_generation'),
             site='lease' if lease_only else None,
         )
+        if job.get('journal_generation') is not None:
+            # A revoked journal generation leaves the account privacy row unchanged.
+            from database.pendant_journal_intake import check_journal_generation
+
+            view.direct_reads.add('pendant_journal_owner')
+            check_journal_generation(view.client, view.transaction, job['owner_id'], job['journal_generation'])
         if table == 'jobs' and value.get('privacy_generation') is None:
             value['privacy_generation'] = generation

@@ -1,0 +1,60 @@
+package sessionprivacy
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+)
+
+func openTestStore(t *testing.T) Store {
+	t.Helper()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, err := pgxpool.New(t.Context(), h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	// Apply the session schema that this adapter joins and fences.
+	files, err := filepath.Glob("../sessionstore/migrations/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("session migrations: %v", err)
+	}
+	for _, file := range files {
+		sql, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), string(sql)); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+	}
+	s := New(pool)
+	if err := s.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestLatestNoticeWins(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 4, 0, 0, 0, 123456000, time.UTC)
+	newer := Notice{UID: "owner", Revision: now, Generation: 1, MemoToken: "token", Refused: true}
+	older := Notice{UID: "owner", Revision: now.Add(-time.Microsecond), Generation: 1}
+	for _, notice := range []Notice{newer, older, newer} {
+		if err := store.Apply(t.Context(), notice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refused bool
+	var token string
+	err := store.pool.QueryRow(t.Context(),
+		"SELECT refused,memo_token FROM session_owner_privacy WHERE uid=$1", "owner").Scan(&refused, &token)
+	if err != nil || !refused || token != "token" {
+		t.Fatalf("latest policy lost: refused=%v token=%q err=%v", refused, token, err)
+	}
+}

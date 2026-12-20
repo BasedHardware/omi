@@ -17,6 +17,7 @@ from config.firestore_read_levers import lever_enabled
 from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
+from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
     BatchPrivacyBlocked,
@@ -131,6 +132,11 @@ def has_receipts(uid, cid, *, firestore_client=None):
     return bool(row.get('record_wal_handoff_present'))
 
 
+def python_owns_wal(view, uid):
+    """Recheck the pin at commit in case an ambient upload enrolled this owner during proof."""
+    return read_pin(view.get('owners', privacy_owner_key(uid))).engine == 'python'
+
+
 def begin(client, namespace, uid, cid, files, source, device):
     """A scoped fence independent of RECORD_TOKEN_LEASE_MODE (including off)."""
     job_id = bundle_id(uid, cid, files)
@@ -223,6 +229,8 @@ def commit(client, namespace, fence, receipts):
         current = ref.get(transaction=tx).to_dict() or {}
         if current.get('state') == 'accepted':
             return current
+        if not python_owns_wal(FirestoreTransaction(client, namespace, tx), uid):
+            raise HandoffConflict('sync owner changed before WAL commit')
         if row.get(SETTLED_FIELD) is True:
             raise HandoffConflict('duplicate settlement owns the record')
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
@@ -426,6 +434,41 @@ def status(receipt):
         'lane': 'backfill',
         'reason_code': PENDING_REASON,
     }
+
+
+def accepted_bundle(view, uid, cid, files, generation, revision, source, device):
+    """Only a whole, previously committed manifest can answer a replay under a Go pin."""
+    job = bundle_id(uid, cid, files)
+    bundle = view.get('intakes', job)
+    entries = bundle.get('files') or []
+    if (
+        bundle.get('state') != 'accepted'
+        or bundle.get('kind') != BUNDLE_KIND
+        or bundle.get('schema') != SCHEMA
+        or bundle.get('version') != VERSION
+        or bundle.get('job_id') != job
+        or bundle.get('owner_id') != uid
+        or bundle.get('conversation_id') != cid
+        or bundle.get('source') != source
+        or bundle.get('client_device_id') != device
+        or bundle.get('privacy_generation') != generation
+        or not 0 < bundle.get('upload_revision', 0) <= revision
+        or len(entries) != len(files)
+    ):
+        return None
+    for entry, original in zip(entries, files):
+        file_id = file_identity(uid, cid, generation, original)
+        receipt = entry.get('receipt') or {}
+        if (
+            entry.get('file_id') != file_id
+            or receipt.get('file_id') != file_id
+            or not receipt.get('generation')
+            or not receipt.get('crc32c')
+            or any(receipt.get(key) != original[key] for key in ('name', 'sha256', 'size'))
+            or view.get('intakes', 'wal_file_' + file_id).get('receipt') != receipt
+        ):
+            return None
+    return status(bundle)
 
 
 def read_status(client, namespace, uid, job_id, *, poll: bool = False):

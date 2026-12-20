@@ -35,6 +35,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from database.operator_firestore import operator_firestore_database
 
 _WORD_RE = re.compile(r'[^\W_]+', re.UNICODE)
 
@@ -295,7 +296,7 @@ def load_firestore_conversations(
             raise ValueError('Firestore mode requires --uid or --email')
         resolved_uid = firebase_auth.get_user_by_email(email).uid
 
-    client = firestore.Client(project=project_id)
+    client = firestore.Client(project=project_id, database=operator_firestore_database(project_id))
     query = (
         client.collection('users')
         .document(resolved_uid)

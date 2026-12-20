@@ -20,12 +20,20 @@ String walIndexJournalPath(String indexPath) => path.join(path.dirname(indexPath
 /// Detects a main index changed by another writer (accidental, not adversarial)
 /// in ~1% of the time a SHA-256 of the same tens of megabytes takes.
 int _chunkHash(Uint8List bytes) {
-  final words = ByteData.sublistView(bytes);
   var h = 0xcbf29ce484222325 ^ bytes.length;
   final aligned = bytes.length & ~7;
-  for (var i = 0; i < aligned; i += 8) {
-    h = (h ^ words.getUint64(i, Endian.little)) * 0x100000001b3;
-    h ^= h >>> 29;
+  if (Endian.host == Endian.little && (bytes.offsetInBytes & 7) == 0) {
+    final words = Uint64List.view(bytes.buffer, bytes.offsetInBytes, aligned >> 3);
+    for (var i = 0; i < words.length; i++) {
+      h = (h ^ words[i]) * 0x100000001b3;
+      h ^= h >>> 29;
+    }
+  } else {
+    final words = ByteData.sublistView(bytes);
+    for (var i = 0; i < aligned; i += 8) {
+      h = (h ^ words.getUint64(i, Endian.little)) * 0x100000001b3;
+      h ^= h >>> 29;
+    }
   }
   for (var i = aligned; i < bytes.length; i++) {
     h = (h ^ bytes[i]) * 0x100000001b3;
@@ -35,7 +43,11 @@ int _chunkHash(Uint8List bytes) {
 
 const walSnapshotChunkBytes = 256 * 1024;
 
-int addWalSnapshotChunk(int previous, Uint8List bytes) => (previous ^ _chunkHash(bytes)) * 0x100000001b3;
+int walSnapshotChunkHash(Uint8List bytes) => _chunkHash(bytes);
+
+int combineWalSnapshotChunkHash(int previous, int chunkHash) => (previous ^ chunkHash) * 0x100000001b3;
+
+int addWalSnapshotChunk(int previous, Uint8List bytes) => combineWalSnapshotChunkHash(previous, _chunkHash(bytes));
 
 int walSnapshotFingerprint(Uint8List bytes, [int hash = 0]) {
   for (var at = 0; at < bytes.length; at += walSnapshotChunkBytes) {

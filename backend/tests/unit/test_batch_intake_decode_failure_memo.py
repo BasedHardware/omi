@@ -18,6 +18,7 @@ from prometheus_client import REGISTRY
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache as cache
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import capture_decode, intake
 from utils.sync import files as sync_files
 from utils.sync.legacy_dark import LegacySyncMode
@@ -126,7 +127,7 @@ def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
         raise failure['error']
         yield  # pragma: no cover
 
-    monkeypatch.setattr(intake, 'decode_units', decode)
+    monkeypatch.setattr(intake_support, 'decode_units', decode)
 
     real_sample_paths = intake._private_sample_paths
 
@@ -364,7 +365,7 @@ async def test_real_wal_decoder_failure_answers_the_terminal_refusal(world, monk
     # every-frame custody check. Neither salvages a prefix (a 202 would let the
     # phone drop the undecodable tail), and both now refuse the one recording
     # terminally instead of holding the phone's queue on a retryable 503.
-    monkeypatch.setattr(intake, 'decode_units', capture_decode.decode_units)
+    monkeypatch.setattr(intake_support, 'decode_units', capture_decode.decode_units)
     monkeypatch.setattr(_FailingOpusDecoder, 'good', good_frames)
     monkeypatch.setattr(sync_files, '_get_opus_decoder_class', lambda: _FailingOpusDecoder)
     path = _opus_upload(world.tmp_path, frames=10)

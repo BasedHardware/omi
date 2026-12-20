@@ -2,9 +2,9 @@
 
 No Firestore, model clients, or clock: ``database/conversation_finalization_jobs``
 evaluates these inside its outbox transaction, so nothing here may touch those.
-The one project import, ``home_titles.is_fallback_title``, is pure policy with
-no side effects. Firestore document dicts and ``Structured`` models go through
-the same definitions so admission and verification cannot drift.
+Project imports supply pure policy predicates. Firestore document dicts and
+``Structured`` models go through the same definitions so admission and
+verification cannot drift.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from config import server_batch
+from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.conversations.home_titles import is_fallback_title
 
 RECOVERY_MAX_AUDIO_FILE_IDS = 256
@@ -228,6 +230,38 @@ def recovery_audio_file_ids(conversation: Mapping[str, Any]) -> list[str] | None
     if not all(isinstance(entry, Mapping) and entry.get('id') for entry in audio_files):
         return None
     return sorted(str(entry['id']) for entry in audio_files)
+
+
+def native_preview_capture_authorized(capture: Mapping[str, Any]) -> bool:
+    """A previously admitted, private native preview may still owe a transcript."""
+    return (
+        capture.get('record_lane_owner') == 'batch_live_v1'
+        and not server_batch.owned(capture)
+        and capture.get('private_cloud_sync_enabled') is True
+        and capture.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
+        and not is_relevance_discarded(capture)
+        and not any(capture.get(key) for key in ('deleted', 'is_locked', 'uses_custom_stt', 'sync_merged_into'))
+    )
+
+
+def sealed_native_capture_owes_transcript(capture: Mapping[str, Any]) -> bool:
+    """Require the producer's full upload seal and a durable audio reference."""
+    return (
+        native_preview_capture_authorized(capture)
+        and capture.get('record_audio_closed') is True
+        and not any(
+            capture.get(key)
+            for key in (
+                'deferred',
+                'record_audio_partial',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_projection_revision',
+                'has_photos',
+            )
+        )
+        and bool(recovery_audio_file_ids(capture))
+    )
 
 
 class RecoveryStructureUnavailableError(RuntimeError):

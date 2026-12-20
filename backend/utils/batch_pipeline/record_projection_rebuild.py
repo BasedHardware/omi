@@ -38,11 +38,19 @@ def projection_owner_gone(uid: str, conversation_id: str) -> bool:
     return not doc.exists
 
 
+class RawProjectionInvalid(ValueError):
+    """Strict validation refused retained raw audio for playback projection."""
+
+
 def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False):
     if not audio_archive.admitted(uid, 'READ'):
         return chunks
     if validate_raw:
-        raw = validated_uncovered_packs(storage.get_private_cloud_sync_bucket(), uid, cid, chunks)
+        bucket = storage.get_private_cloud_sync_bucket()
+        try:
+            raw = validated_uncovered_packs(bucket, uid, cid, chunks)
+        except ValueError as error:
+            raise RawProjectionInvalid('strict raw playback validation failed') from error
         if diagnostics is not None:
             diagnostics['samples'] = sum(item['span']['samples'] for item in raw)
         return sorted([*chunks, *raw], key=lambda chunk: chunk['timestamp'])
@@ -194,7 +202,7 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
 
     for attempt in range(attempts):
         try:
-            v3_triggers.changed(uid, cid, wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
+            v3_triggers.changed(uid, cid, source='playback_rebuild', wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
             return
         except Exception:
             if attempt + 1 == attempts:

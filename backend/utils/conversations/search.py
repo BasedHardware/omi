@@ -10,7 +10,8 @@ from uuid import UUID
 import typesense
 
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
-from utils.other.list_budget import ListReadBudget
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
@@ -201,6 +202,31 @@ def _get_typesense_client() -> Any:
     return _typesense_client
 
 
+def _get_typesense_search_client(read_budget: ListReadBudget) -> Any:
+    """Build a read-only client whose one request fits the caller's remaining budget.
+
+    Writes keep using ``_get_typesense_client`` and its SDK retry defaults. The
+    Typesense SDK also sleeps after its last failed attempt, so the interactive
+    reader explicitly sets both retries and retry delay to zero.
+    """
+    timeout_seconds = min(_typesense_connection_timeout_seconds(), read_budget.rpc_timeout())
+    return typesense.Client(
+        {
+            'nodes': [
+                {
+                    'host': os.getenv('TYPESENSE_HOST'),
+                    'port': os.getenv('TYPESENSE_HOST_PORT'),
+                    'protocol': os.getenv('TYPESENSE_PROTOCOL', 'https'),
+                }
+            ],
+            'api_key': os.getenv('TYPESENSE_API_KEY'),
+            'connection_timeout_seconds': timeout_seconds,
+            'num_retries': 0,
+            'retry_interval_seconds': 0,
+        }
+    )
+
+
 def _lazy_getattr(target: Any, name: str) -> Any:
     # Dunders stay unresolved so introspection (copy, pickle, mock) cannot
     # construct a real client and defeat the laziness this shim exists for.
@@ -306,6 +332,8 @@ def browse_conversations_by_speaker(
             rows = list(islice(iterator, request_size))
             scanned += len(rows)
             for row in rows:
+                if is_pre_pairing_quarantined(row):
+                    continue
                 if row.get('discarded') and not include_discarded:
                     continue
                 if not conversation_matches_speaker(row, speaker_id):
@@ -350,6 +378,7 @@ def search_conversations(
     speaker_id: Optional[str] = None,
     *,
     include_locked: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> Dict[str, Any]:
     # page/per_page arrive from SearchRequest where both are Optional and unbounded, so None, 0,
     # negative, or a huge value would otherwise TypeError here (len(...) >= per_page / page + 1) or trip
@@ -395,14 +424,17 @@ def search_conversations(
             'page': page,
         }
 
+        search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
         results: Dict[str, Any] = cast(
             Dict[str, Any],
-            client.collections['conversations'].documents.search(search_parameters),
+            search_client.collections['conversations'].documents.search(search_parameters),
         )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
         memories: List[Dict[str, Any]] = []
         hits = results.get('hits', [])
         for item in hits:
             doc: Dict[str, Any] = item.get('document', {})
+            if is_pre_pairing_quarantined(doc):
+                continue
             # Exclude locked conversations entirely to prevent inference leaks
             if doc.get('is_locked', False) and not include_locked:
                 continue
@@ -432,14 +464,12 @@ def search_conversations(
             'current_page': page,
             'per_page': per_page,
         }
+    except ListReadBudgetExhausted as e:
+        raise ConversationSearchUnavailableError('Typesense search temporarily unavailable') from e
     except Exception as e:
         if _is_typesense_transient_error(e):
-            logger.warning(
-                "search_conversations upstream timeout/unavailable uid=%s query_len=%s: %s",
-                uid,
-                len(query or ''),
-                e,
-            )
+            # The HTTP route emits its single structured 503 attribution line.
+            logger.debug('search_conversations upstream timeout/unavailable')
             raise ConversationSearchUnavailableError('Typesense search temporarily unavailable') from e
         logger.error(
             "search_conversations unexpected error uid=%s query_len=%s: %s",

@@ -1508,7 +1508,7 @@ def test_full_multi_unit_completion_consumes_late_v3_finish_once(monkeypatch, ma
     assert db.rows[ledger_path]['status'] == 'completed'
     if marker_mode == 'on':
         assert db.rows[path]['v3_manual_end'] and db.rows[path]['v3_pending']
-        enqueue.assert_called_once_with(uid, manual_end_id=cid)
+        enqueue.assert_called_once_with(uid, source='manual_end', manual_end_id=cid)
     else:
         assert db.rows[path]['v3_manual_end_requested'] and 'v3_manual_end' not in db.rows[path]
         enqueue.assert_not_called()

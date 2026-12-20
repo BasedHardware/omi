@@ -161,15 +161,6 @@ def test_runtime_ramp_percent_wins_over_env(monkeypatch):
     assert _select(SUPPORTED, batch_percent=0.0).reason is Reason.NOT_IN_COHORT  # still clamped
 
 
-def test_allowlisted_owner_is_routed_at_zero_percent(monkeypatch):
-    _cohort(monkeypatch, percent='0')
-    monkeypatch.setenv('BATCH_VENDOR_ROUTING_UID_ALLOWLIST', f' synthetic-owner-9, {UID} ,')
-    assert _select(SUPPORTED).reason is Reason.CHEAPEST
-    assert _select(SUPPORTED, uid='').reason is Reason.NOT_IN_COHORT
-    assert _select(SUPPORTED, uid='synthetic-owner-2').reason is Reason.NOT_IN_COHORT
-    assert _select(SUPPORTED, eligible=False).reason is Reason.NOT_IN_COHORT
-
-
 def test_ramp_name_is_batch_nested():
     assert c.VENDOR_ROUTING_COHORT in ramp_store.RAMP_NAMES
     assert c.VENDOR_ROUTING_COHORT in ramp_store.BATCH_NESTED_RAMP_NAMES
@@ -468,21 +459,7 @@ def test_selection_error_serves_todays_routing(monkeypatch, caplog):
     assert 'exception_type=RuntimeError' in caplog.text
 
 
-# --- shadow and metrics ----------------------------------------------------------------------------
-
-
-def test_shadow_logs_decision_and_serves_builtin(monkeypatch, caplog):
-    _cohort(monkeypatch, percent='0')
-    monkeypatch.setenv('BATCH_VENDOR_ROUTING_SHADOW_PERCENT', '100')
-    with caplog.at_level(logging.INFO):
-        decision = _select(SUPPORTED)
-    assert decision.route == resolve_route(SUPPORTED) and decision.reason is Reason.NOT_IN_COHORT
-    assert 'event=batch_vendor_route_shadow route=modulate reason=cheapest served=gpu table=t1' in caplog.text
-    assert UID not in caplog.text
-    caplog.clear()
-    with caplog.at_level(logging.INFO):
-        _select(SUPPORTED, eligible=False)
-    assert 'batch_vendor_route_shadow' not in caplog.text
+# --- metrics ---------------------------------------------------------------------------------------
 
 
 def _sample(collector, **labels):

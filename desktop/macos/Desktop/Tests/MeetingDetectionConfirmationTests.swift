@@ -290,7 +290,7 @@ final class MeetingDetectionConfirmationTests: XCTestCase {
       Set(evidence.properties.keys),
       [
         "platform", "bundle_ids", "browser_title_matched", "browser_titles_readable", "process_input_api_available",
-        "recording_mode", "confirmation_seconds",
+        "recording_mode", "confirmation_seconds", "calendar_screen_matched",
       ])
     XCTAssertFalse(String(describing: evidence.properties).contains("abc-defg-hij"))
   }

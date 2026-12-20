@@ -252,7 +252,7 @@ func TestAdmissionIDsAreValidatedPerSideWithoutCrossEngineComparison(t *testing.
 	for _, diff := range diffs {
 		if diff.Path == "/conversation/finalization_job_id" {
 			if diff.Reason != "" {
-				t.Fatalf("finalization_job_id remains a go_gap pending the status-route fix: %v", diff)
+				t.Fatalf("distinct admitted job IDs lack the completed folded-status guard: %v", diff)
 			}
 			finalizationJobUnexplained = true
 			continue

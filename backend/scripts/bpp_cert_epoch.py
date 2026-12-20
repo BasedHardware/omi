@@ -48,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database, resolve_operator_project
 from database import batch_privacy_cert as cert
 from database.batch_privacy_cert import EPOCH_COLLECTION, EPOCH_DOCUMENT
 
@@ -679,9 +680,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument('--converge-timeout', type=float, default=600.0)
     args = parser.parse_args(argv)
-    client = firestore.Client(project=args.project)
+    project = resolve_operator_project(args.project)
+    client = firestore.Client(project=project, database=operator_firestore_database(project))
     fleet = GcpFleet(
-        args.project or client.project,
+        project or client.project,
         args.region,
         participating_services(),
         args.namespace,

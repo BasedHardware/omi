@@ -14,10 +14,13 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    get_app_reviews_from_db,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
-    get_public_approved_apps_db,
+    get_public_approved_apps_cached_db,
+    invalidate_public_approved_apps_cache,
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
@@ -39,6 +42,7 @@ from database.apps import (
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
+    is_listable_popular_app,
 )
 from database.auth import get_user_name
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -49,7 +53,9 @@ from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
-    get_app_reviews,
+    get_app_reviews_or_none,
+    get_apps_reviews_or_none,
+    fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
     set_app_usage_history_cache,
@@ -57,7 +63,6 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_apps_reviews,
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
@@ -69,6 +74,7 @@ from database.redis_db import (
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
@@ -400,7 +406,8 @@ def get_popular_apps() -> List[App]:
         usable_apps = [
             app
             for app in _records_with_ids(popular_apps)
-            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+            # Cached entries predate later visibility changes, so recheck them here.
+            if is_listable_popular_app(app) and app.get('approved')
         ]
 
         # Process apps (add installs, reviews, ratings)
@@ -438,28 +445,13 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
-    cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     # Cache tester flag per user (30s TTL) to avoid Firestore lookup every 1s (#5439 sub-task 3)
     tester = memory_cache.get_or_fetch(f"is_tester:{uid}", lambda: is_tester(uid), ttl=30)
 
-    def fetch_public_approved() -> List[Dict[str, Any]]:
-        """Fetch from Redis or DB (called only once with singleflight)."""
-        if cached := get_generic_cache(cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
-        logger.info('get_public_approved_apps_data from db')
-        data = get_public_approved_apps_db()
-        # Reduce cache size by excluding large fields
-        reduced_data = [App.reduce_dict(app) for app in data]
-        set_generic_cache(cache_key, reduced_data, 60 * 10)  # 10 minutes cached
-        return reduced_data
-
-    # Singleflight: only ONE request fetches, others wait
-    public_approved_data: List[Dict[str, Any]] = (
-        cast(List[Dict[str, Any]], memory_cache.get_or_fetch(cache_key, fetch_public_approved, ttl=30)) or []
-    )
+    # Shared process copy of the catalog; records are copied below before any per-user field is set.
+    public_approved_data: List[Dict[str, Any]] = get_public_approved_apps_cached_db()
 
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
@@ -558,8 +550,8 @@ def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     return not app['private'] or bool(uid and is_tester(uid))
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_cache_by_id(app_id)
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    app = None if fresh else get_app_cache_by_id(app_id)
     from_cache = bool(app)
     if from_cache:
         logger.info('get_app_cache_by_id from cache')
@@ -568,7 +560,7 @@ def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | No
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    if not from_cache:
+    if not fresh and not from_cache:
         set_app_cache_by_id(app_id, app)
     return app
 
@@ -610,38 +602,21 @@ def get_private_apps(uid: str) -> List[Dict[str, Any]]:
 
 def invalidate_approved_apps_cache() -> None:
     """Invalidate the approved apps cache across all backend instances (local memory, Redis, and pub/sub)."""
-    memory_cache = get_memory_cache()
-    pubsub_manager = get_pubsub_manager()
-    cache_keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))]
-    for key in cache_keys:
-        memory_cache.delete(key)
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
-    pubsub_manager.publish_invalidation(cache_keys)
+    invalidate_public_approved_apps_cache()
 
 
 def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
     # Use separate cache keys for with/without reviews
     cache_key = f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={int(include_reviews)}'
-    redis_cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
-        """Fetch from Redis/DB and process apps (called only once with singleflight)."""
-        # Check Redis cache
-        all_apps: List[Dict[str, Any]]
-        if cached_apps := get_generic_cache(redis_cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
-        else:
-            # Database query
-            logger.info('get_public_approved_apps_data from db')
-            all_apps = get_public_approved_apps_db()
-            # Reduce cache size by excluding large fields
-            reduced_apps = [App.reduce_dict(app) for app in all_apps]
-            set_generic_cache(redis_cache_key, reduced_apps, 60 * 10)  # 10 minutes cached
-            all_apps = reduced_apps
+        """Build the listing from the shared catalog (called only once with singleflight).
 
-        usable_apps = _records_with_ids(all_apps)
+        The catalog itself stays cached for minutes; this view keeps a 30s TTL so installs and
+        ratings stay as fresh as before.
+        """
+        usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
 
         # Process apps (add installs, reviews, etc.)
         app_ids = [app['id'] for app in usable_apps]
@@ -652,7 +627,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         for app in usable_apps:
             if app.get('disabled'):
                 continue
-            app_dict = app
+            app_dict = dict(app)  # the catalog records are shared; never annotate them in place
             app_dict['installs'] = apps_installs.get(app['id'], 0)
             if include_reviews:
                 reviews = apps_reviews.get(app['id'], {})
@@ -680,8 +655,35 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
     if 'score' in review:
         review['score'] = _clamp_review_score(review['score'])
     set_app_review_in_db(app_id, uid, review)
-    set_app_review_cache(app_id, uid, review)
+    if not set_app_review_cache(app_id, uid, review):
+        # No cached set to merge into: rebuild it from Firestore, which already holds this row.
+        # Another writer may fill it first; then merge into theirs.
+        if not fill_app_reviews_cache(app_id, get_app_reviews_from_db(app_id)):
+            set_app_review_cache(app_id, uid, review)
     return {'status': 'ok'}
+
+
+# Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
+# is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
+# as {} too, so catalog builds do not re-read every review-less app.
+def _load_app_reviews(app_id: str) -> Dict[str, Any]:
+    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+    fill_app_reviews_cache(app_id, reviews)
+    return reviews
+
+
+def get_app_reviews(app_id: str) -> Dict[str, Any]:
+    cached = get_app_reviews_or_none(app_id)
+    return cached if cached is not None else _load_app_reviews(app_id)
+
+
+def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
+    cached = get_apps_reviews_or_none(app_ids)
+    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+
+
+def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
+    return get_app_reviews(app_id).get(uid, {})
 
 
 def get_app_usage_count(app_id: str) -> int:
@@ -953,7 +955,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
@@ -1099,7 +1101,7 @@ async def update_persona_prompt(persona: Dict[str, Any]):
 
     condensed_tweets = None
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [tweet.text for tweet in timeline.timeline]
@@ -1176,10 +1178,21 @@ Use these facts, conversations and tweets to shape your personality. Responses s
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
 
 
-def increment_username(username: str) -> str:
+def _username_taken(username: str) -> bool:
     if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
+
+
+def increment_username(username: str) -> str:
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:

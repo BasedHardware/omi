@@ -90,6 +90,41 @@ CLAIMS: tuple[Claim, ...] = (
         code_anchor="failed_test_paths+=(",
         reason="the runner accumulates every failing file instead of halting at the first.",
     ),
+    Claim(
+        doc="backend/AGENTS.md",
+        doc_anchor="Don't change `httpx.Timeout(30.0, connect=2.0)`",
+        code="backend/utils/http_client.py",
+        code_anchor="httpx.Timeout(30.0, connect=2.0)",
+        reason="partner webhooks depend on the 30 s window the guide forbids changing.",
+    ),
+    Claim(
+        doc="backend/AGENTS.md",
+        doc_anchor="`_pcm16_`/`_pcm8_` → PCM decoder",
+        code="backend/utils/sync/files.py",
+        code_anchor="'_pcm16_' in filename or '_pcm8_' in filename",
+        reason="sync WAL decoding routes on the filename codec token; a silent codec change returns garbage audio with HTTP 200.",
+    ),
+    Claim(
+        doc="backend/AGENTS.md",
+        doc_anchor="**Python 3.11 only**",
+        code="backend/.python-version",
+        code_anchor="3.11.",
+        reason="the guide forbids 3.12+ syntax because the image runs 3.11.",
+    ),
+    Claim(
+        doc="backend/AGENTS.md",
+        doc_anchor="Python files listed in `backend-go/docs/port-map.yaml` are mirrored",
+        code=".github/scripts/go_port_tasks.py",
+        code_anchor='/ "backend-go/docs/port-map.yaml"',
+        reason="the guide promises that port-map files drive the Go replay and post-merge port tasks.",
+    ),
+    Claim(
+        doc="desktop/macos/AGENTS.md",
+        doc_anchor='The deployment floor is `.macOS("14.0")`',
+        code="desktop/macos/Desktop/Package.swift",
+        code_anchor='.macOS("14.0")',
+        reason="every availability rule in the guide is relative to this floor.",
+    ),
 )
 # Deliberately no claim binding a doc to another doc. An anchor satisfied by
 # prose proves only that someone still writes the words, which is the failure

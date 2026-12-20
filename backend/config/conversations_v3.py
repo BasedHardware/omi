@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
@@ -72,6 +73,30 @@ def bounded_pending_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
 
 
+WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+WAKE_COALESCE_PASSES = 'passes'
+
+
+def wake_coalesce_enabled() -> bool:
+    """C1 owed-write names require ``on``. All modes keep the independent live-text follow-up."""
+    if _wake_coalesce_passes():
+        return False
+    return default_off(WAKE_COALESCE_ENV)
+
+
+def _wake_coalesce_passes() -> bool:
+    passes = os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES
+    if passes:
+        record_evaluation(WAKE_COALESCE_ENV, True)  # default_off never sees this value
+    return passes
+
+
+def pass_wakes_coalesced() -> bool:
+    """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
+    leaves C1 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
+    return _wake_coalesce_passes() or wake_coalesce_enabled()
+
+
 def commit_lease_renewal_enabled() -> bool:
     """Default on: a multi-batch projection commit renews the pass's lease before each later batch."""
     return default_on('CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL')
@@ -84,6 +109,10 @@ def transcript_size_cap_enabled() -> bool:
 def multipart_backfill_bound(row: dict) -> bool:
     """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
     return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
+def conversation_headroom_enabled() -> bool:
+    return default_off('CONVERSATION_HEADROOM_WRITES')
 
 
 def multipart_transcript_write_enabled(uid: str) -> bool:
@@ -112,6 +141,18 @@ def size_quarantine_filters() -> bool:
     """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
     CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""
     return size_quarantine_enabled() and bounded_pending_enabled()
+
+
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
 
 
 def finish_no_pointer_enabled() -> bool:
@@ -200,6 +241,13 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
+def pending_capture_hold_enabled() -> bool:
+    """Default on. An automatic stretch does not lock while a capture beside it still owes its transcript
+    (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
+    plain lock delay."""
+    return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
@@ -218,10 +266,132 @@ def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bo
 SETTLE_OLDER_OWNERS_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS'
 
 
+# Surgical pipeline quality (ruling: R-20261026-02). Each is a kill switch: on unless set to a false word, read
+# per call, so an env edit reverts its surface on the next pass with no deploy.
+SURGICAL_COHESION_ENV = 'CONVERSATIONS_V3_SURGICAL_COHESION'
+SETTLE_OLDER_DEFAULT_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT'
+R20261026_02_GATE_ENV = 'CONVERSATIONS_R20261026_02_V3_GATE'
+QUALITY_GUARDS_ENV = 'CONVERSATIONS_V3_QUALITY_GUARDS'
+DAILY_SYNTHESIS_ENV = 'CONVERSATIONS_DAILY_SYNTHESIS_V2'
+
+
+def surgical_cohesion_enabled() -> bool:
+    """One wear stretch is one card (outline rule, sit-down join across people, no forced word floor) and the
+    outline reads clock times in the owner's capture timezone."""
+    return default_on(SURGICAL_COHESION_ENV)
+
+
+def r20261026_02_gate_enabled() -> bool:
+    """Hidden, media, background, bystander and noise cards stay out of every life-graph consumer."""
+    return default_on(R20261026_02_GATE_ENV)
+
+
+def quality_guards_enabled() -> bool:
+    """Zero-owner memory/task guard, non-owner repeat collapse and write-time hollow/fragment Home hide."""
+    return default_on(QUALITY_GUARDS_ENV)
+
+
+# SCA-6050, both read per call. The instant_live_text follow-up of a refused write-driven wake reads the owner's
+# listen presence and counts it (omi_conversations_v3_late_follow_up_presence_total). Measurement is a kill
+# switch (on unless off). Suppression is opt-in (off unless on): on, no follow-up is enqueued while every live
+# listen session of the owner reports its transcript hidden; it needs the measurement on.
+LATE_FOLLOW_UP_PRESENCE_READ_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_READ'
+LATE_FOLLOW_UP_PRESENCE_SKIP_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP'
+
+
+def late_follow_up_presence_read_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_PRESENCE_READ_ENV)
+
+
+def late_follow_up_presence_skip_enabled() -> bool:
+    return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
+
+
+# SCA-6050 (Margin 50). A hidden owner's relaxed follow-up is due at the start of the next minute, when that minute's
+# first write (or the builder's own continuation, due at least a minute after its pass) creates the minute's ordinary
+# task (``<prefix>-<minute>``). Both passes ran, about a second apart, and the second mostly re-read what the first
+# had just grouped. On, the follow-up takes that
+# minute's ordinary name, so the next write joins it (refused name, its own follow-up as before) instead of
+# buying a second pass. Same due second, queue, route and payload as the ``-late-`` follow-up it replaces. Kill
+# switch: on unless off; read per call. Off restores the ``<task>-late-<second>`` name.
+LATE_FOLLOW_UP_MINUTE_NAME_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_MINUTE_NAME'
+
+
+def late_follow_up_minute_name_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_MINUTE_NAME_ENV)
+
+
+# Margin 50 W2D. The instant_live_text follow-up is due at the end of a 15 s slot (triggers.FOLLOW_UP_SLOT_SECONDS),
+# so sustained speech buys up to four extra builder passes a minute. When every live listen session of the owner
+# reports its transcript hidden (the presence read above answers ``hidden``) nobody can see that text sooner, and
+# the follow-up is due at the end of a 60 s slot instead: one per minute, never skipped. Every other answer (visible,
+# unknown, stale, no_entry, error, unconfigured, measurement off) keeps the 15 s slot. Kill switch: on unless off;
+# read per call. Off restores the 15 s slot for every owner.
+LATE_CADENCE_RELAX_ENV = 'CONVERSATIONS_V3_LATE_CADENCE_RELAX'
+
+
+def late_cadence_relax_enabled() -> bool:
+    return default_on(LATE_CADENCE_RELAX_ENV)
+
+
+# Margin 50 row #20. A conversation the builder creates stores ``has_photos: False``, like every other create path
+# (database.conversations). Without the marker each later get_conversation runs an empty photos subcollection query
+# (database.helpers.with_photos), one billed read per conversation read. Photos are only ever added to an existing
+# conversation, by a transaction that sets the marker True. Kill switch: on unless off; read per commit. Off stores
+# new rows without the marker, as before.
+NEW_ROW_PHOTO_MARKER_ENV = 'CONVERSATIONS_V3_NEW_ROW_PHOTO_MARKER'
+
+
+def new_row_photo_marker_enabled() -> bool:
+    return default_on(NEW_ROW_PHOTO_MARKER_ENV)
+
+
+def daily_synthesis_enabled() -> bool:
+    """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
+    return default_on(DAILY_SYNTHESIS_ENV)
+
+
+# Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
+JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
+FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
+
+
+def junk_loop_guards_enabled() -> bool:
+    """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
+    only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
+    return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def stale_overview_reset_enabled() -> bool:
+    """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
+    return default_on(STALE_OVERVIEW_RESET_ENV)
+
+
+def followups_skip_dictation_enabled() -> bool:
+    """Voice-work cards (dictation to an agent or software) get no "Follow-ups mentioned" notes section."""
+    return default_on(FOLLOWUPS_SKIP_DICTATION_ENV)
+
+
+OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
+MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
+
+
+def owner_perspective_guard_enabled() -> bool:
+    return default_on(OWNER_PERSPECTIVE_GUARD_ENV)
+
+
+def memory_hygiene_enabled() -> bool:
+    return default_on(MEMORY_HYGIENE_ENV)
+
+
 def settle_older_owner(uid) -> bool:
     """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
-    off-page sibling lookup and its settlement wakes. Default empty: off, and every pass is main's. Owner tags
+    off-page sibling lookup and its settlement wakes. On for every owner while
+    ``CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT`` is on (default); off restores the allowlist: owner tags
     (sha256(uid)[:12]) or ``*``, read per pass, so an env edit applies on the next one."""
+    if bool(uid) and default_on(SETTLE_OLDER_DEFAULT_ENV):
+        return True
     listed = {tag.strip().lower() for tag in os.getenv(SETTLE_OLDER_OWNERS_ENV, '').split(',')}
     listed.discard('')
     return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
@@ -275,6 +445,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

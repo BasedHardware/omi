@@ -49,7 +49,7 @@ def retain(uid, cid, row, paths):
         return
     start, finish = window
     client = gap.create_storage_client()
-    chunks = list_audio_chunks(uid, cid, max_count=MAX_SOURCES, require_archive=True)
+    chunks = list_audio_chunks(uid, cid, max_count=MAX_SOURCES, require_archive=True, source_metadata=True)
     iterator = retained_record_units(uid, cid, chunks, client, encryption.derive_key(uid), partial=True)
     coverage = []
     try:

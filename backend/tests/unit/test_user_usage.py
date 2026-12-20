@@ -320,7 +320,14 @@ class _HourlyQuery:
 
     def stream(self):
         def _match(doc):
-            return all(doc.get(f.field_path) == f.value for f in self._filters)
+            for f in self._filters:
+                value = doc.get(f.field_path)
+                if f.op_string == '>=':
+                    if value < f.value:
+                        return False
+                elif f.op_string != '==' or value != f.value:
+                    return False
+            return True
 
         return iter([_Snap(d) for d in self._docs if _match(d)])
 
@@ -704,3 +711,41 @@ def test_mixed_document_attributes_only_the_unaccounted_residual(mock_db):
     assert by_plan["operator"]["questions"] == 2
     assert by_plan["_unattributed"]["questions"] == 3, "only the 3 unaccounted questions"
     assert sum(r["questions"] for r in by_plan.values()) == usage["questions"] == 5
+
+
+def test_tokyo_year_shows_closed_month_idle_work_without_spending_december_allowance(mock_db, monkeypatch):
+    import pytz
+    from database.batch_pipeline_projection_usage import usage_stamp
+
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    stamp = usage_stamp(now, '2026-11')
+
+    def hourly(at, seconds):
+        return dict(
+            year=at.year,
+            month=at.month,
+            day=at.day,
+            hour=at.hour,
+            id=at.strftime('%Y-%m-%d-%H'),
+            transcription_seconds=seconds,
+        )
+
+    docs = [hourly(now, 120)]
+    _setup_hourly_docs(mock_db, docs)
+    monkeypatch.setattr(user_usage.monthly_usage_totals, 'read_monthly_totals', lambda *a, **k: None)
+
+    def meter(month):
+        return user_usage.get_monthly_usage_stats_since.__wrapped__(
+            'u', month, datetime(2026, 1, 1, tzinfo=timezone.utc)
+        )['transcription_seconds']
+
+    def local_december():
+        _, history = user_usage._local_period_usage('u', now, pytz.timezone('Asia/Tokyo'), 'yearly')
+        return next(row['transcription_seconds'] for row in history if row['date'] == '2026-12-01')
+
+    assert meter(now) == local_december() == 120
+    docs.append(hourly(stamp, 600))
+    assert stamp.strftime('%Y-%m-%d %H') == '2026-11-30 23'
+    assert meter(stamp) == 600
+    assert meter(now) == 120
+    assert local_december() == 720

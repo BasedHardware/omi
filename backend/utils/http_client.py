@@ -177,7 +177,13 @@ async def safe_request_targets_async(url: str) -> list[tuple[str, dict]]:
 
 
 async def pinned_request(
-    client: httpx.AsyncClient, method: str, url: str, *, headers: dict | None = None, **kwargs
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    headers: dict | None = None,
+    headers_for_attempt: Callable[[], dict] | None = None,
+    **kwargs,
 ) -> httpx.Response:
     """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
 
@@ -192,7 +198,7 @@ async def pinned_request(
             return await client.request(
                 method,
                 pinned_url,
-                headers={**(headers or {}), **pin['headers']},
+                headers={**(headers or {}), **(headers_for_attempt() if headers_for_attempt else {}), **pin['headers']},
                 extensions=pin['extensions'],
                 follow_redirects=False,
                 **kwargs,

@@ -3,7 +3,8 @@
 Production GMP exports each application metric through exactly one of two
 PodMonitoring resources. The existing job retains 15s collection for privacy,
 audio custody/compression guards, record-token guards, freshness timestamps,
-WebSocket HPA gauges, and application metrics read by GMP paging rules. Its
+WebSocket HPA gauges, Pusher's HTTP rollout guard, and application metrics read
+by GMP paging rules. Its
 `-bulk` companion exports the complement at 120s. Development retains its single
 15s scrape. Neither application pods nor the local Prometheus configuration
 change. No family, histogram bucket, or application label is removed.
@@ -16,6 +17,60 @@ queries for other families must include the `-bulk` job. During cutover,
 prefer `max without(job)` when deduplicating a counter across old/new jobs;
 wait for an entire query window after old series become stale before comparing
 rates. Do not sum both identities across the cutover and call the result traffic.
+
+## Pusher HTTP rollout guard
+
+The `omi_pusher_http_requests_total{status_class}` counter records API
+responses and WebSocket handshake responses. Listen opens WebSocket upgrades
+through Pusher's ClusterIP. Successful upgrades contribute `1xx`, denied
+handshakes contribute their HTTP status class, and errors before a response
+contribute `5xx`. Health, readiness, metrics scrapes, and the internal drain
+hook are excluded. The primary `prod-omi-pusher` job retains the counter and
+the unlabeled `omi_pusher_http_response_seconds` histogram at 15s. Query only
+that job. The histogram measures time to successful response headers or
+upgrade, including 1xx–3xx responses.
+
+Release's `infra/rollout/bin/train.sh` invokes the full-chart Pusher workflow.
+Its postrollout guard (`backend/scripts/verify_pusher_http_guard.py`) starts
+a 15-minute evidence window after rollout completion and after recording the
+candidate template. It then allows two minutes for ingestion. Every Ready
+replica must match the candidate pod-template hash and exact image digest.
+The guard requires healthy scrapes and request counters for the live serving
+pods created by the start of the window. Pods added during the window are
+checked for template identity and join coverage once they span a full window.
+Passing requires a nonzero denominator with at most 1% 5xx. If evidence is
+missing, stale, or has zero requests, the guard exits nonzero. It reports
+readiness, GKE restarts, and Pusher container ERROR logs for the measured
+candidate pods and window as diagnostics.
+
+After merging, use the authorized full-chart rollout to introduce both the
+PodMonitoring allowlist and a qualified image with the exporter. The image-only
+workflow needs the metric from the incumbent before it can promote a candidate.
+Once a full 15-minute production window has settled (allow two minutes for
+ingestion), run this read-only check from the rollout revision with the
+`ro-prod` identity:
+
+```bash
+set -o pipefail
+python3 backend/scripts/verify_pusher_http_guard.py |
+  jq -e 'select(.source == "http" and .verdict == "PASS" and .requests > 0)'
+```
+
+Record the request denominator and 5xx rate. A measured 5xx rate of zero is a
+valid result. Verify separately that the next eligible automatic Pusher run
+passes `verify_incumbent_request_metrics` (SCA-8005). Automatic promotion
+compares settled 15-minute incumbent and candidate windows after enforcing
+digest custody and draining old pods. It also requires HTTP counters, healthy
+scrapes, and latency samples for the live serving pods created by the start
+of each window. It applies the 5xx sample and regression rules, the absolute
+5xx-per-second cap, and the p95 regression thresholds of 25% and 50 ms. Empty
+GMP vectors produce `production_request_guard_no_rows`. Failed queries and
+other unproven windows produce `production_request_guard_telemetry_unavailable`.
+An unproven cohort or a missing or changed template produces
+`production_request_guard_cohort_or_template_mismatch`. These findings refuse
+a promotion before a write or trigger recovery if the candidate is serving.
+
+SCA-5739 tracks the follow-up for Grafana alert consumers.
 
 ## 120s bulk follow-up
 
@@ -104,12 +159,10 @@ and `billing_export_table` in the private FinOps config bundle (`gcp_billing.jso
 Over the full 60s window ending November 19 at 10:26 UTC, cluster attribution
 reported 1.172B samples across GKE and Cloud Run. Of these, 330.65M came from
 44 high-volume scalar families seen only on bulk targets in the GKE census.
-Halving their cadence projects about 165M fewer samples and $8.93/day in
-additional savings at the observed settled rate per million billed samples. The
-model gives about 1.007B samples/day and $54.36/day overall, around $68.57
-below November 16 in production. This uses collection attribution as a billing proxy and
-excludes histogram and shared families from the projected reduction. Compare
-the gathered samples and billing export before claiming savings.
+Halving their cadence projects about 165M fewer samples. The projection uses
+collection attribution as a billing proxy and excludes histogram and shared
+families. Compare gathered samples and the settled billing export before claiming
+savings.
 
 ## Initial 60s split
 
@@ -203,16 +256,11 @@ the private knowledge base.
 The KB search found no list-price entry. Google's
 [pricing table](https://cloud.google.com/products/observability/pricing) verifies
 **$0.060/M for the first 0–50B/month**, with account-wide tiers thereafter.
-The observed net rate is 90% of that first-tier list rate; the exact discount and
-marginal monthly tier were not independently established. Google's
-[billing explanation](https://docs.cloud.google.com/stackdriver/docs/observability/pricing-optimize-and-monitor)
-explains why empty histogram buckets must not be priced as full samples.
-
-The conservative current-count estimate is **$59.8/day**; the latest-hour
-attribution model is **$61.2/day**. This targets about $60/day and roughly half
-the prior sample bill, but does not prove a hard $60 floor under changing pod
-counts. A lower monthly marginal tier would lower the dollars further.
-**No saving is claimed until a settled billing day.**
+Use the effective rate and marginal tier from the settled billing export.
+Google's [billing explanation](https://docs.cloud.google.com/stackdriver/docs/observability/pricing-optimize-and-monitor)
+explains why empty histogram buckets must not be priced as full samples. Compare
+the current-count and latest-hour attribution models, then verify any savings
+against a settled billing day.
 
 ### Release-owner apply and rollback
 

@@ -46,9 +46,7 @@ class _Usage extends UsageProvider {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         showSubscriptionUi: true,
       );
 }
@@ -138,6 +136,9 @@ void main() {
 
   testWidgets('the timeline carries one dated charge row', (tester) async {
     await _pump(tester);
+    // The timeline sits under the carousel, below the fold with the test font.
+    await tester.ensureVisible(find.byKey(const Key('trial_paywall_timeline'), skipOffstage: false));
+    await tester.pumpAndSettle();
     expect(find.text('Nov 22, 2026'), findsOneWidget);
     expect(find.text('Nov 29, 2026'), findsOneWidget, reason: 'only the charge row carries the trial end date');
     expect(find.text('Today'), findsOneWidget);
@@ -264,7 +265,9 @@ void main() {
     expect(
         tester.getRect(termsPerMonth).bottom, lessThan(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
     expect(find.textContaining('billed yearly at'), findsNothing);
-    expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing, reason: 'the timeline shows it');
+    // The timeline's charge row sits under the footer at this size: the date stays beside the button too.
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_first_charge_date'))).data,
+        'If you start today, first charge around Nov 29, 2026');
     // 4.5:1 on the paper background: the secondary grey, never the tertiary one.
     expect(tester.widget<Text>(termsPerMonth).style!.color, const Color(0xFF6E6E73));
     final cardLine = (tester.widget<Text>(perMonth).textSpan! as TextSpan).children!.first.style!.color;

@@ -153,7 +153,7 @@ The default-on
 counts each `suppress_live` decision at STT initialization, including retries and
 reinitializations. `decision` is `suppressed|live`; reasons are
 `suppressed|language_auto|language_unsupported|profile_mismatch|private_sync_off|
-custom_stt|multi_channel|phone_call|onboarding|pusher_unavailable|capture_not_owned|
+custom_stt|multi_channel|phone_call|onboarding|first_run_voice|pusher_unavailable|capture_not_owned|
 platform_unselected|not_enabled` (unknown folds to `unknown`). Both GMP configs
 retain it. Refusal reasons prioritize consent, funding, capture policy and
 transport before cohort/language, then durable ownership. This is a decision

@@ -132,7 +132,16 @@ export function liveCostDay(
   const gke = weekend ? RATES.gkePoolsDay.weekend : RATES.gkePoolsDay.weekday;
   const carry = weekend ? RATES.carryDay.weekend : RATES.carryDay.weekday;
   const dev = Math.max(0, base.gcpDev ?? 0);
-  const gcp = gcpMetered + gke + carry + dev;
+  const storage = RATES.firestoreStorageDay;
+  const firestoreStorageDelta =
+    live.date < RATES.firestoreIowaFrom
+      ? 0
+      : storage.iowa -
+        (weekend
+          ? storage.legacyInCarry.weekend
+          : storage.legacyInCarry.weekday) +
+        (live.date < storage.temporaryNam5Until ? storage.temporaryNam5 : 0);
+  const gcp = gcpMetered + gke + carry + firestoreStorageDelta + dev;
   const vertexReserved = RATES.vertexReservedDay;
   const vertexLlm = vertexReserved + RATES.vertexPaygoDay;
   const soniox = sonioxRate ?? base.sttSonioxUsd;

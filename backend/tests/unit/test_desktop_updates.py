@@ -31,10 +31,67 @@ from desktop_download_page import (
     product_hunt_badge_html,
 )
 from database.desktop_update_policy import get_desktop_update_policy
+from database.desktop_update_channels import normalize_release_manifest
+from tests.unit.fixtures.desktop_release_manifest import make_desktop_release_manifest
 
 # Minimal test app mounting only the updates router
 _test_app = FastAPI()
 _test_app.include_router(updates_router)
+
+
+@pytest.mark.asyncio
+async def test_stable_appcast_renders_manifest_without_publish_date():
+    manifest = make_desktop_release_manifest(created_at="2026-07-10T12:00:00Z")
+    del manifest["published_at"]
+    manifest = normalize_release_manifest(manifest)
+
+    def resolve(platform, channel):
+        if channel == "stable":
+            return {"manifest": manifest}, "pointer", None
+        return None, "none", "pointer_missing"
+
+    with (
+        patch("routers.updates.resolve_pointer_release", side_effect=resolve),
+        patch("routers.updates._get_legacy_live_desktop_releases", new_callable=AsyncMock, return_value=[]),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            response = await client.get("/v2/desktop/appcast.xml")
+
+    assert response.status_code == 200
+    item = ET.fromstring(response.text).find("./channel/item")
+    assert item is not None
+    assert item.findtext("pubDate") == manifest["created_at"]
+
+
+@pytest.mark.asyncio
+async def test_beta_admin_rollback_waits_for_cache_publication(monkeypatch):
+    key = "test-admin-key-value-0123456789"
+    monkeypatch.setenv("ADMIN_KEY", key)
+    manifest = make_desktop_release_manifest()
+    pointer = {"release_id": manifest["release_id"], "generation": 4}
+    payload = {
+        "operation": "rollback",
+        "current_release_id": "v0.12.65+12065-macos",
+        "target_release_id": manifest["release_id"],
+        "expected_generation": 3,
+        "actor": "release-operator",
+        "reason": "Example rollback",
+        "incident_url": "https://github.com/BasedHardware/omi/issues/12345",
+        "request_id": "https://github.com/BasedHardware/omi/actions/runs/12345/attempts/1",
+    }
+    release = {"pointer": pointer, "manifest": manifest}
+    with (
+        patch("routers.updates.rollback_beta", return_value=release),
+        patch("routers.updates.publish_beta_pointer_release", side_effect=[None, release]) as publish,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            pending = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+            applied = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+
+    assert pending.status_code == 503
+    assert applied.status_code == 200
+    assert applied.json()["release_id"] == manifest["release_id"]
+    assert publish.call_args_list == [call(release), call(release)]
 
 
 PREVIEW_SLUG = "new-onboarding"

@@ -11,6 +11,7 @@ keeps about them, in one transaction, and recomputes the derived total.
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,7 @@ def shared_intake() -> dict:
         'lane': 'backfill',
         'raw_capture_paths': ['raw/one', 'raw/two'],
         'repair_lineage': '{}',
+        'wal_overlap_repair': {'cuts': {'0': [16000, 32000]}, 'ceiling': 30, 'per_file': False},
         'repair_languages': {
             PURGED: {'stt_language': 'de'},
             SURVIVOR: {'stt_language': 'en'},
@@ -89,6 +91,7 @@ UPLOAD_FIELDS = {
     'lane',
     'raw_capture_paths',
     'repair_lineage',
+    'wal_overlap_repair',  # Cut keys index the original decoded upload for exact re-upload.
     'usage_period',
     'release',
     'record_partial_generation',
@@ -154,7 +157,16 @@ def test_trimmed_intake_drops_every_trace_of_the_purged_unit_and_recomputes_the_
     for trace in (PURGED, PURGED_URI, 'root-purged', 'purged-receipt', "'de'", '"de"'):
         assert trace not in serialized
     # Upload-level fields describe the shared upload and stay as they were.
-    for field in ('owner_id', 'owner_key', 'content_id', 'total_files', 'lane', 'raw_capture_paths', 'usage_period'):
+    for field in (
+        'owner_id',
+        'owner_key',
+        'content_id',
+        'total_files',
+        'lane',
+        'raw_capture_paths',
+        'usage_period',
+        'wal_overlap_repair',
+    ):
         assert trimmed[field] == intake[field]
     assert intake == shared_intake()  # the input row is not mutated
 
@@ -274,7 +286,7 @@ def _owner_plane(monkeypatch, jobs: dict[str, dict], intake: dict) -> StrictFire
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
     monkeypatch.setattr(purge, '_delete_job', delete_job)
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, datetime(2026, 1, 1, tzinfo=timezone.utc)))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)

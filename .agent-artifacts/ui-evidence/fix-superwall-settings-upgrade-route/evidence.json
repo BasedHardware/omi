@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-settings-upgrade-native-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Settings > Upgrade on TestFlight 1.0.608 (1747) opens the native trial page for a flag-enrolled free reader (Studio iPhone 16 Pro).",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-ios-superwall-paywall-target.png",
+      "platform": "mobile-ios",
+      "description": "Target: the Superwall paywall the same reader gets from Plan & Usage > Upgrade on 1747; this PR routes Settings > Upgrade and the home trial sheet to it.",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

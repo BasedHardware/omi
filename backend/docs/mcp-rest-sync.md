@@ -146,6 +146,49 @@ feed, so also re-read held ids on your own cadence.
 Transcript documents are read in batches of 10 (REST) or 5 (MCP) as cards are
 admitted, so a page that stops early does not read the whole card page.
 
+For hosted MCP clients syncing newly ingested cards, call
+`get_conversations(ingested_since=...)` with an ISO 8601 timestamp and offset.
+Keep that timestamp on every continuation using `next_cursor`. Only the
+last page returns `next_ingested_since`. Persist it for the next poll and
+deduplicate overlapping results by `id`. The feed covers new cards, while
+deletions use the deletion feed and edits require re-reading held IDs; every
+card carries `revision`, a digest of its visible content, so a held copy whose
+revision differs was rewritten. An unfinished card holds `next_ingested_since`
+back only while it is being written (a write or arrival in the last 30 minutes,
+and arrival in the last 24 hours). A stalled one no longer pins the watermark:
+the page lists it in `pending_ids` and the feed will not redeliver it, so
+re-check those ids with `get_conversations_by_ids`. Reconcile against a
+date-window list for those and for historical cards with no stored server
+arrival.
+
+The hosted `get_conversations` tool lists cards as Home shows them: cards Home
+hides (`home_hidden`: junk, fragments, media and background talk) are left out
+unless `include_hidden=true`. Every card carries `shown_on_home` and `kind`
+(`conversation` when no kind is stored). `kind` keeps one kind; `media` and
+`background` include hidden cards by default because Home hides every one of
+them. `kind` pages with `cursor`, not `offset`, and list cursors are bound to
+both filters. The REST `GET /v1/mcp/conversations` list is unchanged.
+
+`get_conversations` and `search_conversations` accept `start_date`/`end_date`
+as `YYYY-MM-DD` (a whole local day in `timezone`) or as an ISO-8601 datetime
+(an exact instant; a naive one is read in `timezone`). Hosted list and search
+pages stop at the 120000-character response budget: `get_conversations` then
+reports the admitted count as `effective_limit` with
+`truncated_by: "response_budget"`, `search_conversations` lists the ranked ids
+it left out in `omitted_ids`, and `get_action_items` resumes at the first item
+left out through `next_cursor`. Action items carry `source_started_at`, the
+capture time of their source conversation, because `created_at` is extraction
+time and can trail late-synced audio by days.
+
+## Conversation card timestamps
+
+`started_at` is the capture time and is estimated when `clock` is
+`estimated_device`. `arrival_at` is when Omi first stored the card, or the
+time of a later reprocess for cards recorded before 2026-10-29. Cards without
+stored arrival or known clock provenance have a null `arrival_at`.
+`updated_at` is the Firestore document revision at read time. The REST list
+and detail expose these fields alongside `clock`, which is null on legacy cards.
+
 ## Read correctness and coverage (wave 2)
 
 Date-filtered MCP tools and REST conversation list/search, screen activity and
@@ -154,6 +197,13 @@ summary routes accept optional `timezone`: an IANA name (for example
 **Omitting it preserves UTC** for released clients that construct UTC day windows;
 this is the existing documented sync contract and is pinned by
 `test_mcp_search_date_utc.py`. New local-day callers should pass `profile`.
+Hosted conversation lookup by ID or IDs, action-item list/search, memory
+list/search, and X-post search also accept `timezone` to format returned
+timestamps. It changes display only, so an existing cursor can be resumed
+with a different display zone. The ingest watermark and date-only labels
+stay in their original form. For action items, `due_at` uses the requested
+zone while `due.instant` keeps its stored wire form.
+
 Date-only bounds include the entire selected local end day, including DST
 transitions. Aware REST datetime bounds remain exact instants; explicit timezone
 interprets naive bounds locally. Returned timestamp fields use ISO 8601 offsets,

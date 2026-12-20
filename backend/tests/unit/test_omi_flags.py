@@ -23,6 +23,35 @@ from utils.omi_flag_metrics import OMI_FLAG_DUAL_READ_TOTAL
 from utils.other.endpoints import get_current_user_uid
 
 
+@pytest.mark.parametrize('database', [None, ' ', ' (default) '])
+def test_production_flag_store_requires_a_named_database(monkeypatch, database):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', 'based-hardware')
+    monkeypatch.delenv('OMI_FLAGS_FIRESTORE_DATABASE', raising=False)
+    if database is not None:
+        monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store.firestore, 'Client', client)
+
+    assert omi_flags_store.store_target() == ('based-hardware', '(default)')
+    with pytest.raises(RuntimeError, match='OMI_FLAGS_FIRESTORE_DATABASE'):
+        omi_flags_store.flags_client()
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'project, database, expected',
+    [('based-hardware', 'omi-flags', 'omi-flags'), ('flags-dev', '', '(default)')],
+)
+def test_flag_store_connects_to_its_configured_target(monkeypatch, project, database, expected):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', project)
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store, '_client_for', client)
+
+    assert omi_flags_store.flags_client() is client.return_value
+    client.assert_called_once_with(project, expected)
+
+
 def rule(key='k', **doc):
     return omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100, **doc})
 
@@ -141,6 +170,78 @@ def test_unconfigured_store_resolves_none(store):
 def test_absent_key_is_none_so_callers_keep_their_source(store):
     assert omi_flags.resolve('not-migrated', 'u') is None
     assert omi_flags.resolve('proactivity_v2', 'u') == omi_flags.Resolved(True)
+
+
+def test_superwall_layer_reserves_enrolled_accounts_on_any_platform(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'no rule reserves nobody'
+
+    store.docs[key] = {'active': False, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'an inactive rule reserves nobody'
+
+    # An iOS-only rule still reserves the account on the server, which reads without a platform.
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.in_superwall_paywall_layer('u')
+    assert not omi_flags.in_superwall_paywall_layer('denied')
+
+
+def test_superwall_layer_follows_the_rollout_bucket(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    reserved = [uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)]
+    assert 900 < len(reserved) < 1100
+    assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
+
+
+def test_superwall_paywall_enrollment_honours_the_platform_limit(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.shows_superwall_paywall('u', 'ios'), 'no rule enrolls nobody'
+
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios')
+    assert not omi_flags.shows_superwall_paywall('denied', 'ios')
+    for platform in ('android', None, '', 'web', 'macos', 'iOS'):
+        assert not omi_flags.shows_superwall_paywall('u', platform), platform
+        assert omi_flags.in_superwall_paywall_layer('u'), 'the reservation still ignores the platform'
+
+    # Without a platform limit both phones are enrolled, and a request that names no phone still is not.
+    store.docs[key] = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios') and omi_flags.shows_superwall_paywall('u', 'android')
+    assert not omi_flags.shows_superwall_paywall('u', None) and not omi_flags.shows_superwall_paywall('u', 'web')
+
+
+def test_superwall_paywall_enrollment_is_a_subset_of_the_reservation(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'platforms': ['ios'], 'surfaces': ['mobile']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    enrolled = {uid for uid in uids if omi_flags.shows_superwall_paywall(uid, 'ios')}
+    assert enrolled == {uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)}
+    assert 900 < len(enrolled) < 1100
 
 
 def test_refresh_polls_version_and_reloads_only_on_change(store):
@@ -514,10 +615,38 @@ def test_merge_rule_preserves_platforms_unless_replaced_or_cleared():
     assert current == {'platforms': ['ios']}
 
 
+def test_superwall_paywall_rule_accepts_an_ios_only_limit():
+    entry = cli.registry_entry(cli.load_registry(), omi_flags.SUPERWALL_PAYWALL_FLAG_KEY)
+    rule = cli.merge_rule(None, entry, {'active': True, 'rollout_percentage': 50, 'platforms': ['ios']})
+    assert rule['platforms'] == ['ios'] and rule['surfaces'] == ['mobile']
+
+
 @pytest.mark.parametrize('surfaces', [['macos'], ['backend', 'mobile']])
 def test_merge_rule_refuses_platform_targeting_for_non_mobile_only_keys(surfaces):
     with pytest.raises(cli.FlagCliError, match='requires a mobile-only flag'):
         cli.merge_rule(None, {**ENTRY, 'surfaces': surfaces}, {'platforms': ['ios']})
+
+
+READOUT_ENTRY = {**ENTRY, 'lifecycle': 'experiment', 'posthog': {'row': 'expected', 'role': 'readout'}}
+
+
+def test_readout_experiments_are_written_here_and_never_mirrored(monkeypatch, capsys):
+    assert cli.registry_entry({'k': READOUT_ENTRY}, 'k') is READOUT_ENTRY
+    for role in ('exposure', 'enable'):
+        with pytest.raises(cli.FlagCliError, match='experiments stay on PostHog'):
+            cli.registry_entry({'k': {**READOUT_ENTRY, 'posthog': {'row': 'expected', 'role': role}}}, 'k')
+    monkeypatch.setattr(cli, 'load_registry', lambda: {'k': READOUT_ENTRY})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    require, posthog, write = Mock(), Mock(), Mock()
+    monkeypatch.setattr(cli.live_preflight, 'require', require)
+    monkeypatch.setattr(cli, 'posthog_rows', posthog)
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    assert cli.main(['set', 'k', '--active', '--rollout', '5', '--reason', 'r', '--yes', '--mirror-posthog']) == 2
+    assert 'results view that stays at 0%' in capsys.readouterr().err
+    require.assert_not_called()
+    posthog.assert_not_called()
+    write.assert_not_called()
 
 
 def test_set_refuses_platform_targeted_mirror_before_external_checks(monkeypatch, capsys):
@@ -599,6 +728,16 @@ def test_registry_refuses_unknown_keys_and_experiments(registry_rows):
         cli.registry_entry(registry, 'paywall-variant')
     with pytest.raises(cli.FlagCliError):
         cli.registry_entry(registry, 'not-a-flag')
+
+
+def test_registry_entry_writes_experiments_that_have_no_posthog_row():
+    registry = {
+        'on-posthog': {'key': 'on-posthog', 'lifecycle': 'experiment', 'posthog': {'row': 'present', 'id': 1}},
+        'omi-only': {'key': 'omi-only', 'lifecycle': 'experiment', 'posthog': {'row': 'absent', 'role': 'enable'}},
+    }
+    with pytest.raises(cli.FlagCliError):
+        cli.registry_entry(registry, 'on-posthog')
+    assert cli.registry_entry(registry, 'omi-only')['key'] == 'omi-only'
 
 
 @pytest.mark.parametrize('force_python', [False, True])

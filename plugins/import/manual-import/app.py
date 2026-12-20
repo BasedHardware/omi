@@ -96,10 +96,10 @@ def extract_memories_with_gpt(text):
 
         # Call the OpenAI API using the client we configured above
         response = client.chat.completions.create(
-            model="gpt-4o",  # Using GPT-4o for best quality
+            model="gpt-6-luna",
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.2,  # Low temperature for more factual, consistent output
-            max_tokens=2000,  # Total token limit for the response
+            reasoning_effort="none",
+            max_completion_tokens=2000,  # Total token limit for the response
         )
 
         # Extract the response content

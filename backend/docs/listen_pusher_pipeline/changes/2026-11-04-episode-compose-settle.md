@@ -3,7 +3,7 @@
 Default-on `EPISODE_COMPOSE_SETTLE_ENABLED` adds a narrow speech/name/membership
 trigger and a `COMPOSER_SETTLE_SECONDS` background quiet window (two minutes),
 capped at `COMPOSER_MAX_SETTLE_SECONDS` (five minutes). The
-[environment contract](../../listen_pusher_pipeline.mdx#closed-episode-compose-cost-control)
+[environment contract](../../listen_pusher_pipeline.mdx)
 describes rollback. Foreground reads promote pending work immediately.
 
 The full composed fingerprint, paid-once lease, prompt inputs and membership

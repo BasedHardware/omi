@@ -14,7 +14,7 @@ from typing import Any
 
 from config.policy.batch import parse_percent
 from config.refactor_switches import default_on
-from config.rollout_cohorts import runtime_percent, valid_uid
+from config.rollout_cohorts import runtime_percent
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_ROUTING_COHORT
 
 # A payload that is set but is not JSON: the ladder rejects it (last valid, else builtin).
@@ -38,20 +38,21 @@ def vendor_routing_percent(batch_percent: float) -> float:
     return min(percent, parse_percent(str(batch_percent)))
 
 
-def vendor_routing_shadow_percent() -> float:
-    """Owners whose decision is computed and logged while their routing stays builtin."""
-    return parse_percent(os.getenv('BATCH_VENDOR_ROUTING_SHADOW_PERCENT', '0'))
+def language_split_enabled() -> bool:
+    """Kill switch for the multilingual split (David 2026-12-14, SCA-4917); unset is on.
 
-
-def vendor_routing_allowlisted(uid: str) -> bool:
-    """Explicit env owners (a ramp step, never an end state); no cohort-document membership."""
-    members = {value.strip() for value in os.getenv('BATCH_VENDOR_ROUTING_UID_ALLOWLIST', '').split(',')}
-    return valid_uid(uid) and uid in members
+    On, ``BATCH_VENDOR_ROUTE_TABLE`` is served (ja-modulate-1218: CJK and code-switched audio
+    on Soniox; Japanese and other languages Parakeet cannot serve on Modulate). Only ``false``
+    serves ``BATCH_VENDOR_ROUTE_TABLE_PREVIOUS`` instead (soniox-unsupported-1127, the table it
+    replaced), when that is set.
+    """
+    return os.getenv('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED', 'true').strip().lower() != 'false'
 
 
 def route_table_raw() -> str | None:
     """The configured table text; unset or blank is ``None`` (serve the builtin table)."""
-    raw = os.getenv('BATCH_VENDOR_ROUTE_TABLE', '')
+    previous = '' if language_split_enabled() else os.getenv('BATCH_VENDOR_ROUTE_TABLE_PREVIOUS', '')
+    raw = previous if previous.strip() else os.getenv('BATCH_VENDOR_ROUTE_TABLE', '')
     return raw if raw.strip() else None
 
 

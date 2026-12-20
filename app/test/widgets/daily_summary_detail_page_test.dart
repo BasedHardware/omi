@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/conversation_speakers.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/memory_review.dart';
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -54,7 +55,7 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
-        home: DailySummaryDetailPage(summaryId: 'summary-1', summary: _summary()),
+        home: DailySummaryDetailPage(loadChanges: _noDreamChanges, summaryId: 'summary-1', summary: _summary()),
       ),
     );
     await tester.pump();
@@ -85,6 +86,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
         home: DailySummaryDetailPage(
+          loadChanges: _noDreamChanges,
           summaryId: 'summary-empty-addr',
           summary: _summary(
             locations: [
@@ -134,6 +136,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           theme: ThemeData.dark(),
           home: DailySummaryDetailPage(
+            loadChanges: _noDreamChanges,
             summaryId: 'summary-learned',
             summary: _summary(
               locations: const [],
@@ -187,6 +190,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           theme: ThemeData.dark(),
           home: DailySummaryDetailPage(
+            loadChanges: _noDreamChanges,
             summaryId: 'summary-cold',
             summary: _summary(
               locations: const [],
@@ -219,6 +223,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
         home: DailySummaryDetailPage(
+          loadChanges: _noDreamChanges,
           summaryId: 'summary-nav',
           summary: _summary(locations: const []),
           dayConversationsFetcher: ({required endDate, limit = 50, offset = 0, required startDate}) async {
@@ -268,6 +273,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
         home: DailySummaryDetailPage(
+          loadChanges: _noDreamChanges,
           summaryId: 'summary-bg',
           summary: _summary(locations: const []),
           dayConversationsFetcher: ({required endDate, limit = 50, offset = 0, required startDate}) async => (
@@ -288,7 +294,22 @@ void main() {
     expect(find.text('In the background'), findsOneWidget);
     expect(find.text('TV in the background'), findsOneWidget);
     expect(find.text('29m'), findsOneWidget);
-    expect(find.text('Planning the offsite'), findsNothing);
+    // A Home conversation is listed in the day's Conversations, never under "In the background".
+    expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('recap_background_section')), matching: find.text('Planning the offsite')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('day_conversations_section')), matching: find.text('Planning the offsite')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('day_conversations_section')), matching: find.text('TV in the background')),
+      findsNothing,
+    );
   });
 
   testWidgets('the tasks stat opens the day tasks page with the recap-day bounds', (tester) async {
@@ -299,6 +320,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
         home: DailySummaryDetailPage(
+          loadChanges: _noDreamChanges,
           summaryId: 'summary-nav-tasks',
           summary: _summary(locations: const []),
           dayTasksFetcher: ({required endDate, limit = 50, offset = 0, required startDate}) async {
@@ -340,6 +362,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData.dark(),
         home: DailySummaryDetailPage(
+          loadChanges: _noDreamChanges,
           summaryId: 'summary-stats',
           summary: _summary(
             stats: DayStats(totalConversations: 1, totalDurationMinutes: 30, watchingMinutes: 17, proactiveMoments: 9),
@@ -400,7 +423,7 @@ Widget _app(DailySummary summary) => MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData.dark(),
-      home: DailySummaryDetailPage(summaryId: summary.id, summary: summary),
+      home: DailySummaryDetailPage(loadChanges: _noDreamChanges, summaryId: summary.id, summary: summary),
     );
 
 DailySummary _windowed() {
@@ -457,3 +480,7 @@ DailySummary _summary({
         ],
   );
 }
+
+/// Dream changed nothing that day (the Day page's Dream note stays hidden).
+Future<ApiResult<ReviewChangesPage>> _noDreamChanges({String? cursor}) async =>
+    const ApiSuccess(ReviewChangesPage(changes: []));

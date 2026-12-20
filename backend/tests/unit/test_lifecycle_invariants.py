@@ -30,6 +30,7 @@ from tests.support.lifecycle_ast import (
     entry_deadline_sites,
     function_node,
     parsed,
+    phase_metric_gauge_names,
 )
 from utils.conversations.phase import ConversationPhase
 
@@ -42,38 +43,6 @@ METRIC_MODULES = (
     'utils/observability/fair_use.py',
     'services/conversation_finalization.py',
 )
-
-
-def phase_metric_gauge_names(tree):
-    """Expand literal instances using only Gauge suffixes in the real factory."""
-    factory = ast.parse(function_source('utils/lifecycle_metrics.py:PhaseMetrics.__init__'))
-    suffixes = set()
-    for node in ast.walk(factory):
-        if not (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'Gauge' and node.args
-        ):
-            continue
-        name = node.args[0]
-        if (
-            isinstance(name, ast.BinOp)
-            and isinstance(name.op, ast.Add)
-            and isinstance(name.left, ast.Name)
-            and name.left.id == 'prefix'
-            and isinstance(name.right, ast.Constant)
-            and isinstance(name.right.value, str)
-        ):
-            suffixes.add(name.right.value)
-    prefixes = {
-        node.args[0].value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == 'PhaseMetrics'
-        and node.args
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
-    }
-    return {prefix + suffix for prefix in prefixes for suffix in suffixes}
 
 
 def literal_gauge_names(tree):
@@ -368,7 +337,10 @@ def assert_clause(row, clause):
         if not row.terminal:
             if row.deadline_exemption:
                 if row.key == 'batch:allowance_held':
-                    assert 'SCA-2195' in row.deadline_exemption and 'no recording expiry' in row.deadline_exemption
+                    # SCA-6157 F4: a usage-month rollover does not release; authority changes do.
+                    # #27930: the staged input is kept, so no age ends the hold either.
+                    assert 'SCA-2195' in row.deadline_exemption and 'kept at any age' in row.deadline_exemption
+                    assert 'rollover' in row.deadline_exemption and '#27930' in row.deadline_exemption
                     assert row.deadline_field is None and not row.deadline_stamped_at_entry
                     assert row.exit.cite == 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'
                     return

@@ -418,13 +418,13 @@ class _OutputStatus extends StatelessWidget {
           ),
         VoiceOutputRouteKind.speaker => (
             text: context.l10n.deviceOnboardingVoiceReplyStatusHeadphonesDisconnected,
-            tone: OmiColors.warning,
+            tone: OmiColors.textSecondary,
             surface: OmiColors.surface1,
             icon: Icons.headset_off_outlined,
           ),
         VoiceOutputRouteKind.unknown => (
             text: context.l10n.deviceOnboardingVoiceReplyStatusHeadphonesDisconnected,
-            tone: OmiColors.warning,
+            tone: OmiColors.textSecondary,
             surface: OmiColors.surface1,
             icon: Icons.help_outline,
           ),
@@ -440,13 +440,13 @@ class _OutputStatus extends StatelessWidget {
         ),
       VoiceOutputRouteKind.speaker => (
           text: context.l10n.deviceOnboardingVoiceReplyStatusAlwaysSpeaker,
-          tone: OmiColors.warning,
+          tone: OmiColors.textSecondary,
           surface: OmiColors.surface1,
           icon: Icons.volume_up_outlined,
         ),
       VoiceOutputRouteKind.unknown => (
           text: context.l10n.deviceOnboardingVoiceReplyStatusAlwaysSpeaker,
-          tone: OmiColors.warning,
+          tone: OmiColors.textSecondary,
           surface: OmiColors.surface1,
           icon: Icons.volume_up_outlined,
         ),

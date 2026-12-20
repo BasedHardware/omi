@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -648,8 +649,8 @@ def _declared_off_values(path: Path) -> int:
 
 def test_mode_surfaces_agree_on_off_and_the_three_values():
     assert _declared_off_values(REPO_ROOT / 'backend/deploy/runtime_env/_base.yaml') == 5
-    # Per environment: one GKE host and the four Cloud Run services; prod adds the projection pump (SCA-3120).
-    assert _declared_off_values(REPO_ROOT / 'backend/deploy/runtime_env.yaml') == 11
+    # Per environment: one GKE host and the four Cloud Run services.
+    assert _declared_off_values(REPO_ROOT / 'backend/deploy/runtime_env.yaml') == 10
 
     for chart in ('dev', 'prod'):
         text = (REPO_ROOT / f'backend/charts/backend-listen/{chart}_omi_backend_listen_values.yaml').read_text(
@@ -729,3 +730,140 @@ def test_pending_enrichment_bridge_yields_before_assigning_a_foreign_target(monk
 
     assert snapshot.call_args_list == [call('u', 'wal'), call('u', 'live')]
     assign.assert_not_called()
+
+
+def _hold_custody_on_both_sides(store):
+    # Both rows hold v3 claims and audio, so custody can never move the source
+    # into the target: the real assignment refuses with v3_custody (#28140).
+    live = store.rows[('users', 'u', 'conversations', 'live')]
+    live.update(live_row('completed'))
+    live.update(recording=True, claims=[{'conversation_id': 'live', 'start': 0.0, 'end': 1.0}])
+    live['audio_files'] = [{'id': 'live-audio'}]
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    source.update(recording=True, claims=[{'conversation_id': 'wal', 'start': 0.0, 'end': 1.0}])
+    source['audio_files'] = [{'id': 'wal-audio'}]
+
+
+def _admit(monkeypatch, value=None):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', value or hashlib.sha256(b'u').hexdigest()[:12])
+
+
+def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pending):
+    _admit(monkeypatch)
+    store, row, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with caplog.at_level(logging.INFO):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        # Retrying gives the same answer instead of a new failure.
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+    assert 'event=sync_v3_custody outcome=kept_source reason=audio_or_deletion_custody' in caplog.text
+    assert 'event=sync_bridge outcome=kept_source reason=v3_custody' in caplog.text
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    assert not source.get('deleted') and not source.get('sync_merged_into')
+    assert source[bridge_pending.FIELD] == row[bridge_pending.FIELD]
+    assert 'wal' not in store.rows[('users', 'u', 'conversations', 'live')].get('sync_merged_from', [])
+
+
+@pytest.mark.parametrize('raw', [None, '', 'someone-else', 'u'])
+def test_an_unlisted_owner_keeps_the_refusal(monkeypatch, pending, raw):
+    if raw is None:
+        monkeypatch.delenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raising=False)
+    else:
+        monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raw)  # 'u' is a raw uid, not a tag
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+@pytest.mark.parametrize('value', ['*', None, f" other, {hashlib.sha256(b'u').hexdigest()[:12].upper()} "])
+def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+
+def _bucket(uid):
+    return int(hashlib.sha256(uid.encode()).hexdigest()[:8], 16) % 100
+
+
+def test_owner_u_bucket_is_pinned():
+    # The pct cases below are written against this bucket; a hash change must fail loudly.
+    assert _bucket('u') == 46
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        'pct:47',
+        'pct:0047',
+        'pct:' + '0' * 5000 + '47',
+        'pct:100',
+        ' PCT:47 ',
+        'pct: 47',
+        'other,pct:47',
+        f"pct:1,{hashlib.sha256(b'u').hexdigest()[:12]}",
+    ],
+)
+def test_a_percent_cohort_owner_keeps_the_source(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        'pct:46',  # bucket 46 is not below 46
+        'pct:0',
+        'pct:5,144988748e30',  # the cohort plus someone else's tag
+        'pct:101',
+        'pct:-1',
+        'pct:4.7e1',
+        'pct:47.0',
+        'pct:',
+        'pct',
+        'pct:abc',
+        'pct:٤٧',  # non-ASCII digits
+        'pct:' + '9' * 5000,  # beyond int()'s digit limit: still fails closed
+        '47',
+        'percent:47',
+    ],
+)
+def test_an_owner_outside_the_percent_cohort_keeps_the_refusal(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+@pytest.mark.parametrize('n', [0, 5, 50, 100])
+def test_percent_cohort_admits_exactly_the_hash_buckets_below_n(monkeypatch, n):
+    from config.sync_finalize import sync_bridge_custody_keeps_source
+
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', f'pct:{n}')
+    uids = [f'owner-{i}' for i in range(2000)]
+    assert [sync_bridge_custody_keeps_source(uid) for uid in uids] == [_bucket(uid) < n for uid in uids]
+    assert not sync_bridge_custody_keeps_source('')
+
+
+def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
+    _admit(monkeypatch)  # even for a listed owner, only v3_custody keeps the source
+    store, _, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    conflict = SyncAssignmentConflict('fixture', subtype=SyncAssignmentConflictReason.PROVENANCE_MISMATCH)
+    monkeypatch.setattr(db, 'assign_sync_conversation', lambda *a, **kw: (_ for _ in ()).throw(conflict))
+
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_bridges('u', 'wal')

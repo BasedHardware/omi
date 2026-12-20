@@ -11,11 +11,13 @@ import sys
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any, Tuple
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Query, HTTPException
+import asyncio
+
+from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -30,6 +32,18 @@ from db import (
     get_user_setting,
 )
 from models import ChatToolResponse
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 
 load_dotenv()
 
@@ -610,7 +624,7 @@ async def get_omi_tools_manifest():
 # Chat Tool Endpoints
 # ============================================
 
-@app.post("/tools/get_recovery", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_recovery", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_recovery(request: Request):
     """Get recovery score and metrics."""
     try:
@@ -664,7 +678,7 @@ async def tool_get_recovery(request: Request):
         return ChatToolResponse(error=f"Failed to get recovery: {str(e)}")
 
 
-@app.post("/tools/get_strain", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_strain", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_strain(request: Request):
     """Get daily strain score."""
     try:
@@ -714,7 +728,7 @@ async def tool_get_strain(request: Request):
         return ChatToolResponse(error=f"Failed to get strain: {str(e)}")
 
 
-@app.post("/tools/get_sleep", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_sleep", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_sleep(request: Request):
     """Get sleep data."""
     try:
@@ -764,7 +778,7 @@ async def tool_get_sleep(request: Request):
         return ChatToolResponse(error=f"Failed to get sleep: {str(e)}")
 
 
-@app.post("/tools/get_workouts", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_workouts", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_workouts(request: Request):
     """Get recent workouts."""
     try:
@@ -826,7 +840,7 @@ async def tool_get_workouts(request: Request):
         return ChatToolResponse(error=f"Failed to get workouts: {str(e)}")
 
 
-@app.post("/tools/get_weekly_summary", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_weekly_summary", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_weekly_summary(request: Request):
     """Get weekly summary of recovery, strain, and sleep."""
     try:
@@ -941,7 +955,7 @@ async def tool_get_weekly_summary(request: Request):
         return ChatToolResponse(error=f"Failed to get weekly summary: {str(e)}")
 
 
-@app.post("/tools/get_body_measurements", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_body_measurements", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_body_measurements(request: Request):
     """Get body measurements."""
     try:
@@ -990,7 +1004,7 @@ async def tool_get_body_measurements(request: Request):
         return ChatToolResponse(error=f"Failed to get measurements: {str(e)}")
 
 
-@app.post("/tools/get_profile", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_profile", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_profile(request: Request):
     """Get Whoop profile."""
     try:
@@ -1034,7 +1048,7 @@ async def tool_get_profile(request: Request):
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage."""
     if not uid:
         return {
@@ -1048,11 +1062,15 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Whoop")
+
     tokens = get_whoop_tokens(uid)
+    safe_uid = html.escape(quote(uid, safe=''), quote=True)
 
     if not tokens:
-        auth_url = f"/auth/whoop?uid={uid}"
-        return HTMLResponse(content=f"""
+        auth_url = f"/auth/whoop?uid={safe_uid}"
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1090,10 +1108,10 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # User is connected
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1115,25 +1133,31 @@ async def root(uid: str = Query(None)):
                     <div class="example">"Show my recent workouts"</div>
                 </div>
 
-                <a href="/disconnect?uid={uid}" class="btn btn-secondary btn-block">
-                    Disconnect Whoop
-                </a>
+                <form method="post" action="/disconnect?uid={safe_uid}">
+                    <button type="submit" class="btn btn-secondary btn-block">
+                        Disconnect Whoop
+                    </button>
+                </form>
 
                 <div class="footer">Powered by <strong>Omi</strong></div>
             </div>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth/whoop")
-async def whoop_auth(uid: str = Query(...)):
-    """Start Whoop OAuth2 flow."""
+async def whoop_auth(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
+    """Start Whoop OAuth2 flow for the signed-in account."""
     if not WHOOP_CLIENT_ID or not WHOOP_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Whoop OAuth credentials not configured")
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Whoop")
 
-    # Whoop requires state to be at least 8 characters
-    state = secrets.token_urlsafe(16)
+    # A random state (Whoop requires at least 8 characters), held server-side
+    # and bound to this browser.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, uid)
     store_oauth_state(state, uid)
 
     params = {
@@ -1149,13 +1173,13 @@ async def whoop_auth(uid: str = Query(...)):
     log(f"Client ID: {WHOOP_CLIENT_ID[:8]}...")
     log(f"Redirect URI: {WHOOP_REDIRECT_URI}")
     log(f"Scopes: {' '.join(WHOOP_SCOPES)}")
-    log(f"State: {state}")
-    log(f"Auth URL: {auth_url}")
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = auth_url
+    return start_session(response, uid)
 
 
 @app.get("/auth/whoop/callback")
 async def whoop_callback(
+    request: Request,
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None)
@@ -1191,9 +1215,11 @@ async def whoop_callback(
         </html>
         """, status_code=400)
 
-    # Look up uid from state (Whoop requires 8-char state, so we store state->uid mapping)
-    uid = get_uid_from_oauth_state(state)
-    if not uid:
+    # The account comes from the signed state cookie of the browser that started
+    # this flow; the server-side state record must name the same account.
+    uid = finish_oauth(request, state)
+    stored_uid = get_uid_from_oauth_state(state)
+    if not uid or not isinstance(stored_uid, str) or not secrets.compare_digest(stored_uid.encode(), uid.encode()):
         return HTMLResponse(content=f"""
         <html>
             <head><style>{get_css()}</style></head>
@@ -1240,7 +1266,7 @@ async def whoop_callback(
 
         store_whoop_tokens(uid, access_token, refresh_token, expires_at)
 
-        return HTMLResponse(content=f"""
+        connected = HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1255,7 +1281,7 @@ async def whoop_callback(
                         <p>Your Whoop is now linked to Omi</p>
                     </div>
 
-                    <a href="/?uid={uid}" class="btn btn-primary btn-block">
+                    <a href="/?uid={html.escape(quote(uid, safe=''), quote=True)}" class="btn btn-primary btn-block">
                         Continue to Settings
                     </a>
 
@@ -1270,30 +1296,34 @@ async def whoop_callback(
             </body>
         </html>
         """)
+        return clear_oauth(start_session(connected, uid))
 
     except Exception as e:
         log(f"OAuth error: {e}")
         import traceback
         traceback.print_exc()
-        return HTMLResponse(content=f"Authentication error: {str(e)}", status_code=500)
+        return HTMLResponse(content="Authentication error. Please try connecting again.", status_code=500)
 
 
 @app.get("/setup/whoop")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Whoop setup."""
+    require_status(request, uid)
     tokens = get_whoop_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 
 
-@app.get("/disconnect")
-async def disconnect(uid: str = Query(...)):
-    """Disconnect Whoop."""
+@app.post("/disconnect")
+async def disconnect(request: Request, uid: str = Query(...)):
+    """Disconnect Whoop. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     delete_whoop_tokens(uid)
-    return RedirectResponse(url=f"/?uid={uid}")
+    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303)
 
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "whoop-omi"}
 

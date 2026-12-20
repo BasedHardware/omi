@@ -470,3 +470,159 @@ def test_recognized_fees_never_load_over_cash_timed_days(stripe):
     # Cash-timed rows (no invoice periods) are never checked.
     loader.check_recognition_boundary([dict(rows[0], note="on the charge day")], query)
     assert queries == []
+
+
+def billing_fee(day, cents, description):
+    """A standalone Stripe Billing fee row: fee 0, the cost is the balance debit."""
+    return dict(txn(epoch(day), 0, -cents, type_="stripe_fee", fee_details=[]), description=description)
+
+
+def days_between(first, last):
+    start, end = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
+    return [(start + dt.timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+
+
+def recognized_by_day(stripe, rows_, window, invoices=()):
+    def get(path, **params):
+        if path == "/invoices":
+            return {"has_more": False, "data": list(invoices)}
+        return {"has_more": False, "data": rows_}
+
+    rows, split = stripe.split_fees(get, window)
+    assert split == "invoice_charges"
+    return {row["date"]: row for row in rows}
+
+
+@pytest.mark.parametrize(
+    "description,days",
+    [
+        ("Billing - Usage Fee (2026-11-01 - 2026-11-30)", 30),
+        ("Billing - Usage Fee (2026-10-01 - 2026-10-31)", 31),
+        ("Billing - Usage Fee (2026-02-01 – 2026-02-28)", 28),
+        ("Billing (2028-02-01 to 2028-02-29)", 29),
+        ("Billing - Usage Fee (2026-11)", 30),
+        ("Billing - Usage Fee (2026-12)", 31),
+        ("Billing - Usage Fee (2028-02)", 29),
+        ("Billing - Usage Fee", None),  # no cycle named
+        ("Billing - Usage Fee (2026-13)", None),  # malformed month
+        ("Billing - Usage Fee (2026-11-31 - 2026-12-30)", None),  # malformed day
+        ("Billing - Usage Fee (2026-11-30 - 2026-11-01)", None),  # reversed range
+        ("Billing - Usage Fee (2026-01-01 - 2026-12-31)", None),  # longer than a monthly cycle
+        ("Billing - Usage Fee (2026-11-05 - 2026-11-05)", 1),  # a one-day cycle stays on its day
+    ],
+)
+def test_billing_cycle_days_reads_only_a_named_monthly_cycle(stripe, description, days):
+    assert stripe.billing_cycle_days(description) == days
+
+
+def test_monthly_billing_fee_is_spread_over_a_cycle_from_its_posting_day(stripe):
+    """The 1st-of-month shape on or after BILLING_RECOGNITION_FROM: December's Billing
+    fee posts on Jan 1. Its cash stays on Jan 1; the recognized figure carries 1/31 a day
+    from Jan 1, never 100% on one day and never on already-assembled December days."""
+    window = days_between("2026-12-29", "2027-02-02")
+    fee = billing_fee("2027-01-01", 9300, "Billing - Usage Fee (2026-12-01 - 2026-12-31)")
+    by_day = recognized_by_day(stripe, [fee], window)
+    assert by_day["2027-01-01"]["subscription_fee_usd"] == 93.0  # cash timing unchanged
+    assert by_day["2027-01-01"]["fee_usd"] == 93.0
+    assert by_day["2027-01-02"]["subscription_fee_usd"] == 0.0
+    for day in days_between("2027-01-01", "2027-01-31"):
+        assert by_day[day]["subscription_fee_recognized_usd"] == 3.0
+    for day in ("2026-12-29", "2026-12-30", "2026-12-31", "2027-02-01", "2027-02-02"):
+        assert by_day[day]["subscription_fee_recognized_usd"] == 0.0
+    total = sum(row["subscription_fee_recognized_usd"] for row in by_day.values())
+    assert round(total, 6) == 93.0  # conserved: counted exactly once
+
+
+def test_billing_fee_posted_before_the_window_lands_its_remaining_slices(stripe):
+    """A Billing fee posted Jan 1 (31-day cycle, month form) reaches into a window that
+    opens Jan 20 through the recognition history; the cash columns never see it."""
+    window = days_between("2027-01-20", "2027-02-05")
+    fee = billing_fee("2027-01-01", 6200, "Billing - Usage Fee (2026-12)")
+    by_day = recognized_by_day(stripe, [fee], window)
+    for day in days_between("2027-01-20", "2027-01-31"):
+        assert by_day[day]["subscription_fee_recognized_usd"] == 2.0
+        assert by_day[day]["subscription_fee_usd"] == 0.0
+    assert by_day["2027-02-01"]["subscription_fee_recognized_usd"] == 0.0
+
+
+def test_billing_fee_without_a_cycle_stays_on_its_posting_day(stripe):
+    window = days_between("2027-01-01", "2027-01-03")
+    fees = [
+        billing_fee("2027-01-01", 9000, "Billing - Usage Fee"),
+        billing_fee("2027-01-02", 1500, "Billing - Usage Fee (2026-01-01 - 2026-12-31)"),
+    ]
+    by_day = recognized_by_day(stripe, fees, window)
+    assert by_day["2027-01-01"]["subscription_fee_recognized_usd"] == 90.0
+    assert by_day["2027-01-02"]["subscription_fee_recognized_usd"] == 15.0
+    assert by_day["2027-01-03"]["subscription_fee_recognized_usd"] == 0.0
+
+
+def test_billing_fee_before_recognition_from_keeps_cash_timing(stripe):
+    """A Billing fee posted before BILLING_RECOGNITION_FROM (such as 2026-12-01) already
+    settled cash-timed in spend_daily: spreading it forward would double-count it."""
+    posted = "2026-12-01"
+    fee = billing_fee(posted, 9000, "Billing - Usage Fee (2026-11-01 - 2026-11-30)")
+    by_day = recognized_by_day(stripe, [fee], ["2026-12-01", "2026-12-02", "2026-12-15", "2026-12-30"])
+    assert by_day["2026-12-01"]["subscription_fee_recognized_usd"] == 90.0
+    assert by_day["2026-12-02"]["subscription_fee_recognized_usd"] == 0.0
+    assert by_day["2026-12-15"]["subscription_fee_recognized_usd"] == 0.0
+    assert by_day["2026-12-30"]["subscription_fee_recognized_usd"] == 0.0
+
+
+def test_billing_fee_credit_is_spread_with_its_sign(stripe):
+    window = days_between("2027-01-01", "2027-01-31")
+    debit = billing_fee("2027-01-01", 9300, "Billing - Usage Fee (2026-12-01 - 2026-12-31)")
+    credit = billing_fee("2027-01-01", -3100, "Billing - Usage Fee credit (2027-01)")  # positive amount: returned
+    by_day = recognized_by_day(stripe, [debit, credit], window)
+    assert by_day["2027-01-01"]["subscription_fee_usd"] == 62.0
+    assert by_day["2027-01-01"]["subscription_fee_recognized_usd"] == 3.0 - 1.0
+    assert by_day["2027-01-31"]["subscription_fee_recognized_usd"] == 3.0 - 1.0
+    assert round(sum(row["subscription_fee_recognized_usd"] for row in by_day.values()), 6) == 62.0
+
+
+def test_non_billing_standalone_fees_never_enter_the_recognized_figure(stripe):
+    """Radar, Tax and FX fees are the non-software memo, cycle or not."""
+    window = days_between("2027-01-01", "2027-01-02")
+    radar = billing_fee("2027-01-01", 500, "Radar (2026-12-01 - 2026-12-31)")
+    tax = dict(billing_fee("2027-01-01", 700, "Automatic Taxes (2026-12)"), type="tax_fee")
+    by_day = recognized_by_day(stripe, [radar, tax], window)
+    assert by_day["2027-01-01"]["fee_usd"] == 12.0
+    assert by_day["2027-01-01"]["subscription_fee_usd"] == 0.0
+    assert all(row["subscription_fee_recognized_usd"] == 0.0 for row in by_day.values())
+
+
+def test_billing_fee_spreads_alongside_invoice_charges(stripe):
+    """A Billing fee and an invoice charge on the same day each follow their own period."""
+    window = days_between("2027-01-01", "2027-01-31")
+    charge = dict(txn(epoch("2027-01-01"), 3100, 20000), source="ch_month")
+    fee = billing_fee("2027-01-01", 6200, "Billing - Usage Fee (2026-12-01 - 2026-12-31)")
+    by_day = recognized_by_day(stripe, [charge, fee], window, [invoice("ch_month", "2027-01-01", 31)])
+    assert by_day["2027-01-01"]["subscription_fee_usd"] == 93.0
+    assert by_day["2027-01-01"]["subscription_fee_recognized_usd"] == 1.0 + 2.0
+    assert by_day["2027-01-31"]["subscription_fee_recognized_usd"] == 1.0 + 2.0
+
+
+def test_billing_fee_counts_are_logged_without_amounts_or_descriptions(stripe, capsys):
+    window = days_between("2027-01-01", "2027-01-02")
+    fees = [
+        billing_fee("2027-01-01", 9300, "Billing - Usage Fee (2026-12-01 - 2026-12-31)"),
+        billing_fee("2027-01-01", 4242, "Billing - Usage Fee"),
+    ]
+    recognized_by_day(stripe, fees, window)
+    err = capsys.readouterr().err
+    assert "Stripe Billing fees: 1 spread over their cycle, 1 on their posting day" in err
+    assert "Usage Fee" not in err and "42.42" not in err
+
+
+def test_expanded_source_fallback_never_spreads_billing_fees(stripe):
+    """Without invoice periods there is no recognized column at all, Billing fee or not."""
+    fee = billing_fee("2027-01-01", 9300, "Billing - Usage Fee (2026-12-01 - 2026-12-31)")
+
+    def get(path, **params):
+        if path == "/invoices":
+            raise urllib.error.HTTPError("u", 403, "b", {}, None)
+        return {"has_more": False, "data": [fee]}
+
+    rows, split = stripe.split_fees(get, ["2027-01-01"])
+    assert split == "expanded_source"
+    assert rows[0]["subscription_fee_usd"] == 93.0 and "subscription_fee_recognized_usd" not in rows[0]

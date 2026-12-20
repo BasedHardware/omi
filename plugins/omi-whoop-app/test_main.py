@@ -53,6 +53,7 @@ def load_app():
     fastapi.FastAPI = FastAPI
     fastapi.Request = object
     fastapi.Query = Query
+    fastapi.Depends = lambda *a, **k: None
     fastapi.HTTPException = HTTPException
 
     responses = ModuleType("fastapi.responses")

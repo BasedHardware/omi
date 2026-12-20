@@ -323,7 +323,7 @@ def test_bad_snapshot_or_manifest_conflict_refuses(failure):
 def test_workflow_keeps_native_admission_and_exact_pin_selects_canary_without_new_public_mode():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency']['cancel-in-progress'] is False
-    assert 'prod-train' in workflow['concurrency']['group']
+    assert 'deploy-backend-cloud-run-prod' in workflow['concurrency']['group']
     deploy = workflow['jobs']['deploy']
     assert 'firestore_readiness' in deploy['needs']
     assert deploy['environment']

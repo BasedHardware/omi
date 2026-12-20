@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -25,15 +26,24 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
+import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
+import 'package:omi/utils/conversation_cache_encode.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
+part 'transcription_preference.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
+
+/// See [SharedPreferencesUtil.savedDeviceOwnership].
+typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? omi});
 
 class SharedPreferencesUtil {
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
@@ -51,6 +61,20 @@ class SharedPreferencesUtil {
   static FlutterSecureStorage? _secureStorage;
   final _deviceChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get deviceChanges => _deviceChanges.stream;
+
+  /// Something [accountBtDevice] reads was written. Apart from [deviceChanges], which makes the service reconnect.
+  final _accountBtDeviceChanges = StreamController<void>.broadcast();
+  Stream<void> get accountBtDeviceChanges => _accountBtDeviceChanges.stream;
+
+  /// Moves with every announced change, so a history [savedDeviceOwnership] only finds by scanning still counts.
+  int _accountBtDeviceRevision = 0;
+
+  void _noteAccountBtDevice(String key) {
+    if (key == 'uid' || key == 'btDevice' || key.startsWith('pairedDeviceIds:')) {
+      _accountBtDeviceRevision++;
+      _accountBtDeviceChanges.add(null);
+    }
+  }
 
   // Provider catalog snapshots are valid until persistence or account identity
   // changes. Track raw writes too, rather than only the typed appsList setter.
@@ -146,7 +170,8 @@ class SharedPreferencesUtil {
     if (_authTokenCache.isEmpty) {
       _authTokenCache = _instance.getString('authToken');
     }
-    await _syncNativeAuthToken(_authTokenCache);
+    // No token here is not a sign-out (that removes the mirror itself): Android may hold its own renewed one.
+    if (_authTokenCache.isNotEmpty || !_mirrorNativeAuthToken) await _syncNativeAuthToken(_authTokenCache);
   }
 
   /// Pin Light for everyone who never chose an appearance by hand. The Oct 4 2026
@@ -525,7 +550,7 @@ class SharedPreferencesUtil {
     return wrote ?? false;
   }
 
-  static Future<void> _deleteSecureAuthToken() async {
+  static Future<void> _deleteSecureAuthToken({bool keepNativeMirror = false}) async {
     final fallback = _testSecureFallback;
     if (fallback != null) {
       fallback.remove(_authTokenSecureKey);
@@ -542,7 +567,7 @@ class SharedPreferencesUtil {
         });
       }
     }
-    await _syncNativeAuthToken('');
+    if (!keepNativeMirror) await _syncNativeAuthToken('');
   }
 
   /// Native Android still reads SharedPreferences. Mirror the live token there
@@ -553,6 +578,9 @@ class SharedPreferencesUtil {
     if (value.isEmpty || !_mirrorNativeAuthToken) {
       await prefs.remove(_nativeAuthTokenPrefsKey);
     } else {
+      // Android renews the mirror natively while Flutter is gone, so a starting
+      // engine can hold an older token than the one already stored.
+      if (idTokenOutlives(prefs.getString(_nativeAuthTokenPrefsKey) ?? '', value)) return;
       await prefs.setString(_nativeAuthTokenPrefsKey, value);
     }
   }
@@ -608,6 +636,132 @@ class SharedPreferencesUtil {
     return BtDevice(id: '', name: '', type: DeviceType.omi, rssi: 0);
   }
 
+  /// The saved Omi that Connect can reach, with the signed-in account that owns it, else null. [btDevice]
+  /// is the phone's and outlives Sign Out, so the account must have connected it here, and the service
+  /// reconnects only over a Bluetooth locator.
+  ({String owner, BtDevice device})? get accountBtDevice {
+    final saved = savedDeviceOwnership;
+    final omi = saved?.omi;
+    return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
+  }
+
+  /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
+  /// false when only others are known to have, null when nobody is. `omi`: the device, when it is one Connect can
+  /// reach. Null when nobody is signed in or nothing usable is saved.
+  ///
+  /// Home asks on every redraw and provider update, so the stored values are compared, not read again: a write or a
+  /// reload replaces them. It reads the store as it is, as the typed getters quarantine (write) what they reject.
+  SavedDeviceOwnership? get savedDeviceOwnership {
+    final uid = _preferences?.get('uid');
+    final device = _preferences?.get('btDevice');
+    if (uid is! String || uid.isEmpty || device is! String || device.isEmpty) return null;
+    final inputs = [
+      _accountBtDeviceRevision,
+      uid,
+      device,
+      _preferences?.get('$_pairedHistoryPrefix$uid'),
+      _preferences?.get(pairedDeviceReceiptsKey),
+    ];
+    var same = _ownershipInputs.length == inputs.length;
+    for (var i = 0; same && i < inputs.length; i++) {
+      same = identical(_ownershipInputs[i], inputs[i]);
+    }
+    if (!same) {
+      _ownershipInputs = inputs;
+      _ownership = _readSavedDeviceOwnership(uid, device);
+    }
+    return _ownership;
+  }
+
+  List<Object?> _ownershipInputs = const [];
+  SavedDeviceOwnership? _ownership;
+
+  SavedDeviceOwnership? _readSavedDeviceOwnership(String uid, String stored) {
+    final Map<String, dynamic> json;
+    final String id;
+    try {
+      // omi-perf-allow: history-json-on-ui -- one saved device record, decoded once per change, never history
+      json = jsonDecode(stored) as Map<String, dynamic>;
+      id = json['id'] as String;
+    } catch (_) {
+      return null;
+    }
+    if (id.trim().isEmpty) return null;
+    return (uid: uid, id: id, paired: _everPaired(id, uid), omi: _reachableOmi(json));
+  }
+
+  static BtDevice? _reachableOmi(Map<String, dynamic> json) {
+    // An unknown type decodes as an Omi, so the stored one is checked: its name, or its old index.
+    if (json['type'] != 'omi' && json['type'] != 0) return null;
+    try {
+      final BtDevice device = BtDevice.fromJson(json);
+      final locator = device.locator;
+      final reachable = DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi &&
+          locator?.kind == TransportKind.bluetooth &&
+          locator?.bluetoothId == device.id;
+      return reachable ? device : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _pairedHistoryPrefix = 'pairedDeviceIds:';
+
+  /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
+  static const pairedDeviceReceiptsKey = 'paired_device_receipts';
+
+  Iterable<String> _pairedHistory(String uid) =>
+      _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
+
+  List<String> _storedStrings(String key) {
+    final value = _preferences?.get(key);
+    return value is List && _isStoredStringList(value) ? List<String>.from(value) : const [];
+  }
+
+  static String _digest(String text) => sha256.convert(utf8.encode('paired-device:$text')).toString();
+  static String _pairedReceipt(String id, String uid) =>
+      '${_digest(id.toUpperCase())}:${_digest('${id.toUpperCase()}:$uid')}';
+
+  bool? _everPaired(String id, String uid) {
+    final key = id.toUpperCase();
+    if (_pairedHistory(uid).contains(key)) return true;
+    final receipts = _storedStrings(pairedDeviceReceiptsKey);
+    if (receipts.isNotEmpty) {
+      if (receipts.contains(_pairedReceipt(id, uid))) return true;
+      final device = _digest(key);
+      if (receipts.any((receipt) => receipt.startsWith(device))) return false;
+    }
+    return _pairedHistoryUids.any((other) => _pairedHistory(other).contains(key)) ? false : null;
+  }
+
+  Iterable<String> get _pairedHistoryUids => (_preferences?.getKeys() ?? const <String>{})
+      .where((key) => key.startsWith(_pairedHistoryPrefix))
+      .map((key) => key.substring(_pairedHistoryPrefix.length));
+
+  /// Before Sign Out clears every pairing history: what [savedDeviceOwnership] still needs from them. Only a
+  /// convenience for a returning owner, so a failed write is logged and never stops the sign-out.
+  Future<void> keepPairedDeviceReceipts() async {
+    try {
+      final kept = _storedStrings(pairedDeviceReceiptsKey);
+      final all = {
+        ...kept,
+        for (final uid in _pairedHistoryUids)
+          for (final id in _pairedHistory(uid)) _pairedReceipt(id, uid),
+      };
+      if (all.length == kept.length) return;
+      var saved = false;
+      try {
+        saved = await saveStringList(pairedDeviceReceiptsKey, all.toList());
+      } finally {
+        // The plugin shows a value before it is stored, so take back one that was refused.
+        if (!saved) await _preferences?.reload();
+      }
+      if (!saved) Logger.debug('Could not keep the pairing receipts');
+    } catch (error) {
+      Logger.debug('Could not keep the pairing receipts: ${error.runtimeType}');
+    }
+  }
+
   List<BtDevice> get btDevices {
     final devices = <BtDevice>[];
     var invalid = false;
@@ -659,6 +813,7 @@ class SharedPreferencesUtil {
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
       _deviceChanges.add(null);
+      _noteAccountBtDevice('btDevice');
       await removal;
     }
     await _saveBtDevices(remaining);
@@ -744,22 +899,12 @@ class SharedPreferencesUtil {
 
   set doubleTapPausesMuting(bool value) => doubleTapAction = value ? 1 : 0;
 
-  // Custom STT configuration
-  CustomSttConfig get customSttConfig {
-    final configJson = getString('customSttConfig');
-    if (configJson.isEmpty) return CustomSttConfig.defaultConfig;
-    try {
-      return CustomSttConfig.fromJson(jsonDecode(configJson));
-    } catch (e, stack) {
-      Logger.debug('Error parsing customSttConfig: $e');
-      Logger.debug('Stack: $stack');
-      return CustomSttConfig.defaultConfig;
-    }
-  }
-
-  Future<bool> saveCustomSttConfig(CustomSttConfig value) async {
-    return await saveString('customSttConfig', jsonEncode(value.toJson()));
-  }
+  static Future<void> Function()? beforeSttRouteChange;
+  late final _transcription = _TranscriptionPreference(this);
+  CustomSttConfig get customSttConfig => _transcription.current;
+  bool get sttWritePending => _transcription.writePending;
+  int get sttRevision => _transcription.revision;
+  Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
 
   bool get useCustomStt => customSttConfig.isEnabled;
 
@@ -1111,21 +1256,15 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last showed the switch-to-yearly row (ms since epoch); it shows at most every 30 days.
-  int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
+  /// Home's sample conversation is gone for good for [ownerUid] on this device: dismissed, or a real
+  /// conversation arrived. No account means retired.
+  bool homeSampleConversationRetired(String ownerUid) =>
+      ownerUid.isEmpty || getBool(_userScopedKey('homeSampleConversationRetired', ownerUid));
 
-  set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
-
-  // Show short conversations - default is false (hidden)
-  bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
-
-  set showShortConversations(bool value) => saveBool('showShortConversations', value);
-
-  // Short conversation threshold in seconds - default is 60 (1 minute)
-  // Options: 60 (1 min), 120 (2 min), 180 (3 min), 240 (4 min), 300 (5 min)
-  int get shortConversationThreshold => getInt('v2/shortConversationThreshold', defaultValue: 0);
-
-  set shortConversationThreshold(int value) => saveInt('v2/shortConversationThreshold', value);
+  Future<void> retireHomeSampleConversation(String ownerUid) async {
+    if (ownerUid.isEmpty) return;
+    await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
+  }
 
   // Transcription settings (cached for fast preload)
   bool get cachedSingleLanguageMode => getBool('cachedSingleLanguageMode');
@@ -1149,6 +1288,24 @@ class SharedPreferencesUtil {
   bool get hasSetPrimaryLanguage => getBool('hasSetPrimaryLanguage');
 
   set hasSetPrimaryLanguage(bool value) => saveBool('hasSetPrimaryLanguage', value);
+
+  String get pendingPrimaryLanguage => getString(_pendingPrimaryLanguageKey(uid));
+
+  String _pendingPrimaryLanguageKey(String ownerUid) => _userScopedKey('pendingPrimaryLanguage', ownerUid);
+
+  Future<bool> queuePrimaryLanguage(String language) => saveString(_pendingPrimaryLanguageKey(uid), language);
+
+  Future<bool> clearPendingPrimaryLanguage() => remove(_pendingPrimaryLanguageKey(uid));
+
+  int _primaryLanguageWriteRevision = 0;
+  int get primaryLanguageWriteRevision => _primaryLanguageWriteRevision;
+
+  Future<bool> savePrimaryLanguage(String language) async {
+    _primaryLanguageWriteRevision++;
+    final writes =
+        await Future.wait([saveString('userPrimaryLanguage', language), saveBool('hasSetPrimaryLanguage', true)]);
+    return writes.every((saved) => saved);
+  }
 
   int get currentStorageBytes => getInt('currentStorageBytes');
 
@@ -1243,21 +1400,29 @@ class SharedPreferencesUtil {
   set preferredSummarizationAppId(String value) => saveString('preferredSummarizationAppId', value);
 
   List<ServerConversation> get cachedConversations {
-    if (getBool('migratedMemories')) {
-      final cachedMemories = getStringList('cachedMemories');
-      if (cachedMemories.isNotEmpty) {
-        cachedConversations = _decodeCachedList('cachedMemories', (json) => ServerConversation.fromJson(json));
-        saveBool('migratedMemories', true);
-      }
-    }
+    final ownerUid = uid;
+    if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return [];
     return _excludeConfirmedConversationDeletes(_decodeCachedList('cachedConversations', ServerConversation.fromJson));
   }
 
   set cachedConversations(List<ServerConversation> value) {
     _cachedConversationsGeneration++;
-    final conversations = _excludeConfirmedConversationDeletes(value).map((row) => jsonEncode(row.toJson())).toList();
+    final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
+    saveString(_cachedConversationsOwnerKey, uid);
   }
+
+  /// The account [cachedConversations] holds rows for. Every writer sets it after the rows, so a
+  /// write a kill cut short leaves the previous stamp or none, and Home shows the skeleton rather
+  /// than rows of an account that may no longer be signed in.
+  static const String _cachedConversationsOwnerKey = 'cachedConversationsOwner';
+
+  String get cachedConversationsOwner => getString(_cachedConversationsOwnerKey);
+
+  /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
+  /// account wrote: one from before accounts were stamped, or another account's, is not.
+  bool hasCachedConversationsFor(String ownerUid) =>
+      ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid && getStringList('cachedConversations').isNotEmpty;
 
   /// Bumped by every cache write and by [clear]; an older background write
   /// never lands over a newer write or a sign-out clear.
@@ -1286,7 +1451,13 @@ class SharedPreferencesUtil {
     );
   }
 
-  bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
+  /// In-memory confirmations are cleared by [init]; the owner's persisted evictions are what keep a
+  /// confirmed delete hidden across a restart, so both are read (as [_excludeConfirmedConversationDeletes] does).
+  bool isConversationDeleteConfirmed(String id) {
+    if (_confirmedConversationDeletes.contains(id)) return true;
+    final ownerUid = uid;
+    return ownerUid.isNotEmpty && getStringList(_conversationCacheEvictionKey(ownerUid)).contains(id);
+  }
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
   Future<void> recordConfirmedConversationDelete(String id) async {
@@ -1309,19 +1480,30 @@ class SharedPreferencesUtil {
   /// Restore full history off the UI isolate. A cleared/replaced account never
   /// receives an old completion; a racing cache write gets one fresh attempt.
   /// The synchronous getter remains available to compatibility-only callers.
-  Future<List<ServerConversation>> loadCachedConversations() async {
+  Future<List<ServerConversation>> loadCachedConversations({String? expectedOwnerUid}) async {
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() {
+      final expectedOwner = expectedOwnerUid;
+      return session == _conversationCacheReadSession &&
+          uid == ownerUid &&
+          (expectedOwner == null || (expectedOwner == ownerUid && hasCachedConversationsFor(expectedOwner)));
+    }
+
+    if (!current()) return [];
     for (var attempt = 0; attempt < 2; attempt++) {
       final generation = _cachedConversationsGeneration;
-      final legacy = getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
+      // The legacy cache has no account stamp. Only the compatibility reader may migrate it;
+      // production Home reads request an owner and must use the stamped snapshot only.
+      final legacy =
+          expectedOwnerUid == null && getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
       final key = legacy ? 'cachedMemories' : 'cachedConversations';
       final encoded = List<String>.of(getStringList(key));
       var decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
           size: encoded.fold<int>(0, (size, value) => size + value.length),
           threshold: cachedConversationsBackgroundDecodeThreshold,
           debugName: 'conversation_cache_decode');
-      if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+      if (!current()) return [];
       if (generation != _cachedConversationsGeneration) {
         if (legacy) return []; // Never retry an old migration over a newer cache writer.
         continue;
@@ -1334,7 +1516,7 @@ class SharedPreferencesUtil {
         // write/clear after its await too.
         final migrationGeneration = generation + 1;
         await cacheConversations(decoded.conversations);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         // The old getter reads the just-written modern wire form. Preserve
         // that normalization instead of returning pre-round-trip legacy rows.
@@ -1343,12 +1525,13 @@ class SharedPreferencesUtil {
             size: normalized.fold<int>(0, (size, value) => size + value.length),
             threshold: cachedConversationsBackgroundDecodeThreshold,
             debugName: 'conversation_cache_decode');
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         await saveBool('migratedMemories', true);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
       }
+      if (!current()) return [];
       return _excludeConfirmedConversationDeletes(decoded.conversations);
     }
     // Concurrent live rows are reconciled by the provider. Never publish a
@@ -1360,20 +1543,32 @@ class SharedPreferencesUtil {
   static int cachedConversationsBackgroundEncodeThreshold = 20;
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
-  /// UI isolate. The cache holds full transcripts and is refreshed on resume.
+  /// UI isolate. Rows are stored as Home draws them, without transcripts.
   Future<void> cacheConversations(List<ServerConversation> value) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded = await offUiIsolate(() => [for (final c in snapshot) jsonEncode(c.toJson())],
+    final encoded = await offUiIsolate(() => encodeConversationCacheSnapshot(snapshot),
         size: snapshot.length,
         threshold: cachedConversationsBackgroundEncodeThreshold,
         debugName: 'conversation_cache_encode');
-    if (generation != _cachedConversationsGeneration || session != _conversationCacheReadSession || uid != ownerUid) {
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    // Remove the old account's stamp before replacing the shared rows. If the app stops after
+    // this point, the rows are unowned and cannot be painted by either account.
+    if (cachedConversationsOwner.isNotEmpty) {
+      if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
+        return;
+      }
+    }
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    if (!await saveStringList('cachedConversations', encoded) ||
+        generation != _cachedConversationsGeneration ||
+        !current()) {
       return;
     }
-    await saveStringList('cachedConversations', encoded);
+    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
@@ -1617,6 +1812,13 @@ class SharedPreferencesUtil {
     }
   }
 
+  /// Forgets a token that expired while its refresh failed for now (offline). Not a sign-out: Android's
+  /// copy stays, because the native streamer renews that one itself and may hold a newer token.
+  void dropExpiredAuthToken() {
+    _authTokenCache = '';
+    unawaited(_deleteSecureAuthToken(keepNativeMirror: true));
+  }
+
   int get tokenExpirationTime => getInt('tokenExpirationTime');
 
   set tokenExpirationTime(int value) => saveInt('tokenExpirationTime', value);
@@ -1664,7 +1866,17 @@ class SharedPreferencesUtil {
     calendarEnabled = false;
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
+    _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  static const String _yourDaysCacheKey = 'yourDaysCache';
+
+  /// Your days' last answer for [ownerUid]: recap previews and day counts (JSON), never transcripts.
+  String yourDaysCache(String ownerUid) => getString(_userScopedKey(_yourDaysCacheKey, ownerUid));
+
+  Future<bool> setYourDaysCache(String ownerUid, String value) =>
+      saveString(_userScopedKey(_yourDaysCacheKey, ownerUid), value);
 
   String _userScopedKey(String baseKey, String ownerUid) => '$baseKey:$ownerUid';
 
@@ -1797,6 +2009,7 @@ class SharedPreferencesUtil {
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
     final write = _preferences?.setString(key, value);
     if (changed) _deviceChanges.add(null);
+    _noteAccountBtDevice(key);
     return await write ?? false;
   }
 
@@ -1808,22 +2021,48 @@ class SharedPreferencesUtil {
 
   Future<bool> saveStringList(String key, List<String> value) async {
     if (key == 'appsList') _appsListRevision++;
-    return await _preferences?.setStringList(key, value) ?? false;
+    final write = _preferences?.setStringList(key, value);
+    _noteAccountBtDevice(key);
+    return await write ?? false;
   }
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
-    return await _preferences?.remove(key) ?? false;
+    final removal = _preferences?.remove(key);
+    _noteAccountBtDevice(key);
+    return await removal ?? false;
   }
 
-  Future<bool> clear() async {
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
+  /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
+  /// process death part-way through never loses a kept key.
+  Future<bool> clear({Set<String> keep = const {}}) async {
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
     await _deleteSecureAuthToken();
+    await WalCoverageFileStore.purgeAllActiveOrDisk();
     _appsListRevision++;
-    return await _preferences?.clear() ?? false;
+    final prefs = _preferences;
+    if (prefs == null) return false;
+    // "Use a Different Account" resets even device settings. The pending owner
+    // belongs to the recording index and must survive until its stamp commits.
+    if (keep.isEmpty) {
+      if (!prefs.containsKey(ownerStampPendingKey)) {
+        final cleared = prefs.clear();
+        _noteAccountBtDevice('uid');
+        return cleared;
+      }
+      keep = const {ownerStampPendingKey};
+    }
+    for (final key in prefs.getKeys().difference(keep)) {
+      final removal = prefs.remove(key);
+      _noteAccountBtDevice(key);
+      await removal;
+    }
+    return true;
   }
 }

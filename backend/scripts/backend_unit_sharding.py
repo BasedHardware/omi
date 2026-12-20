@@ -13,8 +13,12 @@ TYPECHECK_SECONDS = TYPECHECK_WEIGHT / 4
 PREFLIGHT_SECONDS = 30.0  # fixed test-preflight allowance inside the shard wall timer
 DEFAULT_WORKER_LANES = 4  # ubuntu-latest standard runner; override from the live runner
 MAX_SHARDS = 8
-DEFAULT_STEP_BUDGET_SECONDS = 900
-DEFAULT_TARGET_FRACTION = 0.8
+# The gate the workflow's shard step enforces; keep in step with
+# BACKEND_UNIT_STEP_BUDGET_SECONDS in .github/workflows/backend-unit-tests.yml.
+DEFAULT_STEP_BUDGET_SECONDS = 1200
+# Fraction of the gate the plan aims at. 0.6 x 1200 keeps the 720s planning
+# wall that the current shard counts were sized for (0.8 x 900).
+DEFAULT_TARGET_FRACTION = 0.6
 
 
 def read_paths(path: Path) -> list[str]:

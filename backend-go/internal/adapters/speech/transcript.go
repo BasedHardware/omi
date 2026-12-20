@@ -21,6 +21,24 @@ type vendorUtterance struct {
 	Language string          `json:"language"`
 }
 
+// Python defaults missing fields, but explicit null is neither text nor a timestamp.
+func (u *vendorUtterance) UnmarshalJSON(data []byte) error {
+	type plain vendorUtterance
+	wire := struct {
+		*plain
+		Text     *string  `json:"text"`
+		Start    *float64 `json:"start_ms"`
+		Duration *float64 `json:"duration_ms"`
+	}{(*plain)(u), &u.Text, &u.Start, &u.Duration}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.Text == nil || (strings.TrimSpace(u.Text) != "" && (wire.Start == nil || wire.Duration == nil)) {
+		return errInvalidReply
+	}
+	return nil
+}
+
 type languageVote struct {
 	words    int
 	duration float64

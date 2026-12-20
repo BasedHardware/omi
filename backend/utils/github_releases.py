@@ -61,9 +61,13 @@ async def get_omi_github_releases(
                 break
 
             loaded: object = response.json()
+            if not isinstance(loaded, list):
+                logger.warning("GitHub releases page %d returned a non-list response", page)
+                fetch_failed = True
+                break
             if not loaded:
                 break
-            page_releases: List[Dict[str, Any]] = cast(List[Dict[str, Any]], loaded) if isinstance(loaded, list) else []
+            page_releases = cast(List[Dict[str, Any]], loaded)
 
             if tag_filter:
                 for release in page_releases:

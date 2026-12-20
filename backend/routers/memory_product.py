@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from database._client import db
 from database.memory_vector_repair_outbox import write_vector_repair_purge_outbox_records
@@ -37,6 +37,7 @@ from utils.other.list_budget import (
     LIST_READ_DEFAULT_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
+    finish_list_budget,
     list_read_budget_for_request,
     resolve_list_read_budget_seconds,
 )
@@ -121,6 +122,7 @@ def search_product_memory(
     as_of: Optional[datetime] = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
     request: Request = None,  # pyright: ignore[reportArgumentType]  # Direct callers can omit the request.
+    http_response: Response = None,  # type: ignore[assignment]
 ):
     """Search default-visible memory product memory for the authenticated user.
 
@@ -160,8 +162,19 @@ def search_product_memory(
             budget=budget,
         )
     except ListReadBudgetExhausted as exc:
-        budget.observe('exhausted')
-        raise HTTPException(status_code=503, detail='memory_search_busy', headers={'Retry-After': '1'}) from exc
+        if exc.reason != 'scan_cap':
+            budget.observe('exhausted')
+            raise HTTPException(status_code=503, detail='memory_search_busy', headers={'Retry-After': '1'}) from exc
+        response = {
+            'uid': uid,
+            'query': query,
+            'items': [],
+            'total_count': 0,
+            'returned_count': 0,
+            'limit': limit,
+            'offset': offset,
+            'archive_default_visible': False,
+        }
     except ValueError as exc:
         raise _sanitize_search_error(exc, "Product memory search") from exc
 
@@ -169,7 +182,10 @@ def search_product_memory(
     response['global_read_gate'] = global_read_gate
     response['rollout'] = rollout_observability
     response['archive_default_visible'] = False
-    budget.observe('complete')
+    if http_response is not None:
+        finish_list_budget(http_response, budget)
+    else:
+        budget.observe('truncated' if budget.truncated else 'complete')
     return response
 
 

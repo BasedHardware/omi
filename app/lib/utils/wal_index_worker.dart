@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'isolate_parent_exit.dart';
 import 'wal_index_journal.dart';
 import 'wal_index_row.dart';
 import 'wal_index_rebase.dart';
@@ -38,6 +39,7 @@ typedef _WorkerArgs = ({
   int journalMaxRecords,
   int journalMaxBytes,
   String? fault,
+  Isolate parent,
 });
 typedef _MirrorSync = ({
   bool full,
@@ -55,6 +57,45 @@ final class _MirrorCheckpoint {
 }
 
 typedef _Written = ({int length, int hash});
+
+typedef _SnapshotHashStats = ({int hashed, int reused, int hash});
+
+/// Test receipt for one check that the main index still holds this worker's bytes: [mainRehashed] is
+/// false when an unchanged file stat answered it without reading and re-hashing the whole file.
+typedef _MainVerification = ({bool mainRehashed});
+
+/// The main index's stat on both sides of the last full read that matched [_Written].
+typedef _VerifiedMain = ({_Written written, int size, int modified, int changed, int verifiedAtMs});
+
+/// A main index whose stat is unchanged is re-read and re-hashed at least this often anyway.
+const _mainVerifyMaxAge = Duration(minutes: 10);
+
+bool _sameStat(_VerifiedMain stamp, FileStat stat) =>
+    stat.type == FileSystemEntityType.file &&
+    stat.size == stamp.size &&
+    stat.modified.microsecondsSinceEpoch == stamp.modified &&
+    stat.changed.microsecondsSinceEpoch == stamp.changed;
+
+const _walSnapshotChunkShift = 18; // 1 << 18 == walSnapshotChunkBytes (256 KiB)
+
+/// Per-chunk hashes and row offsets from the last snapshot written by this
+/// worker. Any 256 KiB chunk whose bytes all come from untouched tokens at the
+/// exact same offsets (and identical length) reuses its cached chunk hash
+/// without re-running [_chunkHash].
+final class _SnapshotHashCache {
+  _SnapshotHashCache({
+    required this.totalLength,
+    required this.chunkHashes,
+    required this.tokens,
+    required this.starts,
+  });
+
+  final int totalLength;
+  final Int64List chunkHashes;
+  final Int64List tokens;
+  final Int64List starts;
+  final dirtyTokens = <int>{};
+}
 
 final _snapshotClosingBytes = Uint8List.fromList(const [0x5d, 0x7d]);
 
@@ -187,19 +228,92 @@ Future<bool> _matchesSnapshot(File file, _Written expected) async {
 /// Writes the exact legacy JSON envelope with one bounded output buffer. A
 /// checkpoint or rollback must not allocate another full-index string and byte
 /// array while the phone already holds the decoded history.
-Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
-    File tmp, int timestamp, List<int> order, _WorkerRows rows,
-    {Uint8List? source, Map<int, (int, int)>? previousSpans}) async {
+Future<
+    ({
+      _Written written,
+      Map<int, (int, int)> spans,
+      _SnapshotHashCache hashCache,
+      int hashedChunks,
+      int reusedChunks,
+    })> _writeSnapshot(
+  File tmp,
+  int timestamp,
+  List<int> order,
+  _WorkerRows rows, {
+  Uint8List? source,
+  Map<int, (int, int)>? previousSpans,
+  _SnapshotHashCache? previousHashCache,
+}) async {
+  assert(1 << _walSnapshotChunkShift == walSnapshotChunkBytes);
   final output = await tmp.open(mode: FileMode.write);
   final largeIo = rows.compact || (source != null && source.length >= _largeSnapshotIoBytes);
   final buffer = Uint8List(largeIo ? _largeSnapshotIoBytes : walSnapshotChunkBytes);
+  final bufChunks = buffer.length >> _walSnapshotChunkShift;
   final spans = <int, (int, int)>{};
-  var filled = 0, length = 0, hash = 0;
+  final newStarts = Int64List(order.length);
+  final newChunkHashes = <int>[];
+  final prev = previousHashCache;
+  final prevTokens = prev?.tokens;
+  final prevStarts = prev?.starts;
+  final prevDirty = prev?.dirtyTokens;
+  final prevChunkHashes = prev?.chunkHashes;
+  final prevTotalLength = prev?.totalLength ?? -1;
+  final prevCount = prevTokens?.length ?? 0;
+
+  var prevIdx = 0;
+  var filled = 0, length = 0, flushedBytes = 0, hash = 0;
+  var baseChunk = 0;
+  var dirtyMask = 0;
+  var spillDirtyThroughChunk = -1;
+  var hashedChunks = 0, reusedChunks = 0;
+
+  void markDirty(int start, int end) {
+    if (prev == null || end <= start) return;
+    final firstChunk = start >> _walSnapshotChunkShift;
+    final lastChunk = (end - 1) >> _walSnapshotChunkShift;
+    final localStart = firstChunk - baseChunk;
+    final localEnd = min(lastChunk - baseChunk, bufChunks - 1);
+    for (var k = max(0, localStart); k <= localEnd; k++) {
+      dirtyMask |= 1 << k;
+    }
+    if (lastChunk >= baseChunk + bufChunks && lastChunk > spillDirtyThroughChunk) {
+      spillDirtyThroughChunk = lastChunk;
+    }
+  }
+
   Future<void> flush() async {
-    final chunk = Uint8List.sublistView(buffer, 0, filled);
-    hash = walSnapshotFingerprint(chunk, hash);
-    await output.writeFrom(chunk);
+    final chunkCount = (filled + walSnapshotChunkBytes - 1) >> _walSnapshotChunkShift;
+    for (var k = 0; k < chunkCount; k++) {
+      final offset = k << _walSnapshotChunkShift;
+      final chunkEndOffset = min(offset + walSnapshotChunkBytes, filled);
+      final chunkIndex = baseChunk + k;
+      final absEnd = flushedBytes + chunkEndOffset;
+      final isDirty = (dirtyMask & (1 << k)) != 0;
+      final int digest;
+      if (!isDirty &&
+          prevChunkHashes != null &&
+          chunkIndex < prevChunkHashes.length &&
+          absEnd == min((chunkIndex + 1) << _walSnapshotChunkShift, prevTotalLength)) {
+        digest = prevChunkHashes[chunkIndex];
+        reusedChunks++;
+      } else {
+        digest = walSnapshotChunkHash(Uint8List.sublistView(buffer, offset, chunkEndOffset));
+        hashedChunks++;
+      }
+      newChunkHashes.add(digest);
+      hash = combineWalSnapshotChunkHash(hash, digest);
+    }
+    await output.writeFrom(Uint8List.sublistView(buffer, 0, filled));
+    flushedBytes += filled;
     filled = 0;
+    baseChunk = flushedBytes >> _walSnapshotChunkShift;
+    dirtyMask = 0;
+    if (spillDirtyThroughChunk >= baseChunk) {
+      final spillEnd = min(spillDirtyThroughChunk - baseChunk, bufChunks - 1);
+      for (var k = 0; k <= spillEnd; k++) {
+        dirtyMask |= 1 << k;
+      }
+    }
   }
 
   Future<void> overflow(Uint8List bytes, int start, int end) async {
@@ -215,12 +329,15 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
 
   try {
     final header = utf8.encode('{"version":1,"timestamp":$timestamp,"wals":[');
+    // Timestamp advances on every snapshot write, so chunk 0's header always changes.
+    markDirty(0, header.length);
     buffer.setRange(0, header.length, header);
     length = filled = header.length;
     final compact = rows.compact;
     final useSpans = !compact && source != null && previousSpans != null;
     for (var index = 0; index < order.length; index++) {
       final token = order[index];
+      final commaPos = length;
       if (index > 0) {
         if (filled == buffer.length) await flush();
         buffer[filled++] = 0x2c;
@@ -239,14 +356,39 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
         end = chunk.length;
       }
       final byteLen = end - start;
-      if (!compact) spans[token] = (length, length + byteLen);
-      length += byteLen;
+      final rowStart = length;
+      final rowEnd = rowStart + byteLen;
+      newStarts[index] = rowStart;
+      if (!compact) spans[token] = (rowStart, rowEnd);
+
+      if (prev != null) {
+        while (prevIdx < prevCount && prevTokens![prevIdx] < token) {
+          prevIdx++;
+        }
+        final hasPrev = prevIdx < prevCount && prevTokens![prevIdx] == token;
+        final prevEnd = hasPrev ? (prevIdx + 1 < prevCount ? prevStarts![prevIdx + 1] - 1 : prevTotalLength - 2) : -1;
+        final rowUnchanged =
+            hasPrev && !prevDirty!.contains(token) && prevStarts![prevIdx] == rowStart && prevEnd == rowEnd;
+        if (index > 0 && !(rowUnchanged && prevIdx > 0)) {
+          markDirty(commaPos, commaPos + 1);
+        }
+        if (!rowUnchanged) {
+          markDirty(rowStart, rowEnd);
+        }
+      }
+
+      length = rowEnd;
       if (filled + byteLen <= buffer.length) {
         buffer.setRange(filled, filled + byteLen, chunk, start);
         filled += byteLen;
       } else {
         await overflow(chunk, start, end);
       }
+    }
+    final closingStart = length;
+    final totalLength = length + 2;
+    if (prev != null && totalLength != prevTotalLength) {
+      markDirty(closingStart, totalLength);
     }
     if (filled + 2 <= buffer.length) {
       buffer[filled++] = 0x5d;
@@ -256,7 +398,19 @@ Future<({_Written written, Map<int, (int, int)> spans})> _writeSnapshot(
     }
     if (filled > 0) await flush();
     await output.flush();
-    return (written: (length: length + 2, hash: hash), spans: spans);
+    final hashCache = _SnapshotHashCache(
+      totalLength: totalLength,
+      chunkHashes: Int64List.fromList(newChunkHashes),
+      tokens: Int64List.fromList(order),
+      starts: newStarts,
+    );
+    return (
+      written: (length: totalLength, hash: hash),
+      spans: spans,
+      hashCache: hashCache,
+      hashedChunks: hashedChunks,
+      reusedChunks: reusedChunks,
+    );
   } finally {
     await output.close();
   }
@@ -302,6 +456,16 @@ class WalIndexWorker {
         _previousMain = null;
       } else if (message is (String,)) {
         lastWriteVersion = message.$1;
+      } else if (message is _SnapshotHashStats) {
+        lastSnapshotHashedChunksForTesting = message.hashed;
+        lastSnapshotReusedChunksForTesting = message.reused;
+        lastSnapshotHashForTesting = message.hash;
+      } else if (message is _MainVerification) {
+        if (message.mainRehashed) {
+          mainRehashesForTesting++;
+        } else {
+          mainStatHitsForTesting++;
+        }
       } else if (message is WalIndexWrite) {
         // A checkpoint the worker ran between commits; no caller waited for it.
         WalIndexSaveMeter.record(message);
@@ -356,6 +520,19 @@ class WalIndexWorker {
   String? lastWriteVersion;
   bool needsRecoverySnapshot = false;
 
+  @visibleForTesting
+  int lastSnapshotHashedChunksForTesting = 0;
+  @visibleForTesting
+  int lastSnapshotReusedChunksForTesting = 0;
+  @visibleForTesting
+  int? lastSnapshotHashForTesting;
+
+  /// Checks that the main index still held this worker's bytes: by a full read and re-hash, or by its stat.
+  @visibleForTesting
+  int mainRehashesForTesting = 0;
+  @visibleForTesting
+  int mainStatHitsForTesting = 0;
+
   /// A journal past either cap is folded into a new snapshot after the commit that crossed it.
   static const defaultJournalMaxRecords = 2000;
   static const defaultJournalMaxBytes = 4 * 1024 * 1024;
@@ -375,6 +552,16 @@ class WalIndexWorker {
     String? faultForTesting,
   }) async {
     final handle = WalIndexLockHandle.open('$path.writer.lock');
+    // The worker's own descriptor, taken while [handle] is held: once this isolate exits, a collection closes
+    // [handle], and its number can name any file opened next.
+    final int? workerFd;
+    try {
+      workerFd = WalIndexLockHandle.dupFd(handle?.fd);
+    } catch (_) {
+      handle?.close();
+      rethrow;
+    }
+    beforeSpawnForTesting?.call(handle);
     final worker = WalIndexWorker._(serialize);
     final exit = ReceivePort();
     exit.listen((_) {
@@ -387,7 +574,7 @@ class WalIndexWorker {
         _runIndexWorker,
         (
           path: path,
-          lockFd: handle?.fd,
+          lockFd: workerFd,
           recover: recover,
           seedPath: seedPath ?? (seedFromDisk ? path : null),
           seedStamp: seedStamp,
@@ -398,6 +585,7 @@ class WalIndexWorker {
           journalMaxRecords: journalMaxRecords,
           journalMaxBytes: journalMaxBytes,
           fault: faultForTesting,
+          parent: Isolate.current,
         ),
         onExit: exit.sendPort,
         onError: worker._events.sendPort,
@@ -406,6 +594,7 @@ class WalIndexWorker {
       );
     } catch (_) {
       exit.close();
+      if (workerFd != null) WalIndexLockHandle.closeFd(workerFd);
       handle?.close();
       worker._events.close();
       rethrow;
@@ -418,6 +607,10 @@ class WalIndexWorker {
       rethrow;
     }
   }
+
+  /// Test-only: sees the spawning isolate's lock handle after the worker's descriptor is taken, before the spawn.
+  @visibleForTesting
+  static void Function(WalIndexLockHandle? handle)? beforeSpawnForTesting;
 
   /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
   /// every later write before the next line of the app runs.
@@ -476,12 +669,32 @@ class WalIndexWorker {
 
   /// Killing the isolate also fails outstanding replies via the exit listener.
   void close() => _isolate.kill(priority: Isolate.immediate);
+
+  @visibleForTesting
+  Isolate get isolateForTesting => _isolate;
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
+  // The descriptor the parent took for this worker (see WalIndexWorker.start).
+  final lock = WalIndexLockHandle.adopt(args.lockFd);
+  WorkerPort? requests;
+  Future<void> Function()? closeJournal;
+  try {
+    // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+    final port = requests = WorkerPort(args.parent);
+    await _serveIndex(args, port, lock?.fd, (close) => closeJournal = close);
+  } finally {
+    await closeJournal?.call();
+    lock?.close();
+    requests?.close();
+  }
+}
+
+Future<void> _serveIndex(
+    _WorkerArgs args, WorkerPort requests, int? lockFd, void Function(Future<void> Function()) onCloseJournal) async {
   final (
+    lockFd: _,
     :path,
-    :lockFd,
     :recover,
     :seedPath,
     :seedStamp,
@@ -491,7 +704,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     :publish,
     :journalMaxRecords,
     :journalMaxBytes,
-    fault: faultSpec
+    fault: faultSpec,
+    parent: _
   ) = args;
   final projected = <int, WalRowProjection>{};
   var mirrorSynced = false;
@@ -499,7 +713,6 @@ void _runIndexWorker(_WorkerArgs args) async {
   final mirrorRemoved = <int>{};
   var hasPreviousMain = false;
   var hasSnapshotBindings = false;
-  final requests = ReceivePort();
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
   // previous main; when it still holds this worker's bytes, unchanged rows are
@@ -510,6 +723,11 @@ void _runIndexWorker(_WorkerArgs args) async {
   // (jsonEncode output, so valid JSON). A main still holding them needs no
   // re-decode before backup, and its row spans are valid for reuse.
   _Written? written;
+  _SnapshotHashCache? hashCache;
+  // The main still holding [written] needs no full re-read while its size, modification and change
+  // times are those seen on both sides of the last full read that matched. Any write through the file
+  // system moves the change time, so another writer still forces the full read (SCA-7309).
+  _VerifiedMain? verifiedMain;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   final journalFile = File(walIndexJournalPath(path));
@@ -554,6 +772,42 @@ void _runIndexWorker(_WorkerArgs args) async {
     } on FileSystemException catch (_) {}
   }
 
+  onCloseJournal(closeJournal);
+
+  /// True when the main index holds exactly [expected] (this worker's last write). Reads and hashes the
+  /// whole file unless its stat is unchanged since a full read matched it less than [_mainVerifyMaxAge] ago.
+  Future<bool> mainHoldsWritten(_Written expected) async {
+    final before = await file.stat();
+    if (before.type != FileSystemEntityType.file) {
+      verifiedMain = null;
+      return false;
+    }
+    final stamp = verifiedMain;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (stamp != null &&
+        stamp.written == expected &&
+        nowMs >= stamp.verifiedAtMs &&
+        nowMs - stamp.verifiedAtMs < _mainVerifyMaxAge.inMilliseconds &&
+        _sameStat(stamp, before)) {
+      events.send((mainRehashed: false));
+      return true;
+    }
+    verifiedMain = null;
+    final matches = await _matchesSnapshot(file, expected);
+    events.send((mainRehashed: true));
+    if (!matches) return false;
+    // Trust the stat later only if nothing touched the file while it was read.
+    final candidate = (
+      written: expected,
+      size: before.size,
+      modified: before.modified.microsecondsSinceEpoch,
+      changed: before.changed.microsecondsSinceEpoch,
+      verifiedAtMs: nowMs,
+    );
+    if (_sameStat(candidate, await file.stat())) verifiedMain = candidate;
+    return true;
+  }
+
   final lock = WalIndexLock('$path.writer.lock', lockFd);
   String? seenOwner;
   var rebase = recover;
@@ -569,6 +823,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     mirrorDirty.clear();
     mirrorRemoved.clear();
     written = null;
+    hashCache = null;
+    verifiedMain = null;
     spans.clear();
     projected.clear();
     rows.clear();
@@ -687,7 +943,6 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
   } catch (error) {
     events.send('startup: $error');
-    requests.close();
     return;
   }
 
@@ -768,7 +1023,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     lastTimestamp = timestamp;
     final tmp = File('$path.tmp');
     fault('checkpoint_write');
-    final snapshot = await _writeSnapshot(tmp, timestamp, orderedTokens, rows);
+    final snapshot = await _writeSnapshot(tmp, timestamp, orderedTokens, rows, previousHashCache: hashCache);
     fault('checkpoint_tmp');
     // Make the replacement backup durable before replacing either live file.
     // If this fails, the old primary and its journal still contain every ack.
@@ -784,6 +1039,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     fault('backup_tmp');
     await backupTmp.rename(backup.path);
     written = null;
+    hashCache = null;
     hasPreviousMain = false;
     try {
       await tmp.rename(path);
@@ -795,7 +1051,9 @@ void _runIndexWorker(_WorkerArgs args) async {
     snapshotId = '$timestamp:${snapshot.written.length}:${orderedTokens.length}';
     snapshotBytes = snapshot.written.length;
     written = snapshot.written;
+    hashCache = snapshot.hashCache;
     spans = snapshot.spans;
+    events.send((hashed: snapshot.hashedChunks, reused: snapshot.reusedChunks, hash: snapshot.written.hash));
     snapshotTokens =
         orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1 ? null : List<int>.of(orderedTokens);
     carry.clear();
@@ -819,7 +1077,7 @@ void _runIndexWorker(_WorkerArgs args) async {
   }
 
   events.send((requests.sendPort, emptyRecovery));
-  await for (final message in requests) {
+  await for (final message in requests.requests) {
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
       _MirrorCommit? projection;
@@ -880,7 +1138,7 @@ void _runIndexWorker(_WorkerArgs args) async {
             !journalOnDisk &&
             written != null &&
             _snapshotDeltaAlreadyStored(rows, changed)) {
-          if (await file.exists() && await _matchesSnapshot(file, written!)) {
+          if (await file.exists() && await mainHoldsWritten(written!)) {
             if (seenOwner != null) events.send((seenOwner,));
             events.send((
               id,
@@ -924,6 +1182,7 @@ void _runIndexWorker(_WorkerArgs args) async {
         for (final token in changed.keys) {
           spans.remove(token);
           projected.remove(token);
+          hashCache?.dirtyTokens.add(token);
           if (mirrorSynced) {
             mirrorRemoved.remove(token);
             mirrorDirty.add(token);
@@ -933,6 +1192,7 @@ void _runIndexWorker(_WorkerArgs args) async {
           rows.removeToken(token);
           spans.remove(token);
           projected.remove(token);
+          hashCache?.dirtyTokens.add(token);
           if (mirrorSynced) {
             mirrorDirty.remove(token);
             mirrorRemoved.add(token);
@@ -1006,6 +1266,7 @@ void _runIndexWorker(_WorkerArgs args) async {
           // copying also stay on this isolate, including first save after restart.
           var copyPreviousMain = false;
           var backupIoFailed = false;
+          var foreignMainDetected = false;
           Uint8List? reusable;
           try {
             if (await file.exists()) {
@@ -1014,7 +1275,7 @@ void _runIndexWorker(_WorkerArgs args) async {
               final last = written;
               final tmp = File('${backup.path}.tmp');
               bool ours;
-              if (rows.compact && last != null && await _matchesSnapshot(file, last)) {
+              if (rows.compact && last != null && await mainHoldsWritten(last)) {
                 // The writer lock keeps the validated source stable through the copy.
                 ours = true;
                 await file.copy(tmp.path);
@@ -1026,13 +1287,21 @@ void _runIndexWorker(_WorkerArgs args) async {
                 await tmp.writeAsBytes(current);
               }
               await tmp.rename(backup.path);
-              if (ours) copyPreviousMain = hasPreviousMain;
+              if (ours) {
+                copyPreviousMain = hasPreviousMain;
+              } else if (last != null) {
+                foreignMainDetected = true;
+              }
             }
           } on FileSystemException catch (_) {
             // Write main as before; re-establish both projections from disk.
             backupIoFailed = true;
           } on FormatException catch (_) {
             // Never replace a good backup with an unreadable main index.
+            foreignMainDetected = true;
+          }
+          if (backupIoFailed || foreignMainDetected) {
+            hashCache = null;
           }
           // A live memory row can become durable after a later admitted disk row.
           // Tokens retain admission order; map insertion order would reorder ties
@@ -1044,11 +1313,20 @@ void _runIndexWorker(_WorkerArgs args) async {
           final tmp = File('$path.tmp');
           snapshotId = null;
           fault('snapshot_write');
-          final snapshot =
-              await _writeSnapshot(tmp, timestamp, orderedTokens, rows, source: reusable, previousSpans: spans);
+          final snapshot = await _writeSnapshot(
+            tmp,
+            timestamp,
+            orderedTokens,
+            rows,
+            source: reusable,
+            previousSpans: spans,
+            previousHashCache: hashCache,
+          );
           await tmp.rename(path);
           written = snapshot.written;
+          hashCache = snapshot.hashCache;
           spans = snapshot.spans;
+          events.send((hashed: snapshot.hashedChunks, reused: snapshot.reusedChunks, hash: snapshot.written.hash));
           snapshotBytes = snapshot.written.length;
           snapshotId = '$timestamp:$snapshotBytes:${orderedTokens.length}';
           snapshotTokens = orderedTokens.isEmpty || orderedTokens.last == orderedTokens.length - 1
@@ -1096,6 +1374,7 @@ void _runIndexWorker(_WorkerArgs args) async {
             ..addAll(changed.keys)
             ..addAll(removed);
         }
+        hashCache = null;
         if (!journalMode) await closeJournal();
         events.send((id, error.toString(), null, null));
         continue;
@@ -1112,6 +1391,7 @@ void _runIndexWorker(_WorkerArgs args) async {
           events.send(write);
         } catch (_) {
           // The journal still holds every commit. Try again after more commits, not on each one.
+          hashCache = null;
           checkpointNotBefore = journalRecords + 64;
         }
       }

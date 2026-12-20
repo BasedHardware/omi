@@ -389,11 +389,6 @@ independent active evidence, restores its graph assertion, and emits upsert
 projection events. Independent provenance therefore cannot remain stranded
 behind a tombstoned survivor.
 
-**Conversation delete cascade** keys on this provenance: `memories_db.delete_memories_for_conversation`
-→ `ripple_source_deletion(uid, conversation_id)` tombstones evidence where
-`evidence[].source_id == conversation_id` and retracts facts with no surviving evidence; shadow
-short-term rows are tombstoned via `short_term_db.tombstone_source(uid, source_id)`.
-
 Action items link via **`conversation_id`** on each `action_items` row (`_save_action_items`).
 
 ### What this forbids
@@ -467,7 +462,7 @@ Status legend: ✅ handled in code today · ⚠️ gated / needs sign-off · �
 | **Conversation delete, `cascade=true`** | ✅ historical suppression + bounded cleanup | ✅ atomic complete-source replacement (universal) | ✅ scrubbed tombstone in replacement | ✅ replacement ledger operation | ✅ `delete_memory_vector` for retracted legacy ids | ✅ user-scoped purge outbox | — no new writes | ✅ bounded indexed purge + authoritative read fence | ✅ citation prune, retried by projection delivery | ✅ delete outbox |
 | **Account delete** | ✅ Firestore recursive wipe + `delete_memory_vectors_batch` | ✅ Firestore recursive wipe | ✅ Firestore recursive wipe | ✅ Firestore recursive wipe | ✅ `_purge_derived_user_data` | ✅ UID-authoritative provider purge even with no Firestore items | — no new writes | ✅ subcollection wipe | ✅ `knowledge_nodes` / `knowledge_edges` wiped | ✅ UID purge |
 | **Reprocess / sync-merge (Q7 full retract)** | ✅ legacy path in `_extract_memories_inner` | ✅ atomic complete-source replacement | ✅ scrubbed tombstone in replacement | ✅ replacement ledger operation | ✅ legacy delete in reprocess inner | ✅ user-scoped purge outbox | — no new writes | ✅ bounded indexed purge | ✅ citation prune | ✅ delete outbox |
-| **Supersede / tombstone (single memory)** | ✅ `invalidate_memory` / ripple | ✅ complete non-tombstoned canonical lineage | ✅ scrub embedded evidence; preserve shared standalone evidence only for survivors | ✅ atomic deletion ledger operation | ✅ router delete | ✅ user-scoped purge outbox | — no new writes | ✅ atomic current-review redaction + bounded cleanup | ✅ citation prune | ✅ delete outbox |
+| **Supersede / tombstone (single memory)** | — | ✅ complete non-tombstoned canonical lineage | ✅ scrub embedded evidence; preserve shared standalone evidence only for survivors | ✅ atomic deletion ledger operation | ✅ router delete | ✅ user-scoped purge outbox | — no new writes | ✅ atomic current-review redaction + bounded cleanup | ✅ citation prune | ✅ delete outbox |
 | **Archive transition** | 🔜 legacy archive path | ✅ consolidation `archive` / `review` route | — | ✅ canonical apply operation | 🔜 legacy archive purge not wired | ✅ delete outbox | — no new writes | ✅ created only for the `review` route | — | ✅ delete outbox |
 
 Canonical review IDs include the source item revision. Resolution validates that

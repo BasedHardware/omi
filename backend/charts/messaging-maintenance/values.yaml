@@ -1,7 +1,13 @@
 # GKE-only alternative; production uses deploy/messaging/maintenance-job.json + Scheduler.
-# Never enable both schedulers.
+# Exactly one scheduler owns messaging maintenance (python or Go maintd alike):
+#   cloud-run-scheduler: Cloud Scheduler messaging-maintenance-hourly runs
+#     messaging-maintenance-job (production; the Go maintd cutover swaps that Job's
+#     container, never adds a scheduler: backend-go/deploy/maintd).
+#   gke-cronjob: this chart's CronJob, only while that Scheduler job is paused or removed.
+# The template refuses enabled=true unless schedulerOwner=gke-cronjob, and the reverse.
 # Opt in only after applying indexes and supplying the admitted backend image.
 enabled: false
+schedulerOwner: cloud-run-scheduler
 image: ""
 serviceAccountName: ""
 secretName: ""

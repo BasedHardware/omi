@@ -1,0 +1,46 @@
+name: PR Metadata
+
+on:
+  pull_request:
+    branches: [main]
+    types: [edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-metadata-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
+jobs:
+  metadata-preflight:
+    name: PR Metadata Preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      # These checks read PR body or labels; keep them on metadata edits without
+      # restarting the full Repo Checks workflow.
+      - name: Run current PR metadata preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # The event payload's base SHA can be stale after a long-lived PR.
+          # Checkout fetched the live base branch with fetch-depth 0.
+          scripts/pr-preflight --metadata-only \
+            --base "origin/${{ github.base_ref }}" \
+            --repository "${{ github.repository }}" \
+            --pr-number "${{ github.event.pull_request.number }}"

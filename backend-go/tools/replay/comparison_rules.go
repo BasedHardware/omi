@@ -88,11 +88,6 @@ func homeTokenSlots(run *observation) []tokenSlot {
 		if len(parts) == 4 && parts[0] == "users" && parts[2] == "memory_state" && parts[3] == "released_memory_changes_v1" {
 			add("/derived_documents/"+escapePointer(path)+"/token", path, "token", doc)
 		}
-		if len(parts) == 4 && parts[0] == "users" && parts[2] == "episodes" {
-			for _, field := range []string{"home_content_epoch", "home_display_version"} {
-				add("/derived_documents/"+escapePointer(path)+"/"+field, path, field, doc)
-			}
-		}
 		if len(parts) == 4 && parts[0] == "users" && parts[2] == "episode_links" && parts[3] == "home_feed_control" {
 			add("/derived_documents/"+escapePointer(path)+"/generation", path, "generation", doc)
 		}
@@ -144,12 +139,6 @@ func allowedHomeTokenDifference(path string, python, goRun *observation, pythonC
 		}
 		return ""
 	}
-	if strings.HasPrefix(path, "/derived_documents/") && strings.HasSuffix(path, "/home_prepare_state/epoch") {
-		if linkedEpisodeEpoch(python, path, pythonCounts) && linkedEpisodeEpoch(goRun, path, goCounts) {
-			return "both preparation-state epochs bind to their own fresh episode content epoch"
-		}
-		return ""
-	}
 	pySlot, pyOK := tokenSlotAt(python, path)
 	goSlot, goOK := tokenSlotAt(goRun, path)
 	if !pyOK || !goOK {
@@ -171,25 +160,6 @@ func linkedHomeToken(run *observation, slotPath, dependentField string, counts m
 	}
 	token, ok := slot.value.(string)
 	return ok && slot.document[dependentField] == token && homeTokenValid(run, slot, token, counts)
-}
-
-func linkedEpisodeEpoch(run *observation, pointer string, counts map[string]int) bool {
-	parts := pointerParts(pointer)
-	if len(parts) != 4 || parts[0] != "derived_documents" || parts[2] != "home_prepare_state" || parts[3] != "epoch" {
-		return false
-	}
-	docPath := parts[1]
-	dependentDoc, ok := run.Derived[docPath].(map[string]any)
-	if !ok {
-		return false
-	}
-	slot, ok := tokenSlotAt(run, "/derived_documents/"+escapePointer(docPath)+"/home_content_epoch")
-	if !ok {
-		return false
-	}
-	token, ok := slot.value.(string)
-	state, stateOK := dependentDoc["home_prepare_state"].(map[string]any)
-	return ok && stateOK && state["epoch"] == token && homeTokenValid(run, slot, token, counts)
 }
 
 func tokenSlotAt(run *observation, path string) (tokenSlot, bool) {
@@ -242,20 +212,6 @@ func homeTokenLinkValid(run *observation, slot tokenSlot, value string) bool {
 	case slot.path == "/conversation/home_display_version":
 		display, ok := slot.document["home_display"].(string)
 		return ok && display != ""
-	case len(parts) == 4 && parts[2] == "episodes" && slot.field == "home_content_epoch":
-		if slot.document["home_needs_prepare"] != true {
-			return false
-		}
-		if state, exists := slot.document["home_prepare_state"]; exists {
-			prepared, ok := state.(map[string]any)
-			if !ok || prepared["epoch"] != value {
-				return false
-			}
-		}
-		return true
-	case len(parts) == 4 && parts[2] == "episodes" && slot.field == "home_display_version":
-		display, ok := slot.document["home_display"].(string)
-		return ok && display != "" && slot.document["home_needs_prepare"] == true
 	case len(parts) == 4 && parts[2] == "episode_links" && parts[3] == "home_feed_control":
 		return slot.document["ready"] == false
 	case len(parts) == 4 && parts[2] == "memory_state" && parts[3] == "released_memory_changes_v1" && slot.field == "token":
@@ -303,27 +259,6 @@ func homeTokenLinkFailureReason(run *observation, slot tokenSlot, value string) 
 			return "prepared_source_version_mismatch"
 		}
 	case slot.path == "/conversation/home_display_version":
-		display, ok := slot.document["home_display"].(string)
-		if !ok || display == "" {
-			return "home_display_payload_missing"
-		}
-	case len(parts) == 4 && parts[2] == "episodes" && slot.field == "home_content_epoch":
-		if slot.document["home_needs_prepare"] != true {
-			return "episode_not_marked_for_preparation"
-		}
-		if state, exists := slot.document["home_prepare_state"]; exists {
-			prepared, ok := state.(map[string]any)
-			if !ok {
-				return "home_prepare_state_not_object"
-			}
-			if prepared["epoch"] != value {
-				return "home_prepare_epoch_mismatch"
-			}
-		}
-	case len(parts) == 4 && parts[2] == "episodes" && slot.field == "home_display_version":
-		if slot.document["home_needs_prepare"] != true {
-			return "episode_not_marked_for_preparation"
-		}
 		display, ok := slot.document["home_display"].(string)
 		if !ok || display == "" {
 			return "home_display_payload_missing"

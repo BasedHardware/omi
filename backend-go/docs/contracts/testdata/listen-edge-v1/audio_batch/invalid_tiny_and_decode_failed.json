@@ -1,0 +1,5 @@
+{
+  "description": "tiny and decode_failed are exclusive.",
+  "hex": "4c4550310103000000000100803e0000000030718db17f1802000000000000000102",
+  "error": "flag_conflict"
+}

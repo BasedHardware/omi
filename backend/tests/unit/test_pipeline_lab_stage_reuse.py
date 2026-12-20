@@ -76,6 +76,10 @@ def test_unchanged_rerun_is_all_cache_hits_and_says_so(lab, capsys):
     assert warm['spend_usd'] == 0 and warm['pipeline'] == 'classic' and warm['stt'] == cold['stt']
     # the stored artifacts were written back into the new run
     cold_dir, warm_dir = lab['root'] / 'runs' / cold['run_id'], lab['root'] / 'runs' / warm['run_id']
+    cold_quality = json.loads((cold_dir / 'quality.json').read_text())
+    warm_quality = json.loads((warm_dir / 'quality.json').read_text())
+    assert cold_quality['llm_spend_usd'] > 0
+    assert warm_quality == {**cold_quality, 'llm_spend_usd': 0}
     assert not (warm_dir / 'llm_calls.jsonl').exists()
     for name in ('chain.json', 'day.json', 'chain_entry.json', 'baseline.json'):
         assert (warm_dir / name).read_bytes() == (cold_dir / name).read_bytes(), name
@@ -285,7 +289,7 @@ def test_code_keys_scope_lane_stages_and_fold_in_dirty_edits():
     transcribe, ingest, tree = code.stage_key(['transcribe']), code.stage_key(['ingest']), code.tree_key()
     code.blobs['backend/utils/llm/goals.py'] = 'edited'  # chain-only product code
     assert code.stage_key(['transcribe']) == transcribe and code.stage_key(['ingest']) == ingest
-    code.blobs['backend/utils/sync/pipeline.py'] = 'edited'  # what the sync lane runs
+    code.blobs['backend/utils/sync/legacy_segment_core.py'] = 'edited'  # what the sync lane runs
     assert code.stage_key(['transcribe']) != transcribe and code.stage_key(['ingest']) == ingest
     code.blobs['backend/testing/pipeline_lab/timeline/build.py'] = 'edited'
     assert code.stage_key(['ingest']) != ingest

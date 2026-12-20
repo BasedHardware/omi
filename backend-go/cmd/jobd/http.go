@@ -28,6 +28,16 @@ type api struct {
 	metrics *metrics
 }
 
+// WriteTimeout only bounds socket writes. Cancel pool waits and kit
+// queries before the 90-second response deadline.
+func withRequestDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 85*time.Second)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func (a *api) routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", a.health)
@@ -202,6 +212,16 @@ func (a *api) batch(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := wire.BatchKey(owner, data.ID)
 	ctx := r.Context()
+	unit := batchunit.Unit{
+		ID: data.ID, Source: batchunit.Source{Ref: ref, Version: 1}, OrderAt: data.OrderAt, RunAt: data.RunAt,
+		Route: data.Route, CustodyDeadline: data.CustodyDeadline,
+		AudioDuration: time.Duration(data.DurationSeconds * float64(time.Second)),
+	}
+	// StageInput is create-only. Invalid metadata must not pin a rejected payload.
+	if err := unit.Validate(); err != nil {
+		routeError(w, err, "")
+		return
+	}
 	var alreadyPaid bool
 	err := a.store.Tenant(ctx, owner, func(sc *queue.Scope) error {
 		var err error
@@ -212,11 +232,7 @@ func (a *api) batch(w http.ResponseWriter, r *http.Request) {
 		routeError(w, err, "")
 		return
 	}
-	unit := batchunit.Unit{
-		ID: data.ID, Source: batchunit.Source{Ref: ref, Version: 1}, OrderAt: data.OrderAt, RunAt: data.RunAt,
-		AlreadyPaid: alreadyPaid, Route: data.Route, CustodyDeadline: data.CustodyDeadline,
-		AudioDuration: time.Duration(data.DurationSeconds * float64(time.Second)),
-	}
+	unit.AlreadyPaid = alreadyPaid
 	j, err := a.units.Admit(ctx, owner, unit)
 	if err != nil {
 		routeError(w, err, "")

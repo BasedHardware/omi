@@ -1,0 +1,6 @@
+{
+  "description": "coalesce_ms is an integer.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200.0, \"vad\": true}",
+  "result": "error",
+  "error": "bad_field"
+}

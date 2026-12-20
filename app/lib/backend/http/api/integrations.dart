@@ -10,18 +10,22 @@ class IntegrationResponse {
   final bool connected;
   final String appKey;
 
-  IntegrationResponse({required this.connected, required this.appKey});
+  /// False while the server cannot connect this integration for anyone yet.
+  final bool available;
+
+  IntegrationResponse({required this.connected, required this.appKey, this.available = true});
 
   factory IntegrationResponse.fromJson(Map<String, dynamic> json) {
     return IntegrationResponse.fromGenerated(wire.GeneratedIntegrationResponse.fromJson(json));
   }
 
   factory IntegrationResponse.fromGenerated(wire.GeneratedIntegrationResponse generated) {
-    return IntegrationResponse(connected: generated.connected, appKey: generated.appKey);
+    return IntegrationResponse(
+        connected: generated.connected, appKey: generated.appKey, available: generated.available ?? true);
   }
 
   wire.GeneratedIntegrationResponse toGenerated() {
-    return wire.GeneratedIntegrationResponse(connected: connected, appKey: appKey);
+    return wire.GeneratedIntegrationResponse(connected: connected, appKey: appKey, available: available);
   }
 }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/shared.dart';
@@ -124,6 +125,8 @@ String? _boundedDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
+    // Only the workstream router's own 404 can establish that an anchor is unused.
+    if (detail == 'Workflow resource not found') return 'workflow_resource_not_found';
     if (detail is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(detail)) return detail;
   } catch (_) {}
   return null;
@@ -138,7 +141,8 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
     ApiProblem(
       kind,
       statusCode: response.statusCode,
-      retryAfter: kind == ApiProblemKind.rateLimited ? parseApiRetryAfter(response, now) : null,
+      retryAfter:
+          kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
       detail: _boundedDetail(response.body),
     ),
   );
@@ -178,6 +182,68 @@ Future<ApiResult<T>> executeApi<T>({
       return const ApiFailure(ApiProblem(ApiProblemKind.authTransient, statusCode: 401));
     }
     return _classifyResponse(response, decode, clock);
+  } on AuthTokenUnavailableException catch (e) {
+    return _authFailure(e.result);
+  } on SocketException {
+    return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+  } on HandshakeException {
+    return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+  } on TimeoutException {
+    return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+  } on http.ClientException {
+    return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+  }
+}
+
+/// Binary counterpart to [executeApi]: preserves the same auth, 401 replay, and problem
+/// classification while returning raw response bytes on 2xx.
+Future<ApiResult<Uint8List>> executeApiBytes({
+  required ApiRequest request,
+  ApiSend? send,
+  ApiExecutionSeams? execution,
+  DateTime Function()? now,
+  bool Function()? canSend,
+  void Function(Map<String, String>)? onResponseHeaders,
+}) async {
+  final clock = now ?? DateTime.now;
+  try {
+    if (canSend != null && !canSend()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    late final http.Response response;
+    if (send != null) {
+      response = await send(request);
+      onResponseHeaders?.call(response.headers);
+    } else {
+      AuthTokenResult? observedRefresh;
+      response = await sendUncaughtApiCall(
+        url: request.url,
+        headers: request.headers,
+        body: request.body,
+        method: request.method,
+        execution: execution,
+        canSend: canSend,
+        onAuthRefresh: (result) => observedRefresh = result,
+      );
+      onResponseHeaders?.call(response.headers);
+      if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
+        return const ApiFailure(ApiProblem(ApiProblemKind.authTransient, statusCode: 401));
+      }
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final bytes = response.bodyBytes;
+      if (bytes.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.decode));
+      return ApiSuccess(bytes);
+    }
+    final kind = _kindForStatus(response.statusCode);
+    return ApiFailure(
+      ApiProblem(
+        kind,
+        statusCode: response.statusCode,
+        retryAfter: kind == ApiProblemKind.rateLimited || response.statusCode == 503
+            ? parseApiRetryAfter(response, clock)
+            : null,
+        detail: _boundedDetail(response.body),
+      ),
+    );
   } on AuthTokenUnavailableException catch (e) {
     return _authFailure(e.result);
   } on SocketException {

@@ -11,11 +11,17 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import subprocess
+import sys
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from google.oauth2.credentials import Credentials
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
 
 QUEUES = {
     'candidate_integration_outbox': ('status', ('pending', 'failed', 'processing', 'dead_letter')),
@@ -44,7 +50,8 @@ def main() -> None:
     if account != 'read-only-bot-account@based-hardware.iam.gserviceaccount.com':
         parser.error('source ~/.local/bin/gcp-agent-env.sh ro-prod first')
     token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
-    client = firestore.Client(project=args.project, credentials=Credentials(token))
+    database = operator_firestore_database(args.project)
+    client = firestore.Client(project=args.project, database=database, credentials=Credentials(token))
     now = datetime.now(timezone.utc)
     print(json.dumps({'mode': 'dry-run', 'observed_at': now.isoformat(), 'writes': 0}))
     for queue, (field, states) in QUEUES.items():

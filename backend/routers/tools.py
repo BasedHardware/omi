@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
 
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.conversations.transcript_chunks import hydrate_chunk_texts
 from utils.user_clock import clock_for_uid
@@ -236,6 +237,12 @@ def search_conversation_chunks(
     plus typed sources (one per parent conversation, best chunk first) so clients can
     cite verbatim evidence the same way they cite summary results.
     """
+    if not pinecone_enabled():
+        # Pinecone Exit: no transcript-chunk index; summary search stays on the keyword index.
+        return _ok(
+            "search_conversation_chunks",
+            "Transcript excerpt search is unavailable. Use conversation search for title and summary matches.",
+        )
     rows = vector_db.search_transcript_chunks(uid, body.query, limit=body.limit)
     rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
     if not rows:

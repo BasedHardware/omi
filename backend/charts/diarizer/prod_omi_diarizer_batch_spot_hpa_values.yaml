@@ -1,0 +1,8 @@
+# Keep the 17-primary + 1-warm transitional ceiling while the Spot runbook
+# qualifies the external queue metric and drains the on-demand fallback.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 17
+  queueDepthAverageValue: null
+  queueDepthExternalValue: 1.5

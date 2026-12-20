@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 
-from dashboard_end import COLUMNS, NY, day_start, merged_days, summarize, user_ended
+from dashboard_end import COLUMNS, NY, day_start, end_window_start, merged_days, summarize, user_ended
 from dashboard_latency import ALL_STAGES, checkpoint_elapsed
 from dashboard_views import view_sql
 from snapshot import Snapshot, connection_args, report
@@ -73,8 +73,8 @@ if __name__ == "__main__":
     read_at = int(read_at)
     cutoff = int((read_at - 1200) // 3600) * 3600
     end_midnight = datetime.fromtimestamp(cutoff - 1, NY).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = int((end_midnight - timedelta(days=max(args.days, 7))).timestamp())
     previous = json.loads(args.previous.read_text()) if args.previous else None
+    start = end_window_start(end_midnight, args.days, previous)
     store = Snapshot(
         read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database
     )

@@ -320,11 +320,14 @@ def test_client_refuses_unlisted_prod_db(monkeypatch):
     staging_fence.reset_for_tests()
 
 
-def test_client_keeps_default_db_when_unset(monkeypatch):
-    for value in ('', '(default)'):
-        _set_prod_env(monkeypatch, value)
-        assert _client._firestore_database_id('based-hardware') is None
-    staging_fence.reset_for_tests()
+@pytest.mark.parametrize('value', ['', '(default)', '  '])
+def test_client_refuses_default_in_prod_but_keeps_it_in_dev(monkeypatch, value):
+    _set_prod_env(monkeypatch, value)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv(_client.DATA_PLANE_DATABASE_ENV, raising=False)
+    with pytest.raises(RuntimeError, match='requires FIRESTORE_DATABASE_ID'):
+        _client._firestore_database_id('based-hardware')
+    assert _client._firestore_database_id('based-hardware-dev') is None
 
 
 def test_staging_fence_refuses_prod_named_db(monkeypatch):

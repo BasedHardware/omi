@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -58,6 +59,10 @@ class SyncJobPoller {
   static const missingRetention = Duration(days: 7);
   static const maxPersistedMissing = 20000;
   static const recentUploadWindow = Duration(hours: 24);
+
+  /// A server-held upload ([SyncJobStatusResponse.serverHeld]) changes only when a later recovery
+  /// or an operator acts on it, so it is asked about this rarely. The server's hint is the floor.
+  static const heldPollInterval = Duration(hours: 6);
   DateTime Function() _clock;
   final SyncRateLimiter _limiter;
   SyncJobMissingStore? _missingStore;
@@ -237,7 +242,8 @@ class SyncJobPoller {
           break;
         case SyncJobFetchOutcome.ok:
           if (_missing.remove(jobId) != null) _saveMissing();
-          defer(jobId, fetch.status?.pollAfterMs ?? 20000);
+          final hint = fetch.status?.pollAfterMs ?? 20000;
+          defer(jobId, fetch.status?.serverHeld == true ? max(hint, heldPollInterval.inMilliseconds) : hint);
           break;
       }
       return fetch;

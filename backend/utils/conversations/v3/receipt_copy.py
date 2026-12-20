@@ -1,4 +1,4 @@
-"""Match an estimated WAL to a co-planned live capture without using its clock as identity."""
+"""Match an estimated or bridge-bound WAL to a co-planned live capture without using its clock as identity."""
 
 from collections import defaultdict
 from datetime import datetime
@@ -22,9 +22,11 @@ def receipt(row):
     )
 
 
-def _partition(row):
+def _partition(row, *, allow_unknown_device=False):
     device = row.get('client_device_id')
-    if isinstance(device, str) and device and isinstance(row.get('source'), str) and row['source']:
+    if not isinstance(row.get('source'), str) or not row['source']:
+        return None
+    if (isinstance(device, str) and device) or (allow_unknown_device and device is None):
         return device, row['source'], bool(row.get('is_locked'))
     return None
 
@@ -36,17 +38,57 @@ def paired_sources(members):
     if any(row.get('deleted_spans') for row in members):
         return {}
     live = defaultdict(set)
+    by_id = {}
     for row in members:
         key = _partition(row)
         if (
-            key
-            and row.get('clock') == 'device'
+            row.get('clock') == 'device'
             and row.get('sync_live_target') is True
             and row.get('record_lane_owner') == 'batch_live_v1'
             and row.get('capture_time_trust') != 'untrusted'
         ):
-            live[key].add(row['id'])
-    return {row['id']: live[key] for row in members if receipt(row) and (key := _partition(row)) in live}
+            by_id[row['id']] = row
+            if key:
+                live[key].add(row['id'])
+    pairs = {}
+    for row in members:
+        state = row.get('sync_bridge_pending')
+        if state is None:
+            if receipt(row) and (key := _partition(row)) in live:
+                pairs[row['id']] = live[key]
+            elif (
+                row.get('sync_live_target') is False
+                and row.get('record_lane_owner') is None
+                and row.get('clock') == 'device'
+                and row.get('capture_time_trust') != 'untrusted'
+                and not row.get('imported')
+                and (key := _partition(row)) in live
+            ):
+                candidates = {
+                    live_id
+                    for live_id in live[key]
+                    if live_id != row['id'] and row.get('sync_clock_run') == by_id[live_id].get('sync_clock_run')
+                }
+                if candidates:
+                    pairs[row['id']] = candidates
+            continue
+        target = state.get('target_id') if isinstance(state, dict) else None
+        other = by_id.get(target) if isinstance(target, str) and target else None
+        # Only the explicit binding allows the unknown-device partition. A
+        # missing device on one side cannot match a known device on the other.
+        if (
+            other
+            and row.get('sync_live_target') is False
+            and row.get('id') != target
+            and row.get('clock') == 'device'
+            and row.get('capture_time_trust') != 'untrusted'
+            and not row.get('imported')
+            and row.get('sync_clock_run') == other.get('sync_clock_run')
+            and (key := _partition(row, allow_unknown_device=True)) is not None
+            and key == _partition(other, allow_unknown_device=True)
+        ):
+            pairs[row['id']] = {target}
+    return pairs
 
 
 def _overlaps(left, right):
@@ -141,7 +183,10 @@ def matched_ids(lines, recordings):
 
 
 def shown(lines, recordings):
-    if not sync_repeats.enabled() or not any(receipt(recordings.get(l['conversation_id'], {})) for l in lines):
+    if not sync_repeats.enabled() or not any(
+        receipt(row) or row.get('sync_bridge_pending') is not None or row.get('sync_live_target') is False
+        for row in recordings.values()
+    ):
         return lines
     edits = {}
     for rid, live, copy, ranges, matched in matches(lines, recordings):

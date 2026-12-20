@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1151,28 +1151,44 @@ def test_a_row_without_a_start_leaks_no_long_reservation():
     assert outcome == 'error' and used() == 0
 
 
-def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end():
+def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end(monkeypatch):
     unit, read = recording(1100)  # four chunks, one round
-    lock, calls = threading.Lock(), []
+    lock, calls, ended = threading.Lock(), [], []
+    other_started = threading.Event()
+    draining = threading.Event()
+    dispatch_wait_started = False
+
+    def wait_for_chunks(futures, **kwargs):
+        nonlocal dispatch_wait_started
+        if 'return_when' in kwargs:
+            dispatch_wait_started = True
+        elif dispatch_wait_started:
+            # Earlier waits also join preflight work. Only this one drains dispatched chunks.
+            draining.set()
+        return wait(futures, **kwargs)
+
+    monkeypatch.setattr(fast_finish, 'wait', wait_for_chunks)
 
     def provider(pcm, language):
         first = next(value for value in values(pcm) if value)
         with lock:
             calls.append(first)
-        # The first chunk fails fast, twice; the others are still running when it has.
-        time.sleep(0.05 if first == 1 else 0.3)
+        if first == 1:
+            assert other_started.wait(5)
+        else:
+            other_started.set()
+            assert draining.wait(5)
+            with lock:
+                ended.append(first)
         raise RuntimeError('provider down')
 
-    started = time.monotonic()
-    outcome, _ = run([unit], read, provider)
-    elapsed = time.monotonic() - started
-    others = [first for first in calls if first != 1]
-    assert outcome == 'provider_error'
-    # The failing chunk took its one retry; the others, failing after the stop, took none (and a
-    # chunk the pool had not started by then sent nothing).
-    assert calls.count(1) == 2 and others and len(others) == len(set(others))
-    # Released as the running requests ended, not at the 45 s deadline plus grace.
-    assert elapsed < 1.0
+    with ThreadPoolExecutor(max_workers=4) as pool, ThreadPoolExecutor(max_workers=1) as coordinator:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        outcome, _ = coordinator.submit(run, [unit], read, provider).result(timeout=6)
+        others = [first for first in calls if first != 1]
+        assert outcome == 'provider_error'
+        assert calls.count(1) == 2 and others and len(others) == len(set(others))
+        assert sorted(ended) == sorted(others)
 
 
 def test_a_privacy_stop_takes_no_retry_either():
@@ -2218,8 +2234,14 @@ def test_every_outcome_is_pre_initialised_at_import():
     assert {'long_cap', 'retry_cap', 'deadline', 'provider_error', 'written'} <= outcomes
 
 
-def test_cloud_run_sync_scrapes_the_chunk_metrics():
-    profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
+@pytest.mark.parametrize('filename', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_integration.yaml'])
+def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    monkeypatch.setenv('K_REVISION', 'backend-integration-test')
+    fast_finish.register_metrics()
+    profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
     rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
@@ -2229,6 +2251,60 @@ def test_cloud_run_sync_scrapes_the_chunk_metrics():
         fast_finish.CHUNK_QUEUE_SECONDS,
         fast_finish.WALL_SECONDS,
         fast_finish.AUDIO_SECONDS,
+        long_finish_metrics.READY,
+        long_finish_metrics.AUDIO,
     ):
-        samples = [s for family in metric.collect() for s in family.samples]
+        # The application disables Prometheus client-created timestamp samples.
+        samples = [s for family in metric.collect() for s in family.samples if not s.name.endswith('_created')]
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
+
+
+def test_idle_integration_revisions_expose_long_finish_telemetry(monkeypatch):
+    from prometheus_client import generate_latest
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    for revision in ('backend-integration-old', 'backend-integration-new'):
+        monkeypatch.setenv('K_REVISION', revision)
+        fast_finish.register_metrics()
+        scrape = generate_latest().decode()
+        assert f'omi_conversations_v3_fast_finish_scrape_ready{{app_revision="{revision}"}} 1.0' in scrape
+        assert 'provider_audio_seconds_total{attempt="fallback",billing="billable",provider="soniox"}' in scrape
+        assert 'fast_finish_seconds_count{stage="provider"}' in scrape
+
+
+def test_long_chunk_attempt_and_soniox_fallback_scopes(monkeypatch):
+    from utils.stt import long_finish_metrics, soniox_batch
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    initial = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    retry = long_finish_metrics.AUDIO.labels('modulate', 'retry', 'billable')
+    fallback = long_finish_metrics.AUDIO.labels('modulate', 'fallback', 'billable')
+    before = initial._value.get(), retry._value.get(), fallback._value.get()
+    sent, stop = fast_finish._Sent(None), threading.Event()
+
+    def soniox(*args, **kwargs):
+        long_finish_metrics.observe('soniox', 1, 'unknown')
+        raise soniox_batch.SonioxBatchError('timeout', submitted=True)
+
+    def default(*args):
+        long_finish_metrics.observe('modulate', 1, 'billable')
+        return []
+
+    def run(call):
+        now = time.monotonic()
+        return fast_finish._chunk_job(call, [b'\0\0' * RATE], 'en', lambda: True, now + 30, now, 'long', sent, stop)
+
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    assert run(fast_finish_soniox.first_then(default, MODULATE_ROUTE, time.monotonic() + 30, 16000)) == []
+
+    calls = []
+
+    def same_provider(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('retry')
+        return default(*args)
+
+    assert run(same_provider) == []
+    deltas = tuple(counter._value.get() - start for counter, start in zip((initial, retry, fallback), before))
+    assert deltas == (1, 1, 1)

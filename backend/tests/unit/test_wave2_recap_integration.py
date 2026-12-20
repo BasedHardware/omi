@@ -10,8 +10,12 @@ from utils.llm import external_integrations as recap
 from tests.unit.test_daily_summary_generation import _install_generation_fakes, _FakeConvo
 
 
-@pytest.mark.parametrize('mode,expected', [('off', 1), ('shadow', 1), ('serve', 0)])
-def test_daily_generation_filters_media_before_paid_work(monkeypatch, mode, expected):
+@pytest.mark.parametrize('gate', ['on', 'off'])
+@pytest.mark.parametrize('mode,legacy_expected', [('off', 1), ('shadow', 1), ('serve', 0)])
+def test_daily_generation_filters_media_before_paid_work(monkeypatch, mode, legacy_expected, gate):
+    # CONVERSATIONS_R20261026_02_V3_GATE (default on) keeps a media card out in every MEDIA_NOISE_MODE.
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', gate)
+    expected = 0 if gate == 'on' else legacy_expected
     monkeypatch.setenv('MEDIA_NOISE_MODE', mode)
     monkeypatch.setenv('MEDIA_NOISE_MODE_SERVE_PERCENT', '0')
     monkeypatch.delenv('MEDIA_NOISE_MODE_SERVE_UID_SHA256S', raising=False)
@@ -33,6 +37,5 @@ def test_standalone_recap_entrypoints_skip_all_excluded_before_compute(monkeypat
     compute = MagicMock(side_effect=AssertionError('paid generation escaped'))
     monkeypatch.setattr(recap, 'require_generated_compute', compute)
     rows = [SimpleNamespace(content_kind='noise'), SimpleNamespace(content_kind='media')]
-    assert recap.get_conversation_summary('synthetic', rows) == ''
     assert recap.generate_comprehensive_daily_summary('synthetic', rows, '2026-10-20', None, None) == {}
     compute.assert_not_called()

@@ -191,9 +191,11 @@ following this order:
 7. In a separately reviewed scheduler-manifest change, remove
    `lifecycle: planned` and set `state: ENABLED` on
    `app-review-config-sweep-hourly`. The job runs at minute 17 UTC. Apply with
-   the existing `gcp_scheduler_reconcile.yml` workflow, selecting
-   `app-review-config-sweep-hourly` in its `jobs` input, and the typed
-   `APPLY_PROD_SCHEDULER` confirmation.
+   `gcp_scheduler_reconcile.yml` from `main` with the approved commit's full
+   `source_sha`, `environment=prod`, `operation=reconcile`,
+   `jobs=app-review-config-sweep-hourly`, and the typed
+   `APPLY_PROD_SCHEDULER` confirmation. The workflow checks the same job
+   against the same commit immediately after applying it.
 8. Confirm the first tick succeeds and
    `omi_app_review_config_last_sweep_timestamp_seconds` advances. If separately
    authorized and needed, run the job through the approved scheduler workflow;

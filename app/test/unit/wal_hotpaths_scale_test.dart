@@ -300,6 +300,37 @@ void main() {
     });
   });
 
+  group('recordingGroupKey memo (SCA-7213)', () {
+    test('reuses the key per WAL and recomputes when any input changes', () {
+      final location = Geolocation(latitude: 1.5, longitude: 2.5, time: DateTime.utc(2026, 12, 6));
+      final wal = Wal(
+        timerStart: 1700000000,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        geolocation: location,
+        filePath: 'audio_omi_opus_1700000000.bin',
+      )..recordingSessionId = 'session-a';
+      final first = recordingGroupKey(wal);
+      expect(identical(recordingGroupKey(wal), first), isTrue, reason: 'memoized');
+      expect(recordingWaitGroupKey(wal), first);
+
+      wal.conversationId = 'conversation-1';
+      final withConversation = recordingGroupKey(wal);
+      expect(withConversation, isNot(first));
+      expect(withConversation, contains('conversation-1'));
+
+      location.latitude = 9.5;
+      final moved = recordingGroupKey(wal);
+      expect(moved, isNot(withConversation), reason: 'Geolocation is mutable in place');
+      expect(moved, contains('9.5'));
+
+      wal.recordingSessionId = 'session-b';
+      expect(recordingGroupKey(wal), contains('session-b'));
+      wal.geolocation = null;
+      expect(recordingGroupKey(wal), endsWith('|'));
+    });
+  });
+
   group('recordingGroupKeysForTargets parity & 3,000-WAL scale', () {
     test('matches recordingGroupKeys identically across keyed and id-less runs', () {
       const baseStart = 1790000000;

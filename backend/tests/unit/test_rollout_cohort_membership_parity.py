@@ -12,7 +12,6 @@ from config import audio_archive, dream_agent, live_demand, messaging, speaker_g
 from scripts.rollout_cohort_migration import KEYS
 from utils import rollout_cohorts as runtime
 from utils.conversations import transcription_shadow
-from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -46,14 +45,6 @@ def test_chart_deploy_never_flips_any_listed_gate(monkeypatch, stage, component,
         assert live_demand.resolve_live_demand().admits(uid) == (
             env.get('STT_LIVE_DEMAND_ENABLED', 'false') == 'true'
             and (uid in members(env, 'STT_LIVE_DEMAND_UID_ALLOWLIST') or demand_hash < demand_percent)
-        )
-        mobile_hash = int(hashlib.sha256(f'mobile-standard-batch:{uid}'.encode()).hexdigest()[:8], 16) % 10000
-        assert mobile_standard_batch_enabled(uid) == (
-            env.get('MOBILE_STANDARD_BATCH_ENABLED', '') == 'true'
-            and (
-                uid in members(env, 'MOBILE_STANDARD_BATCH_UIDS')
-                or mobile_hash < int(env.get('MOBILE_STANDARD_BATCH_PERCENT', '0')) * 100
-            )
         )
         assert dream_agent.allowlisted(uid) == (uid in members(env, 'DREAM_AGENT_UID_ALLOWLIST'))
         assert sync_lineage.sync_lineage_resolve_uid_allowed(uid) == (

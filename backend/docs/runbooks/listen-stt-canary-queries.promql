@@ -49,8 +49,10 @@ increase(kube_pod_container_status_restarts_total{namespace="prod-omi-backend",p
 up{job="backend-listen-metrics",namespace="prod-omi-backend",listen_track="canary",pod=~"${canary_pods:regex}"}
 # Must be EMPTY: any unlabeled/mislabelled canary sample means ABORT/remove.
 backend_listen_active_ws_connections{job="backend-listen-metrics",namespace="prod-omi-backend",listen_track!="canary",pod=~"${canary_pods:regex}"}
-# Adapter query: compare against external.metrics API value (API uses milli-units).
-avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})
+# Slot A adapter query: compare against external.metrics API value (API uses milli-units).
+avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"})
+# Slot B adapter query: compare against the slot B external metric when the slot is enabled.
+avg(backend_listen_active_ws_connections{job="backend-listen-metrics",pod=~"prod-omi-backend-listen-slot-b-.*"})
 
 # Exhausted-chain events / accepts: aggregate both sides before division because
 # their labels differ. Repeat with [30m] and exact control pods; missing = HOLD.

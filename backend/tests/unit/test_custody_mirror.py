@@ -1,0 +1,145 @@
+import asyncio
+import json
+import logging
+import struct
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from config.listen_finalization import pushd_mirror_endpoint
+from scripts.join_custody_mirrors import compare
+from utils import custody_mirror as mirror
+
+
+def audio(start, pcm):
+    return struct.pack('<Id', 101, start) + pcm
+
+
+GOLDENS = [
+    (2, 488000, '362446b34e79ea3bbe93e19964d80789ff1133109717cc2c9d9e5b84754e1e71'),
+    (4, 48000, 'a12c17c0c0ad021212a49e3e542dcdcf1c7655fde4b4b18f6d3985f34618b7d7'),
+    (2, 28000, 'aa48ecd864d571f2b33f771627807dab15128f128d70111961f435c5a6961989'),
+]
+
+
+def test_windows():
+    noise = bytes(range(256)) * 125
+    silence = bytes(16000)
+    streams = [
+        [audio(0, noise)] + [audio(i, silence) for i in range(2, 61)],
+        [
+            audio(0, silence),
+            struct.pack('<I', 103) + b'a',
+            audio(1, noise),
+            struct.pack('<I', 103) + b'b',
+            audio(3, silence),
+            struct.pack('<I', 104) + b'{"conversation_id":"b","finalization_route":"external"}',
+            audio(4, noise),
+        ],
+        [struct.pack('<I', 103) + b'b', audio(4, noise), audio(4, noise), audio(5.5, silence), audio(7, silence)],
+    ]
+    for stream, expected in zip(streams, GOLDENS, strict=True):
+        d = mirror.WindowDigest(8000, True, bytes(32))
+        for frame in stream:
+            d.accept(frame)
+        d.cut()
+        assert (d.windows, d.samples, d.chain.hexdigest()) == expected
+
+
+def test_cohort(monkeypatch):
+    monkeypatch.setenv('HOSTED_PUSHD_API_URL', 'http://shadow')
+    monkeypatch.setenv('LISTEN_PUSHD_ROUTE_MODE', 'shadow')
+    monkeypatch.delenv('LISTEN_PUSHD_MIRROR_PERCENT', raising=False)
+    assert pushd_mirror_endpoint('x', private_cloud=True) is None
+    monkeypatch.setenv('LISTEN_PUSHD_MIRROR_PERCENT', '100')
+    assert pushd_mirror_endpoint('x', private_cloud=True) == 'http://shadow'
+    assert pushd_mirror_endpoint('x', private_cloud=False) is None
+    monkeypatch.setenv('LISTEN_PUSHD_ROUTE_MODE', 'serve')
+    assert pushd_mirror_endpoint('x', private_cloud=True) is None
+
+
+@pytest.mark.asyncio
+async def test_tee(monkeypatch, caplog):
+    primary, shadow = AsyncMock(), AsyncMock()
+    connect = MagicMock()
+    connect.return_value.__aenter__.return_value = shadow
+    monkeypatch.setattr(mirror.websockets, 'connect', connect)
+    caplog.set_level(logging.INFO, logger=mirror.__name__)
+    socket = mirror.attach_mirror(primary, 'http://shadow', 'private-uid', 8000, 'unknown', 2, None, True)
+    frames = [struct.pack('<I', 103) + b'private-cid', audio(1, b'private-noise!')]
+    for frame in frames:
+        await socket.send(bytearray(frame))
+    await socket.close()
+    await socket.task
+    assert [call.args[0] for call in shadow.send.await_args_list] == frames
+    assert primary.send.await_count == 2
+    assert 'saw103=1 reconnect=1' in caplog.text
+    assert 'private-' not in caplog.text
+    assert '/v1/trigger/mirror?' in connect.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_bounded_overflow(monkeypatch):
+    primary = AsyncMock()
+    connect = MagicMock()
+    connect.return_value.__aenter__.side_effect = asyncio.Event().wait
+    monkeypatch.setattr(mirror.websockets, 'connect', connect)
+    socket = mirror.attach_mirror(primary, 'http://shadow', 'x', 8000, 'unknown', None, None, False)
+    await asyncio.sleep(0)
+    for _ in range(70):
+        await socket.send(b'1234')
+    await socket.close()
+    with pytest.raises(asyncio.CancelledError):
+        await socket.task
+    assert primary.send.await_count == 70
+    primary.close.assert_awaited_once()
+
+
+def test_gate():
+    left, right = [], []
+    for i in range(500):
+        mid = f'{i:032x}'
+        digest = 'a' * 64
+        left.append(
+            f'event=custody_mirror mirror_id={mid} windows=1 samples=8 digest={digest} saw103={int(i<50)} reconnect={int(i<13)}'
+        )
+        right.append(json.dumps(dict(event='custody_mirror', mirror_id=mid, windows=1, samples=8, digest=digest)))
+    assert compare(left, reversed(right))['passed']
+    assert not compare(left[:-1], right[:-1])['passed']
+    assert compare(left, right[:-1])['missing'] == 1
+    assert compare(left, [right[0].replace('a' * 64, 'b' * 64)] + right[1:])['mismatch'] == 1
+    with pytest.raises(ValueError):
+        compare(left + left[:1], right)
+
+
+@pytest.mark.asyncio
+async def test_failed_dial_and_primary_errors_stay_separate(monkeypatch, caplog):
+    primary = AsyncMock()
+    connect = MagicMock()
+    connect.return_value.__aenter__.side_effect = OSError('private-detail')
+    monkeypatch.setattr(mirror.websockets, 'connect', connect)
+    socket = mirror.attach_mirror(primary, 'http://shadow', 'private-uid', 8000, 'unknown', None, None, False)
+    await socket.task
+    await socket.send(b'1234')
+    primary.send.assert_awaited_once()
+    primary.send.side_effect = RuntimeError('primary')
+    with pytest.raises(RuntimeError, match='primary'):
+        await socket.send(b'1234')
+    assert 'private-' not in caplog.text
+    assert 'private-' not in connect.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_no_credentials_or_transcripts(monkeypatch):
+    primary, shadow = AsyncMock(), AsyncMock()
+    connect = MagicMock()
+    connect.return_value.__aenter__.return_value = shadow
+    monkeypatch.setattr(mirror.websockets, 'connect', connect)
+    socket = mirror.attach_mirror(primary, 'http://shadow', 'x', 8000, 'unknown', None, None, False)
+    await socket.send(struct.pack('<I', 102) + b'{"segments":[]}')
+    await socket.send(struct.pack('<I', 105) + b'{}')
+    await socket.send(struct.pack('<I', 104) + b'{"conversation_id":"x","byok_keys":{"provider":"secret"}}')
+    await socket.close()
+    await socket.task
+    shadow.send.assert_not_awaited()
+    assert primary.send.await_count == 3

@@ -106,6 +106,8 @@ Use `datetime.now(timezone.utc)` instead.
 
 ## Pre-push Gate
 
-The `scripts/pre-push` hook runs `bash scripts/typecheck.sh` whenever any
-`backend/**/*.py` file, `pyrightconfig.json`, `typecheck.sh`, `requirements.txt`,
-or `pylock*.toml` changes. Skip with `PRE_PUSH_SKIP_BACKEND_TYPECHECK=1`.
+The default `git push` runs the fast pre-push tier, which leaves type checking
+to CI. `OMI_PREPUSH_FULL=1 git push` runs the full gate, which runs
+`bash scripts/typecheck.sh` whenever any `backend/**/*.py` file,
+`pyrightconfig.json`, `typecheck.sh`, `requirements.txt`, or `pylock*.toml`
+changes. Skip it there with `PRE_PUSH_SKIP_BACKEND_TYPECHECK=1`.

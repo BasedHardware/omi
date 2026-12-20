@@ -127,27 +127,6 @@ extension SettingsContentView {
     }
   }
 
-  func updatePrivateCloudSync(_ enabled: Bool) {
-    privateCloudSyncError = nil
-    Task {
-      let outcome = await BooleanSettingSaver.save(
-        enabled,
-        description: "private cloud sync",
-        lastConfirmed: { savedPrivateCloudSyncEnabled },
-        write: { try await APIClient.shared.setPrivateCloudSync(enabled: $0) }
-      )
-      switch outcome {
-      case .saved(let stored):
-        savedPrivateCloudSyncEnabled = stored
-      case .failed(let restore):
-        if let restore {
-          privateCloudSyncEnabled = restore
-          privateCloudSyncError = "Couldn't save. Try again."
-        }
-      }
-    }
-  }
-
   func updateTranscriptionPreferences(
     singleLanguageMode: Bool? = nil, vocabulary: String? = nil
   ) {
@@ -281,7 +260,7 @@ enum TranscriptionVocabularySaver {
 }
 
 /// Save-with-rollback for a Settings toggle backed by a boolean the account confirms or refuses
-/// (Daily Summary, Store Recordings, Private Cloud Sync). Mirrors `TranscriptionVocabularySaver` for
+/// (Daily Summary, Store Recordings). Mirrors `TranscriptionVocabularySaver` for
 /// a plain boolean instead of a list.
 ///
 /// These toggles bind straight to the switch shown on screen, so a failed save used to be only

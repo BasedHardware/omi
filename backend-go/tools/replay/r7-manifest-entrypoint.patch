@@ -1,0 +1,47 @@
+--- a/backend-go/tools/replay/r7-manifest.json
++++ b/backend-go/tools/replay/r7-manifest.json
+@@ -10,7 +10,7 @@
+     "rule": "Each side enters at its serving entrypoint. A direct-function shortcut requires explicit Go lead approval.",
+     "default": {
+       "go": [
+-        "go_seeded_sync_dispatch"
++        "go_serving_sync_admission_from_fresh_held_assignment"
+       ],
+       "python": [
+         "python_serving_enrichment_admission_and_task"
+@@ -19,7 +19,7 @@
+     "overrides": {
+       "worker-missing-row-fence": {
+         "go": [
+-          "go_seeded_sync_dispatch"
++          "go_serving_sync_admission_from_fresh_held_assignment"
+         ],
+         "python": [
+           "python_direct_durable_fence"
+@@ -27,7 +27,7 @@
+       },
+       "unreadable-ciphertext-dead-letters": {
+         "go": [
+-          "go_seeded_sync_dispatch"
++          "go_serving_sync_admission_from_fresh_held_assignment"
+         ],
+         "python": [
+           "python_sync_route_and_task"
+@@ -35,7 +35,7 @@
+       },
+       "erase-removes-owner-and-jobs": {
+         "go": [
+-          "go_seeded_sync_dispatch",
++          "go_serving_sync_admission_from_fresh_held_assignment",
+           "go_serving_queue_erase",
+           "go_fixture_erase_tail"
+         ],
+@@ -47,7 +47,7 @@
+       },
+       "erase-paid-notes-removes-owner-and-jobs": {
+         "go": [
+-          "go_seeded_sync_dispatch",
++          "go_serving_sync_admission_from_fresh_held_assignment",
+           "go_serving_queue_erase",
+           "go_fixture_erase_tail"
+         ],

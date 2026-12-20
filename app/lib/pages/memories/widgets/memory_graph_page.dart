@@ -247,6 +247,13 @@ class MemoryGraphPage extends StatefulWidget {
   final bool trackOpenEvent;
   final double initialZoom;
   final bool fitToBounds;
+
+  /// Positions for the first graph load, keyed by node id. The product spreads
+  /// nodes from an unseeded [Random]; a test supplies fixed start positions so
+  /// its layout does not depend on that draw or on the simulation's settling.
+  @visibleForTesting
+  final Map<String, v.Vector3>? initialPositions;
+
   @visibleForTesting
   final Future<Map<String, dynamic>> Function() loadGraph;
   final Future<Map<String, dynamic>> Function(String cursor)? loadMoreGraph;
@@ -261,6 +268,7 @@ class MemoryGraphPage extends StatefulWidget {
     this.trackOpenEvent = true,
     this.initialZoom = 1.0,
     this.fitToBounds = true,
+    this.initialPositions,
     this.loadGraph = KnowledgeGraphApi.getKnowledgeGraph,
     this.loadMoreGraph,
   });
@@ -510,7 +518,7 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
         label: label,
         nodeType: nodeType,
         baseColor: isUser ? OmiColors.accent : _colorForType(nodeType),
-        initialPosition: isUser ? v.Vector3.zero() : _randomPos3D(),
+        initialPosition: isUser ? v.Vector3.zero() : (widget.initialPositions?[nodeId] ?? _randomPos3D()),
         isFixed: isUser,
       );
 

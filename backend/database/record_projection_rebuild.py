@@ -116,8 +116,8 @@ def retire_observed(uid, cid, *, observed_update_time, firestore_client=None):
     return True
 
 
-def retire_empty(uid, cid, *, observed_update_time, allow_legacy=False, firestore_client=None):
-    """Retire only observed empty debt with a transactionally clear producer map.
+def retire_stale(uid, cid, *, observed_update_time, raw_invalid=False, allow_legacy=False, firestore_client=None):
+    """Retire observed empty or invalid-raw debt with a transactionally clear producer map.
 
     Legacy callers may allow an absent map for an old, inactive marker. Reading
     both documents makes a producer mint or marker replacement before commit
@@ -147,7 +147,7 @@ def retire_empty(uid, cid, *, observed_update_time, allow_legacy=False, firestor
         if not snapshot.exists or not (empty or legacy):
             return 'producer_fenced'
         tx.delete(marker)
-        return 'retired_no_objects'
+        return 'retired_raw_invalid' if raw_invalid else 'retired_no_objects'
 
     return run_transactional(client, commit, transient=True)
 

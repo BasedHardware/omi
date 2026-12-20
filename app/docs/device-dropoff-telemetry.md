@@ -14,9 +14,13 @@ Kill switch: PostHog flag `device_dropoff_telemetry_off`. True omits every field
   3.0.24. The fleet runs 3.0.21, so it reads 0. `charge_inferred_events` infers charging from the level.
 - `lost_audio_seconds` is time without a link. It is kept as is. `connected_seconds`,
   `disconnected_seconds` and `connected_no_audio_seconds` split the day.
-- `connection_timeout` is the reason for nearly every loss: firmware power-off and the battery-critical
-  shutdown cut power without a link terminate, so the phone sees a supervision timeout, the same as walking
-  out of range. `gap_cause` uses RSSI at loss and the last battery level instead.
+- `connection_timeout` cannot separate causes: a brownout, a reset or a crash cuts power without a link
+  terminate, so the phone sees a supervision timeout, the same as walking out of range. `gap_cause` uses RSSI at
+  loss and the last battery level for those.
+- A pendant that shuts itself down does terminate the link. The button, the app's power-off and the low-battery
+  guard all end in `turnoff_all()`, which calls `transport_off()` and disconnects with "remote user terminated"
+  (`omi/firmware/omi/src/lib/core/button.c`, `transport.c`). The phone logs `remote_device_terminated`, and
+  `gap_cause` reports it as `pendant_shutdown`.
 
 ## Gap
 
@@ -33,8 +37,9 @@ fully disconnected day still carries the cause of the gap the device is in.
 | `pairing_lost` | `pairing_lost`, `paired_to_another_phone` or `link_key_mismatch` (iOS; Android records status 137 as `gatt_error_137`). |
 | `phone_side` | `app_closed` (Android only; iOS rows carry neither reason, and Bluetooth turning off is not written into a row reason on either platform). |
 | `battery_flat` | Last battery sample at most 60 min before the loss was ≤ 5%, not marked charging, and not higher than the sample before it. Most firmware reports no charging bit, so an unknown bit counts as not charging unless the level was rising. |
+| `pendant_shutdown` | Reason `remote_device_terminated`: the pendant closed the link itself (button or app power-off, or the low-battery shutdown). It sits above the RSSI rules because the phone heard the terminate, so the pendant was in range. A low recent battery level still reports `battery_flat` first. |
 | `out_of_range` | RSSI trend `fading`, or an RSSI sample at most 30 s old ≤ −85 dBm. |
-| `power_off` | An RSSI sample at most 30 s old ≥ −75 dBm: an abrupt loss at strong signal (powered off, reset or crashed). |
+| `power_off` | An RSSI sample at most 30 s old ≥ −75 dBm: an abrupt loss at strong signal with no terminate (reset, crash or a cell that browned out). |
 | `unknown` | Anything else, including no recent RSSI. |
 
 ## Fields
@@ -43,7 +48,8 @@ fully disconnected day still carries the cause of the gap the device is in.
 |---|---|
 | `connected_seconds`, `disconnected_seconds` | The day split by link state (local day). The open link counts from `connected_at` only once it is established: a packet or an RSSI read at or after the stamp. Android stamps `connected_at` when a GATT attempt starts, so a pending attempt is disconnected time, not connected time. A completed `disconnect` row at or after the stamp closes the interval, because Android teardown can leave the old stamp and its RSSI/packet history in the snapshot; those historical samples are not a live link. A measured disconnect row is established by definition. `connected_time_fraction` (schema 2) is unchanged and still bills the stamp. |
 | `short_sessions` | Links that dropped within 30 s of connecting ("keeps disconnecting seconds after connecting"). A put-down pendant does not reconnect at all. |
-| `connected_no_audio_seconds`, `connected_no_audio_sessions` | Time and count of link sessions of at least 60 s that delivered zero audio packets, and whose day bucket saw no packet inside the session (a restarted counter is not silence). An open link counts once established (a packet or RSSI read on it), so an established silent session is counted even before any audio arrives; a pending Android GATT attempt with neither is not a session. Only reported for a device that has delivered audio in retained history. Capture being off is not recorded, so treat it as zero-packet time, not proof of a broken mic. |
+| `connected_no_audio_seconds`, `connected_no_audio_sessions` | Time and count of link sessions of at least 60 s that delivered zero audio packets, and whose day bucket saw no packet inside the session (a restarted counter is not silence). An open link counts once established (a packet or RSSI read on it), so an established silent session is counted even before any audio arrives; a pending Android GATT attempt with neither is not a session. Only reported for a device that has delivered audio in retained history. A muted pendant sends no packets either: see `connected_muted_seconds`. Treat the rest as zero-packet time, not proof of a broken mic. |
+| `connected_muted_seconds`, `muted_at_day_end` | Connected time with capture muted, and whether capture was muted at the day's end. Read from the mute spans the phone already keeps for every mute and unmute, whichever path asked (`LegacyPauseWindowStore`); the daily row stores nothing new. A muted pendant sends no audio, so subtract this from `connected_no_audio_seconds` before calling a silent link a fault. Both are absent, not zero, when the store is full (64 spans) and its oldest span starts after the day's start. Days before the phone first ran a build with the store (2026-12-05) read as not muted. |
 | `audio_packets_per_connected_minute` | Audio packets received per connected minute; null under one connected minute. A mic that stops mid-session lowers it. |
 | `long_gaps`, `long_gaps_by_cause` | Gaps that started this day, and their causes. |
 | `gap_cause` | See above. |
@@ -64,7 +70,7 @@ fully disconnected day still carries the cause of the gap the device is in.
 ## Cost
 
 No new events. The daily event stays at about 0.75 per active pendant user per day (26,131 events from
-4,991 users in the 7 days to 2026-11-26, keep-listed at 100%). It gains up to 29 properties (25 on Android), about +0.6 KB per
+4,991 users in the 7 days to 2026-11-26, keep-listed at 100%). It gains up to 31 properties (27 on Android), about +0.6 KB per
 user-day. PostHog bills per event, so there is no added event cost.
 
 ## Separating the two kinds of drop-off
@@ -136,7 +142,8 @@ SELECT multiIf(
            OR (conn_before > 0 AND silent_before > 0.5 * conn_before)
            OR cliffs_before > 0 OR short_before >= 10 OR low_before >= 3600 OR erratic_before > 0
            OR reset_days > 0, 'hardware',
-         stop.4 IN ('out_of_range', 'power_off', 'manual') AND stop.5 > 20 AND stop.14 <= 180, 'put_down',
+         stop.4 IN ('out_of_range', 'power_off', 'pendant_shutdown', 'manual') AND stop.5 > 20 AND stop.14 <= 180,
+           'put_down',
          'unclassified') AS dropoff_kind,
        stop.4 AS gap_cause,
        count() AS stops,
@@ -151,7 +158,7 @@ mostly silent connected time, short-session churn (at least 3 in the 24 h before
 before the stop), an hour or more stuck at ≤ 5%, an erratic or cliff battery step, or any firmware reset in the
 14 days before (`device_resets_by_reason`, mostly `RESET_LOW_POWER_WAKE`, which may itself mean a flat battery;
 only 3.0.24+ reports it, about 0.1% of daily rows today). `put_down` is a clean loss (out of range,
-powered off or manual) with more than 20% battery in a sample at most 3 hours old. `unclassified` keeps the unknown share visible.
+powered off, shut down by the pendant or manual) with more than 20% battery in a sample at most 3 hours old. `unclassified` keeps the unknown share visible.
 `with_failed_reconnects` counts stops whose gap had failed connection attempts; read it alongside platform.
 Restrict `per_day` to a cohort (cancellers, a churn study's stoppers) with a `person_id IN (...)` subquery.
 
@@ -169,9 +176,9 @@ A firmware freeze with a solid LED that needs a cable reset is still invisible u
 
 1. Ship the 3.0.24+ Diagnostics characteristic to the fleet. It makes `charge_events`,
    `charge_pin_edges_max`, reset causes and the battery charging bit real.
-2. In `turnoff_all()`, terminate the link before `sys_poweroff()` with a distinct HCI reason for the button
-   and battery-critical paths. The phone would then report `remote_device_terminated` with a code instead of
-   a supervision timeout.
+2. `turnoff_all()` already terminates the link, with one HCI reason for every path. Use a distinct reason for
+   the button and the battery-critical paths, so the phone can tell a power-off from a low-battery shutdown
+   without a battery sample.
 3. Persist the last shutdown cause (button, battery critical, brownout) and expose it in the Diagnostics
    characteristic, so the next connection explains why the pendant went silent.
 4. Record a watchdog or hang marker (and the LED state at the time) that survives the cable reset, so a

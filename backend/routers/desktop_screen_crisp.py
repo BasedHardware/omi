@@ -11,6 +11,7 @@ from database.screen_activity import (
     normalize_screen_activity_timestamp,
     upsert_screen_activity,
 )
+from config.llm_spend import pinecone_enabled
 from database.vector_db import upsert_screen_activity_vectors
 from testing.parity_pack_v0.live_capture import SurfaceParityCapture
 from utils.executors import db_executor, run_blocking
@@ -153,7 +154,8 @@ async def sync_screen_activity(
         # semantic screen search, which is a paid desktop capability. Gate it here rather than on
         # the client: the client cannot be trusted to know its own entitlement, and the row is
         # still stored either way, so a later upgrade can backfill vectors from the stored text.
-        embedded_rows = [row for row in rows if row.get("embedding")]
+        # Pinecone Exit: the row is stored; no entitlement read and no ns3 upsert.
+        embedded_rows = [row for row in rows if row.get("embedding")] if pinecone_enabled() else []
         if embedded_rows:
             try:
                 entitled = await _timed_phase(phase_ms, "entitlement", grants_cloud_screen_vectors(uid))

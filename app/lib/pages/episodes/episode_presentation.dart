@@ -77,7 +77,7 @@ abstract final class EpisodePresentation {
 
   /// The capture's state, resolved exactly as the Home capture card and the live page resolve it.
   static CaptureDisplayState displayState(CaptureProvider provider) {
-    if (provider.localSttFailure != null) return CaptureDisplayState.recording;
+    if (!provider.isPaused && provider.localSttFailure != null) return CaptureDisplayState.recording;
     final interruption = captureInterruption(
       interrupted: provider.recordingState == RecordingState.interrupted,
       readerPaused: provider.isPaused,
@@ -89,6 +89,7 @@ abstract final class EpisodePresentation {
     // verifies (CaptureIngressHealth), so silence between words stays Listening.
     // The phone mic has no pendant link to verify or lose: its state is the transcription's alone.
     final source = provider.liveCaptureSource;
+    final bufferingFor = provider.customSttBufferingDuration;
     final pendantLive = source != null && source != 'phone';
     final pendantPaused = provider.isPaused || provider.isCallActive;
     return liveCaptureDisplayState(
@@ -98,7 +99,8 @@ abstract final class EpisodePresentation {
       pendantNoAudio: pendantLive && !pendantPaused && provider.pendantCaptureActionRequired,
       pendantUnverified: pendantLive && !pendantPaused && !provider.pendantCaptureVerified,
       transcriptionUnavailable: provider.terminalTranscriptionFailure != null || provider.localSttFailure != null,
-      bufferingFor: provider.customSttBufferingDuration,
+      bufferingFor: bufferingFor,
+      bufferingReason: bufferingFor == null ? null : provider.customSttBufferingReason,
       capturingPhotos: provider.photos.isNotEmpty,
     );
   }

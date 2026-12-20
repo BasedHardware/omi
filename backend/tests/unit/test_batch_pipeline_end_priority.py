@@ -105,8 +105,8 @@ def test_without_qualified_request_provenance_queue_keeps_original_priority(queu
 
 
 def test_mixed_upload_respects_strict_lease_order_and_counts_a_tail_once(queue):
-    queue.enqueue(item('ordinary-fresh', priority=Priority.FRESH), NOW - 1)
-    queue.enqueue(item('deep', priority=Priority.DEEP), NOW - 1)
+    queue.enqueue(item('ordinary-fresh', capture=NOW - 60, priority=Priority.FRESH), NOW - 1)
+    queue.enqueue(item('deep', capture=NOW - 60, priority=Priority.DEEP), NOW - 1)
     old, also_recent_end, tail = unit('old', 5000, 1800), unit('near', 1950, 1800), unit('tail', 150, 120)
     fresh = PRIORITY_ASSIGNED.labels('unit_end', 'fresh')
     recent = PRIORITY_ASSIGNED.labels('lane_start', 'recent')
@@ -115,13 +115,14 @@ def test_mixed_upload_respects_strict_lease_order_and_counts_a_tail_once(queue):
     submit(queue, [old, also_recent_end, tail])
     submit(queue, [old, also_recent_end, tail], received_at=None)  # re-ACK after kill
     assert fresh._value.get() - fresh_before == 1
-    assert recent._value.get() - recent_before == 2
+    assert recent._value.get() - recent_before == 1
+    assert queue.store.rows['jobs', 'old']['priority'] == Priority.DEEP
     assert [queue.pull(NOW, 1)[0].item.segment_id for _ in range(5)] == [
         'ordinary-fresh',
         'tail',
-        'old',
         'near',
         'deep',
+        'old',
     ]
 
 
@@ -133,17 +134,17 @@ def test_kill_switch_stops_new_promotions(queue, monkeypatch):
     assert row[TAIL_PRIORITY_ARM] == 'control'
 
 
-def test_retry_demotes_served_tail_and_preserves_its_arm_and_admission_class(queue):
+def test_retry_preserves_served_tail_and_preserves_its_arm_and_admission_class(queue):
     submit(queue, [unit('tail', 1850, 1800)])
     [lease] = queue.pull(NOW, 1)
     assert lease.item.priority == Priority.FRESH
     assert queue.fail('tail', lease.token, NOW + 1)
     assert queue.recover(NOW + 551) == 1
     row = queue.store.rows['jobs', 'tail']
-    assert row['priority'] == Priority.RECENT
+    assert row['priority'] == Priority.FRESH
     assert row['admitted_priority'] == Priority.RECENT
     assert row[TAIL_PRIORITY_ARM] == 'served'
-    assert queue.pull(NOW + 551, 1)[0].item.priority == Priority.RECENT
+    assert queue.pull(NOW + 551, 1)[0].item.priority == Priority.FRESH
 
 
 @pytest.mark.parametrize('served', [True, False])
@@ -198,7 +199,7 @@ def test_assignment_label_reports_the_served_class_when_an_experiment_overrides_
     fresh = PRIORITY_ASSIGNED.labels('lane_start', 'fresh')
     recent = PRIORITY_ASSIGNED.labels('lane_start', 'recent')
     fresh_before, recent_before = fresh._value.get(), recent._value.get()
-    old = unit('old', 5000, 1800)
+    old = unit('old', 2600, 1800)
     admit(
         queue.store,
         [old],

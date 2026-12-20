@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -148,5 +148,23 @@ void main() {
       ),
     );
     expect(inset, 48);
+  });
+
+  testWidgets('HomeTabSwitcher inherits the ambient theme font family', (tester) async {
+    final provider = HomeProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<HomeProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: ThemeData(fontFamily: 'SF Pro Display'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: HomeTabSwitcher(onTabTap: (_, __) {})),
+        ),
+      ),
+    );
+    expect(tester.renderObject<RenderParagraph>(find.text('Home')).text.style?.fontFamily, 'SF Pro Display');
+    expect(tester.renderObject<RenderParagraph>(find.text('Tasks')).text.style?.fontFamily, 'SF Pro Display');
   });
 }

@@ -17,6 +17,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from database.llm_usage import record_llm_usage
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 from utils.sync.repeat_work_metrics import record_llm_call
 
 # Context variable for tracking current feature
@@ -116,9 +117,14 @@ class LLMUsageCallback(BaseCallbackHandler):
         for group in response.generations or []:
             for generation in group:
                 message = getattr(generation, 'message', None)
-                raw = _mapping_or_empty(
-                    _mapping_or_empty(getattr(message, 'response_metadata', {})).get('omi_token_usage')
-                )
+                metadata = _mapping_or_empty(getattr(message, 'response_metadata', {}))
+                headers = _mapping_or_empty(metadata.get('headers'))
+                if (
+                    ctx.feature == Features.CONVERSATION_STRUCTURE
+                    and headers.get(NOTES_DAILY_USAGE_HEADER.lower()) == NOTES_DAILY_USAGE_GATEWAY
+                ):
+                    return
+                raw = _mapping_or_empty(metadata.get('omi_token_usage'))
                 usage = _mapping_or_empty(getattr(message, 'usage_metadata', {}))
                 if raw and not token_usage:
                     input_tokens = _int_or_zero(raw.get('prompt_tokens'))
@@ -232,7 +238,13 @@ def track_usage(uid: str, feature: str) -> Iterator[UsageContext]:
         uid: User ID
         feature: Feature name (e.g., "chat", "conversation_processing", "rag")
     """
-    ctx = UsageContext(uid=uid, feature=feature)
+    prev = _usage_context.get()
+    effective_feature = (
+        prev.feature
+        if prev is not None and prev.uid == uid and prev.feature == Features.HELD_BACKLOG_SUMMARY
+        else feature
+    )
+    ctx = UsageContext(uid=uid, feature=effective_feature)
     token = _usage_context.set(ctx)
     try:
         yield ctx
@@ -321,6 +333,7 @@ class Features:
     WAKE_WORD_ADJUDICATION = "wake_word_adjudication"
     CONVERSATION_FOLDER = "conv_folder"
     HISTORICAL_SUMMARY = "historical_summary"
+    HELD_BACKLOG_SUMMARY = "held_backlog_summary"
     CONVERSATION_APPS = "conv_apps"
     OPEN_LOOP_CARD = "open_loop_card"
     OPEN_LOOP_DAILY = "open_loop_daily"

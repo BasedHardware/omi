@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -92,17 +91,8 @@ func (s *Service) structure(ctx context.Context, run *queue.Run, claim Claim, sn
 		return err
 	}
 	if minimum != nil {
-		if run.Job().Step == StepNotes {
-			// An unconfirmed paid submission must survive the new short-clip decision.
-			if !pending.committed {
-				return queue.Classify(ErrCompletionAbsent, queue.Yield(CauseStore, time.Minute))
-			}
-			if snapshot.SyncRevision > pending.operation.SyncRevision {
-				return s.deferNotes(ctx, run, claim, pending.operation.SyncRevision, ErrSourceChanged)
-			}
-			if err := clearNotesOperation(ctx, run); err != nil {
-				return err
-			}
+		if err := s.clearNotesForMinimum(ctx, run, claim, snapshot.SyncRevision, pending); err != nil {
+			return err
 		}
 		return s.persistMinimum(ctx, run, claim, snapshot, minimum, claimed)
 	}
@@ -142,10 +132,6 @@ func (s *Service) persistEmptyDiscard(ctx context.Context, run *queue.Run, claim
 	return s.persistError(ctx, run, claim, before.SyncRevision, err)
 }
 
-type inlineFanoutDocuments interface {
-	ApplyAndClaimFanout(context.Context, queue.Guarded, Claim, Conversation, *Notes, string, string) (Fanout, error)
-}
-
 func (s *Service) persist(ctx context.Context, run *queue.Run, claim Claim, before Conversation, notes *Notes, inputHash, outputHash string, claimed *Fanout) error {
 	if notes != nil && before.SourceProjection != nil {
 		updated := *notes
@@ -160,9 +146,12 @@ func (s *Service) persist(ctx context.Context, run *queue.Run, claim Claim, befo
 		}
 	}
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		if documents, ok := s.Documents.(inlineFanoutDocuments); ok && before.InlineFanout {
-			var err error
-			*claimed, err = documents.ApplyAndClaimFanout(ctx, g, claim, before, notes, inputHash, outputHash)
+		if before.InlineFanout {
+			atomic, err := RequireAtomicFanout(s.Documents)
+			if err != nil {
+				return err
+			}
+			*claimed, err = atomic.ApplyAndClaimFanout(ctx, g, claim, before, notes, inputHash, outputHash)
 			return err
 		}
 		return s.Documents.ApplyFinalization(ctx, g, claim, before, notes, inputHash, outputHash)
@@ -191,9 +180,14 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if err != nil {
 		return CompletionRequest{}, "", nil, err
 	}
+	snapshot.InlineFanout = plan.InlineFanout
+	if snapshot.InlineFanout {
+		if _, err = RequireAtomicFanout(s.Documents); err != nil {
+			return CompletionRequest{}, "", nil, err
+		}
+	}
 	snapshot.SourceProjection = plan.SourceProjection
 	snapshot.StampTerminal = plan.StampTerminal
-	snapshot.InlineFanout = plan.InlineFanout
 	snapshot.openLoopsEnabled = plan.OpenLoopsEnabled
 	if plan.Minimum != nil {
 		if len(plan.Messages) != 0 || plan.Relevance != nil ||

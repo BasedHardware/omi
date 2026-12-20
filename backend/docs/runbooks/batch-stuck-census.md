@@ -122,6 +122,18 @@ telemetry silence. Staged transcript loss and account erasure have separate
 deadlines. The account erasure census uses the original `changed_at` for
 unresolved `account_deleted` late-sweep rows, including retained dead letters.
 
+`omi-flow-cap-paid-hold-age` reads `omi_held_content_paid_oldest_age_seconds`:
+the oldest held item the redrive examined for an eligible **paid** owner in its
+latest sweep, and 0 when that sweep examined none. It is a rotating sample over
+the owners the redrive can serve, never the parked or free stock, so read it with
+`max_over_time` and gate it on `omi_held_content_paid_observed_at_seconds`; a
+replica that stopped sweeping must not page for a hold it has since drained. The queue
+pager routes a paid sample above 24 hours for ten minutes to `cap_hold`.
+Check the release decision and the paid redrive before intervening. Preserve
+the owner's processing choice. The fleet-wide `omi_held_content_oldest_age_seconds`
+is a different number: it includes parked earlier-month stock and Free holds, so
+it is not evidence of a paid owner waiting.
+
 ## Hourly waiting-age distribution
 
 `batch-stock-census-ages` runs at minute five UTC. Its authenticated request
@@ -177,6 +189,47 @@ most about 72,000 reads/day per million memberships, or 48,000 for deep
 backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
+
+For `omi-census-snapshot-blind`, Pipeline owns the Multica recording step when the
+silent Telegram info receiver delivers a firing. This is owner-invoked; Grafana does
+not write to Multica. From the repository root in an authenticated Multica workspace,
+run `backend/scripts/record_census_snapshot_incident.py` with `--state missing` or
+`--state stale`, `--window-start` from the alert's `startsAt`, and `--window-end` from
+its firing `endsAt` (use `ongoing` while active). Supply `--age-seconds` only when the
+age is known. For example:
+
+```bash
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing
+```
+
+The recorder always posts to SCA-2119, so `--parent` must identify a comment on SCA-2119.
+When running from a comment-triggered task on SCA-2119, pass that task's triggering
+comment ID. A trigger comment on SCA-9464 or another issue cannot parent a comment on
+SCA-2119; from another issue, run the recorder from an SCA-2119 task or use a standalone
+shell or untriggered run without `--parent`. Omitting `--parent` posts top-level. Agent
+runs use the runtime-provided `MULTICA_CLI_PATH`; standalone shells can use `multica` on
+`PATH`. Invalid-parent errors explain the SCA-2119 requirement; other rejections include
+the final CLI error line, with credential-like values redacted.
+
+```bash
+# Set TRIGGER_COMMENT_ID to a triggering comment ID on SCA-2119.
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing \
+  --parent "$TRIGGER_COMMENT_ID"
+```
+
+The record contains only the rule UID, missing/stale state, age or `unknown`, and
+incident window. Reuse the original `startsAt` on repeat notifications: the script
+passes a stable Multica idempotency key, so retries and repeated firings for that
+incident create one comment. A later firing with a new start time creates a new
+record. Never include user IDs, transcript text, alert labels, or payload data.
 
 1. Confirm the sample is fresh: `omi_batch_pipeline_census_state_observed_at_seconds`
    for that state must be newer than 30 minutes. If it is not, fix the census

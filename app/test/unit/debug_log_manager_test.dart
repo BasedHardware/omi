@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -92,6 +93,24 @@ void main() {
     expect(lines, hasLength(1));
     expect((jsonDecode(lines.single) as Map<String, dynamic>)['message'], 'after-clear');
     await DebugLogManager.clear();
+  });
+
+  test('logError preserves a distinct exception alongside the message', () async {
+    addTearDown(DebugLogManager.clear);
+    final error = PlatformException(code: 'WrongArguments', message: 'Bluetooth is unauthorized');
+    final stack = StackTrace.fromString('synthetic stack');
+    await DebugLogManager.logError(error, stack, 'FlutterError', {'source': 'dfu'});
+    await DebugLogManager.logError(error);
+    await DebugLogManager.logError(error, null, error.toString());
+
+    final lines = await (await DebugLogManager.getLogFile())!.readAsLines();
+    final rows = lines.map((line) => jsonDecode(line) as Map<String, dynamic>).toList();
+    expect(rows.first['message'], 'FlutterError');
+    expect(rows.first['error'], error.toString());
+    expect(rows.first['stack'], 'synthetic stack');
+    expect(rows.first['extra'], {'source': 'dfu'});
+    expect(rows.skip(1).map((row) => row['message']), everyElement(error.toString()));
+    expect(rows.skip(1).map((row) => row.containsKey('error')), everyElement(false));
   });
 
   test('clear deletes native iOS lifecycle logs', () async {
@@ -254,4 +273,25 @@ void main() {
       );
     });
   }
+
+  test('shareableCopy shares the log as a .txt copy outside the log folder and replaces the last copy', () async {
+    final logs = await Directory.systemTemp.createTemp('omi-log-src-');
+    final temp = await Directory.systemTemp.createTemp('omi-log-share-');
+    addTearDown(() async {
+      await logs.delete(recursive: true);
+      await temp.delete(recursive: true);
+    });
+    final first = File('${logs.path}/omi_debug_20261212.log')..writeAsStringSync('first\n');
+    final second = File('${logs.path}/omi_debug_20261213.log')..writeAsStringSync('second\n');
+
+    final a = await DebugLogManager.shareableCopy(first, temporaryDirectory: temp);
+    expect(a.uri.pathSegments.last, 'omi_debug_20261212.txt');
+    expect(await a.readAsString(), 'first\n');
+
+    final b = await DebugLogManager.shareableCopy(second, temporaryDirectory: temp);
+    expect(b.uri.pathSegments.last, 'omi_debug_20261213.txt');
+    expect(await b.readAsString(), 'second\n');
+    expect(await a.exists(), isFalse, reason: 'one share folder, cleared per share');
+    expect(await first.exists(), isTrue, reason: 'the log itself is left in place');
+  });
 }

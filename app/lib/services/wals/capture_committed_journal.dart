@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pool/pool.dart';
 
 import 'package:omi/backend/schema/capture_committed_event.dart';
@@ -31,6 +32,8 @@ const _maxWalBytes = 32 * 1024 * 1024;
 final _rootPattern = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 final _digestPattern = RegExp(r'^[0-9a-f]{64}$');
 
+const _unknownDecision = (covered: false, audited: null);
+
 /// Durable, owner-scoped audio manifest evidence. Range-only receipts cannot
 /// advance custody. The legacy JSON journal is left intact for inventory.
 class CaptureCommittedJournal {
@@ -42,6 +45,10 @@ class CaptureCommittedJournal {
   static final _lock = Pool(1);
   static final _failedWrites = <String>{};
   static int _revision = 0;
+
+  /// Rows handed to [evaluateBatch] so far, for tests.
+  @visibleForTesting
+  static int evaluatedWalsForTesting = 0;
   ({String path, FileStat stat, int revision, _ProofLog proof})? _cache;
 
   /// Return the source intervals whose evidence changed, to limit receipt-time
@@ -115,32 +122,133 @@ class CaptureCommittedJournal {
   /// [covered] is the compact interval check. [audited] walks local frame
   /// payloads against the manifest hashes. Null indicates unavailable evidence.
   Future<({bool covered, bool? audited})> evaluate(String owner, Wal wal, {bool shadow = false}) async {
-    const unknown = (covered: false, audited: null);
     final identity = _identity(owner, wal);
-    if (identity == null) return unknown;
+    if (identity == null) return _unknownDecision;
     try {
       return await _lock.withResource(() async {
         final ownerHash = _ownerHash(owner);
         final file = await _file(ownerHash);
-        if (_failedWrites.contains(file.path)) return unknown;
+        if (_failedWrites.contains(file.path)) return _unknownDecision;
         final proof = await _read(file, ownerHash);
         final stream = proof.streams[identity.key];
         if (stream == null || identity.start <= proof.floor(stream.bucket) || identity != _identity(owner, wal)) {
-          return unknown;
+          return _unknownDecision;
         }
-        final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
-        bool? audited;
-        try {
-          audited = await _audit(file.parent, wal, identity, stream, shadow: shadow);
-        } on FileSystemException {
-          // The compact predicate remains meaningful when local audio is unavailable.
-        }
-        if (identity != _identity(owner, wal)) return unknown;
-        return (covered: covered, audited: audited);
+        return _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow);
       });
     } catch (_) {
-      return unknown;
+      return _unknownDecision;
     }
+  }
+
+  /// The `(captureRoot, sourceClockEpoch)` streams [owner]'s journal holds proof
+  /// for. A WAL outside them can only evaluate to unknown, so a pass skips it
+  /// before any claim validation. Served from the cached proof index while the
+  /// file is unchanged. Empty when the journal is absent or empty, or a write
+  /// failed (every evaluation is unknown for the rest of the process); null
+  /// when it could not be read, so the caller judges these rows again later.
+  Future<Set<(String, int)>?> activeStreams(String owner) async {
+    if (owner.isEmpty || owner == 'legacy') return const {};
+    try {
+      return await _lock.withResource(() async {
+        final ownerHash = _ownerHash(owner);
+        final file = await _file(ownerHash);
+        if (_failedWrites.contains(file.path)) return const <(String, int)>{};
+        final proof = await _read(file, ownerHash);
+        return proof.streams.isEmpty ? const <(String, int)>{} : proof.streams.keys.toSet();
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Batch-scoped variant of [evaluate]. Resolves the owner's journal and
+  /// checks on-disk integrity once under [_lock] for the entire pass, then
+  /// evaluates each candidate against that proof without per-WAL stat/read
+  /// syscalls.
+  ///
+  /// If [shouldContinue] returns false before or during the pass, evaluation
+  /// stops early and returns only the decisions computed so far.
+  ///
+  /// [releaseIdentities], when given, are the caller's [releaseIdentity] values
+  /// for [wals] (same order), so a row is not validated twice before the lock.
+  /// Each row is still revalidated against its current identity after every await.
+  Future<List<({bool covered, bool? audited})>> evaluateBatch(
+    String owner,
+    Iterable<Wal> wals, {
+    bool shadow = false,
+    bool Function()? shouldContinue,
+    List<Object?>? releaseIdentities,
+    void Function()? onJournalUnavailable,
+  }) async {
+    final list = wals is List<Wal> ? wals : wals.toList(growable: false);
+    if (list.isEmpty || (shouldContinue != null && !shouldContinue())) return const [];
+    evaluatedWalsForTesting += list.length;
+    final supplied = releaseIdentities != null && releaseIdentities.length == list.length ? releaseIdentities : null;
+    final identities = List<_WalIdentity?>.generate(
+      list.length,
+      (i) => supplied != null ? supplied[i] as _WalIdentity? : _identity(owner, list[i]),
+      growable: false,
+    );
+    if (identities.every((id) => id == null)) {
+      return List.filled(list.length, _unknownDecision, growable: false);
+    }
+    try {
+      return await _lock.withResource(() async {
+        if (shouldContinue != null && !shouldContinue()) return const [];
+        final ownerHash = _ownerHash(owner);
+        final file = await _file(ownerHash);
+        if (_failedWrites.contains(file.path)) {
+          return List.filled(list.length, _unknownDecision, growable: false);
+        }
+        final proof = await _read(file, ownerHash);
+        if (shouldContinue != null && !shouldContinue()) return const [];
+        if (proof.streams.isEmpty) {
+          return List.filled(list.length, _unknownDecision, growable: false);
+        }
+        final results = <({bool covered, bool? audited})>[];
+        for (var i = 0; i < list.length; i++) {
+          if (shouldContinue != null && !shouldContinue()) break;
+          final identity = identities[i];
+          if (identity == null) {
+            results.add(_unknownDecision);
+            continue;
+          }
+          final wal = list[i];
+          final stream = proof.streams[identity.key];
+          if (stream == null || identity.start <= proof.floor(stream.bucket) || identity != _identity(owner, wal)) {
+            results.add(_unknownDecision);
+            continue;
+          }
+          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow));
+        }
+        return results;
+      });
+    } catch (_) {
+      onJournalUnavailable?.call();
+      return List.filled(list.length, _unknownDecision, growable: false);
+    }
+  }
+
+  Future<({bool covered, bool? audited})> _evaluateStream(
+    String owner,
+    Wal wal,
+    _WalIdentity identity,
+    Directory parent,
+    _ManifestIndex stream, {
+    required bool shadow,
+  }) async {
+    final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
+    bool? audited;
+    try {
+      audited = await _audit(parent, wal, identity, stream, shadow: shadow);
+    } on FileSystemException {
+      // The compact predicate remains meaningful when local audio is unavailable.
+    } catch (_) {
+      return _unknownDecision;
+    }
+    if (identity != _identity(owner, wal)) return _unknownDecision;
+    return (covered: covered, audited: audited);
   }
 
   Future<File> _file(String ownerHash) async => File('${(await _directory()).path}/capture_committed_$ownerHash.jsonl');
@@ -218,7 +326,8 @@ _WalIdentity? _identity(String owner, Wal wal) {
       wal.holdForUser ||
       wal.onDeviceOnly ||
       wal.isSyncing ||
-      (wal.status != WalStatus.miss && (wal.status != WalStatus.synced || wal.syncedAt != 0)) ||
+      (wal.status != WalStatus.miss &&
+          (wal.status != WalStatus.synced || wal.syncedAt != 0 && !wal.releasedByTranscriptOnly)) ||
       (wal.storage != WalStorage.disk && wal.storage != WalStorage.mem) ||
       !captureEvidenceWalClaimable(wal)) {
     return null;

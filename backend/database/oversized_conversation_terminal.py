@@ -25,6 +25,7 @@ from database.conversation_terminal_effects import (
     refresh_terminal_visibility_after_commit,
     terminal_title_drop_after_commit,
 )
+from config.capture_retention import RETAINED_AT
 from database import conversation_finalization_jobs as jobs_db
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
@@ -89,6 +90,8 @@ def _complete_oversized_in_progress_conversation_txn(
     data = snapshot.to_dict() or {}
     if data.get('status') != 'in_progress':
         return 'not_in_progress'
+    if RETAINED_AT in data:
+        return 'owned'
     if data.get('discarded') or data.get('deleted') or data.get('deferred') or data.get('finalization_job_id'):
         return 'owned'
     if recording_sessions_collection is not None and conversation_id is not None:

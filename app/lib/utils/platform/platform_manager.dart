@@ -9,6 +9,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
@@ -37,6 +38,7 @@ class PlatformManager {
     _instance._packageInfo = await PackageInfo.fromPlatform();
     _instance._deviceIdHash = await _instance._getDeviceIdHash();
     unawaited(AnalyticsManager.init());
+    unawaited(KlaviyoPushService.instance.initialize());
     await IntercomManager.instance.initIntercom();
   }
 

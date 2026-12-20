@@ -1598,10 +1598,6 @@ def test_update_canonical_content_invalidates_kg_and_returns_to_pending(monkeypa
     monkeypatch.setattr(
         "utils.memory.canonical_memory_adapter.invalidate_kg_for_memory_retraction", lambda *_, **__: None
     )
-    monkeypatch.setattr(
-        "utils.memory.canonical_kg_promotion.extract_kg_for_promoted_memory",
-        lambda *_, **__: SimpleNamespace(success=False),
-    )
 
     write_canonical_extraction_memory(uid, payload, db_client=canonical_db)
     item_path = f"users/{uid}/memory_items/{memory_id}"

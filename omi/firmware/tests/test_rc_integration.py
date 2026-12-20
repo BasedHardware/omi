@@ -40,7 +40,7 @@ static inline int device_is_ready(const struct device *dev) { (void)dev; return 
 #define i2c2 1
 #define pdm0 2
 #define i2s0 3
-#define adc 4
+#define lsm6dsl_en_pin 4
 #define lsm6ds3tr_c 5
 #define sdhc0 6
 """,
@@ -65,7 +65,7 @@ int main(void) {
 }
 """
         flags = ["-DCONFIG_" + name + "=1" for name in (
-            "I2C", "AUDIO_DMIC_NRFX_PDM", "I2S_NRFX", "ADC_NRFX_SAADC", "LSM6DSL", "DISK_DRIVER_SDMMC")]
+            "I2C", "AUDIO_DMIC_NRFX_PDM", "I2S_NRFX", "REGULATOR_FIXED", "LSM6DSL", "DISK_DRIVER_SDMMC")]
         for driver in ("SPI_SDHC", "OMI_SDHC_SPI_CMD12_FIX"):
             with self.subTest(driver=driver):
                 self.compile_run(source, headers, flags + ["-DCONFIG_" + driver + "=1"])

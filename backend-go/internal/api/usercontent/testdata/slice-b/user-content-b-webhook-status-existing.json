@@ -1,0 +1,43 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "users:uid-test-users:developer:webhook_status:WebhookType.audio_bytes": "false",
+      "users:uid-test-users:developer:webhook_status:WebhookType.audio_bytes_websocket": "true",
+      "users:uid-test-users:developer:webhook_status:WebhookType.button_event": "true",
+      "users:uid-test-users:developer:webhook_status:WebhookType.day_summary": "false",
+      "users:uid-test-users:developer:webhook_status:WebhookType.memory_created": "true",
+      "users:uid-test-users:developer:webhook_status:WebhookType.realtime_transcript": "false"
+    },
+    "redis_observe": [
+      "users:uid-test-users:developer:webhook_status:WebhookType.audio_bytes",
+      "users:uid-test-users:developer:webhook_status:WebhookType.audio_bytes_websocket",
+      "users:uid-test-users:developer:webhook_status:WebhookType.realtime_transcript",
+      "users:uid-test-users:developer:webhook_status:WebhookType.memory_created",
+      "users:uid-test-users:developer:webhook_status:WebhookType.day_summary",
+      "users:uid-test-users:developer:webhook_status:WebhookType.button_event"
+    ]
+  },
+  "id": "user-content-b-webhook-status-existing",
+  "normalize": [],
+  "rules": [
+    "user-content.webhook-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/developer/webhooks/status",
+    "query": []
+  }
+}

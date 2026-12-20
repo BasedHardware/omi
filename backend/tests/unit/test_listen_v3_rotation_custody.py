@@ -46,8 +46,9 @@ def _key(cid):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reconnect', [False, True])
+@pytest.mark.parametrize('timeout_rollover', [False, True])
 async def test_frames_in_flight_across_a_rotation_land_in_exactly_one_window(
-    remote, monkeypatch, reconnect
+    remote, monkeypatch, reconnect, timeout_rollover
 ):  # noqa: F811
     monkeypatch.setenv('LISTEN_BATCH_RECONNECT_ENABLED', 'true' if reconnect else 'false')
     db = StrictFirestore({_key('current'): _row('current', reconnect)})
@@ -137,7 +138,17 @@ async def test_frames_in_flight_across_a_rotation_land_in_exactly_one_window(
     async def rotate():
         while len(archive.sequence) == 0 or archive.sequence.get(0, 0) < 40:
             await asyncio.sleep(0)
-        await controller._rotate_v3_recording('current')
+        if timeout_rollover:
+            h.conversation_creation_timeout = 120
+            h.state.last_audio_received_time = 1000
+            controller.clock = lambda: datetime.fromtimestamp(1121, timezone.utc)
+            controller._batch_renewed_at = controller.clock()
+            row = {**db.rows[_key('current')], 'finished_at': datetime.fromtimestamp(1000, timezone.utc)}
+            plan = await controller._lifecycle_plan('current', row)
+            assert plan.action == conversation_module.ConversationLifecycleAction.process_and_create_new
+            assert await controller._lifecycle_act('current', plan)
+        else:
+            await controller._rotate_recording('current')
 
     await asyncio.gather(produce(), rotate())
     published = []
@@ -170,7 +181,7 @@ async def test_frames_in_flight_across_a_rotation_land_in_exactly_one_window(
     successor = db.rows[_key('next')]
     assert successor['started_at'].timestamp() == successor['server_batch_audio_start']
     assert old_end <= successor['server_batch_audio_start'] <= old_end + 0.02
-    assert old['v3_rotation_cap_seconds'] == 300.0
+    assert old.get('v3_rotation_cap_seconds') == (None if timeout_rollover else 300.0)
     assert 'current' not in controller._batch_producer_tokens
 
 
@@ -339,7 +350,7 @@ def _failing_rotation_host(db, stray, *, archive=None, during_create=None):
 async def test_a_failed_create_publishes_the_barrier_then_deletes_its_empty_successor(monkeypatch):
     db, stray = _failed_create_store(monkeypatch)
     controller, h = _failing_rotation_host(db, stray)
-    await controller._rotate_v3_recording('current')
+    await controller._rotate_recording('current')
     assert _key('stray') not in db.documents  # real tombstone_and_delete_empty_conversation
     assert h.state.current_conversation_id == 'current' and h.recording_session_id == 'session-1'
     assert h.recording_session_ids_by_conversation == {'current': 'session-1'}
@@ -361,7 +372,7 @@ async def test_a_failed_create_keeps_a_successor_that_has_audio(monkeypatch, aud
     monkeypatch.setattr(controller_module, 'record_rotation', outcomes.append)
     db, stray = _failed_create_store(monkeypatch, audio)
     controller, _ = _failing_rotation_host(db, stray)
-    await controller._rotate_v3_recording('current')
+    await controller._rotate_recording('current')
     assert _key('stray') in db.documents
     assert outcomes == ['successor_kept', 'create_failed']
 
@@ -405,7 +416,7 @@ async def test_frames_during_a_failed_create_never_bind_to_its_successor(remote,
                 frame_appended.set()
             await asyncio.sleep(0)
 
-    await asyncio.wait_for(asyncio.gather(produce(), controller._rotate_v3_recording('current')), timeout=10)
+    await asyncio.wait_for(asyncio.gather(produce(), controller._rotate_recording('current')), timeout=10)
     await archive.close()
     assert 'session-2' in labels  # the residual window the comment describes was exercised
     assert _key('stray') not in db.documents

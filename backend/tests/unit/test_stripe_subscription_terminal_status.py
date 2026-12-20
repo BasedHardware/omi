@@ -106,11 +106,13 @@ def _uid_subscriptions(*subscriptions: tuple[str, str, dict[str, str]]) -> strip
     )
 
 
-def test_billable_app_subscriptions_are_found_by_their_uid_stamp(monkeypatch):
+def test_billable_plan_and_app_subscriptions_are_found_by_their_uid_stamp(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_not_real')
     search = MagicMock(
         return_value=_uid_subscriptions(
             ('sub_plan', 'active', {'sub_type': 'unlimited'}),
+            ('sub_second_plan', 'trialing', {'sub_type': 'unlimited'}),
+            ('sub_plan_canceled', 'canceled', {'sub_type': 'unlimited'}),
             ('sub_app_active', 'active', {'app_id': 'app-1'}),
             ('sub_app_past_due', 'past_due', {'app_id': 'app-2'}),
             ('sub_app_canceled', 'canceled', {'app_id': 'app-3'}),
@@ -119,11 +121,25 @@ def test_billable_app_subscriptions_are_found_by_their_uid_stamp(monkeypatch):
     )
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', search)
 
-    assert stripe_utils.find_billable_app_subscription_ids('uid1') == ['sub_app_active', 'sub_app_past_due']
+    assert stripe_utils.find_billable_subscription_ids('uid1') == [
+        'sub_plan',
+        'sub_second_plan',
+        'sub_app_active',
+        'sub_app_past_due',
+    ]
     search.assert_called_once_with(query="metadata['uid']:'uid1'")
 
 
-def test_app_subscription_search_failure_is_raised(monkeypatch):
+def test_find_billable_subscription_ids_escapes_uid_quotes(monkeypatch):
+    monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_not_real')
+    search = MagicMock(return_value=MagicMock(auto_paging_iter=MagicMock(return_value=iter(()))))
+    monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', search)
+
+    assert stripe_utils.find_billable_subscription_ids("uid'1\\x") == []
+    search.assert_called_once_with(query="metadata['uid']:'uid\\'1\\\\x'")
+
+
+def test_subscription_search_failure_is_raised(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_not_real')
     monkeypatch.setattr(
         stripe_utils.stripe.Subscription,
@@ -132,15 +148,15 @@ def test_app_subscription_search_failure_is_raised(monkeypatch):
     )
 
     with pytest.raises(stripe.APIConnectionError):
-        stripe_utils.find_billable_app_subscription_ids('uid1')
+        stripe_utils.find_billable_subscription_ids('uid1')
 
 
-def test_a_deployment_without_stripe_has_no_app_subscriptions_to_find(monkeypatch):
+def test_a_deployment_without_stripe_has_no_subscriptions_to_find(monkeypatch):
     search = MagicMock()
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', None)
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', search)
 
-    assert stripe_utils.find_billable_app_subscription_ids('uid1') == []
+    assert stripe_utils.find_billable_subscription_ids('uid1') == []
     search.assert_not_called()
 
 

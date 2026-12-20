@@ -1,4 +1,4 @@
-"""Failures past Home's age cutoff stop presenting as failures (read time only, hermetic)."""
+"""Unresolved failures stay visible and actionable regardless of capture age."""
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -53,126 +53,35 @@ FAILURES = {
 }
 
 
-def aged_count():
-    return home_step.PROCESSING_AGE_TOTAL.labels(reason='aged_out')._value.get()
-
-
 @pytest.mark.parametrize('failure', sorted(FAILURES))
-def test_old_failure_with_content_presents_ready(failure):
-    data = row(**FAILURES[failure])
-    assert home_step.classify(data) == 'failed'  # Storage-facing classification is unchanged.
-    before = aged_count()
-    projected = home_step.project(data)
-    assert projected['home_step'] == 'ready'
-    # No released client may still draw a failure, a retry or a processing chip.
-    assert projected['status'] == 'completed'
-    assert projected['summary_retryable'] is False
-    assert aged_count() == before + 1
-    assert data['status'] == FAILURES[failure].get('status', 'completed')  # Input row not mutated.
+@pytest.mark.parametrize('at', [OLD, RECENT])
+def test_failure_keeps_status_and_retryability(failure, at):
+    data = row(at=at, **FAILURES[failure])
+    assert home_step.project(data) == {**data, 'home_step': 'failed'}
 
 
-@pytest.mark.parametrize('failure', sorted(FAILURES))
-def test_recent_failure_still_presents_failed(failure):
-    data = row(at=RECENT, **FAILURES[failure])
-    projected = home_step.project(data)
-    assert projected['home_step'] == 'failed'
-    assert projected['status'] == data['status']
+@pytest.mark.parametrize('content', [CONTENT, EMPTY])
+def test_old_v3_failure_is_never_completed_or_hidden(content):
+    data = row(structured=content, status='failed', v3_derived=True, tile_state='failed', summary_retryable=True)
+    wire = Conversation.model_validate(home_step.project(data)).model_dump(mode='json')
+    assert wire['home_step'] == wire['status'] == wire['tile_state'] == 'failed'
+    assert wire['summary_retryable']
+    assert not wire.get('home_hidden')
 
 
-@pytest.mark.parametrize('failure', ['dead_letter', 'failed_status', 'stranded_processing'])
-def test_old_empty_failure_is_hidden_noise(failure):
-    projected = home_step.project(row(structured=EMPTY, **FAILURES[failure]))
-    assert projected['home_step'] == 'noise'
+def test_late_upload_failed_today_keeps_its_failure():
+    data = row(created_at=NOW, finalization_status='dead_letter', summary_retryable=True)
+    assert home_step.project(data) == {**data, 'home_step': 'failed'}
 
 
-def test_transcript_or_user_title_counts_as_content():
-    segments = [{'text': 'hello', 'start': 0, 'end': 1}]
-    assert (
-        home_step.project(row(structured=EMPTY, status='failed', transcript_segments=segments))['home_step'] == 'ready'
-    )
-    assert home_step.project(row(structured=EMPTY, status='failed', user_title='Mine'))['home_step'] == 'ready'
-
-
-def test_old_untranscribed_capture_past_its_wait_is_noise():
-    data = row(structured=EMPTY)
-    assert home_step.classify(data) == 'failed'
-    assert home_step.project(data)['home_step'] == 'noise'
-
-
-@pytest.mark.parametrize('value', ['false', 'off', '0'])
-@pytest.mark.parametrize('failure', sorted(FAILURES))
-def test_kill_switch_restores_failed(monkeypatch, value, failure):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', value)
-    data = row(**FAILURES[failure])
-    before = aged_count()
-    projected = home_step.project(data)
-    assert projected['home_step'] == 'failed'
-    assert projected['status'] == data['status']
-    assert aged_count() == before
-
-
-def test_cutoff_is_configurable_and_invalid_values_keep_seven_days(monkeypatch):
-    data = row(at=NOW - timedelta(days=2), summary_retryable=True)
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_SECONDS', str(86400))
-    assert home_step.project(data)['home_step'] == 'ready'
-    for invalid in ('0', '-5', 'soon'):
-        monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_SECONDS', invalid)
-        assert home_step.project(data)['home_step'] == 'failed'
-        assert home_step.project(row(summary_retryable=True))['home_step'] == 'ready'
-
-
-def test_v3_failed_tile_ages_out_to_done():
-    data = row(v3_derived=True, tile_state='failed')
-    projected = home_step.project(data)
-    assert projected['tile_state'] == 'done'
-    assert projected['home_step'] == 'ready'
-    assert 'home_hidden' not in projected
-    assert data['tile_state'] == 'failed'
-    wire = Conversation.model_validate(projected).model_dump(mode='json')
-    assert wire['tile_state'] == 'done'
-
-
-def test_empty_v3_failed_tile_is_hidden():
-    projected = home_step.project(row(structured=EMPTY, v3_derived=True, tile_state='failed'))
-    assert projected['tile_state'] == 'done'
-    assert projected['home_step'] == 'noise'
-    assert projected['home_hidden'] is True
-
-
-def test_recent_v3_failed_tile_and_kill_switch_keep_failed(monkeypatch):
-    assert home_step.project(row(at=RECENT, v3_derived=True, tile_state='failed'))['tile_state'] == 'failed'
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
-    assert home_step.project(row(v3_derived=True, tile_state='failed'))['tile_state'] == 'failed'
+def test_v3_failed_tile_with_completed_capture_is_not_ready():
+    assert home_step.project(row(v3_derived=True, tile_state='failed'))['home_step'] == 'failed'
 
 
 def test_home_step_projection_off_leaves_the_row_alone(monkeypatch):
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
     data = row(status='failed', tile_state='failed')
     assert home_step.project(data) == data
-
-
-def test_old_ready_rows_are_untouched():
-    data = row()
-    before = aged_count()
-    assert home_step.project(data)['home_step'] == 'ready'
-    assert aged_count() == before
-
-
-@pytest.mark.parametrize('status', ['processing', 'merging'])
-def test_aged_stranded_processing_row_is_completed_on_the_wire(status):
-    projected = home_step.project(row(status=status, summary_retryable=True))
-    assert projected['status'] == 'completed'
-    assert projected['summary_retryable'] is False
-    assert home_step.project(row(at=RECENT, status=status))['status'] == status
-
-
-def test_aged_failure_serializes_as_completed():
-    wire = Conversation.model_validate(home_step.project(row(status='failed'))).model_dump(mode='json')
-    assert wire['status'] == 'completed'
-    assert wire['home_step'] == 'ready'
-
-
-# Attention items: filtered at read time, never written.
 
 
 def attention_client(monkeypatch, items, claims=None):
@@ -184,7 +93,7 @@ def attention_client(monkeypatch, items, claims=None):
     conversations = {}
     for item in items:
         snapshot = Mock()
-        snapshot.to_dict.return_value = dict(item)
+        snapshot.to_dict.side_effect = lambda item=item: dict(item)
         snapshots.append(snapshot)
         conv = Mock(exists=True)
         conv.to_dict.return_value = row(at=OLD, structured={'title': 'Minimum', 'overview': ''})
@@ -221,110 +130,24 @@ def item(cid, created_at, **updates):
     return base
 
 
-def test_attention_items_are_filtered_by_age_without_writes(monkeypatch):
-    items = [
-        item('old', OLD),
-        item('old-iso', OLD.isoformat().replace('+00:00', 'Z')),
-        item('recent', RECENT),
-        item('old-running', OLD, retry={'state': 'in_progress'}),
-        item('old-recent-retry', OLD),
-        item('old-old-retry', OLD),
-    ]
-    claims = {
-        'old-running': {
-            'state': 'in_progress',
-            'operation_id': 'op1',
-            'created_at': OLD,
-            'lease_expires_at': NOW + timedelta(minutes=30),
-        },
-        'old-recent-retry': {'state': 'failed', 'operation_id': 'op2', 'created_at': RECENT, 'completed_at': RECENT},
-        'old-old-retry': {'state': 'failed', 'operation_id': 'op3', 'created_at': OLD, 'completed_at': OLD},
-    }
-    client, snapshots = attention_client(monkeypatch, items, claims)
-    before = aged_count()
-    shown = store.list_items('owner', firestore_client=client, hide_aged=True)
-    assert [entry['id'] for entry in shown] == ['recent', 'old-running', 'old-recent-retry']
-    assert aged_count() == before + 3
-    for snapshot in snapshots:
-        snapshot.reference.update.assert_not_called()
-    # Unfiltered readers (retry-all, seen-all) still see every active item.
-    client, _ = attention_client(monkeypatch, items, claims)
-    assert len(store.list_items('owner', firestore_client=client)) == len(items)
-
-
-def test_expired_retry_lease_does_not_keep_an_old_item_visible(monkeypatch):
-    claims = {
-        'stale': {
-            'state': 'in_progress',
-            'operation_id': 'op',
-            'created_at': OLD,
-            'lease_expires_at': OLD + timedelta(minutes=30),
-        },
-        'live': {
-            'state': 'in_progress',
-            'operation_id': 'op2',
-            'created_at': OLD,
-            'lease_expires_at': NOW + timedelta(minutes=30),
-        },
-    }
-    items = [item('stale', OLD, retry={'state': 'in_progress'}), item('live', OLD, retry={'state': 'in_progress'})]
-    client, _ = attention_client(monkeypatch, items, claims)
-    assert [entry['id'] for entry in store.list_items('owner', firestore_client=client, hide_aged=True)] == ['live']
-
-
-def test_hidden_aged_items_count_toward_the_read_limit(monkeypatch):
-    items = [item(f'old{index}', OLD) for index in range(3)] + [item('recent', RECENT)]
+def test_activity_and_badge_include_old_unresolved_items(monkeypatch):
+    items = [item('old', OLD), item('late', NOW), item('recent', RECENT)]
+    for entry in items:
+        entry.update(kind='conversation_summary_failed', started_at=OLD, duration_seconds=60)
     client, snapshots = attention_client(monkeypatch, items)
-    assert store.list_items('owner', limit=2, firestore_client=client, hide_aged=True) == []
-    # The bounded read stopped after two candidates instead of walking every aged item.
-    assert sum(snapshot.to_dict.called for snapshot in snapshots) == 2
-
-
-def test_expired_and_resolved_items_also_count_toward_the_hidden_read_limit(monkeypatch):
-    permanent = {'retryable': False, 'failure_code': 'recovery_structure_unavailable'}
-    items = [item(f'expired{index}', OLD, **permanent) for index in range(3)] + [item('recent', RECENT)]
-    client, snapshots = attention_client(monkeypatch, items)
-    monkeypatch.setattr(store, 'run_transactional', lambda *args, **kwargs: True)  # The expiry write succeeds.
-    assert store.list_items('owner', limit=2, firestore_client=client, hide_aged=True) == []
-    assert sum(snapshot.to_dict.called for snapshot in snapshots) == 2
-    # Without hide_aged the existing read keeps its old contract: expired items do not count.
-    client, _ = attention_client(monkeypatch, items)
-    assert [entry['id'] for entry in store.list_items('owner', limit=2, firestore_client=client)] == ['recent']
-
-
-def test_attention_kill_switch_shows_old_items(monkeypatch):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
-    client, _ = attention_client(monkeypatch, [item('old', OLD)])
-    assert [entry['id'] for entry in store.list_items('owner', firestore_client=client, hide_aged=True)] == ['old']
-
-
-def test_presentation_routes_hide_aged_attention_items(monkeypatch):
-    calls = []
-
-    class Listed(Exception):
-        pass
-
-    def list_items(uid, **kwargs):
-        calls.append(kwargs)
-        if len(calls) == 3:
-            raise Listed  # Retry-all's item source is all this test needs; stop before its Firestore batch.
-        return []
-
-    monkeypatch.setattr(store, 'list_items', list_items)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(store, 'pending_conversations', lambda uid: [])
     monkeypatch.setattr(routes.sync_jobs, 'pending_sync_jobs', lambda *a, **k: [])
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'owner'
-    client = TestClient(app)
-    assert client.get('/v1/attention-items').status_code == 200
-    assert client.get('/v1/pending-work').status_code == 200
-    with pytest.raises(Listed):
-        client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'k'})
-    assert [call.get('hide_aged') for call in calls] == [True, True, True]
-
-
-# Pending work: a stranded processing row past the cutoff is not offered as a failure.
+    http = TestClient(app)
+    assert http.get('/v1/pending-work').json()['attention_unseen_count'] == 3
+    page = http.get('/v1/attention-items').json()
+    assert [entry['id'] for entry in page['items']] == ['old', 'late', 'recent']
+    assert page['unseen_count'] == 3
+    for snapshot in snapshots:
+        snapshot.reference.update.assert_not_called()
 
 
 def pending(monkeypatch, rows):
@@ -350,16 +173,27 @@ def pending(monkeypatch, rows):
     return {entry['id']: entry.get('home_step') for entry in store.pending_conversations('owner')}
 
 
-def test_pending_work_drops_aged_failures_and_keeps_recent(monkeypatch):
+def test_pending_work_keeps_aged_and_recent_failures(monkeypatch):
     rows = {
         'old': row(status='processing'),
         'recent': row(at=RECENT, status='processing'),
         'live': row(at=NOW - timedelta(minutes=30), status='processing'),
     }
-    assert pending(monkeypatch, rows) == {'conv:recent': 'failed', 'conv:live': 'writing_notes'}
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
     assert pending(monkeypatch, rows) == {
         'conv:old': 'failed',
         'conv:recent': 'failed',
         'conv:live': 'writing_notes',
     }
+
+
+def test_old_failure_cutoff_only_counts_unresolved_attention_since_its_last_failure(monkeypatch):
+    items = [item('old', OLD), item('recent-retry', OLD), item('late-upload', NOW)]
+    claims = {'recent-retry': {'state': 'failed', 'operation_id': 'op', 'completed_at': NOW}}
+    client, _ = attention_client(monkeypatch, items, claims)
+    aged = home_step.PROCESSING_AGE_TOTAL.labels(reason='aged_unresolved')
+    before = aged._value.get()
+    assert len(store.list_items('owner', firestore_client=client)) == 3
+    assert aged._value.get() == before + 1
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
+    assert len(store.list_items('owner', firestore_client=client)) == 3
+    assert aged._value.get() == before + 1

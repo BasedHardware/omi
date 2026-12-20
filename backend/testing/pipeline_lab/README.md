@@ -69,6 +69,7 @@ synthetic uid `local-dev-user`.
 | `ideal/` | Ideal days: `packet.py` (numbered lines), `schema.py` (validator), `score.py` (structure scoring), `runs.py` (score table and per-card diff across runs, no text), drafting passes. |
 | `speakers/` | Speaker identity: `peer.py` (loopback stand-in for the hosted diarizer, speaker cassettes), `scenario.py` (speakers in scenarios: peer, gallery, staged units, scorecard), `score.py` (scorecards on truth), `corpus.py` + `fixtures/` (committed public corpus, cassettes), `bench.py`, `silver.py`, `owner_export.py`, `compare_metrics.py` (metric `speakers`). |
 | `sample.py` | Minimal synthetic run, used only when the inspector plugin is absent. |
+| `quality_eval.py` | Golden quality evals in one entrypoint, numbers-only receipts: `ci` ($0, seconds: public-libri speaker floors, `evals/memory_accuracy` gold self-check, `evals/stt_wer` scorer self-check) and `ab --suite memory\|wer` (budgeted Luna vs Vertex PT memory A/B; Soniox vs Parakeet WER on public audio). |
 
 ## Store
 
@@ -161,6 +162,100 @@ lane adds survives another lane's round trip. Item `key`s come from
 `contracts.content_key(kind, content)`: a hash of normalized text (NFKC,
 casefold, collapsed whitespace, edge punctuation trimmed), so a verdict on a task
 or memory still matches after a re-run that produces the same text.
+
+### Quality and sequence comparisons
+
+```bash
+python -m testing.pipeline_lab run --day "$DAY" --ref "$REF" --run-id trial-1 --llm-mode replay --no-cache
+python -m testing.pipeline_lab quality-report "$OMI_PIPELINE_LAB_ROOT"/runs/{baseline,trial-1}
+python -m testing.pipeline_lab quality-report RUN_ARM_0 RUN_ARM_1 --ground-truth PRIVATE_LEDGER.jsonl --json
+python -m testing.pipeline_lab day-sequence DAY1 DAY2 --ref ARM_SHA --overlay PRIVATE_OVERLAY.json \
+    --llm-mode replay --out PRIVATE_OUTPUT_DIR/sequence.json
+```
+
+`quality-report` prints only fixed metric keys, run ordinals, and numbers. Scenario arms can
+also use `scenario compare --metric quality`. Scenario metric keys use each scenario's ordinal in
+the verdict. Scenarios use the fake gateway's token estimates and, when configured, the queue
+model's per-call latency. Day replays use upstream timing recorded in each LLM cassette. Old
+cassettes remain readable and contribute to call counts, but may have no timing samples.
+Use `run --no-cache` with a warm LLM cassette for live execution without new upstream calls.
+
+### Hill-climb experiments
+
+```bash
+python -m testing.pipeline_lab experiment run --plan PRIVATE_PLAN.json --days D1,D2 --name exp1 \
+    --budget-usd 0.30 --llm-upstream URL --token-file PRIVATE_TOKEN
+python -m testing.pipeline_lab experiment compare --name exp1 --arms S1,S2,bc --baseline S1 --noise-arm S2 \
+    --days D1,D2 [--root-for S2=OTHER_ROOT] [--ground-truth PRIVATE_INTERVALS.jsonl] [--json]
+```
+
+`PRIVATE_PLAN.json` maps each arm to `{"worktree", "env", "v3", "overlay"}`. `run` replays every (arm, day)
+one at a time in the standard replay mode as `<day>-<arm>` (labels lowercased, `_` to `-`, one emulator project
+per run). A run with any non-200 LLM call is rerun once on the same proxy cache (`-r1`); if it still fails, the
+experiment stops. `compare` refuses runs with non-200 calls and prints day totals per arm, deltas against the
+baseline, and `**` where a delta exceeds the `|noise arm − baseline|` floor. Besides the core keys it scores
+`dup_adjacent_title`, `title_lang_mismatch`, `title_lag`, `recording_topic_burial`, per-lane
+`all_lane_cost_*` (uniform rates, cache hits priced), `non_200_calls`, and with `--ground-truth` (`{"start",
+"end"}` rows; labels are never read) `hidden_real_min`. Output is numbers, arm labels and days only.
+The fragmentation rate divides all non-discarded cards by the union of their speech intervals in hours,
+summed across days before division. A recording counts as buried at most once. It needs ten minutes
+inside a locked non-passive card, less than half the card's span, and at least 50 in-card words with no
+topic overlap with the title. The scorecard also shows task, duplicate, loop and junk counts. Daily recall
+reports distinct linked episodes per day and separately counts duration bullets in the overview when
+highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
+
+Simulated v3 day runs generate repeatable action-item document IDs per day and creation order.
+Explicit IDs stay intact. This keeps a newly created task from changing later notes cache keys.
+Replay mode records zero incremental upstream spend, while recorded latencies and token counts
+remain available.
+
+Both classic and v3 day runs write numeric metrics to `quality.json`. Give each replay an unused
+`--run-id` to name its directory. The inspector day page shows the counts under **Replay quality**.
+Zero-owner and second-person counts cover shown cards. The second-person rate uses shown zero-owner
+cards as its denominator. Echoes count adjacent turns from different speakers starting within two
+seconds of each other with at least three tokens each and 75% token overlap against the shorter set.
+Task and memory duplicates count unordered pairs across all exported day cards, including hidden cards,
+at 75% token Jaccard similarity (minimum two tokens per task or three per memory). Non-Latin task
+counts use the day or user language (`en` or unset). Third-party memory counts require an explicit
+attribution on the stored item. Older exports may lack that field. Title counts include generic and
+fragment placeholders. All are heuristics for comparing arms on the same input day.
+
+Card duration thresholds include hidden cards. Pairwise overlap covers shown cards, counting
+each overlapping pair. Leakage counts hidden cards with each kind of derived effect, hidden
+cards referenced by the recap, and shown cards whose effective kind or Home hidden reason is media or
+background. `uncertain_background_promoted_shown` counts shown cards whose passive outline the
+planner promoted to a non-passive kind. Legacy recaps without
+references use observed generator inputs. A card can trigger
+more than one leakage check. The recap coverage counter distinguishes a generation call from a
+declined recap or an existing summary. Notes latency sums each shown card's timed outline,
+title and notes calls through the notes stage. It excludes queue waits, STT and unrelated work.
+Title TTFT comes from the first explicit title call or the outline when it supplies the title.
+Percentiles use nearest rank. Sample counts distinguish missing timings from measured zero.
+Firestore counts cover the driver and recap phases.
+
+The optional private ledger uses the corpus local date and timezone. Windows accept start/end
+pairs, `{"start": ..., "end": ...}`, or local time ranges such as `09:15–09:30`. Device filters
+support Omi, desktop and phone aliases. Attribution windows count cards carrying owner words.
+Timestamp windows flag missing or reversed bounds and bounds outside the local day. Unrecognized
+kinds and device labels count as unscored. Only window counts, flag counts and pass rates are
+emitted. Keep the ledger and run files under the private lab root.
+
+Set `model_config.v3.stt_cassette: true` to use the current run's cassette projections from
+`ingest/`. An existing `model_config.stt` selection also enables those projections. An absolute path
+names a private run-shaped bundle containing `ingest/<recording-id>.json` transcript
+projections, for snapshots where the classic ingest lane lacks the v3 recording's audio.
+Unmatched recordings keep their stored transcript, and an explicit override matching no
+recording fails. Omit both settings for stored-only v3 replays.
+
+`day-sequence` takes consecutive dates in one timezone, runs one pinned ref and overlay, and
+leases one local emulator project and Redis database for the sequence. The first corpus start
+state seeds the account. Later days use the preceding day's Firestore state, rebuild the local
+vector index from it, and seed that day's captured legacy desktop rows. Desktop rows preserve
+their existing effects and Home visibility. Each day retains the normal v3 replay horizon and
+runs its recap once. The summary counts newly added memories that repeat content added on an
+earlier replay day, and cards that hold a current-day recording but extend outside the day's
+bounds. Record mode uses one spend cap across the sequence. Live or private-data comparisons
+should keep the individual run artifacts private.
 
 ## Scenarios
 
@@ -442,8 +537,10 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on every backend pull request and merge-queue run,
-writes the summary to the job page and uploads the run directory (artifact `pipeline-lab-scenarios`):
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
+manual runs; it skips pull requests and main pushes because it is not part of the merge gate. PR #27100
+separately removes the workflow-level main-push trigger. The job writes the summary to the job page and
+uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR

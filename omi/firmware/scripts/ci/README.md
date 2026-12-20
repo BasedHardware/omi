@@ -21,8 +21,9 @@ The contract the backend requires (do not break these):
 | Body | must contain a `<!-- KEY_VALUE_START … KEY_VALUE_END -->` block with `release_firmware_version` |
 
 The firmware version is read from `CONFIG_BT_DIS_FW_REV_STR` in
-[`omi/firmware/omi/omi.conf`](../../omi/omi.conf) (the build copies `omi.conf`
-→ `prj.conf`, so this string is also baked into the binary's BLE DIS).
+[`omi/firmware/omi/omi.conf`](../../omi/omi.conf); `cv1_release.py prepare`
+syncs both `CONFIG_BT_DIS_FW_REV_STR` and `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION`,
+and `build-cv1.sh` passes `-Domi_CONF_FILE=omi.conf` directly (no `prj.conf` copy).
 
 ## Releasing a new CV1 version
 

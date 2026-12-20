@@ -24,7 +24,7 @@ CASE
   WHEN service.description = 'BigQuery' THEN 'bigquery'
 
   ---------------------------------------------------------------- firestore
-  WHEN sku.description = 'Cloud Firestore Read Ops' THEN 'firestore_reads'
+  WHEN sku.description LIKE 'Cloud Firestore Read Ops%' THEN 'firestore_reads'
   WHEN LOWER(sku.description) LIKE '%firestore%'
     OR service.description = 'Cloud Firestore'                     THEN 'firestore_other'
 

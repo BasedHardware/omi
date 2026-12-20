@@ -7,8 +7,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/memory.dart';
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
@@ -170,8 +172,8 @@ void main() {
 
   testWidgets('recap', (tester) async {
     final summary = _summary();
-    await shoot(
-        tester, DailySummaryDetailPage(summaryId: summary.id, summary: summary), '001-mobile-ios-recap-window-tiles');
+    await shoot(tester, DailySummaryDetailPage(loadChanges: _noDreamChanges, summaryId: summary.id, summary: summary),
+        '001-mobile-ios-recap-window-tiles');
   });
 
   testWidgets('conversations', (tester) async {
@@ -204,3 +206,7 @@ void main() {
     await shoot(tester, RecapScreenTimePage(summary: _summary()), '006-mobile-ios-recap-screen-time');
   });
 }
+
+/// Dream changed nothing that day (the Day page's Dream note stays hidden).
+Future<ApiResult<ReviewChangesPage>> _noDreamChanges({String? cursor}) async =>
+    const ApiSuccess(ReviewChangesPage(changes: []));

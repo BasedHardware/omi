@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
@@ -107,7 +109,7 @@ def test_actual_subscription_http_serialization_preserves_other_nulls(monkeypatc
     from database import processing_backlog as backlog_store
 
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', flag)
-    monkeypatch.setattr(route, '_user_subscription_response', lambda *a: _response(PlanType.basic))
+    monkeypatch.setattr(route, '_user_subscription_response', AsyncMock(return_value=_response(PlanType.basic)))
     monkeypatch.setattr(route.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
     allowance = SimpleNamespace(
         managed=True,
@@ -163,7 +165,7 @@ def test_subscription_capability_uses_real_price_version_not_byok_display_plan(
     raw = {'plan': plan, 'current_price_id': price, 'current_period_end': datetime.now(timezone.utc).timestamp() + 3600}
     monkeypatch.setattr(route.users_db, 'get_user_valid_subscription', lambda *a, **k: raw)
     # A BYOK response displays unlimited. Capability must still come from raw subscription.
-    monkeypatch.setattr(route, '_user_subscription_response', lambda *a: _response(PlanType.unlimited))
+    monkeypatch.setattr(route, '_user_subscription_response', AsyncMock(return_value=_response(PlanType.unlimited)))
     allowance = SimpleNamespace(
         managed=False,
         remaining_seconds=0,
@@ -193,7 +195,7 @@ def test_optional_screen_capability_outage_preserves_subscription_http(monkeypat
     route = subscription_http_route
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
-    monkeypatch.setattr(route, '_user_subscription_response', lambda *a: _response(PlanType.unlimited))
+    monkeypatch.setattr(route, '_user_subscription_response', AsyncMock(return_value=_response(PlanType.unlimited)))
     monkeypatch.setattr(route.users_db, 'get_user_valid_subscription', Mock(return_value={'plan': 'basic'}))
     target = route.users_db if failure == 'read' else route.screen_vector_entitlements
     name = 'get_user_valid_subscription' if failure == 'read' else 'resolve_subscription'

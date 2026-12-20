@@ -10,10 +10,14 @@ crash from a single legitimate first-page request, no malformed external
 cursor required.
 """
 
+import time
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+from google.api_core.exceptions import DeadlineExceeded
+
 from database import mcp_conversation_pages
+from utils.other.list_budget import ListReadBudget
 
 T1 = datetime(2026, 6, 1, tzinfo=timezone.utc)
 T0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -61,3 +65,30 @@ def test_tombstone_without_created_at_stops_scan_instead_of_raising():
     # No valid keyset position survives the tombstone -- pagination ends safely
     # rather than handing back a cursor the next page would reject.
     assert resume is None
+
+
+def test_keyset_returns_partial_stream_and_resumes_after_last_scanned():
+    client = MagicMock()
+    query = _self_returning_query()
+    client.collection.return_value.document.return_value.collection.return_value = query
+    query.document.side_effect = lambda cid: cid
+
+    def slow_stream():
+        yield _FakeDoc('first', {'created_at': T1})
+        yield _FakeDoc('hidden', {'created_at': T0, 'deleted': True})
+        raise DeadlineExceeded('synthetic query timeout')
+
+    query.stream.side_effect = [slow_stream(), [_FakeDoc('last', {'created_at': T0})]]
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+    rows, resume = mcp_conversation_pages.get_mcp_conversation_cards_page(
+        'u1', limit=3, firestore_client=client, budget=budget
+    )
+    assert budget.truncated
+    assert [row['id'] for row in rows] == ['first']
+    assert resume == (T0, 'hidden')
+    next_rows, after = mcp_conversation_pages.get_mcp_conversation_cards_page(
+        'u1', limit=3, firestore_client=client, after=resume
+    )
+    assert query.start_after.call_args.args[0] == {'created_at': T0, '__name__': 'hidden'}
+    assert [row['id'] for row in next_rows] == ['last']
+    assert after is None

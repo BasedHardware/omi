@@ -7,16 +7,35 @@ import logging
 import threading
 from time import monotonic
 from google.cloud import firestore
+from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database._client import get_firestore_client
+from database.firestore_write_probe import lease_bookkeeping
 from utils.conversations.v3 import Conflict
 
 LEASE_SECONDS = 240
+LEASE_COLLECTION = 'conversation_v3_leases'
 logger = logging.getLogger(__name__)
 
 
 def lease_ref(client, uid, key):
-    return client.collection('users').document(uid).collection('conversation_v3_leases').document(key)
+    return client.collection('users').document(uid).collection(LEASE_COLLECTION).document(key)
+
+
+def _read_claim_state(client, tx, uid, ref):
+    deletion_ref = account_deletion_document(uid, firestore_client=client)
+    snapshots = {snap.reference.path: snap for snap in client.get_all([deletion_ref, ref], transaction=tx)}
+    deletion = snapshots.get(deletion_ref.path)
+    if deletion is None or account_deletion_marker_blocks_access(
+        marker_exists=deletion.exists,
+        raw_status=(deletion.to_dict() or {}).get('wipe_status') if deletion.exists else None,
+    ):
+        raise Conflict('account_deletion')
+    lease = snapshots.get(ref.path)
+    if lease is None:
+        raise Conflict('lease_state_unavailable')
+    return lease.to_dict() or {}
 
 
 def acquire(uid, key, *, promote_llm=False, on_promote=None, now=None, firestore_client=None):
@@ -27,8 +46,7 @@ def acquire(uid, key, *, promote_llm=False, on_promote=None, now=None, firestore
 
     @firestore.transactional
     def claim(tx):
-        snapshot = ref.get(transaction=tx)
-        row = snapshot.to_dict() or {}
+        row = _read_claim_state(client, tx, uid, ref)
         if row.get('until') and row['until'] > now:
             if not (promote_llm and row.get('llm_preemptible') is True):
                 return None
@@ -38,7 +56,8 @@ def acquire(uid, key, *, promote_llm=False, on_promote=None, now=None, firestore
         tx.set(ref, {**row, 'token': token, 'until': now + timedelta(seconds=LEASE_SECONDS)})
         return token
 
-    return run_preloaded_transaction_with_contention_retry(client, claim)
+    with lease_bookkeeping(LEASE_COLLECTION):  # SCA-6050: tells lease-only deliveries from work
+        return run_preloaded_transaction_with_contention_retry(client, claim)
 
 
 def acquire_observed(uid, key, *, gate=None, now=None, firestore_client=None):
@@ -56,7 +75,7 @@ def acquire_observed(uid, key, *, gate=None, now=None, firestore_client=None):
 
     @firestore.transactional
     def claim(tx):
-        row = ref.get(transaction=tx).to_dict() or {}
+        row = _read_claim_state(client, tx, uid, ref)
         refusal = gate(row) if gate is not None else None
         if refusal is not None:
             return None, row, refusal
@@ -67,7 +86,8 @@ def acquire_observed(uid, key, *, gate=None, now=None, firestore_client=None):
         tx.set(ref, row)
         return token, row, None
 
-    return run_preloaded_transaction_with_contention_retry(client, claim)
+    with lease_bookkeeping(LEASE_COLLECTION):  # SCA-6050: tells lease-only deliveries from work
+        return run_preloaded_transaction_with_contention_retry(client, claim)
 
 
 def release(uid, key, token, *, firestore_client=None):
@@ -77,10 +97,11 @@ def release(uid, key, token, *, firestore_client=None):
     @firestore.transactional
     def finish(tx):
         row = ref.get(transaction=tx).to_dict() or {}
-        if row.get('token') == token:
+        if token and row.get('token') == token:
             tx.update(ref, {'until': datetime.now(timezone.utc), 'token': None})
 
-    run_preloaded_transaction_with_contention_retry(client, finish)
+    with lease_bookkeeping(LEASE_COLLECTION):  # SCA-6050: tells lease-only deliveries from work
+        run_preloaded_transaction_with_contention_retry(client, finish)
 
 
 def held(uid, key, *, now=None, firestore_client=None):
@@ -109,7 +130,8 @@ def mark_llm_preemptible(uid, key, token, preemptible, *, firestore_client=None)
             raise Conflict('lease_lost')
         tx.update(ref, {'llm_preemptible': preemptible})
 
-    finish(client.transaction())
+    with lease_bookkeeping(LEASE_COLLECTION):  # SCA-6050: tells lease-only deliveries from work
+        run_preloaded_transaction_with_contention_retry(client, finish)
 
 
 def renew(uid, key, token, *, firestore_client=None):
@@ -124,7 +146,8 @@ def renew(uid, key, token, *, firestore_client=None):
             raise Conflict('lease_lost')
         tx.update(ref, {'until': now + timedelta(seconds=LEASE_SECONDS)})
 
-    run_preloaded_transaction_with_contention_retry(client, extend)
+    with lease_bookkeeping(LEASE_COLLECTION):  # SCA-6050: tells lease-only deliveries from work
+        run_preloaded_transaction_with_contention_retry(client, extend)
 
 
 @contextmanager

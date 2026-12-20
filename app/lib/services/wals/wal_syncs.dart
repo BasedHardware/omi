@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/flash_page_wal_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -43,15 +45,19 @@ class WalSyncs implements IWalSync {
   static const _deviceListChanged = 'Device recording list changed; refresh and try again';
   Future<bool>? _ringPass;
   Timer? _ringProbe;
+  bool _waitingForRingChange = false;
+  bool get _coveredInBackground => _ringForegroundState?.value == false && LockedParkV2.enabled && ring.liveTailOnly;
   int _ringGeneration = 0;
   int? _ringPassGeneration;
   bool Function()? _shouldDrainRing;
+  ValueListenable<bool>? _ringForegroundState;
   bool _independentDrainAllowed = true;
   bool _retryRingAfterSettlement = false;
   int _uploadCancellation = 0;
   int get uploadCancellation => _uploadCancellation;
   int get ringCancellation => _ringGeneration;
   bool _ringPausedByUser = false;
+  bool _manualRetry = false;
   int _clearHolds = 0;
   int _clearHoldEpoch = 0;
 
@@ -151,9 +157,11 @@ class WalSyncs implements IWalSync {
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,
+    ValueListenable<bool>? foregroundState,
     void Function()? onDurableChunk,
   }) {
     _shouldDrainRing = shouldDrain;
+    _ringForegroundState = foregroundState;
     _independentDrainAllowed = independentDrainAllowed;
     _ringPausedByUser = false;
     ring.independentDiscovery = ringDrainRecoveryEnabled && independentDrainAllowed;
@@ -164,6 +172,7 @@ class WalSyncs implements IWalSync {
   void disableRingDrain() {
     _dropClearHolds();
     _shouldDrainRing = null;
+    _ringForegroundState = null;
     ring.independentDiscovery = false;
     ring.onDurableChunk = null;
     _cancelRingDrain();
@@ -171,6 +180,7 @@ class WalSyncs implements IWalSync {
 
   void _cancelRingDrain() {
     _ringGeneration++;
+    _waitingForRingChange = false;
     _retryRingAfterSettlement = false;
     _ringProbe?.cancel();
     _ringProbe = null;
@@ -219,7 +229,19 @@ class WalSyncs implements IWalSync {
     }
     // Live marks/INFO can arrive several times per second, including in response
     // to our own commands. Let the scheduled probe cover those notifications.
+    if (fromBle && _waitingForRingChange && _ringForegroundState?.value == false && LockedParkV2.enabled) {
+      // INFO normally precedes its mark. A matching mark cancels the pending
+      // read. A real gap keeps one deadline even if more INFO arrives.
+      if (ring.liveTailOnly) {
+        _ringProbe?.cancel();
+        _ringProbe = null;
+      } else {
+        _ringProbe ??= Timer(_ringProbeInterval, _probeRing);
+      }
+      return Future.value(false);
+    }
     if (fromBle && _ringProbe != null) return Future.value(false);
+    _waitingForRingChange = false;
     _ringProbe?.cancel();
     _ringProbe = null;
     final generation = _ringPassGeneration = _ringGeneration;
@@ -231,9 +253,17 @@ class WalSyncs implements IWalSync {
       await ring.refreshWalsFromDevice();
       if (!current() || discoveryOnly || !(manual || _shouldDrainRing?.call() == true)) return false;
       if ((await ring.getMissingWals()).isEmpty || !current()) return false;
-      final release = await _keepAlive.acquireScoped();
+      final foreground = _ringForegroundState;
+      final release = foreground == null
+          ? await _keepAlive.acquireScoped()
+          : await _keepAlive.acquireForTransfer(
+              foreground: foreground,
+              onBackgroundLeaseLost: () {
+                if (current()) _cancelRingDrain();
+              },
+            );
       try {
-        if (!current()) return false;
+        if (!current() || (!manual && _shouldDrainRing?.call() != true)) return false;
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
         await ring.syncAll(manual: manual);
         completedRange = current() && (await ring.getMissingWals()).isEmpty;
@@ -254,13 +284,18 @@ class WalSyncs implements IWalSync {
       } else if (current() && !_ringPausedByUser && _shouldDrainRing?.call() == true) {
         // Refresh immediately after a completed snapshot. Failed or empty
         // probes back off so a quiet or disk-constrained device stays quiet.
-        _ringProbe = Timer(completedRange ? Duration.zero : _ringProbeInterval, () {
-          _ringProbe = null;
-          unawaited(wakeRingDrain());
-        });
+        _waitingForRingChange = !completedRange && _coveredInBackground;
+        if (!_waitingForRingChange) _ringProbe = Timer(completedRange ? Duration.zero : _ringProbeInterval, _probeRing);
       }
     });
     return _ringPass!;
+  }
+
+  void _probeRing() {
+    _ringProbe = null;
+    if (_ringPausedByUser || _shouldDrainRing?.call() != true) return;
+    _waitingForRingChange = _coveredInBackground;
+    if (!_waitingForRingChange) unawaited(wakeRingDrain());
   }
 
   /// Called from DeviceProvider when a device connects/disconnects so the
@@ -302,7 +337,9 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  void prepareLegacySdRetry() {
+  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  void prepareManualRetry() {
+    _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
   }
 
@@ -332,6 +369,7 @@ class WalSyncs implements IWalSync {
     SyncUploadGate? phoneUploadGate,
     DateTime Function()? phoneNow,
     Timer Function(Duration, void Function(Timer))? phonePeriodic,
+    Timer Function(Duration, void Function())? phoneOnce,
     Future<SyncJobFetch> Function(String jobId)? phoneJobStatusFetcher,
     WalCoverageTelemetryEmitter? phoneCoverageTelemetry,
     Future<int?> Function()? phoneFreeDiskBytes,
@@ -344,6 +382,7 @@ class WalSyncs implements IWalSync {
           uploadGate: phoneUploadGate,
           now: phoneNow,
           periodic: phonePeriodic,
+          once: phoneOnce,
           freeDiskBytes: phoneFreeDiskBytes,
           persistWals: phonePersistWals,
           jobStatusFetcher: phoneJobStatusFetcher,
@@ -493,8 +532,16 @@ class WalSyncs implements IWalSync {
     return wal.codec.estimatedRecordingBytes(seconds: wal.seconds, sampleRate: wal.sampleRate, channels: wal.channel);
   }
 
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
-    await _phoneSync.deleteAllSyncedWals(onProgress: onProgress);
+  Future<void> deleteAllSyncedWals({
+    WalDeleteProgress? onProgress,
+    bool includeUnconfirmed = false,
+    int? nowSeconds,
+  }) async {
+    await _phoneSync.deleteAllSyncedWals(
+      onProgress: onProgress,
+      includeUnconfirmed: includeUnconfirmed,
+      nowSeconds: nowSeconds,
+    );
     await _sdcardSync.deleteAllSyncedWals();
     await _flashPageSync.deleteAllSyncedWals();
     await _storageSync.deleteAllSyncedWals();
@@ -512,11 +559,14 @@ class WalSyncs implements IWalSync {
     bool includeAccepted = true,
     bool phone = true,
     bool device = true,
+    bool Function(Wal wal)? phoneWhere,
   }) async {
     Object? firstError;
     StackTrace? firstStack;
     for (final leg in <Future<void> Function()>[
-      if (phone) () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
+      if (phone)
+        () => _phoneSync.deleteAllPendingWals(
+            onProgress: onProgress, includeAccepted: includeAccepted, where: phoneWhere),
       if (device) ...[
         _sdcardSync.deleteAllPendingWals,
         _flashPageSync.deleteAllPendingWals,
@@ -540,8 +590,11 @@ class WalSyncs implements IWalSync {
       _phoneSync.deleteAllCorruptedWals(onProgress: onProgress);
 
   /// Bounded phone-only drain used while iOS/Android grants background time.
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
-      _phoneSync.syncLiveCaptureOnly(progress: progress);
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) =>
+      _phoneSync.syncLiveCaptureOnly(progress: progress, maxCaptureAge: maxCaptureAge);
 
   @override
   void start() {
@@ -566,7 +619,10 @@ class WalSyncs implements IWalSync {
   Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
     // A Manage Storage clear owns the stores; the caller retries after release.
     if (_clearHolds > 0) return null;
+    final phoneUploadCancellation = _uploadCancellation;
     _isCancelled = false;
+    final manual = _manualRetry;
+    _manualRetry = false;
     var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
     final allMissing = await getMissingWals();
@@ -575,6 +631,8 @@ class WalSyncs implements IWalSync {
       'sdcard': allMissing.where((w) => w.storage == WalStorage.sdcard).length,
       'flashPage': allMissing.where((w) => w.storage == WalStorage.flashPage).length,
       'phone': allMissing.where((w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem).length,
+      'onDeviceOnly': allMissing.where((w) => w.onDeviceOnly).length,
+      'processing': walProcessingCounts(allMissing),
     });
 
     if (_isCancelled) return resp;
@@ -602,7 +660,7 @@ class WalSyncs implements IWalSync {
     StackTrace? deviceStack;
     try {
       if (!usesIndependentRingDrain) {
-        await _downloadDeviceSources(progress: progress);
+        await _downloadDeviceSources(progress: progress, manual: manual);
       }
     } catch (error, stack) {
       // Device protocols own their bounded first-data/idle deadlines and settle
@@ -614,7 +672,9 @@ class WalSyncs implements IWalSync {
       deviceStack = stack;
       DebugLogManager.logWarning('Device download incomplete; attempting phone backlog', {'error': '$error'});
     }
-    if (_isCancelled) return resp;
+    // A park can cancel while device custody is being read. Let that read
+    // settle, then fence the later historical phone upload.
+    if (_isCancelled || phoneUploadCancellation != _uploadCancellation) return resp;
 
     // Phase 2: Upload all phone files to cloud (includes SD card and flash page downloads)
     Logger.debug("WalSyncs: Phase 2 - Uploading phone files to cloud");
@@ -650,7 +710,7 @@ class WalSyncs implements IWalSync {
     return resp;
   }
 
-  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress}) async {
+  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress, bool manual = false}) async {
     // Phase 0: New offline storage sync, gated by firmware version.
     //   fw >= 3.0.20  -> ring-buffer protocol (RingStorageSync)
     //   fw 3.0.17–.19 -> multi-file LittleFS protocol (StorageSync)
@@ -665,7 +725,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Ring-buffer sync (fw=$fwVersion)");
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _ringSync.syncAll(progress: progress);
+        await _ringSync.syncAll(progress: progress, manual: manual);
       }
     } else if (_canProbeMultiFile) {
       await _storageSync.refreshWalsFromDevice();
@@ -790,6 +850,14 @@ class WalSyncs implements IWalSync {
     _storageSync.cancelSync();
     _sdcardSync.cancelSync();
     _flashPageSync.cancelSync();
+    _phoneSync.cancelSync();
+  }
+
+  /// Stops only the phone-WAL upload owned by a parked-uplink transition.
+  /// The shared generation fences coordinator admission and later phone phases
+  /// after device custody work; those pendant drains remain available to finish.
+  void cancelPhoneUploadPass() {
+    _uploadCancellation++;
     _phoneSync.cancelSync();
   }
 

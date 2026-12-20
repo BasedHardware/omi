@@ -13,6 +13,7 @@ type Call = {
 const calls: Call[] = []
 const stop = vi.fn()
 const finalizeHandle = vi.fn()
+const reconnect = vi.fn()
 
 // Preserve the module's real exports (liveRescue's isRetryableDropError now
 // calls the real isQuotaExhaustedMessage from this module) and mock only
@@ -29,7 +30,7 @@ vi.mock('../lib/transcriptionClient', async (importOriginal) => {
         clientConversationId?: string
       ) => {
         calls.push({ source, cb, mode, clientConversationId })
-        return { stop, finalize: finalizeHandle }
+        return { stop, finalize: finalizeHandle, reconnect }
       }
     )
   }
@@ -78,7 +79,8 @@ import {
   startLiveMicSession,
   waitForLiveMicSessionReady
 } from './liveMicSession'
-import { MAX_RECONNECT_ATTEMPTS } from './liveRescue'
+import { MAX_RECONNECT_ATTEMPTS, STABLE_CONNECTION_MS } from './liveRescue'
+import { LISTEN_CLOSED_ERROR, LISTEN_TRANSPORT_ERROR } from '../lib/transcriptionClient'
 
 const insertLocalConversation = vi.fn(async (_row: unknown) => {})
 const notifyConversationsChanged = vi.fn()
@@ -96,6 +98,7 @@ beforeEach(() => {
   calls.length = 0
   storeSegments.length = 0
   stop.mockClear()
+  reconnect.mockClear()
   syncLocalConversation.mockClear()
   insertLocalConversation.mockClear()
   notifyConversationsChanged.mockClear()
@@ -168,6 +171,61 @@ describe('startLiveMicSession', () => {
     ctrl.stop()
   })
 
+  it('keeps backing off when sockets open but drop before delivering text (SCA-7923 loop)', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    // Each connection opens (onBackend) and drops seconds later without a line.
+    // Before the fix the open reset the budget, so every reconnect waited ~2s forever.
+    for (const delay of [2000, 4000, 8000, 16000, 32000]) {
+      latest().cb.onBackend('omi')
+      await vi.advanceTimersByTimeAsync(5000) // well under STABLE_CONNECTION_MS
+      const before = calls.length
+      latest().cb.onError(new Error('socket dropped'))
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(calls).toHaveLength(before) // not yet: the backoff grew
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(before + 1)
+    }
+    ctrl.stop()
+  })
+
+  it('exhausts the budget for an open-then-drop loop instead of reconnecting forever', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      latest().cb.onBackend('omi')
+      latest().cb.onError(new Error('socket dropped'))
+      await vi.advanceTimersByTimeAsync(32000)
+    }
+    const attempts = calls.length
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(attempts) // budget spent: no further reconnect
+    expect(getLiveMicSessionHealth()).toBe('failed')
+    ctrl.stop()
+  })
+
+  it('resets the backoff after a connection that stayed up long enough', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    // Two quick open-then-drops climb the backoff to the 4s step...
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(2000)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(4000)
+    // ...then a socket that stays up past STABLE_CONNECTION_MS drops: fresh 2s step.
+    latest().cb.onBackend('omi')
+    await vi.advanceTimersByTimeAsync(STABLE_CONNECTION_MS)
+    const before = calls.length
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(calls).toHaveLength(before + 1)
+    ctrl.stop()
+  })
+
   it('does NOT reconnect on a quota/entitlement error — surfaces it immediately', async () => {
     const ctrl = startLiveMicSession()
     await vi.advanceTimersByTimeAsync(0)
@@ -218,6 +276,103 @@ describe('startLiveMicSession', () => {
 
     await expect(ready).resolves.toBe(false)
     expect(getLiveMicSessionHealth()).toBe('failed')
+    ctrl.stop()
+  })
+})
+
+// WIN-AUDIO-002: a connected-then-closed socket reopens the SAME session in place,
+// so capture keeps feeding and the main process buffers PCM across the backoff.
+describe('startLiveMicSession in-place reconnect', () => {
+  const closed = (message = 'Omi transcription stopped: Omi /v4/listen closed (1006)'): Error =>
+    Object.assign(new Error(message), { name: LISTEN_CLOSED_ERROR })
+
+  it('reconnects the live handle instead of restarting the lane', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(reconnect).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(reconnect).toHaveBeenCalledOnce()
+    expect(stop).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
+    // The reconnected socket reports the backend on the first call's callbacks.
+    latest().cb.onBackend('omi')
+    expect(getLiveMicSessionHealth()).toBe('ready')
+    ctrl.stop()
+  })
+
+  it('keeps backing off across in-place reconnects, then stops and rescues', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      latest().cb.onBackend('omi')
+      latest().cb.onError(closed())
+      await vi.advanceTimersByTimeAsync(32000)
+    }
+    expect(reconnect).toHaveBeenCalledTimes(MAX_RECONNECT_ATTEMPTS)
+    expect(stop).not.toHaveBeenCalled()
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(reconnect).toHaveBeenCalledTimes(MAX_RECONNECT_ATTEMPTS)
+    expect(getLiveMicSessionHealth()).toBe('failed')
+    ctrl.stop()
+  })
+
+  it('a failed reopen handshake retries in place instead of tearing down the session', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(reconnect).toHaveBeenCalledOnce()
+    // The reopen fails its handshake (ECONNREFUSED) while the network is still down.
+    latest().cb.onError(
+      Object.assign(new Error('connect ECONNREFUSED'), { name: LISTEN_TRANSPORT_ERROR })
+    )
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    expect(stop).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
+    ctrl.stop()
+  })
+
+  it('a failed reopen reporting both error and close spends one retry attempt', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(reconnect).toHaveBeenCalledOnce()
+    // ws emits 'error' then 'close' for one failed handshake; the close of a session
+    // that was ready once arrives as a post-connect close.
+    latest().cb.onError(
+      Object.assign(new Error('connect ECONNREFUSED'), { name: LISTEN_TRANSPORT_ERROR })
+    )
+    latest().cb.onError(closed())
+    // One failure schedules one reopen (2nd backoff step, 4s); the duplicate schedules none.
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    expect(getLiveMicSessionHealth()).not.toBe('failed')
+    expect(stop).not.toHaveBeenCalled()
+    ctrl.stop()
+  })
+
+  it('a quota close stops the handle and never reconnects', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(
+      closed('Omi transcription stopped: free Omi transcription quota is used up (1008)')
+    )
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(reconnect).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
     ctrl.stop()
   })
 })

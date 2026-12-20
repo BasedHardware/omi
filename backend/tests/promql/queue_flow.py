@@ -49,6 +49,15 @@ def fixture():
     default = next(r for r in rules() if r['uid'] == 'omi-flow-no-drain-6')
     alerts.append({'alert': 'QueueDefault', 'expr': default['data'][0]['model']['expr']})
     checks.append({'eval_time': '3h', 'alertname': 'QueueDefault', 'exp_alerts': []})
+    snapshot = next(r for r in rules() if r['uid'] == 'omi-census-snapshot-blind')
+    snapshot_expr = snapshot['data'][0]['model']['expr']
+    snapshot_threshold = snapshot['data'][1]['model']['expression'].removeprefix('$A > ')
+    snapshot_alert = {
+        'alert': 'CensusSnapshotBlind',
+        'expr': f'({snapshot_expr}) > {snapshot_threshold}',
+        'for': snapshot['for'],
+    }
+    alerts.append(snapshot_alert)
     # Parse every generated Grafana expression as well as executing the replay.
     other = [{'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules())]
     groups = recording_rules()['spec']['groups'] + [{'name': 'grafana', 'rules': alerts + other}]
@@ -77,12 +86,96 @@ def fixture():
                 'exp_samples': [{'labels': '{queue="memory_outbox"}', 'value': round(100 * expected)}],
             }
         )
+    snapshot_tests = [
+        {
+            'interval': '1m',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '840+0x16',
+                }
+            ],
+            'alert_rule_test': [{'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': []}],
+        },
+        {
+            'interval': '1m',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '0+0x15',
+                }
+            ],
+            'alert_rule_test': [{'eval_time': '15m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': []}],
+        },
+        {
+            'interval': '1m',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '1+0x16',
+                }
+            ],
+            'alert_rule_test': [
+                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
+        {
+            'interval': '1m',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '0+0x16',
+                }
+            ],
+            'alert_rule_test': [
+                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
+        {
+            'interval': '1m',
+            'input_series': [],
+            'alert_rule_test': [
+                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
+        {
+            # One-second samples let the expression test inspect both sides
+            # of the exact 900-second comparison boundary.
+            'interval': '1s',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '0+0x901',
+                }
+            ],
+            'alert_rule_test': [
+                {
+                    'eval_time': '16m',
+                    'alertname': 'CensusSnapshotBlind',
+                    'exp_alerts': [{'exp_labels': {}}],
+                },
+            ],
+            'promql_expr_test': [
+                {
+                    'eval_time': '15m',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [],
+                },
+                {
+                    'eval_time': '15m1s',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [{'labels': '{}', 'value': 901}],
+                },
+            ],
+        },
+    ]
     return {'groups': groups}, {
         'rule_files': ['rules.yml'],
         'evaluation_interval': '1m',
         'tests': [
             {'interval': '1m', 'input_series': samples, 'alert_rule_test': checks, 'promql_expr_test': age_checks}
-        ],
+        ]
+        + snapshot_tests,
     }
 
 

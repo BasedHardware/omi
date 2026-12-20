@@ -18,10 +18,26 @@ class PrivateCloudSyncPage extends StatefulWidget {
 }
 
 class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
-  bool _isSaving = false;
+  bool _isRefreshing = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshPrivateCloudSync();
+    });
+  }
+
+  Future<void> _refreshPrivateCloudSync() async {
+    setState(() => _isRefreshing = true);
+    await context.read<UserProvider>().loadPrivateCloudSyncStatus();
+    if (mounted) setState(() => _isRefreshing = false);
+  }
 
   Future<void> _togglePrivateCloudSync(bool value) async {
     final userProvider = context.read<UserProvider>();
+    final ownerIsCurrent = userProvider.capturePrivateCloudSyncOwner();
+    if (userProvider.privateCloudSyncSaving || !ownerIsCurrent()) return;
     final l10n = context.l10n;
     if (value) {
       final confirmed = await showOmiConfirm(
@@ -33,16 +49,13 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
       if (!confirmed || !mounted) return;
     }
 
-    setState(() => _isSaving = true);
     try {
-      await userProvider.setPrivateCloudSync(value);
-      if (!mounted) return;
-      setState(() => _isSaving = false);
+      final saved = await userProvider.setPrivateCloudSync(value, ownerIsCurrent: ownerIsCurrent);
+      if (!saved || !mounted || !ownerIsCurrent()) return;
       OmiFeedback.confirm(context, value ? l10n.cloudStorageEnabled : l10n.cloudStorageDisabled);
     } catch (e) {
       Logger.debug('Error toggling cloud storage: $e');
-      if (!mounted) return;
-      setState(() => _isSaving = false);
+      if (!mounted || !ownerIsCurrent()) return;
       OmiFeedback.error(context, l10n.failedToUpdateSettings(readableError(e)));
     }
   }
@@ -54,24 +67,26 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
       builder: (context, userProvider, child) {
         return Scaffold(
           appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnCloud)),
-          body: userProvider.isLoading
+          body: _isRefreshing
               ? const OmiLoadingState()
-              : ListView(
-                  padding: const EdgeInsets.all(OmiSpacing.md),
-                  children: [
-                    OmiSettingsGroup(
-                      footer: l10n.storeAudioCloudDescription,
+              : !userProvider.privateCloudSyncKnown
+                  ? OmiErrorState(message: l10n.couldNotLoadPage, onRetry: _refreshPrivateCloudSync)
+                  : ListView(
+                      padding: const EdgeInsets.all(OmiSpacing.md),
                       children: [
-                        OmiSettingsRow.toggle(
-                          leading: const FaIcon(FontAwesomeIcons.cloud),
-                          title: l10n.enableCloudStorage,
-                          value: userProvider.privateCloudSyncEnabled,
-                          onChanged: _isSaving ? null : _togglePrivateCloudSync,
+                        OmiSettingsGroup(
+                          footer: l10n.storeAudioCloudDescription,
+                          children: [
+                            OmiSettingsRow.toggle(
+                              leading: const FaIcon(FontAwesomeIcons.cloud),
+                              title: l10n.enableCloudStorage,
+                              value: userProvider.privateCloudSyncEnabled,
+                              onChanged: userProvider.privateCloudSyncSaving ? null : _togglePrivateCloudSync,
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
         );
       },
     );

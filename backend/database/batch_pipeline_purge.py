@@ -11,6 +11,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
+from database.batch_engine_pin import pin_fields
 from database._client import get_data_plane_firestore_client
 from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
@@ -18,13 +19,14 @@ from database.privacy_check_metrics import PURGE_COMPLETED, PURGE_ROWS
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
 from database.batch_pipeline_privacy import (
     PRIVACY_COLLECTION,
-    advance_privacy_generation,
+    begin_privacy_purge,
     finish_privacy_purge,
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.batch_pipeline_staging import artifact_id
-from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
+from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
+from database.batch_pipeline_detach import detach_job as _detach_job
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
@@ -191,43 +193,6 @@ def result_document(client: Any, namespace: str, segment_id: str) -> Any:
     return client.collection(f'{namespace}_results').document(segment_id)
 
 
-def _detach_job(client, namespace, segment_id, job, transaction):
-    key = job['owner_key']
-    control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
-    control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
-    queue_key = f"{job['priority']}_{key}"
-    queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
-    queue = queue_ref.get(transaction=transaction).to_dict() or {}
-    # Segment IDs are globally unique; this needs only a single-field index.
-    predecessors = queries.predecessor_documents(client, namespace, segment_id, transaction)
-    hold_ref = client.collection(f'{namespace}_{ALLOWANCE_OWNERS}').document(key)
-    hold = hold_ref.get(transaction=transaction).to_dict() if job.get('state') == ALLOWANCE_HELD else None
-    if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
-        raise RuntimeError('batch queue ownership mismatch')
-    touched = [('queues', queue_key)]
-    touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
-    if hold:
-        hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
-        hold['active'] = hold['held_count'] > 0
-        transaction.set(hold_ref, hold)
-        touched.append((ALLOWANCE_OWNERS, key))
-    if queue.get('head') == segment_id:
-        queue['head'] = job.get('next', '')
-    if queue.get('tail') == segment_id:
-        queue['tail'] = predecessors[0].id if predecessors else ''
-    if queue and not queue.get('head'):
-        for ring in control.get('rings', {}).values():
-            while queue_key in ring:
-                ring.remove(queue_key)
-        transaction.delete(queue_ref)
-    elif queue:
-        transaction.set(queue_ref, queue)
-    for predecessor in predecessors:
-        transaction.update(predecessor.reference, {'next': job.get('next', '')})
-    transaction.set(control_ref, control)
-    return touched
-
-
 def _delete_job(
     client: Any,
     namespace: str,
@@ -323,7 +288,7 @@ def _erase_artifact(
     namespace: str,
     snapshot: Any,
     data: dict[str, Any],
-    delete_uri: Callable[[str, str], None],
+    delete_uri: Callable[[str, str], object],
     fence: Callable[[Any], None] | None = None,
     client: Any = None,
 ) -> bool:
@@ -374,7 +339,7 @@ def purge_batch_owner(
     reason: str = 'deleted',
     protection_generation: int | None = None,
     namespaces: Iterable[str] = NAMESPACES,
-    delete_uri: Callable[[str, str], None] | None = None,
+    delete_uri: Callable[[str, str], object] | None = None,
 ) -> int:
     """Fence first; erase objects before metadata so partial failures can retry.
 
@@ -393,6 +358,7 @@ def purge_batch_owner(
             FirestoreStore(namespace, firestore_client=client)
     key = privacy_owner_key(uid)
     generation = 0
+    opened_at_version = None
     if reason not in {'deleted', 'data_protection'}:
         raise ValueError('bounded privacy reason required')
     if protection_generation is not None:
@@ -405,7 +371,7 @@ def purge_batch_owner(
             return 0  # This intent already completed or a newer purge owns cleanup.
         generation = protection_generation
     elif conversation_id is None:
-        generation = advance_privacy_generation(client, uid, blocked=reason == 'deleted')
+        generation, opened_at_version = begin_privacy_purge(client, uid, blocked=reason == 'deleted')
     else:
         tombstone = (
             client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
@@ -419,6 +385,10 @@ def purge_batch_owner(
         delete_uri = delete_batch_object
     # Sweep before deleting reservations: crash orphans have no receipt URI.
     # Failure leaves metadata and quota reachable and the purge incomplete.
+    if default_storage_cleanup and conversation_id is None:
+        from database.pendant_journal_erasure import erase_owner
+
+        erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
@@ -507,7 +477,7 @@ def purge_batch_owner(
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1
         if conversation_id is None:
-            _purge_owner_fairness(client, namespace, key)
+            _purge_owner_fairness(client, namespace, key, preserve_pin=reason == 'data_protection')
             if default_storage_cleanup:
                 from utils.batch_pipeline.retention import purge_batch_storage_owner
 
@@ -516,31 +486,36 @@ def purge_batch_owner(
         # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
         purge_jobstore_owner(namespace, uid)
     if conversation_id is None:
-        finish_privacy_purge(client, uid, generation)
+        finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
     scope = 'conversation' if conversation_id is not None else reason
     PURGE_COMPLETED.labels(scope).inc()
     PURGE_ROWS.labels(scope).inc(deleted)
     return deleted
 
 
-def _purge_owner_fairness(client: Any, namespace: str, key: str) -> None:
+def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin: bool = False) -> None:
     @firestore.transactional
     def remove(transaction):
         control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
         snapshot = control_ref.get(transaction=transaction)
         control = snapshot.to_dict() or {'rings': {}}
-        queue_keys = {f'{priority}_{key}' for priority in range(3)}
+        owner_ref = client.collection(f'{namespace}_owners').document(key)
+        pin = pin_fields(owner_ref.get(transaction=transaction).to_dict() or {}) if preserve_pin else {}
+        queue_keys = {f'{priority}_{key}' for priority in range(4)}
         for priority, ring in control.get('rings', {}).items():
             control['rings'][priority] = [value for value in ring if value not in queue_keys]
         if snapshot.exists:
             transaction.set(control_ref, control)
         for queue_key in queue_keys:
             transaction.delete(client.collection(f'{namespace}_queues').document(queue_key))
-        transaction.delete(client.collection(f'{namespace}_owners').document(key))
+        if pin:
+            transaction.set(owner_ref, pin)
+        else:
+            transaction.delete(owner_ref)
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
     remove(client.transaction())
-    queues = [('queues', f'{priority}_{key}') for priority in range(3)]
+    queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 
 
@@ -587,5 +562,6 @@ def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[A
 row_belongs = _belongs
 row_references = _references
 delete_job = _delete_job
+detach_job = _detach_job
 erase_artifact = _erase_artifact
 erase_result = _erase_result

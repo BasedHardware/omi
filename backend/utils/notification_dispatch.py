@@ -33,6 +33,7 @@ class NotificationKind(str, Enum):
     TRIAL_ENDING = 'trial_ending'
     BILLING_CONFLICT = 'billing_conflict'
     SILENT_DEVICE = 'silent_device'
+    SUMMARY_READY = 'summary_ready'
     NEW_OWNER_OFFER = 'new_owner_offer'
 
 
@@ -59,6 +60,8 @@ class NotificationIntent:
     policy: NotificationPolicy = NotificationPolicy.DIRECT
     data: Mapping[str, Any] = field(default_factory=dict)
     app_id: Optional[str] = None
+    # Asked by the transport after its own reads, right before FCM; False sends nothing. Sync dispatch only.
+    before_send: Optional[Callable[[], bool]] = field(default=None, compare=False)
 
     @classmethod
     def app_integration(
@@ -120,7 +123,7 @@ class NotificationDispatchOutcome:
 
 
 RateLimitReserve = Callable[[str, str, int, int], tuple[bool, int, int]]
-SyncDelivery = Callable[[str, str, str, Optional[dict[str, Any]]], Optional[int]]
+SyncDelivery = Callable[..., Optional[int]]  # (user_id, title, body, data[, before_send=])
 AsyncDelivery = Callable[[str, str, str, Optional[dict[str, Any]]], Awaitable[Optional[int]]]
 Clock = Callable[[], datetime]
 
@@ -136,11 +139,17 @@ def _default_reserve(key: str, policy: str, limit: int, window: int) -> tuple[bo
     return reserve_rate_limit(key, policy, limit, window)
 
 
-def _default_sync_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
+def _default_sync_delivery(
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[dict[str, Any]],
+    before_send: Optional[Callable[[], bool]] = None,
+) -> Optional[int]:
     # Keep the transport import lazy: intent and policy tests do not need Firebase.
     from utils.notifications import send_notification_result
 
-    return send_notification_result(user_id, title, body, data)
+    return send_notification_result(user_id, title, body, data, before_send=before_send)
 
 
 async def _default_async_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
@@ -238,7 +247,12 @@ class NotificationDispatcher:
             return policy_outcome
 
         try:
-            delivered = self._sync_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
+            if intent.before_send is None:
+                delivered = self._sync_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
+            else:
+                delivered = self._sync_delivery(
+                    intent.user_id, intent.title, intent.body, dict(intent.data), before_send=intent.before_send
+                )
         except Exception:
             logger.exception(
                 'notification delivery failed uid=%s kind=%s source=%s',
@@ -265,6 +279,8 @@ class NotificationDispatcher:
         )
 
     async def dispatch_async(self, intent: NotificationIntent) -> NotificationDispatchOutcome:
+        if intent.before_send is not None:
+            raise ValueError('before_send is honoured by sync dispatch only')
         deletion_outcome = self._deletion_outcome(intent)
         if deletion_outcome is not None:
             return deletion_outcome

@@ -16,10 +16,17 @@ relevance-discard placeholder, never as an accident of a forgotten field.
 
 from __future__ import annotations
 
+from random import choice
 from typing import Any
 
 DEFAULT_EMOJI = '🧠'
 NEUTRAL_EMOJI = '💬'
+RELEVANCE_DISCARD_EMOJIS = ('🧠', '🎉')
+
+
+def relevance_discard_emoji() -> str:
+    return choice(RELEVANCE_DISCARD_EMOJIS)
+
 
 CATEGORY_EMOJI = {
     'personal': '🙂',

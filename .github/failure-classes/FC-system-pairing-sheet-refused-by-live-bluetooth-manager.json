@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-system-pairing-sheet-refused-by-live-bluetooth-manager",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A request for Apple's accessory pairing sheet must not be made while the process holds a CoreBluetooth manager it does not need. AccessorySetupKit answers ASErrorDomain 550 (\"CBManagers active with global permissions\") when the app-wide Bluetooth permission from before the sheet is answered, allowed or denied, and any CBCentralManager or CBPeripheralManager object is alive in the process. An app that creates its central at launch is then refused on every tap, across restarts, although it is in the foreground; the header documents 550 only as the app being in the background, and waiting or retrying cannot clear it.",
+  "canonical_prevention": "Decide in one pure policy whether the central blocks the sheet (the app-wide permission is answered) and whether it is idle (no connected or connecting device, no saved device to reconnect, no scan). Release an idle blocking central in the same turn the sheet is asked for, recreate it when the pick ends, and report the result only after the new central reported its state. Never release a central a device uses: its links and pending connects go with it. Classify the refusal from the error text so the two 550 causes stay apart in analytics.",
+  "canonical_prevention_artifact": [
+    "app/ios/test/omi_accessory_picker_policy_test.rb",
+    "app/ios/test/omi_ble_connection_policy_test.rb"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift",
+    "app/ios/Runner/Ble/OmiBlePairingPolicy.swift",
+    "app/ios/Runner/Ble/OmiBleManager.swift"
+  ],
+  "status": "open"
+}

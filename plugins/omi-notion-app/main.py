@@ -13,11 +13,11 @@ import secrets
 from datetime import datetime, timedelta
 import html
 from typing import Optional, List, Dict, Any
-from urllib.parse import urlencode, urlsplit, parse_qs
+from urllib.parse import quote, urlencode, urlsplit, parse_qs
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Query, HTTPException
+from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -32,6 +32,18 @@ from db import (
     get_user_setting,
 )
 from models import ChatToolResponse
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 from notion_content import encode_payload, plan_content_requests, title_items
 
 REQUEST_TIMEOUT = (5, 30)
@@ -570,7 +582,7 @@ async def get_omi_tools_manifest():
 # Chat Tool Endpoints
 # ============================================
 
-@app.post("/tools/search", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/search", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_search(request: Request):
     """Search Notion workspace."""
     try:
@@ -630,7 +642,7 @@ async def tool_search(request: Request):
         return ChatToolResponse(error=f"Search failed: {str(e)}")
 
 
-@app.post("/tools/list_pages", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_pages", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_pages(request: Request):
     """List recently edited pages."""
     try:
@@ -674,7 +686,7 @@ async def tool_list_pages(request: Request):
         return ChatToolResponse(error=f"Failed to list pages: {str(e)}")
 
 
-@app.post("/tools/get_page", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_page", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_page(request: Request):
     """Get page details and content."""
     try:
@@ -747,7 +759,7 @@ async def tool_get_page(request: Request):
         return ChatToolResponse(error=f"Failed to get page: {str(e)}")
 
 
-@app.post("/tools/create_page", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/create_page", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_create_page(request: Request):
     """Create a new page in Notion."""
     try:
@@ -839,7 +851,7 @@ async def tool_create_page(request: Request):
         return ChatToolResponse(error="Failed to create page. Check Notion before retrying.")
 
 
-@app.post("/tools/update_page", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/update_page", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_update_page(request: Request):
     """Update a page's properties."""
     try:
@@ -901,7 +913,7 @@ async def tool_update_page(request: Request):
         return ChatToolResponse(error=f"Failed to update page: {str(e)}")
 
 
-@app.post("/tools/append_content", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/append_content", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_append_content(request: Request):
     """Append content to a page."""
     try:
@@ -937,7 +949,7 @@ async def tool_append_content(request: Request):
         return ChatToolResponse(error="Failed to append content. Check the page before retrying.")
 
 
-@app.post("/tools/list_databases", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_databases", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_databases(request: Request):
     """List databases in workspace."""
     try:
@@ -978,7 +990,7 @@ async def tool_list_databases(request: Request):
         return ChatToolResponse(error=f"Failed to list databases: {str(e)}")
 
 
-@app.post("/tools/query_database", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/query_database", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_query_database(request: Request):
     """Query a database to get its entries."""
     try:
@@ -1049,7 +1061,7 @@ def _sanitize_uid(uid: Optional[str]) -> Optional[str]:
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage."""
     clean_uid = _sanitize_uid(uid)
     if not clean_uid:
@@ -1064,12 +1076,15 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    if await asyncio.to_thread(page_account, request, clean_uid, omi_token) is None:
+        return signin_required_page("Notion")
+
     tokens = get_notion_tokens(clean_uid)
 
     if not tokens:
         safe_uid = html.escape(clean_uid, quote=True)
         auth_url = f"/auth/notion?uid={safe_uid}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1107,13 +1122,13 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), clean_uid)
 
     # User is connected
     safe_uid = html.escape(clean_uid, quote=True)
     workspace_name = html.escape(tokens.get("workspace_name", "Your Workspace"), quote=True)
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1135,20 +1150,22 @@ async def root(uid: str = Query(None)):
                     <div class="example">"Search for budget in Notion"</div>
                 </div>
 
-                <a href="/disconnect?uid={safe_uid}" class="btn btn-secondary btn-block">
-                    Disconnect Notion
-                </a>
+                <form method="post" action="/disconnect?uid={safe_uid}">
+                    <button type="submit" class="btn btn-secondary btn-block">
+                        Disconnect Notion
+                    </button>
+                </form>
 
                 <div class="footer">Powered by <strong>Omi</strong></div>
             </div>
         </body>
     </html>
-    """)
+    """), clean_uid)
 
 
 @app.get("/auth/notion")
-async def notion_auth(uid: str = Query(...)):
-    """Start Notion OAuth2 flow."""
+async def notion_auth(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
+    """Start Notion OAuth2 flow for the signed-in account."""
     clean_uid = _sanitize_uid(uid)
     if not clean_uid:
         raise HTTPException(status_code=400, detail="Invalid user ID format")
@@ -1156,7 +1173,12 @@ async def notion_auth(uid: str = Query(...)):
     if not NOTION_CLIENT_ID or not NOTION_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Notion OAuth credentials not configured")
 
-    state = f"{clean_uid}:{secrets.token_urlsafe(32)}"
+    if await asyncio.to_thread(page_account, request, clean_uid, omi_token) is None:
+        return signin_required_page("Notion")
+
+    # A random state, held server-side per account and bound to this browser.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, clean_uid)
     store_oauth_state(clean_uid, state)
 
     params = {
@@ -1167,12 +1189,13 @@ async def notion_auth(uid: str = Query(...)):
         "state": state
     }
 
-    auth_url = f"{NOTION_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = f"{NOTION_AUTH_URL}?{urlencode(params)}"
+    return start_session(response, clean_uid)
 
 
 @app.get("/auth/notion/callback")
 async def notion_callback(
+    request: Request,
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None)
@@ -1208,15 +1231,15 @@ async def notion_callback(
         </html>
         """, status_code=400)
 
-    # Extract uid from state
-    try:
-        uid = state.split(":")[0]
-    except:
-        return HTMLResponse(content="Invalid state", status_code=400)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value itself.
+    uid = finish_oauth(request, state)
+    if not uid:
+        return HTMLResponse(content="This sign-in link expired. Open Notion settings from Omi again.", status_code=400)
 
-    # Verify state
+    # Verify state against the value held server-side for that account
     stored_state = get_oauth_state(uid)
-    if stored_state != state:
+    if not isinstance(stored_state, str) or not secrets.compare_digest(stored_state.encode(), state.encode()):
         return HTMLResponse(content="State mismatch", status_code=400)
 
     delete_oauth_state(uid)
@@ -1256,7 +1279,7 @@ async def notion_callback(
 
         store_notion_tokens(uid, access_token, workspace_id, workspace_name, bot_id)
 
-        return HTMLResponse(content=f"""
+        connected = HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1271,7 +1294,7 @@ async def notion_callback(
                         <p>Your Notion workspace is now linked to Omi</p>
                     </div>
 
-                    <a href="/?uid={uid}" class="btn btn-primary btn-block">
+                    <a href="/?uid={html.escape(quote(uid, safe=''), quote=True)}" class="btn btn-primary btn-block">
                         Continue to Settings
                     </a>
 
@@ -1286,6 +1309,7 @@ async def notion_callback(
             </body>
         </html>
         """)
+        return clear_oauth(start_session(connected, uid))
 
     except Exception as e:
         log(f"OAuth error: {type(e).__name__}")
@@ -1293,8 +1317,9 @@ async def notion_callback(
 
 
 @app.get("/setup/notion")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Notion setup."""
+    require_status(request, uid)
     clean_uid = _sanitize_uid(uid)
     if not clean_uid:
         return {"is_setup_completed": False}
@@ -1302,18 +1327,20 @@ async def check_setup(uid: str = Query(...)):
     return {"is_setup_completed": tokens is not None}
 
 
-@app.get("/disconnect")
-async def disconnect(uid: str = Query(...)):
-    """Disconnect Notion."""
+@app.post("/disconnect")
+async def disconnect(request: Request, uid: str = Query(...)):
+    """Disconnect Notion. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     clean_uid = _sanitize_uid(uid)
     if not clean_uid:
-        return RedirectResponse(url="/")
+        return RedirectResponse(url="/", status_code=303)
     delete_notion_tokens(clean_uid)
-    return RedirectResponse(url=f"/?uid={clean_uid}")
+    return RedirectResponse(url=f"/?uid={clean_uid}", status_code=303)
 
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "notion-omi"}
 

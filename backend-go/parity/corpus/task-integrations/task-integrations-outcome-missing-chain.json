@@ -1,0 +1,64 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38033,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-outcome-missing-chain",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "outcome-attribution"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Attribution chain not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "attribution_chain_id": "attr_e62e9418fecb40e53491ccf4f9625fef",
+      "outcome_code": "task_completed",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/outcomes",
+    "query": []
+  }
+}

@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 
 from utils.log_sanitizer import sanitize
+from utils.retrieval.chat_scope import conversation_scope_block
 from utils.memory.kg_graph_traversal import format_traversal_result, traverse_knowledge_graph
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,9 @@ def traverse_knowledge_graph_tool(
     uid = _resolve_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
 
     try:
         result = traverse_knowledge_graph(uid, entity, hops=hops)

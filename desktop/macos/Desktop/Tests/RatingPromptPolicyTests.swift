@@ -31,9 +31,9 @@ final class RatingPromptPolicyTests: XCTestCase {
         questionCount: 3, submittedRating: 0, dismissed: false, remotelyDisabled: true))
   }
 
-  func testReferralButtonUsesReadableSharedPrimaryStyle() {
-    XCTAssertEqual(RatingPromptButtonStyle.referralKind, .primary)
-    XCTAssertEqual(RatingPromptButtonStyle.referralSize, .compact)
+  func testPrimaryActionUsesReadableSharedPrimaryStyle() {
+    XCTAssertEqual(RatingPromptButtonStyle.primaryKind, .primary)
+    XCTAssertEqual(RatingPromptButtonStyle.primarySize, .compact)
     XCTAssertEqual(OmiButtonStyle.fill(.primary, pressed: false), Ink.primary)
     XCTAssertEqual(OmiButtonStyle.label(.primary), Ink.surface)
   }

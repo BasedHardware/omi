@@ -21,6 +21,13 @@ No hostnames are set, allowing IP-literal HTTP and WebSocket requests.
 | `/diarizer` | `/health` | 30s | default 0s |
 | `/parakeet` | `/health` | 120s | 130s |
 
+`/diarizer/v2/embedding` (SCA-5987) exists only while the diarizer release's
+`liveEmbeddingL4.percent` is above 0. It weights the T4 `-gw` Service against
+`prod-omi-batch-pipeline-worker-live-embedding` (batch L4 MPS clients, health
+on their serving port). At 100 the diarizer's ClusterIP Service also selects
+those pods, because in-cluster callers use it by DNS and a plain Service cannot
+weight.
+
 Health checks go directly to pod port 8080, without a route prefix; interval 10s,
 timeout 5s. Session affinity remains unset, matching current BackendConfigs.
 [Internal ALB WebSockets](https://docs.cloud.google.com/load-balancing/docs/l7-internal)

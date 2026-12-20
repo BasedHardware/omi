@@ -64,7 +64,7 @@ def test_self_check_fails_on_a_root_without_a_file(monkeypatch):
     [
         ('backend/utils/llm/goals.py', 'discard', 'closure'),  # product code the chain reaches
         ('backend/utils/conversations/process_conversation.py', 'discard', 'closure'),
-        ('backend/utils/sync/pipeline.py', 'transcribe', 'closure'),  # the sync lane's product scope
+        ('backend/utils/sync/legacy_segment_core.py', 'transcribe', 'closure'),  # the sync lane's product scope
         ('backend/utils/stt/local_vad.py', 'ingest', 'closure'),  # timeline VAD
         ('backend/testing/pipeline_lab/lanes/sync.py', 'transcribe', 'closure'),
         ('backend/testing/pipeline_lab/timeline/build.py', 'ingest', 'closure'),

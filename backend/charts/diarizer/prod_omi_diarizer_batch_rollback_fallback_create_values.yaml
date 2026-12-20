@@ -1,0 +1,8 @@
+# Use only when rollback preparation must create a fallback Deployment.
+# Existing fallbacks keep their live pool selector through --reuse-values.
+warmFallback:
+  nodeSelector:
+    service: diarizer-batch
+    env: prod
+    cloud.google.com/gke-nodepool: diarizer-batch-pool
+    cloud.google.com/gke-provisioning: standard

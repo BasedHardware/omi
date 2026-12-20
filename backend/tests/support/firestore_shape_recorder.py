@@ -695,6 +695,9 @@ class RecordingFirestore:
         self.parameter_combo: dict = {}
         self._queued_results: list[list] = []
         self._auto_id_counter = 0
+        self._database_string = 'projects/test-project/databases/(default)'
+        self._rpc_metadata = ()
+        self._firestore_api = self
 
     def _next_auto_id(self) -> str:
         self._auto_id_counter += 1
@@ -752,6 +755,15 @@ class RecordingFirestore:
             max_attempts=kwargs.get('max_attempts', 5),
             read_only=kwargs.get('read_only', False),
         )
+
+    def begin_transaction(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
+        return SimpleNamespace(transaction=b'recording-transaction-0')
+
+    def commit(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    def rollback(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 @contextmanager

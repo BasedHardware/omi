@@ -158,8 +158,15 @@ def test_pl322_batched_snapshot_queries_cannot_duplicate_a_lease_or_replay_a_mer
         assert row(h, segment)['state'] == 'committed'
 
 
-@pytest.mark.parametrize('fence', ['privacy', 'pool'])
+@pytest.mark.parametrize('fence', ['privacy', 'privacy-chain', 'pool'])
 def test_pl322_each_new_head_rechecks_privacy_and_pool_before_advancing_its_fifo(store_backend, fence):
+    """Every new head passes its own privacy and pool checks before its FIFO advances to it.
+
+    A head this pool cannot run parks the FIFO behind it in ``ready``. A head whose
+    conversation the owner deleted is retired as terminal ``privacy_blocked`` (SCA-9622), and
+    the unit behind it is leased only after its own recheck: in the same pull when it passes,
+    and never when its conversation was deleted too (it is retired in turn).
+    """
     h = store_backend
     uid = h.seed_user('privacy')
     for conversation in ('first', 'deleted', 'behind'):
@@ -171,14 +178,27 @@ def test_pl322_each_new_head_rechecks_privacy_and_pool_before_advancing_its_fifo
     if fence == 'pool':
         items[1] = replace(items[1], duration_seconds=7200.0)
     enqueue(h, items)
-    if fence == 'privacy':
+    if fence != 'pool':
         h.customer.delete_conversation(uid, 'deleted')
+    if fence == 'privacy-chain':
+        h.customer.delete_conversation(uid, 'behind')
     capacity = PoolCapacity(observed_at=1.0, available_slots=8, max_item_seconds=3600.0)
     leases = Scheduler(h.store).pull(1.0, 8, capacity=capacity)
-    assert [lease.item.segment_id for lease in leases] == ['first']
-    for item in items[1:]:
-        saved = row(h, item.segment_id)
-        assert saved['state'] == 'ready' and saved['attempt'] == 0 and saved['audio_uri'] == item.audio_uri
+    if fence == 'pool':
+        assert [lease.item.segment_id for lease in leases] == ['first']
+        for item in items[1:]:
+            saved = row(h, item.segment_id)
+            assert saved['state'] == 'ready' and saved['attempt'] == 0 and saved['audio_uri'] == item.audio_uri
+    else:
+        leased = ['first', 'behind'] if fence == 'privacy' else ['first']
+        assert [lease.item.segment_id for lease in leases] == leased
+        for segment in ('deleted',) if fence == 'privacy' else ('deleted', 'behind'):
+            saved = row(h, segment)
+            assert saved['state'] == 'privacy_blocked' and saved['merge_pending'] is False
+            assert saved['privacy_blocked_reason'] == 'conversation_deleted'
+            assert saved['attempt'] == 0 and not saved['token'] and not saved['next']
+        queue = h.store.run(lambda tx: tx.get('queues', f"{int(Priority.DEEP)}_{owner_key(uid)}"))
+        assert not queue.get('head') and not queue.get('tail')
     assert Scheduler(h.store).pull(2.0, 8, capacity=replace(capacity, observed_at=2.0)) == []
 
 

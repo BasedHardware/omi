@@ -736,7 +736,6 @@ def generate_swift_client_methods(spec: dict[str, Any]) -> str:
         '',
     ]
 
-    method_count = 0
     for path in sorted(paths):
         path_item = paths[path]
         if not isinstance(path_item, dict):
@@ -867,9 +866,7 @@ def generate_swift_client_methods(spec: dict[str, Any]) -> str:
             body_lines.append('')
 
             lines.extend(body_lines)
-            method_count += 1
 
-    lines.append(f'// Total: {method_count} Swift client methods generated.')
     return '\n'.join(lines)
 
 

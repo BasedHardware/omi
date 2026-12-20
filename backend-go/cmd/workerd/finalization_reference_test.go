@@ -61,6 +61,22 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 		mu.Unlock()
 		body := `{"wait":false,"targets":[]}`
 		if req.Step == "notes" {
+			if req.Conversation == "revision-race" {
+				revisionDoc := bench.Raw.Doc("users/fixture-owner/conversations/revision-race")
+				snapshot, readErr := revisionDoc.Get(r.Context())
+				if readErr != nil {
+					t.Error(readErr)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				row := snapshot.Data()
+				row["sync_content_revision"] = int64(2)
+				if _, writeErr := revisionDoc.Set(r.Context(), row); writeErr != nil {
+					t.Error(writeErr)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
 			body = `{"messages":[{"role":"system","text":"Serving notes"},{"role":"user","text":"Fixture evidence"}],
 				"terminal_family_enabled":true,
 				"open_loops_enabled":true,
@@ -107,6 +123,7 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	}{
 		{"python-owned", "python", queue.TerminalFenced, []map[string]any{}},
 		{"worker-owned", "go", queue.TerminalSuccess, []map[string]any{{"id": "segment-1", "text": "Synthetic fixture"}}},
+		{"revision-race", "go", "", []map[string]any{{"id": "segment-1", "text": "Synthetic fixture"}}},
 		{"empty-capture", "go", queue.TerminalSuccess, []map[string]any{}},
 		{"transcript-empty-text", "go", queue.TerminalSuccess, []map[string]any{{"id": "segment-1", "text": ""}}},
 	}
@@ -142,6 +159,15 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	h.Start(handlers)
 	for _, tc := range cases {
 		ref.ID = tc.id
+		if tc.id == "revision-race" {
+			job := h.Until(finalization.JobID(ref, 1), "revision wait or terminal state", func(job queue.Job) bool {
+				return job.State == queue.StateWaiting || job.Outcome != nil
+			})
+			if job.Step != finalization.StepLoad || string(job.Checkpoint) != "null" || job.Outcome != nil || job.Attempts != 0 {
+				t.Fatalf("source advance did not clear the unsubmitted checkpoint and refund the attempt: %+v", job)
+			}
+			continue
+		}
 		job := h.Settled(finalization.JobID(ref, 1))
 		if job.Outcome == nil || *job.Outcome != tc.outcome {
 			t.Fatalf("unexpected %s job outcome: %+v", tc.id, job)
@@ -227,7 +253,7 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	if steps["meeting"] != 0 {
 		t.Fatalf("ordinary sync must not call the capture-end meeting probe: %v", steps)
 	}
-	if steps["notes"] != 3 {
+	if steps["notes"] != 4 {
 		t.Fatalf("expected one notes call per Go-owned row: %v", steps)
 	}
 	if steps["targets"] != 0 {

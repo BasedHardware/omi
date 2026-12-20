@@ -48,8 +48,8 @@ static const struct device *const deferred[] = {
 #if defined(CONFIG_I2S_NRFX) && DT_NODE_HAS_STATUS(DT_NODELABEL(i2s0), okay)
     DEVICE_DT_GET(DT_NODELABEL(i2s0)),
 #endif
-#if defined(CONFIG_ADC_NRFX_SAADC) && DT_NODE_HAS_STATUS(DT_NODELABEL(adc), okay)
-    DEVICE_DT_GET(DT_NODELABEL(adc)),
+#if defined(CONFIG_REGULATOR_FIXED) && DT_NODE_HAS_STATUS(DT_NODELABEL(lsm6dsl_en_pin), okay)
+    DEVICE_DT_GET(DT_NODELABEL(lsm6dsl_en_pin)),
 #endif
 #if defined(CONFIG_LSM6DSL) && DT_NODE_HAS_STATUS(DT_NODELABEL(lsm6ds3tr_c), okay)
     DEVICE_DT_GET(DT_NODELABEL(lsm6ds3tr_c)),

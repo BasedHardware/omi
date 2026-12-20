@@ -69,11 +69,26 @@ else
 end
 
 post_install do |installer|
+  # SuperwallKit 4.19.0 fixes custom store attribution. Revisit when the Flutter plugin upgrades.
+  superwall = installer.pod_targets.find { |target| target.pod_name == 'SuperwallKit' }
+  raise 'Missing SuperwallKit pod' unless superwall
+  patch = File.expand_path('../scripts/patch_superwall_ios_store.py', __dir__)
+  unless system('python3', patch, installer.sandbox.root.to_s, superwall.root_spec.version.to_s)
+    raise 'SuperwallKit iOS attribution patch failed'
+  end
+
   # Fail closed on native dependency drift; patch both copies compiled by the pod.
   plugin = File.realpath(File.join(__dir__, '.symlinks/plugins/whisper_flutter_new'))
   patch = File.expand_path('../scripts/patch_whisper_cleanup.py', __dir__)
   sources = [File.join(plugin, 'src/main.cpp'), File.join(plugin, 'ios/Classes/whisper_flutter_new.cpp')]
   raise 'Whisper cleanup patch failed' unless system('python3', patch, *sources)
+
+  if ENV['OMI_RAYBAN_DAT'] != '1' && installer.pod_targets.any? { |target| target.pod_name == 'mcumgr_flutter' }
+    plugin = File.realpath(File.join(__dir__, '.symlinks/plugins/mcumgr_flutter'))
+    patch = File.expand_path('../scripts/patch_mcumgr_ios_init.py', __dir__)
+    source = File.join(plugin, 'ios/Classes/SwiftMcumgrFlutterPlugin.swift')
+    raise 'MCUmgr iOS initialization patch failed' unless system('python3', patch, source)
+  end
 
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)

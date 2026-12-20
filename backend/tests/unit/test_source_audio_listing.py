@@ -239,3 +239,113 @@ def test_materialization_reuses_a_verified_non_adjacent_pack_only_with_equal_dec
     fetch.reset_mock()
     assert source.materialize(body, item, fetch) == memo_output
     assert fetch.call_count == 3  # Legacy adjacent reuse only.
+
+
+@pytest.mark.parametrize('proof', [False, True])
+def test_coldline_reuses_decode_only_after_a_current_versioned_list(monkeypatch, proof):
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic')
+    monkeypatch.setattr(live, 'private_cloud_sync_bucket', 'synthetic')
+    monkeypatch.setattr(storage.audio_archive, 'admitted', lambda *_: False)
+    monkeypatch.setattr(live, '_coldline_proofs', live.ReadMemo())
+    client, bucket, blob, ref = reader(b'\x01\x00' * 16000, metadata={'record_sample_rate': '16000'})
+    blob.name, blob.generation, blob.metageneration, blob.storage_class = ref['path'], 7, 3, 'COLDLINE'
+    bucket.list_blobs = Mock(return_value=[blob])
+
+    def walk(key=b'x' * 32):
+        chunks = storage.list_audio_chunks('u', 'c', client=client, require_archive=True, source_metadata=True)
+        return list(live.retained_record_units('u', 'c', chunks, client, key, record_source_proof=proof))
+
+    first = walk()
+    assert walk() == first
+    assert bucket.list_blobs.call_count == 2
+    blob.reload.assert_not_called()
+    blob.download_as_bytes.assert_called_once_with(
+        if_generation_match=7, if_metageneration_match=3, timeout=60, retry=None
+    )
+    bucket.list_blobs.return_value = []
+    assert walk() == []
+    bucket.list_blobs.return_value = [blob]
+    blob.generation += 1
+    assert walk()[0][2][0]['generation'] == 8
+    blob.metageneration += 1
+    assert walk()
+    assert walk(key=b'y' * 32)
+    assert blob.download_as_bytes.call_count == 4
+    monkeypatch.setenv('BATCH_COLDLINE_DECODE_REUSE_ENABLED', 'false')
+    assert walk()
+    assert blob.download_as_bytes.call_count == 5
+    blob.reload.assert_not_called()
+
+
+def test_coldline_overlap_still_compares_both_payloads(monkeypatch):
+    monkeypatch.setattr(live, 'private_cloud_sync_bucket', 'synthetic')
+    monkeypatch.setattr(live, '_coldline_proofs', live.ReadMemo())
+    client, _, blob, ref = reader(b'\x01\x00' * 16000)
+    chunks = [
+        dict(
+            ref,
+            timestamp=100 + index,
+            generation=7 + index,
+            metadata={},
+            size=32000,
+            metageneration=3,
+            storage_class='COLDLINE',
+        )
+        for index in range(2)
+    ]
+    assert list(live.retained_record_units('u', 'c', chunks, client, b'x' * 32))
+    chunks[1]['timestamp'] = 101 - 1 / 16000
+    blob.download_as_bytes.side_effect = [b'\x01\x00' * 16000, b'\x02\x00' * 16000]
+    monkeypatch.setattr(live, 'overlap_trim_enabled', lambda: False)
+    with pytest.raises(ValueError, match='conflicting retained audio overlap'):
+        list(live.retained_record_units('u', 'c', chunks, client, b'x' * 32))
+    assert blob.download_as_bytes.call_count == 4
+
+
+@pytest.mark.parametrize(
+    'change', ['unchanged', 'generation', 'metageneration', 'bucket', 'path', 'unproven', 'evicted']
+)
+def test_coldline_fragment_memo_requires_matching_list_proof(monkeypatch, change):
+    raw = b'\x01\x00' * 8
+    client, _, blob, ref = reader(raw)
+    memo = live.ReadMemo(max_bytes=512 if change == 'evicted' else 4096)
+    listing = dict(
+        storage_class='COLDLINE',
+        source_metadata_reuse=True,
+        raw_offset_samples=0,
+        metadata={},
+        metageneration=2,
+        size=len(raw),
+    )
+
+    def read():
+        return source.read_reference(
+            client,
+            dict(ref),
+            'u',
+            'c',
+            {'synthetic', 'second'},
+            b'x' * 32,
+            source_metadata=True,
+            listed_source=listing,
+            fragment_memo=memo,
+        )
+
+    assert read() == raw
+    listing['raw_offset_samples'] = 4
+    if change == 'generation':
+        ref['generation'] += 1
+    if change == 'metageneration':
+        listing['metageneration'] += 1
+    if change == 'path':
+        ref['path'] = 'chunks/u/c/101.batch.bin'
+    if change == 'bucket':
+        ref['bucket'] = 'second'
+    if change == 'unproven':
+        listing.pop('source_metadata_reuse')
+    assert read() == raw
+    assert blob.download_as_bytes.call_count == (1 if change == 'unchanged' else 2)
+    ref['path'] = 'chunks/other/c/100.batch.bin'
+    with pytest.raises(ValueError, match='outside admitted source'):
+        read()

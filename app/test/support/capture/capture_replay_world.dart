@@ -33,6 +33,7 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 import 'scripted_device_connection.dart';
 
@@ -289,6 +290,9 @@ class CaptureReplayWorld {
   /// Every transcription socket the controller opened, in order, with the source it declared.
   final List<({String? source, ScriptedPureSocket transport})> sockets = [];
 
+  /// Recording lifecycle events the controller emitted, in order.
+  final List<({String name, Map<String, dynamic> properties})> recordingEvents = [];
+
   /// The pendant's BLE link, when a scenario connects one.
   ScriptedDeviceConnection? deviceConnection;
 
@@ -451,10 +455,10 @@ class CaptureReplayWorld {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
-        return null;
-      },
+      (MethodCall call) async =>
+          const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+              ? tempDir.path
+              : null,
     );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.omi/live_wal_receipt_durability'),
@@ -472,6 +476,8 @@ class CaptureReplayWorld {
       phoneUploadGate: uploads.buildGate(),
       phoneNow: clock.now,
       phonePeriodic: scheduler.periodic,
+      // Preserve the callback Future so settle awaits the protected tail write.
+      phoneOnce: scheduler.once,
       phoneJobStatusFetcher: (jobId) async {
         jobPolls.add((jobId: jobId, at: clock.now()));
         return jobStatuses[jobId] ?? const SyncJobFetch(SyncJobFetchOutcome.notFound);
@@ -507,7 +513,13 @@ class CaptureReplayWorld {
       ),
       now: clock.now,
       // One clock: the recording's start and the controller's window closes compare against each other.
-      recordingTelemetry: RecordingLifecycleTelemetry(clock: clock.now),
+      recordingTelemetry: RecordingLifecycleTelemetry(
+        clock: clock.now,
+        emitter: (name, properties) {
+          recordingEvents.add((name: name, properties: properties));
+          AnalyticsManager().track(name, properties: properties);
+        },
+      ),
       scheduling: scheduler,
       inProgressConversationLoader: () async {},
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,

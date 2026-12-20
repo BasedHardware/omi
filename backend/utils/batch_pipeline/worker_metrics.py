@@ -1,6 +1,44 @@
 """Worker IO telemetry with closed labels and no content or identifiers."""
 
+from contextlib import contextmanager
+
 from prometheus_client import Counter, Histogram
+
+from utils.observability.firestore_request_reads import (
+    RequestReadTrace,
+    bind_request_read_trace,
+    reset_request_read_trace,
+)
+
+# Keep the existing maintenance origin intact for before/after comparisons.
+MAINTENANCE_LEAVES = ('shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held')
+MAINTENANCE_READS = Counter(
+    'omi_batch_pipeline_maintenance_reads_total',
+    'SDK billed-equivalent reads inside each GPU pump maintenance operation, including its drains',
+    ['leaf'],
+)
+for _leaf in MAINTENANCE_LEAVES:
+    MAINTENANCE_READS.labels(_leaf)
+
+
+@contextmanager
+def maintenance_reads(leaf: str):
+    """Executor contexts share the trace. Stop counting detached work at scope exit."""
+    if leaf not in MAINTENANCE_LEAVES:
+        raise ValueError('invalid maintenance leaf')
+    trace = RequestReadTrace()
+    token = bind_request_read_trace(trace)
+    try:
+        yield
+    finally:
+        reset_request_read_trace(token)
+        with trace.lock:
+            trace.closed = True
+        try:
+            MAINTENANCE_READS.labels(leaf).inc(trace.reads)
+        except Exception:
+            pass
+
 
 ADMISSION = Counter('omi_batch_pipeline_admission_receipts_total', 'Client admission receipts', ['outcome'])
 STRICT_VAD = Counter('omi_batch_pipeline_strict_vad_shadow_total', 'CPU-only strict VAD comparison', ['outcome'])
@@ -32,7 +70,53 @@ DISPATCH_RECHECK = Counter(
     'Dispatch admission rechecks per segment, by age against the proposed permit TTL',
     ['within_ttl'],
 )
-COLLECTORS = (ADMISSION, STRICT_VAD, STRICT_CPU, COMMIT_WAKE, DISPATCH_ADMISSION_WAIT, DISPATCH_RECHECK)
+# Age of a unit's lease-time admission at each GPU submit decision, measured from just before
+# that admission request was sent (an upper bound on the decision's age). Observed at every N.
+DISPATCH_GRANT_AGE = Histogram(
+    'omi_batch_pipeline_dispatch_grant_age_seconds',
+    'Lease-time admission age at each GPU submit decision, from before the request was sent',
+    buckets=(1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0, 600.0),
+)
+# `unknown` (no recorded grant) and `lost` (lease lost at assembly) at every N; the rest only while
+# the window is on. `skipped` counts accepted model handoffs only; `launch_lost` is a row sampled at
+# assembly that lost its lease by the handoff (already in the age histogram).
+DISPATCH_GRANT_WINDOW_OUTCOMES = (
+    'skipped',
+    'too_old',
+    'unknown',
+    'lost',
+    'launch_lost',
+    'converted',
+    'left_context_sync',
+    'fallback',
+)
+DISPATCH_GRANT_WINDOW = Counter(
+    'omi_batch_pipeline_dispatch_grant_window_total',
+    'GPU submit decisions by lease-time grant window outcome, per segment',
+    ['outcome'],
+)
+for _outcome in DISPATCH_GRANT_WINDOW_OUTCOMES:
+    DISPATCH_GRANT_WINDOW.labels(_outcome)
+RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES = ('raw_live_wal', 'raw_live_frames', 'opus_chunk')
+RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
+    'omi_batch_pipeline_retained_opus_pcm_digest_accepted_total',
+    'Retained Opus decodes accepted via verified raw sha256 and exact PCM length despite pcm_sha256 mismatch',
+    ['source_kind'],
+)
+for _source_kind in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
+    RETAINED_OPUS_DIGEST_ACCEPTED.labels(_source_kind)
+COLLECTORS = (
+    MAINTENANCE_READS,
+    ADMISSION,
+    STRICT_VAD,
+    STRICT_CPU,
+    COMMIT_WAKE,
+    DISPATCH_ADMISSION_WAIT,
+    DISPATCH_RECHECK,
+    DISPATCH_GRANT_AGE,
+    DISPATCH_GRANT_WINDOW,
+    RETAINED_OPUS_DIGEST_ACCEPTED,
+)
 
 
 def admission(outcome):
@@ -80,8 +164,34 @@ def dispatch_admission_wait(waits):
         pass
 
 
+def dispatch_grant_age(seconds):
+    try:
+        DISPATCH_GRANT_AGE.observe(max(0.0, seconds))
+    except Exception:
+        pass
+
+
+def dispatch_grant_window(outcome, amount=1):
+    if outcome not in DISPATCH_GRANT_WINDOW_OUTCOMES:
+        raise ValueError('invalid dispatch grant window outcome')
+    try:
+        if amount:
+            DISPATCH_GRANT_WINDOW.labels(outcome).inc(amount)
+    except Exception:
+        pass
+
+
 def dispatch_recheck(within_ttl, amount=1):
     try:
         DISPATCH_RECHECK.labels('true' if within_ttl else 'false').inc(amount)
+    except Exception:
+        pass
+
+
+def record_retained_opus_digest_accepted(source_kind: str) -> None:
+    if source_kind not in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
+        raise ValueError('invalid retained opus digest source')
+    try:
+        RETAINED_OPUS_DIGEST_ACCEPTED.labels(source_kind).inc()
     except Exception:
         pass

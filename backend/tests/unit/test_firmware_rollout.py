@@ -205,7 +205,7 @@ def test_latest_endpoint_reads_token_for_allowlisted_release():
     response, verifier = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=TESTER_UID)
     assert response.status_code == 200
     assert response.json()['version'] == '3.0.23'
-    verifier.assert_called_once_with('Bearer t')
+    assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
     response, _ = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=None)
     assert response.status_code == 404
@@ -290,6 +290,23 @@ def _latest_get(releases, headers, verified_uid=None, device_id=None, firmware='
     return response, verifier
 
 
+@pytest.mark.parametrize('version', ['3.0.25+1', 'v3.0.25+1', '3.0.25+engineering.001-a'])
+def test_parse_firmware_version_ignores_valid_build_metadata(version):
+    assert fw._parse_firmware_version(version) == (3, 0, 25)
+
+
+@pytest.mark.parametrize('version', ['', '3.0.25+', 'abc+1', '3.0.x', '3.0.25+a..b', '3.0.25+a+b', '3.0.25+a_b'])
+def test_parse_firmware_version_rejects_invalid_versions(version):
+    assert fw._parse_firmware_version(version) is None
+
+
+def test_latest_endpoint_offers_newer_release_to_engineering_build():
+    releases = [release('3.0.25'), release('3.0.26', 'minimum_firmware_required:3.0.25')]
+    response, _ = _latest_get(releases, {}, firmware='3.0.25+1')
+    assert response.status_code == 200
+    assert response.json()['version'] == '3.0.26'
+
+
 def _uid_in_cohort(percent, inside=True):
     kv = {'rollout_percent': str(percent)}
     for n in range(1000):
@@ -304,7 +321,7 @@ def test_latest_endpoint_buckets_serial_less_pendant_by_account():
     releases = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
     member, verifier = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10))
     assert member.json()['version'] == '3.0.25'
-    verifier.assert_called_once_with('Bearer t')
+    assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
     outsider, _ = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10, inside=False))
     assert outsider.json()['version'] == '3.0.22'

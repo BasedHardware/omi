@@ -10,16 +10,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func admitted(t *testing.T) (Store, docstoretest.Bench, queue.Guarded, finalization.Claim) {
 	t.Helper()
 	store, bench, req := setup(t)
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID == "" {
 		t.Fatalf("admit: %+v %v", intent, err)
 	}
-	return store, bench, queue.GuardedForTest(t, req.Ref.Owner, intent.JobID), finalization.Claim{Intent: intent, Epoch: 8}
+	return store, bench, queuetest.Guarded(t, req.Ref.Owner, intent.JobID), finalization.Claim{Intent: intent, Epoch: 8}
 }
 
 func beginClaim(t *testing.T, store Store, g queue.Guarded, claim finalization.Claim) {
@@ -115,7 +116,7 @@ func TestF15AndF38CommitWinsAndTerminalProjectionIsExactlyOnce(t *testing.T) {
 	if err != nil || fanout.State != finalization.FanoutAcquired || fanout.Key == "" || fanout.Conversation.Notes.Title != "Latest title" {
 		t.Fatalf("claim did not return the committed snapshot: %+v %v", fanout, err)
 	}
-	if _, err := store.CompleteFanout(t.Context(), g, claim, true); err != nil {
+	if _, err := store.CompleteFanout(t.Context(), g, claim, true, false); err != nil {
 		t.Fatal(err)
 	}
 	claim.Epoch++
@@ -165,6 +166,80 @@ func TestF17DeadLetterClosesBindingPreservesSpeechAndWritesAttention(t *testing.
 	}
 }
 
+func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
+	}
+	const ciphertext = "unreadable-fixture-ciphertext"
+	put(t, bench, conversationPath, document{
+		"status": completed, "data_protection_level": "enhanced", "sync_content_revision": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
+	})
+	scope := queuetest.Admitting(t, req.Ref.Owner)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
+	claim := finalization.Claim{Intent: intent, Epoch: 1}
+	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
+		t.Fatal(beginErr)
+	}
+	state, err := store.DeadLetter(t.Context(), guard, claim, finalization.CauseUnreadable, false)
+	if err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal: %v %v", state, err)
+	}
+	row := read(t, bench, conversationPath)
+	job := field[map[string]any](row, foldedCustodyField)
+	if row["status"] != completed || row["finalization_status"] != deadLetter || row["transcript_segments"] != ciphertext ||
+		row["transcript_segments_compressed"] != true || terminal(job) != finalization.TerminalDeadLetter {
+		t.Fatalf("dead letter changed ciphertext or failed to settle custody: %v", row)
+	}
+	if _, present := row["finalization_job_id"]; present {
+		t.Fatal("unreadable terminal row retained its live binding")
+	}
+	items, err := bench.Raw.Doc("users/" + req.Ref.Owner).Collection("processing_attention_items").Documents(t.Context()).GetAll()
+	if err != nil || len(items) != 0 {
+		t.Fatalf("attention: %d items, %v", len(items), err)
+	}
+
+	reserve := func(retry finalization.Intent, bound bool) error {
+		if retry != intent || !bound {
+			t.Fatalf("retry reserved different custody: %+v, bound=%t", retry, bound)
+		}
+		return nil
+	}
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != intent {
+		t.Fatalf("admission retry: %+v %v", retry, err)
+	}
+	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal replay: %v %v", state, err)
+	}
+	for range 2 {
+		if err := store.PrepareRedrive(t.Context(), scope, intent, claim.Epoch, 0); err != nil {
+			t.Fatalf("redrive: %v", err)
+		}
+	}
+	row = read(t, bench, conversationPath)
+	job = field[map[string]any](row, foldedCustodyField)
+	if row["finalization_job_id"] != intent.JobID || job["status"] != queued || dispatchGeneration(job) != 2 {
+		t.Fatalf("redrive failed to restore the same binding exactly once: %v", row)
+	}
+
+	claim.Epoch++
+	delete(row, "finalization_job_id")
+	put(t, bench, conversationPath, row)
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != (finalization.Intent{}) {
+		t.Fatalf("admission reused an active job without its live binding: %+v %v", retry, err)
+	}
+	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("active job without a live binding: %v", err)
+	}
+}
+
 func TestF38UnstampedLegacyTerminalDoesNotChangeTheProjection(t *testing.T) {
 	t.Parallel()
 	store, bench, req := setup(t)
@@ -172,11 +247,11 @@ func TestF38UnstampedLegacyTerminalDoesNotChangeTheProjection(t *testing.T) {
 	put(t, bench, jobs+"/"+id, document{
 		"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "finalization_revision": int64(1), "status": queued,
 	})
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID != id {
 		t.Fatalf("attach: %+v %v", intent, err)
 	}
-	g := queue.GuardedForTest(t, req.Ref.Owner, id)
+	g := queuetest.Guarded(t, req.Ref.Owner, id)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	beginClaim(t, store, g, claim)
 	if _, deleteErr := bench.Raw.Doc(conversationPath).Delete(t.Context()); deleteErr != nil {
@@ -213,7 +288,7 @@ func TestF32ConversationTombstoneRefusesFanoutAndRedrive(t *testing.T) {
 			t.Fatalf("dead letter: %v %v", state, err)
 		}
 		putDeleteIntent(t, bench, claim.Intent.Ref)
-		a := queue.AdmittingForTest(t, claim.Intent.Ref.Owner)
+		a := queuetest.Admitting(t, claim.Intent.Ref.Owner)
 		if err := store.PrepareRedrive(t.Context(), a, claim.Intent, claim.Epoch, 0); !errors.Is(err, queue.ErrState) {
 			t.Fatalf("tombstoned row was redriven: %v", err)
 		}

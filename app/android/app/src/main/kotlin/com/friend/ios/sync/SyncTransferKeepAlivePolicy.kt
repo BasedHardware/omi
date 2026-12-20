@@ -14,6 +14,7 @@ internal object SyncTransferKeepAlivePolicy {
     const val NOTIFICATION_ID = 2003 // BLE 2001, phone-mic 2002
     const val WAKE_LOCK_TAG = "omi:sync-transfer"
     const val WAKE_LOCK_TIMEOUT_MS = 5 * 60 * 1000L
+    const val WAKE_LOCK_ROLLBACK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
     const val WAKE_LOCK_RENEW_INTERVAL_MS = 60 * 1000L
     const val DEFAULT_NOTIFICATION_TITLE = "Omi"
     const val DEFAULT_NOTIFICATION_TEXT = "Syncing recordings"
@@ -27,7 +28,7 @@ internal object SyncTransferKeepAlivePolicy {
 /** One service instance owns the wake lock. Binder-side progress only queues renewal. */
 internal class SyncTransferWakeLock(
     private val boundedWakeLockEnabled: Boolean,
-    private val acquire: (timeoutMs: Long?) -> Unit,
+    private val acquire: (timeoutMs: Long) -> Unit,
     private val release: () -> Unit,
 ) {
     class Progress internal constructor(val observedAtMs: Long)
@@ -40,7 +41,12 @@ internal class SyncTransferWakeLock(
     fun start(nowMs: Long) {
         isServiceRunning = true
         pending = null
-        acquire(if (boundedWakeLockEnabled) SyncTransferKeepAlivePolicy.WAKE_LOCK_TIMEOUT_MS else null)
+        val timeout = if (boundedWakeLockEnabled) {
+            SyncTransferKeepAlivePolicy.WAKE_LOCK_TIMEOUT_MS
+        } else {
+            SyncTransferKeepAlivePolicy.WAKE_LOCK_ROLLBACK_TIMEOUT_MS
+        }
+        acquire(timeout)
         renewAfter = nowMs + SyncTransferKeepAlivePolicy.WAKE_LOCK_RENEW_INTERVAL_MS
     }
 

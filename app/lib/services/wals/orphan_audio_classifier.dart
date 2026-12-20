@@ -37,19 +37,26 @@ class RecordingOrphanCensus {
     this._directories,
     this._sources,
     this.owner,
-    this.frameCache,
-  );
+    this.frameCache, {
+    this.quarantinedIndexAudio = const [],
+  });
   Map<String, Object?>? _dryRun;
   Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
 
   /// Actionable per-file candidates. Receiptless managed audio is summary-only.
   final List<OrphanAudioFile> orphans;
+
+  /// Audio files that only a quarantined (damaged, set-aside) WAL index names. No recording row
+  /// lists them, and that index's reference still keeps them out of [orphans], so adoption and
+  /// reclaim never touch them. Listed only for the read-only audio export.
+  final List<QuarantinedIndexAudio> quarantinedIndexAudio;
   final Map<String, FileStat> _directories;
   final List<_Metadata> _sources;
   final String owner;
   final OrphanAudioFrameCache frameCache;
-  bool isDocumentsFile(OrphanAudioFile file) => path.dirname(file.filePath) == _directories.keys.first;
+  bool isDocumentsFile(OrphanAudioFile file) =>
+      _directories.isNotEmpty && path.dirname(file.filePath) == _directories.keys.first;
   bool get complete => summary['orphan_census_complete'] == true;
 
   /// Only call immediately after this queue turn unlinked a Documents orphan,
@@ -68,12 +75,15 @@ class RecordingOrphanCensus {
   bool sourcesUnchanged() {
     // An unusually large receipt archive remains classified but is deferred
     // rather than doing unbounded synchronous work on the capture queue.
-    if (_sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories) return false;
+    if (_directories.isEmpty || _sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories) {
+      return false;
+    }
     try {
       for (final e in _directories.entries) {
         // omi-perf-allow: sync-file-io -- At most five directory stamps; no traversal, and no await between final fence and publication.
         final stat = FileStat.statSync(e.key);
         if (stat.type != FileSystemEntityType.directory ||
+            stat.size != e.value.size ||
             stat.modified != e.value.modified ||
             stat.changed != e.value.changed) {
           return false;
@@ -94,6 +104,18 @@ class RecordingOrphanCensus {
       return false;
     }
   }
+}
+
+/// One audio file only a quarantined WAL index names: its path, its size, and which account that
+/// index's rows for it name. A row naming another account wins over one naming the signed-in
+/// account; rows with no account name neither.
+class QuarantinedIndexAudio {
+  const QuarantinedIndexAudio(this.filePath, this.bytes,
+      {required this.namesAnotherAccount, this.namesThisAccount = false});
+  final String filePath;
+  final int bytes;
+  final bool namesAnotherAccount;
+  final bool namesThisAccount;
 }
 
 class OrphanAudioFile {
@@ -132,7 +154,7 @@ class OrphanAudioFile {
     final seconds = raw >= 100000000000 ? raw / 1000 : raw;
     final captureUs = (seconds * 1000000).ceil();
     final currentUs = now.microsecondsSinceEpoch;
-    if (seconds < 1704067200 || currentUs > 0x7fffffff * 1000000 || seconds > currentUs / 1000000) {
+    if (modifiedUs <= 0 || seconds < 1704067200 || currentUs > 0x7fffffff * 1000000 || seconds > currentUs / 1000000) {
       return 'unknown_capture_time';
     }
     const ageUs = orphanReclaimAgeSeconds * 1000000;
@@ -215,7 +237,8 @@ const orphanAudioClasses = [
     final working = name.endsWith('.part') ||
         name.endsWith('.torn') ||
         name.startsWith('audio_omibatch') ||
-        name.startsWith('audio_omimobilebatch');
+        name.startsWith('audio_omimobilebatch') ||
+        name.startsWith('audio_omilocked');
     BatchRecordingInfo? info;
     String? clockRun;
     var frames = 0;
@@ -359,6 +382,8 @@ int _strictFrameCount(
       }
     }
     return bytes == expectedBytes && remaining == 0 && headerHave == 0 ? frames : 0;
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return 0;
   } finally {

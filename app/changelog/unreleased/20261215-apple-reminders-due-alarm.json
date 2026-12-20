@@ -1,0 +1,4 @@
+{
+  "change": "Tasks exported to Apple Reminders now include an alert at the due time",
+  "platforms": ["ios"]
+}

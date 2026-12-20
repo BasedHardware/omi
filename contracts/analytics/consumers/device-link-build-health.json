@@ -1,0 +1,20 @@
+{
+  "id": "device-link-build-health",
+  "kind": "question",
+  "owner": "Mobile reliability",
+  "question": "Did a new app build make the pendant Bluetooth link worse than the build it replaces? Compare builds inside one window for disconnects per connected hour, gatt_error share, slow reconnects (2 min or more), connected time without audio and the share of bad device-days. Run the PostHog query at contracts/analytics/consumers/device-link-build-health.hogql; the daily build-health check compares the same users across builds from the same fields.",
+  "query": "contracts/analytics/consumers/device-link-build-health-presence.sql",
+  "events": [
+    "mobileDeviceHealthDailyRingRead"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "day_app_build",
+    "connected_seconds",
+    "connected_time_fraction",
+    "disconnects_by_reason",
+    "reconnect_latency_buckets",
+    "connected_no_audio_seconds"
+  ],
+  "zero_policy": "No row for a build means no device-day ran that build alone with 10 connected minutes, not a healthy link. Days that span an app update carry two builds and are excluded, and so are schema-2 days (no connected_seconds), whose connected time also counts pending Android GATT attempts. Zero gatt_error is normal on iOS, which reports no GATT status. A build with fewer than 50 users is not returned. A NULL no_audio_fraction means no device-day reported it, not zero."
+}

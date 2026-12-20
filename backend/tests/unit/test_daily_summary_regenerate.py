@@ -54,9 +54,6 @@ client_stub = sys.modules.get("database._client")
 if client_stub is not None:
     client_stub.db = MagicMock()
 
-redis_stub = _stub_module("redis")
-redis_stub.Redis = MagicMock(return_value=MagicMock())
-
 import database.daily_summaries as daily_summaries  # noqa: E402
 
 

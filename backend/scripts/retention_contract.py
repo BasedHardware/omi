@@ -171,4 +171,21 @@ def ceiling_findings(contract: dict[str, Any], bucket: str, metadata: dict[str, 
         )
         if not covered:
             out.append('ceiling_max_age' + suffix)
+    coldline = ceiling.get('coldline_transition')
+    if isinstance(coldline, dict):
+        want_age = coldline['age_days']
+        want_bytes = coldline['min_bytes']
+        want_classes = set(coldline['storage_classes'])
+        matched = any(
+            r['action'].get('type') == 'SetStorageClass'
+            and r['action'].get('storageClass') == 'COLDLINE'
+            and not isinstance((r.get('condition') or {}).get('age'), bool)
+            and (r.get('condition') or {}).get('age') == want_age
+            and str((r.get('condition') or {}).get('sizeAboveBytes')) == str(want_bytes)
+            and set((r.get('condition') or {}).get('matchesStorageClass') or []) >= want_classes
+            and not (r.get('condition') or {}).get('matchesPrefix')
+            for r in rules
+        )
+        if not matched:
+            out.append('ceiling_coldline_transition' + suffix)
     return out

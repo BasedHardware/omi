@@ -1,0 +1,19 @@
+{
+  "description": "pcm16 is passed through as received, so an odd byte count is carried as is (Python does the same).",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 8,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "0102030405",
+        "claim": "",
+        "pcm_hex": "0102030405"
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310100080000000100803e0000000030718db17f18050005000000000001020304050102030405"
+}

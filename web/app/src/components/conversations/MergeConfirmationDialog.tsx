@@ -119,8 +119,8 @@ export function MergeConfirmationDialog({
 
             {/* Description */}
             <p className="mb-4 text-sm text-text-secondary">
-              The selected conversations will be combined into a single conversation. This
-              action is processed in the background.
+              This will combine {conversations.length} conversations into one. The
+              original conversations will be deleted and can&apos;t be restored.
             </p>
 
             {/* Time gap warning */}

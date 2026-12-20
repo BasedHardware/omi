@@ -219,6 +219,21 @@ def test_hold_window_knob_is_bounded_and_60_restores_the_short_cycle(monkeypatch
     assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 900
 
 
+def test_gpu_hold_key_overrides_the_shared_hold_for_gpu_admission_only(monkeypatch):
+    # SCA-5987 Track 1A: backend-integration serves GPU admission (2 h) beside its provider-STT lane (24 h).
+    from config.batch_pipeline import allowance_hold_retry_seconds
+
+    store, _, lease, _ = setup(monkeypatch)
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *a: True)
+    monkeypatch.setattr(admission, 'batch_admission', Mock(return_value=(False, 'allowance_exhausted')))
+    monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '86400')
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '7200')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 7200
+    assert allowance_hold_retry_seconds() == 86400
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 86400
+
+
 HOLD_CYCLE_HORIZON_SECONDS = 7200.0
 
 
@@ -595,6 +610,23 @@ def test_allowed_decision_ends_the_parked_hold_for_the_age_proxy(monkeypatch):
     )
 
 
+@pytest.mark.parametrize('fresh', [True, False])
+@pytest.mark.parametrize('intake_missing', [False, True])
+def test_idle_marker_allows_after_lease_check_without_spend(monkeypatch, fresh, intake_missing):
+    store, _, lease, reserve = setup(monkeypatch, fresh=fresh)
+    if intake_missing:
+        _drop_intake(store)
+        store.rows['jobs', 'segment']['duration_seconds'] = 0
+    funding = Mock(side_effect=AssertionError('idle work cannot reserve funding'))
+    monkeypatch.setattr(admission, 'batch_admission', funding)
+    store.rows['jobs', 'segment']['idle_backlog'] = {'period': '2026-10', 'releases': 1}
+    assert authorize(store, tokens(lease), now=1)['allowed'] == ['segment']
+    assert store.rows['jobs', 'segment']['compute_decision']['reason'] == 'idle_backlog'
+    funding.assert_not_called()
+    reserve.assert_not_called()
+    assert not authorize(store, [dict(segment_id='segment', token='stale')], now=1)['allowed']
+
+
 # --- A unit whose shared capture_span intake is gone (SCA: admission ValueError loop) ---
 
 
@@ -846,3 +878,36 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
     assert receipt == {'allowed': ['survivor'], 'retry_after': {}, 'held_reason': {}}
     reserve.assert_called_once_with('synthetic-owner', 'content', 25_000)
     assert store.rows['jobs', 'survivor']['compute_admission_token'] == 'survivor-token'
+
+
+@pytest.mark.parametrize('outcome', ['allow', 'restricted', 'ceiling_error', 'revoked'])
+def test_fresh_policy_reads_overlap_but_both_precede_lease_seal(monkeypatch, outcome):
+    store, _, lease, reserve = setup(monkeypatch, fresh=True)
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *args: False)
+    reads = threading.Barrier(2)
+    finished = []
+
+    def restriction(uid):
+        reads.wait(timeout=3)
+        finished.append('restriction')
+        return outcome == 'restricted', 123
+
+    def ceiling(uid):
+        reads.wait(timeout=3)
+        assert 'compute_admission_token' not in store.rows['jobs', 'segment']
+        finished.append('ceiling')
+        if outcome == 'revoked':
+            store.rows['jobs', 'segment']['token'] = 'replacement'
+        if outcome in {'restricted', 'ceiling_error'}:
+            raise RuntimeError('meter unavailable')
+        return False
+
+    monkeypatch.setattr(admission, 'get_hard_restriction_status', restriction)
+    monkeypatch.setattr(admission, 'is_daily_audio_ceiling_exceeded', ceiling)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert sorted(finished) == ['ceiling', 'restriction']
+    assert receipt['allowed'] == (['segment'] if outcome == 'allow' else [])
+    assert receipt['held_reason'] == ({'segment': 'fair_use_restricted'} if outcome == 'restricted' else {})
+    assert receipt['retry_after'] == ({} if outcome == 'allow' else {'segment': 123 if outcome == 'restricted' else 30})
+    assert ('compute_admission_token' in store.rows['jobs', 'segment']) == (outcome == 'allow')
+    reserve.assert_not_called()

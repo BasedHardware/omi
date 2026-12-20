@@ -35,8 +35,12 @@ def test_repair_child_terminal_counters_reach_parent_registry_once(fail):
     from utils.observability import firestore_probe_export as export
 
     billed = FIRESTORE_BILLED_READS.labels('other', 'query', 'unattributed')
-    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:repair_child_export')
-    write_caller = FIRESTORE_BILLED_WRITES_BY_CALLER.labels('other', 'set', 'tests:repair_child_export')
+    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels(
+        'other', 'query', 'tests:repair_child_export', 'go', 'ordinary_sync'
+    )
+    write_caller = FIRESTORE_BILLED_WRITES_BY_CALLER.labels(
+        'other', 'set', 'tests:repair_child_export', 'go', 'ordinary_sync'
+    )
     write_origin = FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels('job:repair_child_export', 'other', 'set')
     counters = (billed, caller, write_caller, write_origin)
     expected = tuple(counter._value.get() + 11 for counter in counters)
@@ -50,8 +54,8 @@ def test_repair_child_terminal_counters_reach_parent_registry_once(fail):
         'from database.firestore_write_probe import FIRESTORE_BILLED_WRITES_BY_CALLER, FIRESTORE_BILLED_WRITES_BY_ORIGIN\n'
         'def row(*args, **kwargs):\n'
         '    FIRESTORE_BILLED_READS.labels("other", "query", "unattributed").inc(11)\n'
-        '    FIRESTORE_BILLED_READS_BY_CALLER.labels("other", "query", "tests:repair_child_export").inc(11)\n'
-        '    FIRESTORE_BILLED_WRITES_BY_CALLER.labels("other", "set", "tests:repair_child_export").inc(11)\n'
+        '    FIRESTORE_BILLED_READS_BY_CALLER.labels("other", "query", "tests:repair_child_export", "go", "ordinary_sync").inc(11)\n'
+        '    FIRESTORE_BILLED_WRITES_BY_CALLER.labels("other", "set", "tests:repair_child_export", "go", "ordinary_sync").inc(11)\n'
         '    FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels("job:repair_child_export", "other", "set").inc(11)\n'
         + ('    raise RuntimeError("private synthetic error")\n' if fail else '    return {"disposition":"sealed"}\n')
         + 'entry["repair"].row_main = row\n'
@@ -80,7 +84,13 @@ def test_repair_child_terminal_counters_reach_parent_registry_once(fail):
         assert (
             registry.get_sample_value(
                 'omi_firestore_billed_writes_by_caller_total',
-                {'collection': 'other', 'op': 'set', 'caller': 'tests:repair_child_export'},
+                {
+                    'collection': 'other',
+                    'op': 'set',
+                    'caller': 'tests:repair_child_export',
+                    'engine': 'go',
+                    'population': 'ordinary_sync',
+                },
             )
             == expected[2]
         )
@@ -162,8 +172,12 @@ def test_counter_sample_map_matches_served_counter_metadata():
     from utils.observability.firestore_probe_export import COUNTER_SAMPLES
 
     FIRESTORE_BILLED_READS.labels(collection='x', kind='query', tier='unattributed').inc(1)
-    FIRESTORE_BILLED_READS_BY_CALLER.labels(collection='x', kind='query', caller='tests:probe_export_pin').inc(1)
-    FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection='x', op='set', caller='tests:probe_export_pin').inc()
+    FIRESTORE_BILLED_READS_BY_CALLER.labels(
+        collection='x', kind='query', caller='tests:probe_export_pin', engine='other', population='other'
+    ).inc(1)
+    FIRESTORE_BILLED_WRITES_BY_CALLER.labels(
+        collection='x', op='set', caller='tests:probe_export_pin', engine='other', population='other'
+    ).inc()
     FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels(collection='x', op='set', origin='job:probe_export_pin').inc()
     seen = {}
     for collector, _label_keys in COUNTER_SAMPLES.values():
@@ -182,7 +196,7 @@ def test_repair_coordinator_terminal_totals_escape_dependency_silencing(tmp_path
         f'entry = runpy.run_path({str(entrypoint)!r})\n'
         'from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_CALLER\n'
         'def run(**kwargs):\n'
-        '    FIRESTORE_BILLED_READS_BY_CALLER.labels("other", "query", "tests:coordinator_terminal").inc(13)\n'
+        '    FIRESTORE_BILLED_READS_BY_CALLER.labels("other", "query", "tests:coordinator_terminal", "other", "other").inc(13)\n'
         '    return {"event":"record_seal_repair","outcome":"ok"}\n'
         'entry["repair"].run = run\n'
         'sys.argv = ["record_seal_repair_job.py"]\n'
@@ -643,7 +657,11 @@ def test_encrypted_cursor_passes_1024_refused_rows_then_eligible_and_wraps():
         [
             SimpleNamespace(
                 reference=SimpleNamespace(path=path),
-                to_dict=lambda: {'finished_at': finished, 'record_audio_closed': False},
+                to_dict=lambda: {
+                    'finished_at': finished,
+                    'record_audio_closed': False,
+                    'private_cloud_sync_enabled': True,
+                },
             )
             for path in paths
         ]
@@ -693,7 +711,7 @@ def test_closed_row_scan_cap_also_advances_without_skipping_the_tail():
     documents.append(
         SimpleNamespace(
             reference=SimpleNamespace(path='users/synthetic/conversations/zz-eligible'),
-            to_dict=lambda: {'finished_at': finished},
+            to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
         )
     )
     client = CursorClient(documents)
@@ -712,7 +730,7 @@ def test_frontier_advances_before_work_and_plan_never_writes(source, proof, monk
 
     client = CursorClient()
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (8, 240, 1500, mode))
@@ -736,12 +754,15 @@ def test_run_budget_deferral_cannot_reset_the_unattempted_tail(source, proof, mo
     paths = [f'users/synthetic/conversations/{i:04d}' for i in range(10)]
     client = CursorClient(
         [
-            SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: {'finished_at': finished})
+            SimpleNamespace(
+                reference=SimpleNamespace(path=path),
+                to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
+            )
             for path in paths
         ]
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (2, 240, 1500, 'apply'))
@@ -815,12 +836,15 @@ def test_last_attempt_checkpoint_skips_refused_prefix_and_wrap_revisits_oldest(s
     paths = [f'users/synthetic/conversations/{i:04d}' for i in range(12)]
     client = CursorClient(
         [
-            SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: {'finished_at': finished})
+            SimpleNamespace(
+                reference=SimpleNamespace(path=path),
+                to_dict=lambda: {'finished_at': finished, 'private_cloud_sync_enabled': True},
+            )
             for path in paths
         ]
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (2, 1, 2.1, 'apply'))
@@ -880,7 +904,7 @@ def test_frozen_pass_boundary_wraps_despite_continuous_newer_inflow():
     def doc(i, stamp):
         return SimpleNamespace(
             reference=SimpleNamespace(path=f'users/synthetic/conversations/{i:04d}'),
-            to_dict=lambda: {'finished_at': stamp},
+            to_dict=lambda: {'finished_at': stamp, 'private_cloud_sync_enabled': True},
         )
 
     client = CursorClient([doc(i, finished) for i in range(8)])
@@ -1123,6 +1147,7 @@ def _partial_mark(revision, finish):
         ({'deleted': True}, False),
         ({'discarded': True}, False),
         ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': ...}, False),  # key absent: repair refuses it the same way
         ({'record_audio_closed': True, 'record_audio_partial': 'MARK', 'record_upload_revision': 3}, False),
         # A new upload revision invalidates the barrier and must be revisited.
         ({'record_audio_closed': False, 'record_audio_partial': 'MARK', 'record_upload_revision': 4}, True),
@@ -1131,6 +1156,8 @@ def _partial_mark(revision, finish):
 def test_discovery_skips_rows_repair_can_only_refuse(extra, selected):
     finish = datetime.fromtimestamp(100, timezone.utc)
     data = {'finished_at': finish, 'private_cloud_sync_enabled': True, **extra}
+    if data['private_cloud_sync_enabled'] is ...:
+        del data['private_cloud_sync_enabled']
     if data.get('record_audio_partial') == 'MARK':
         data['record_audio_partial'] = _partial_mark(3, finish)
 
@@ -1187,7 +1214,7 @@ def test_row_reuses_exactly_one_gcs_client_and_reports_stages(source, proof, mon
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(cluster, 'silent_dependencies', nullcontext)
     monkeypatch.setattr(batch_pipeline_store, 'FirestoreStore', lambda _: store)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage.audio_archive, 'admitted', lambda *a: False)
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic')
@@ -1591,7 +1618,7 @@ def test_run_gauge_excludes_invalid_enqueue_clocks_without_changing_discovery(so
         document=jobs.document,
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)
@@ -1614,7 +1641,7 @@ def test_run_gauge_excludes_invalid_enqueue_clocks_without_changing_discovery(so
 @pytest.mark.parametrize('ages,expected', [([None, 1000], 1000), ([None], 0)])
 def test_run_gauge_excludes_absent_conversation_ages(source, proof, monkeypatch, ages, expected):
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: CursorClient())
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'jobs_enabled', lambda: False)
@@ -1880,7 +1907,10 @@ def test_invalid_conversation_finish_clock_preserves_selection(monkeypatch, bad_
     query.stream.return_value = [
         SimpleNamespace(
             reference=SimpleNamespace(path=path),
-            to_dict=lambda stamp=stamp: {'finished_at': datetime.fromtimestamp(stamp, timezone.utc)},
+            to_dict=lambda stamp=stamp: {
+                'finished_at': datetime.fromtimestamp(stamp, timezone.utc),
+                'private_cloud_sync_enabled': True,
+            },
         )
         for path, stamp in [('invalid', bad_stamp), ('normal', now - 1000)]
     ]
@@ -1951,7 +1981,7 @@ def test_phase_budget_never_fabricates_seals_and_final_checkpoint_retains_counts
     monkeypatch.setattr(config, 'settings', lambda: (2, 240, 1500, 'apply'))
     client = CursorClient()
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(cluster, 'promote_record_recoveries', lambda *a, **kw: 0)
     monkeypatch.setattr(cluster.record_custody_receipts, 'prune', lambda *a, **kw: 0)
     selected = {

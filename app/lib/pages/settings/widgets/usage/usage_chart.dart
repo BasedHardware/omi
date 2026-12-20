@@ -160,7 +160,8 @@ class UsageChart extends StatelessWidget {
     final color = colors[metric.index];
     final peak = buckets.peakIndex(metric);
     final peakValue = peak == null ? 0.0 : metric.value(buckets.points[peak]!);
-    final (tick, maxY) = niceUsageScale(peakValue);
+    final (step, maxY) = niceUsageScale(peakValue);
+    final tick = metric == UsageMetric.minutes ? step : math.max(1.0, step);
     final unit = labels[metric.index].toLowerCase();
     String displayAmount(double amount, {bool compact = false, bool axis = false}) {
       if (metric == UsageMetric.minutes && amount > 0 && amount < 1) {

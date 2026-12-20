@@ -1,0 +1,17 @@
+{
+  "id": "cancel-flow-offer",
+  "kind": "question",
+  "owner": "Subscription",
+  "question": "On the last cancel step, do trial cancellers and yearly payers keep their plan more often with an offer by reason (offer arm) than with today's screen (control)? Exposure is $feature_flag_called with $feature_flag = cancel-flow-offer. Subscription Cancel Offer Shown says which arm and offer the reader saw, with the reason they chose; Accepted says the offer was applied or failed. Plans kept at day 30 and revenue come from Stripe by account (product/experiments/cancel-flow-offer.md).",
+  "query": "contracts/analytics/consumers/cancel-flow-offer.sql",
+  "events": [
+    "subscriptionCancelOfferShown",
+    "subscriptionCancelOfferAccepted"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero events is expected while the cancel-flow-offer rule is absent, inactive or at 0%, and on builds without the test. Absence is not a cancel-flow failure."
+}

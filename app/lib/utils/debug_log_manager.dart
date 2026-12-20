@@ -115,6 +115,18 @@ class DebugLogManager {
     });
   }
 
+  /// A `.txt` copy of [log] in a share-only temp folder, for the share sheet: mail importers such as
+  /// Intercom drop `.log` attachments without a word, while the same file named `.txt` arrives.
+  static Future<File> shareableCopy(File log, {Directory? temporaryDirectory}) async {
+    final root = temporaryDirectory ?? await getTemporaryDirectory();
+    final dir = Directory('${root.path}/omi-shared-logs');
+    // The previous share's copy: its share sheet has closed by the time another share starts.
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    final name = log.uri.pathSegments.last.replaceFirst(RegExp(r'\.log$'), '');
+    return log.copy('${dir.path}/$name.txt');
+  }
+
   /// Returns available debug log files (within retention), sorted newest first.
   static Future<List<File>> listLogFiles() async {
     try {
@@ -179,10 +191,12 @@ class DebugLogManager {
         error.message == 'No data from device' ? RingDiagnosticReason.firstDataTimeout : RingDiagnosticReason.deadline,
       );
     }
+    final errorText = error.toString();
     final payload = <String, Object?>{
       'ts': _timestamp(),
       'level': 'ERROR',
-      'message': message ?? error.toString(),
+      'message': message ?? errorText,
+      if (message != null && errorText.isNotEmpty && errorText != message) 'error': errorText,
       if (stack != null) 'stack': stack.toString(),
       if (extra.isNotEmpty) 'extra': extra,
     };

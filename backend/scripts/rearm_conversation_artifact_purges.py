@@ -12,6 +12,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from scripts.audit_conversation_purge_remainders import Budget, Incomplete, obligation_pending, remainders, timestamp
 from database import conversation_batch_purge_jobs as jobs
 from database.conversation_tombstones import COLLECTION
@@ -94,7 +95,7 @@ def main():
     status = 'complete'
     try:
         run(
-            firestore.Client(project=args.project),
+            firestore.Client(project=args.project, database=operator_firestore_database(args.project)),
             args.start,
             args.end,
             Budget(args.max_requests),

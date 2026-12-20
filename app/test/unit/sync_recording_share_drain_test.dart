@@ -167,6 +167,36 @@ void main() {
     expect(restored.singleWhere((w) => w.filePath == waiting.filePath).clockRecoveryValidBatches, 1);
   });
 
+  test('valid batches reserve the clock budget without revisiting 6,800 retained rows', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final history = [
+      for (var i = 0; i < 6800; i++)
+        Wal(
+          timerStart: now - 864000 - i,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.synced,
+          storage: WalStorage.disk,
+          device: 'omi',
+          filePath: 'audio_history_$i.bin',
+        )..syncedAt = now - 86400,
+    ];
+    final valid = await writeWal(now - 60);
+    sync.testWals = [...history, valid];
+    final builds = walSliceBuildsForTesting;
+    for (var batch = 0; batch < 100; batch++) {
+      expect(await sync.reserveClockRecoveryBudget([valid], sync.sessionGeneration, now), isTrue);
+    }
+    expect(walSliceBuildsForTesting - builds, lessThanOrEqualTo(1), reason: 'zero unknowns: one visit, then cached');
+
+    // One row's clock turns unknown: the change is seen and that row still earns its turn.
+    final unknown = await writeWal(2145916800);
+    sync.testWals.add(unknown);
+    expect(await sync.reserveClockRecoveryBudget([valid], sync.sessionGeneration, now), isTrue);
+    expect(unknown.clockRecoveryValidBatches, 1);
+    expect(history.every((wal) => wal.clockRecoveryValidBatches == 0), isTrue);
+  });
+
   test('clock-class turn survives repeated service restarts and yields back to valid audio after each batch', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final unknown = [

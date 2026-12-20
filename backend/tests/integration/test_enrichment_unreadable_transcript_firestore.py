@@ -130,7 +130,7 @@ class _Operations:
 
 
 def test_unreadable_transcript_parks_in_one_delivery_with_ciphertext_kept(app, store, wrong_key, monkeypatch):
-    from testing.finalization_replay import metrics
+    from testing import firestore_operation_meter as metrics
     from utils.enrichment import callback
     from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
     from utils.enrichment import outbox

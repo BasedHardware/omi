@@ -9,13 +9,16 @@ import sys
 import secrets
 import hashlib
 import base64
+import html
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Query, HTTPException
+import asyncio
+
+from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -30,7 +33,18 @@ from db import (
     get_user_setting,
 )
 from models import ChatToolResponse
-from twitter_link_auth import require_signed_link, sign_uid
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 
 REQUEST_TIMEOUT = (5, 30)
 
@@ -512,7 +526,7 @@ async def get_omi_tools_manifest():
 # Chat Tool Endpoints
 # ============================================
 
-@app.post("/tools/post_tweet", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/post_tweet", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_post_tweet(request: Request):
     """Post a new tweet."""
     try:
@@ -568,7 +582,7 @@ async def tool_post_tweet(request: Request):
         return tool_failure("post_tweet", e)
 
 
-@app.post("/tools/get_timeline", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_timeline", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_timeline(request: Request):
     """Get user's home timeline."""
     try:
@@ -620,7 +634,7 @@ async def tool_get_timeline(request: Request):
         return tool_failure("get_timeline", e)
 
 
-@app.post("/tools/get_my_tweets", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_my_tweets", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_my_tweets(request: Request):
     """Get user's own tweets."""
     try:
@@ -686,7 +700,7 @@ async def tool_get_my_tweets(request: Request):
         return tool_failure("get_tweets", e)
 
 
-@app.post("/tools/get_mentions", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_mentions", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_mentions(request: Request):
     """Get tweets mentioning the user."""
     try:
@@ -736,7 +750,7 @@ async def tool_get_mentions(request: Request):
         return tool_failure("get_mentions", e)
 
 
-@app.post("/tools/search_tweets", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/search_tweets", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_search_tweets(request: Request):
     """Search for tweets."""
     try:
@@ -787,7 +801,7 @@ async def tool_search_tweets(request: Request):
         return tool_failure("search", e)
 
 
-@app.post("/tools/like_tweet", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/like_tweet", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_like_tweet(request: Request):
     """Like a tweet."""
     try:
@@ -823,7 +837,7 @@ async def tool_like_tweet(request: Request):
         return tool_failure("like", e)
 
 
-@app.post("/tools/unlike_tweet", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/unlike_tweet", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_unlike_tweet(request: Request):
     """Unlike a tweet."""
     try:
@@ -857,7 +871,7 @@ async def tool_unlike_tweet(request: Request):
         return tool_failure("unlike", e)
 
 
-@app.post("/tools/retweet", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/retweet", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_retweet(request: Request):
     """Retweet a tweet."""
     try:
@@ -893,7 +907,7 @@ async def tool_retweet(request: Request):
         return tool_failure("retweet", e)
 
 
-@app.post("/tools/delete_tweet", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/delete_tweet", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_delete_tweet(request: Request):
     """Delete a tweet."""
     try:
@@ -923,7 +937,7 @@ async def tool_delete_tweet(request: Request):
         return tool_failure("delete", e)
 
 
-@app.post("/tools/get_user_profile", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_user_profile", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_user_profile(request: Request):
     """Get a user's profile."""
     try:
@@ -995,7 +1009,7 @@ async def tool_get_user_profile(request: Request):
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage."""
     if not uid:
         return {
@@ -1009,11 +1023,15 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Twitter")
+
     tokens = get_twitter_tokens(uid)
+    safe_uid = html.escape(quote(uid, safe=''))
 
     if not tokens:
-        auth_url = f"/auth/twitter?uid={uid}"
-        return HTMLResponse(content=f"""
+        auth_url = f"/auth/twitter?uid={safe_uid}"
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1051,13 +1069,13 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # User is connected
-    username = tokens.get("username", "Unknown")
-    disconnect_url = f"/disconnect?uid={quote(uid, safe='')}&sig={sign_uid(uid)}"
+    username = html.escape(tokens.get("username") or "Unknown")
+    disconnect_url = f"/disconnect?uid={safe_uid}"
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1079,20 +1097,24 @@ async def root(uid: str = Query(None)):
                     <div class="example">"Who mentioned me on Twitter?"</div>
                 </div>
 
-                <a href="{disconnect_url}" class="btn btn-secondary btn-block">
-                    Disconnect Twitter
-                </a>
+                <form method="post" action="{disconnect_url}">
+                    <button type="submit" class="btn btn-secondary btn-block">
+                        Disconnect Twitter
+                    </button>
+                </form>
 
                 <div class="footer">Powered by <strong>Omi</strong></div>
             </div>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth/twitter")
-async def twitter_auth(uid: str = Query(...)):
-    """Start Twitter OAuth2 flow with PKCE."""
+async def twitter_auth(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
+    """Start Twitter OAuth2 flow with PKCE for the signed-in account."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Twitter")
     if not TWITTER_CLIENT_ID:
         raise HTTPException(status_code=500, detail="Twitter OAuth credentials not configured")
 
@@ -1100,7 +1122,9 @@ async def twitter_auth(uid: str = Query(...)):
     code_verifier = generate_code_verifier()
     code_challenge = generate_code_challenge(code_verifier)
 
-    state = f"{uid}:{secrets.token_urlsafe(32)}"
+    # A random state, held server-side per account and bound to this browser.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, uid)
     store_oauth_state(uid, state)
     store_user_setting(uid, "code_verifier", code_verifier)
 
@@ -1114,12 +1138,13 @@ async def twitter_auth(uid: str = Query(...)):
         "code_challenge_method": "S256"
     }
 
-    auth_url = f"{TWITTER_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = f"{TWITTER_AUTH_URL}?{urlencode(params)}"
+    return start_session(response, uid)
 
 
 @app.get("/auth/twitter/callback")
 async def twitter_callback(
+    request: Request,
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None)
@@ -1133,7 +1158,7 @@ async def twitter_callback(
                 <div class="container">
                     <div class="error-box">
                         <h2>Authorization Failed</h2>
-                        <p>{error}</p>
+                        <p>{html.escape(error)}</p>
                     </div>
                 </div>
             </body>
@@ -1155,15 +1180,15 @@ async def twitter_callback(
         </html>
         """, status_code=400)
 
-    # Extract uid from state
-    try:
-        uid = state.split(":")[0]
-    except:
-        return HTMLResponse(content="Invalid state", status_code=400)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value itself.
+    uid = finish_oauth(request, state)
+    if not uid:
+        return HTMLResponse(content="This sign-in link expired. Open Twitter settings from Omi again.", status_code=400)
 
-    # Verify state
+    # Verify state against the value held server-side for that account
     stored_state = get_oauth_state(uid)
-    if stored_state != state:
+    if not isinstance(stored_state, str) or not secrets.compare_digest(stored_state.encode(), state.encode()):
         return HTMLResponse(content="State mismatch", status_code=400)
 
     # Get code verifier
@@ -1201,7 +1226,7 @@ async def twitter_callback(
 
         if response.status_code != 200:
             log(f"Token exchange failed: {response.status_code}")
-            return HTMLResponse(content=f"Token exchange failed: {response.text}", status_code=400)
+            return HTMLResponse(content="Token exchange failed. Please try connecting again.", status_code=400)
 
         token_response = response.json()
         access_token = token_response.get("access_token")
@@ -1231,7 +1256,7 @@ async def twitter_callback(
 
         store_twitter_tokens(uid, access_token, refresh_token, expires_at, username, twitter_user_id)
 
-        return HTMLResponse(content=f"""
+        connected = HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1243,10 +1268,10 @@ async def twitter_callback(
                     <div class="success-box">
                         <div class="icon" style="font-size: 72px;">🎉</div>
                         <h2>Successfully Connected!</h2>
-                        <p>Your Twitter account @{username} is now linked to Omi</p>
+                        <p>Your Twitter account @{html.escape(username)} is now linked to Omi</p>
                     </div>
 
-                    <a href="/?uid={uid}" class="btn btn-primary btn-block">
+                    <a href="/?uid={html.escape(quote(uid, safe=''))}" class="btn btn-primary btn-block">
                         Continue to Settings
                     </a>
 
@@ -1261,31 +1286,34 @@ async def twitter_callback(
             </body>
         </html>
         """)
+        return clear_oauth(start_session(connected, uid))
 
     except Exception as e:
         log(f"OAuth error: {e}")
         import traceback
         traceback.print_exc()
-        return HTMLResponse(content=f"Authentication error: {str(e)}", status_code=500)
+        return HTMLResponse(content="Authentication error. Please try connecting again.", status_code=500)
 
 
 @app.get("/setup/twitter")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Twitter setup."""
+    require_status(request, uid)
     tokens = get_twitter_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 
 
-@app.get("/disconnect")
-async def disconnect(uid: str = Query(...), sig: str = Query("")):
-    """Disconnect Twitter. The uid must carry the settings-page HMAC."""
-    require_signed_link(uid, sig)
+@app.post("/disconnect")
+async def disconnect(request: Request, uid: str = Query(...)):
+    """Disconnect Twitter. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     delete_twitter_tokens(uid)
-    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}")
+    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303)
 
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "twitter-omi"}
 

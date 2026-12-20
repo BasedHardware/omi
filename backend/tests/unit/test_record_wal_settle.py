@@ -3,6 +3,7 @@
 import io
 import json
 import math
+import struct
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,10 +17,12 @@ from database import record_wal_capacity as capacity
 from database import record_wal_handoff as database
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from models.sync_job_status import SyncJobStatusResponse
+from utils.batch_pipeline import capture_decode, live_upload, record_wal_duplicate as duplicate
 from utils.batch_pipeline import record_wal_handoff as handoff
 from utils.batch_pipeline import record_wal_settle as settle
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
+from utils.sync import capture_receipt_telemetry, files
 
 # The phase 1 synthetic world: exact originals, strict Firestore, local bucket.
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
@@ -248,6 +251,7 @@ def _with_record_units(world):
 
 @pytest.fixture
 def covered(world, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
     _with_record_units(world)
     outcome = {'value': (settle.COVERED, 4.0)}
     check = AsyncMock(side_effect=lambda *args: outcome['value'])
@@ -276,13 +280,98 @@ async def test_covered_upload_settles_releases_capacity_and_polls_completed(cove
     assert (await covered.upload()).status_code == 200
 
 
-async def test_uncovered_upload_for_a_closed_record_is_held_like_phase_1(covered):
+async def test_uncovered_closed_record_retries_without_releasing_or_rewriting_originals(covered, monkeypatch):
+    memo = set()
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: True)
+    monkeypatch.setattr(live_upload, 'cached_coverage_wait', memo.__contains__)
+    monkeypatch.setattr(live_upload, 'remember_coverage_wait', memo.add)
+    monkeypatch.setattr(live_upload, 'verify_coverage_recovery_handle', lambda *args: True)
     covered.outcome['value'] = (settle.OUTSIDE, 0.0)
     response = await covered.upload()
-    assert response.status_code == 202
-    assert json.loads(response.body)['status'] == 'processing'
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'record_capture_pending'
+    assert 'retry-after' not in response.headers
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'coverage', 'miss')
+    (bundle,) = covered.rows('wal_handoffs').values()
+    assert durable_status(covered.store, UID, bundle['job_id'])['status'] == 'processing'
     assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
-    assert capacity.sample(covered.client)['files'] == 2
+    original_objects = covered.bucket.rows.copy()
+    attempts = covered.bucket.attempts
+    reserved = capacity.sample(covered.client)
+    assert reserved['files'] == len(original_objects) == 2
+
+    # A signed recovery request must not replace the 503 with the held receipt.
+    response = await covered.upload(coverage_recovery_handle='synthetic')
+    assert response.status_code == 503
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'coverage', 'hit')
+    covered.check.assert_awaited_once()
+    assert covered.bucket.rows == original_objects
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == reserved
+
+    # A changed committed unit invalidates the old negative proof.
+    covered.client.rows[(f'{NS}_jobs', 'segment')]['duration_seconds'] = 61.0
+    covered.outcome['value'] = (settle.COVERED, 4.0)
+    assert (await covered.upload()).status_code == 200
+    assert covered.check.await_count == 2
+    assert covered.bucket.rows == original_objects
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+    assert durable_status(covered.store, UID, bundle['job_id'])['status'] == 'completed'
+
+
+async def test_position_cohort_off_does_not_inventory_manifests_before_envelope_settlement(covered, monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    monkeypatch.setenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '0')
+    monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
+    evaluate = AsyncMock(side_effect=AssertionError('duplicate proof started outside cohort'))
+    monkeypatch.setattr(duplicate, 'evaluate', evaluate)
+    response = await covered.upload(capture_claims={covered.paths[0].name: {'position': {}}})
+    assert response.status_code == 200
+    evaluate.assert_not_awaited()
+    covered.check.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    'name, samples',
+    [
+        ('audio_omibatchphone_opus_fs320_16000_1_fs320_1700000000.bin', 320),
+        ('audio_omi_pcm16_16000_1_fs160_clkerun1_1700000000.bin', 160),
+    ],
+)
+async def test_other_wal_filenames_reach_strict_coverage(covered, monkeypatch, tmp_path, name, samples):
+    # The routing and strict WAL decoder handle the real filenames. Stub
+    # only the optional native Opus binding for this synthetic packet.
+    pcm = b'\x02\x00' * samples
+    if '_opus_' in name:
+
+        class Decoder:
+            def __init__(self, rate, channels):
+                assert (rate, channels) == (16000, 1)
+
+            def decode(self, packet, frame_size):
+                assert packet == b'packet' and frame_size == samples
+                return pcm
+
+        monkeypatch.setattr(files, '_get_opus_decoder_class', lambda: Decoder)
+        packet = b'packet'
+    else:
+        packet = pcm
+    path = tmp_path / name
+    path.write_bytes(struct.pack('<I', len(packet)) + packet)
+    artifacts = Artifacts({'segment': wav(silence(1.0))})
+    monkeypatch.setattr(live_upload, 'decode_units', capture_decode.decode_units)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: artifacts)
+
+    response = await covered.upload([str(path)])
+
+    assert response.status_code == 503
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('audio_coverage_unproven', 'coverage')
+    assert artifacts.fetches == ['segment']
+    assert not covered.rows('wal_handoffs') and not covered.bucket.rows
+    covered.check.assert_not_awaited()
 
 
 async def test_uncovered_upload_for_an_open_record_keeps_phone_custody_without_holding(covered, monkeypatch):
@@ -412,7 +501,8 @@ async def test_privacy_change_before_settlement_keeps_files_held(covered, monkey
 
     monkeypatch.setattr(database, 'settle', blocked)
     response = await covered.upload()
-    assert response.status_code == 202
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'record_capture_pending'
     assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
     monkeypatch.setattr(database, 'settle', real)
 
@@ -432,7 +522,7 @@ async def test_settle_is_idempotent_and_later_erasure_releases_nothing_twice(cov
 
 async def test_settle_refuses_another_owner_and_unaccepted_bundles(covered):
     covered.outcome['value'] = (settle.OUTSIDE, 0.0)
-    assert (await covered.upload()).status_code == 202
+    assert (await covered.upload()).status_code == 503
     bundle = next(iter(covered.rows('wal_handoffs').values()))
     with pytest.raises(database.HandoffConflict):
         database.settle(covered.client, NS, 'someone-else', bundle['job_id'], 'x')
@@ -459,7 +549,8 @@ async def test_originals_are_committed_before_the_settle_proof_decodes(covered):
 async def test_a_decode_failure_after_commit_keeps_the_original_and_obligation_then_a_retry_settles(covered):
     covered.check.side_effect = RuntimeError('synthetic decode failure')
     response = await covered.upload()
-    assert response.status_code == 202 and json.loads(response.body)['status'] == 'processing'
+    assert response.status_code == 503 and json.loads(response.body)['code'] == 'record_capture_pending'
+    assert getattr(response, 'handoff_held', False) is True
     assert len(covered.bucket.rows) == 2
     assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
     assert capacity.sample(covered.client)['files'] == 2
@@ -467,6 +558,17 @@ async def test_a_decode_failure_after_commit_keeps_the_original_and_obligation_t
     assert (await covered.upload()).status_code == 200
     assert len(covered.bucket.rows) == 2  # retained; nothing written twice
     assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+
+
+async def test_uncovered_handoff_503_carries_retry_coverage_for_precheck(covered, monkeypatch):
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_WAIT_MEMO', 'true')
+    covered.outcome['value'] = (settle.OUTSIDE, 1.5)
+    response = await covered.upload()
+    assert response.status_code == 503
+    assert getattr(response, 'handoff_held', False) is True
+    assert response.retry_coverage is not None
+    owner, key, total_bytes = response.retry_coverage
+    assert owner and key.startswith('envelope_v2:') and total_bytes > 0
 
 
 # --- read-only shadow (RECORD_WAL_SETTLE_SHADOW_PERCENT) --------------------------------
@@ -558,7 +660,7 @@ async def test_shadow_runs_only_on_the_strict_503_path(covered, monkeypatch):
     observe = AsyncMock(return_value=None)
     monkeypatch.setattr(record_wal_settle_shadow, 'observe', observe)
     covered.outcome['value'] = (settle.OUTSIDE, 0.0)
-    assert (await covered.upload()).status_code == 202  # held: phase 2 answers, no shadow
+    assert (await covered.upload()).status_code == 503  # Phase 2 checked this hold already.
     observe.assert_not_awaited()
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_wal_handoff_present': False}
@@ -608,7 +710,7 @@ async def test_handoff_drains_each_reserved_file_once_from_its_own_clock(covered
     from utils.observability import queue_flow_transaction
 
     covered.outcome['value'] = (settle.OUTSIDE, 0.0)
-    assert (await covered.upload()).status_code == 202
+    assert (await covered.upload()).status_code == 503
     bundle = next(iter(covered.rows('wal_handoffs').values()))
     for index, file_id in enumerate(covered.rows('wal_files')):
         covered.client.rows[(NS + '_intakes', file_id)]['wal_pending_since'] = 100 + index

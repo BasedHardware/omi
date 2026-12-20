@@ -19,6 +19,7 @@ from utils.llm.chat import RequiresContext
 from utils.llm.gateway_client import _chat_structured_payload  # type: ignore[reportPrivateUsage]  # test script accessing internal helper
 from utils.llm.model_config import LUNA_MODEL
 
+SMOKE_KEY_ENV = 'OMI_GATEWAY_SCHEMA_SMOKE_OPENAI_API_KEY'
 PROVIDER_REF = ProviderRef(provider='openai', model=LUNA_MODEL)
 SMOKE_FEATURES = (
     ('chat_extraction.requires_context', RequiresContext),
@@ -39,10 +40,10 @@ async def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not os.getenv('OPENAI_API_KEY'):
-        parser.error('OPENAI_API_KEY is required')
+    if not os.getenv(SMOKE_KEY_ENV, '').strip():
+        parser.error(f'{SMOKE_KEY_ENV} is required')
 
-    provider = OpenAICompatibleChatCompletionProvider()
+    provider = OpenAICompatibleChatCompletionProvider(api_key_env=SMOKE_KEY_ENV)
     try:
         for feature, output_model in SMOKE_FEATURES:
             request = _chat_structured_payload(

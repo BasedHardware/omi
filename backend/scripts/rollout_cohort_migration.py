@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, parse_cohort, valid_uid
+from database.firestore_target import resolve_database_id
 from database.rollout_cohorts import (
     HELD_CONTENT_DOCUMENT,
     RAMP_DOC_ID,
@@ -224,7 +225,8 @@ def migrate(args, *, client_factory, live_reader=read_live):
         for name, row in sorted(desired.items()):
             print(f'{name}: live_members={len(row.members)} legacy_all={int(row.all_users)} writes=0')
         return 0
-    client = client_factory(project=args.project)
+    database = resolve_database_id(args.project, getattr(args, 'database', None))
+    client = client_factory(project=args.project, database=database)
     validate_stored_documents(client, args.environment)
     stored = {
         name: (read_stored(client, args.environment, name, True), read_stored(client, args.environment, name, False))

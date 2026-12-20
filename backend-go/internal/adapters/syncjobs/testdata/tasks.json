@@ -1,0 +1,131 @@
+[
+  {
+    "payload": {
+      "kind": "batch_final_pass",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "status": 200,
+    "body": {
+      "outcome": "stale"
+    }
+  },
+  {
+    "payload": {
+      "kind": "batch_final_pass",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extra": 0
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_speaker_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "batch_final_pass",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "task_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_speaker_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "speaker_label_rerun",
+      "uid": "owner",
+      "conversation_id": "target",
+      "membership": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "status": 200,
+    "body": {
+      "outcome": "skipped_off"
+    }
+  },
+  {
+    "payload": {
+      "kind": "speaker_label_rerun",
+      "uid": "owner",
+      "conversation_id": "target",
+      "membership": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "queued_at": 42
+    },
+    "status": 200,
+    "body": {
+      "outcome": "skipped_off"
+    }
+  },
+  {
+    "payload": {
+      "kind": "speaker_label_rerun",
+      "uid": "owner",
+      "conversation_id": "target",
+      "membership": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "queued_at": true
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_speaker_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "speaker_label_rerun",
+      "uid": "owner",
+      "conversation_id": "target",
+      "membership": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "queued_at": 0
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_speaker_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "sync_reprocess",
+      "key": "key",
+      "task_token": "token"
+    },
+    "status": 200,
+    "body": {
+      "status": "busy"
+    }
+  },
+  {
+    "payload": {
+      "kind": "sync_reprocess",
+      "key": "key",
+      "task_token": ""
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_enrichment_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "sync_reprocess",
+      "key": "key",
+      "task_token": "token",
+      "extra": 1
+    },
+    "status": 400,
+    "body": {
+      "status": "invalid_enrichment_task"
+    }
+  },
+  {
+    "payload": {
+      "kind": "sync_transcription"
+    },
+    "status": 200,
+    "body": {
+      "status": "dropped",
+      "reason": "legacy_retired"
+    }
+  }
+]

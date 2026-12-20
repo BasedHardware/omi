@@ -109,6 +109,17 @@ def is_armed_kill(row: Json) -> bool:
     return group.get("properties") == [] and group.get("rollout_percentage") == 0
 
 
+def serves(row: Json) -> bool:
+    """True when an active row can return a value: any release group above 0% (or unparseable)."""
+    if row.get("active") is not True:
+        return False
+    filters = row.get("filters")
+    groups = filters.get("groups") if isinstance(filters, dict) else None
+    if not isinstance(groups, list):
+        return True
+    return any(not isinstance(g, dict) or g.get("rollout_percentage") != 0 for g in groups)
+
+
 def kill_row_body(key: str) -> Json:
     return {
         "key": key,
@@ -127,6 +138,7 @@ class SyncDiff:
     unarmed_or_unknown: list[str] = field(default_factory=list)
     retired_present: list[str] = field(default_factory=list)
     unexpected_present: list[str] = field(default_factory=list)
+    readout_serving: list[str] = field(default_factory=list)
 
     def report(self) -> list[str]:
         lines = [f"expected but missing: {', '.join(self.expected_missing) or 'none'}"]
@@ -144,6 +156,10 @@ class SyncDiff:
             + (", ".join(self.retired_present) or "none")
         )
         lines.append(f"expected-absent yet present: {', '.join(self.unexpected_present) or 'none'}")
+        lines.append(
+            "readout rows serving (must stay inactive or 0%; assignment lives elsewhere): "
+            + (", ".join(self.readout_serving) or "none")
+        )
         return lines
 
 
@@ -166,6 +182,8 @@ def diff_rows(registry: dict[str, list[Json]], rows: list[Json]) -> SyncDiff:
         elif posthog.get("row") == "absent" and row is not None:
             diff.unexpected_present.append(key)
         if row is not None:
+            if posthog.get("role") == "readout" and serves(row):
+                diff.readout_serving.append(key)
             if entry.get("decision") == "kill":
                 diff.present_decision_kill.append(key)
             if expected_kill and not is_armed_kill(row):

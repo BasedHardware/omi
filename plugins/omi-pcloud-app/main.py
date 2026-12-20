@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
 import time
 from html import escape
 from contextlib import asynccontextmanager
@@ -22,7 +23,8 @@ from pydantic import ValidationError
 from omi_plugin_sdk.models import Conversation
 from pcloud_client import PCloudClient
 from presentation import setup_html, summary_markdown, transcript_markdown
-from security import signing_key, verify, verify_delivery
+from plugin_transport_wire import nonce_key, nonce_ttl, request_target
+from security import verification_config, verify, verify_delivery, verify_launch
 from store import configured_store
 from worker import run_next_job
 
@@ -40,7 +42,7 @@ def get_store():
 
 @asynccontextmanager
 async def lifespan(app):
-    signing_key()
+    verification_config()
     get_store().check_ready()
     for name in ('PCLOUD_CLIENT_ID', 'PCLOUD_CLIENT_SECRET', 'PCLOUD_REDIRECT_URI'):
         if not os.getenv(name):
@@ -134,7 +136,7 @@ def actionable_error(request: Request, error: HTTPException):
 @app.get('/health')
 def health():
     get_store().check_ready()
-    signing_key()
+    verification_config()
     task = getattr(app.state, 'worker_task', None)
     if task is not None and task.done():
         raise HTTPException(status_code=503, detail='The backup worker is not running')
@@ -143,12 +145,27 @@ def health():
 
 @app.get('/setup/pcloud')
 def setup(request: Request, uid: str | None = None, omi_token: str | None = None):
+    try:
+        request_target(request)
+    except ValueError:
+        raise HTTPException(status_code=401, detail='Invalid pCloud setup query') from None
     if omi_token:
-        claims = verify(omi_token, 'setup')
-        if uid != claims['sub'] or not get_store().consume_nonce(
-            claims['jti'], uid, max(1, claims['exp'] - int(time.time()))
-        ):
-            raise HTTPException(status_code=401, detail='Open a fresh setup link from Omi.')
+        current = None
+        if request.cookies.get(COOKIE):
+            try:
+                current = session(request)
+            except HTTPException:
+                current = None
+        same_session = bool(current and current['uid'] == uid)
+        claims = verify_launch(request, omi_token, uid, 'setup')
+        try:
+            consume_delivery_nonce(claims)
+        except HTTPException as exc:
+            if exc.status_code == 401 and same_session:
+                return RedirectResponse('/setup/pcloud', status_code=303)
+            raise
+        if same_session:
+            return RedirectResponse('/setup/pcloud', status_code=303)
         sid = secrets.token_urlsafe(32)
         get_store().put(
             'session',
@@ -167,10 +184,8 @@ def setup(request: Request, uid: str | None = None, omi_token: str | None = None
 
 
 @app.get('/setup-completed')
-def setup_completed(uid: str, omi_token: str):
-    claims = verify(omi_token, 'status')
-    if claims['sub'] != uid:
-        raise HTTPException(status_code=401, detail='Account mismatch')
+def setup_completed(request: Request, uid: str, omi_token: str):
+    verify_launch(request, omi_token, uid, 'status')
     connection = get_store().get('connection', uid)
     settings = get_store().settings(uid)
     return {
@@ -383,16 +398,29 @@ async def conversation_created(request: Request, uid: str):
         payload = json.loads(raw)
         if not isinstance(payload, dict):
             raise ValueError('Expected object')
-        verify_delivery(request, payload, uid)
+        claims = verify_delivery(request, payload, uid)
         conversation = Conversation.model_validate(payload)
     except (ValueError, ValidationError):
         raise HTTPException(status_code=422, detail='Invalid conversation delivery')
     if not conversation.id:
         raise HTTPException(status_code=422, detail='A stable conversation ID is required')
-    return await asyncio.to_thread(admit, uid, conversation, payload.get('_omi_backup_audio_token'))
+    return await asyncio.to_thread(admit, uid, conversation, payload.get('_omi_backup_audio_token'), claims)
 
 
-def admit(uid: str, conversation: Conversation, audio_token: str | None):
+def consume_delivery_nonce(claims: dict):
+    ttl = nonce_ttl(claims)
+    if ttl <= 0:
+        raise HTTPException(status_code=401, detail='This pCloud grant expired')
+    try:
+        consumed = get_store().consume_nonce(nonce_key(claims), claims['sub'], ttl)
+    except (OSError, sqlite3.Error):
+        raise HTTPException(status_code=503, detail='pCloud replay storage is unavailable') from None
+    if not consumed:
+        raise HTTPException(status_code=401, detail='This pCloud grant was already used')
+
+
+def admit(uid: str, conversation: Conversation, audio_token: str | None, delivery_claims: dict):
+    consume_delivery_nonce(delivery_claims)
     store = get_store()
     with store.account_lock(uid):
         connection = store.get('connection', uid)

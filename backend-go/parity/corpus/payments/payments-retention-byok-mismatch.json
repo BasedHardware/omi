@@ -1,0 +1,90 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "byok": {
+            "mapValue": {
+              "fields": {
+                "active": {
+                  "booleanValue": true
+                },
+                "fingerprints": {
+                  "mapValue": {
+                    "fields": {
+                      "openai": {
+                        "stringValue": "be9815bb76cd914ff93b262e153334dce6db47b3fafd08abcd67ca915cd18751"
+                      }
+                    }
+                  }
+                },
+                "last_seen_at": {
+                  "timestampValue": "2026-01-14T12:00:00Z"
+                }
+              }
+            }
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-retention-byok-mismatch",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.retention",
+    "payments.auth"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "BYOK key fingerprint mismatch for provider: openai"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-BYOK-OpenAI",
+        "fixture-key-wrong"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/retention-offer",
+    "query": []
+  }
+}

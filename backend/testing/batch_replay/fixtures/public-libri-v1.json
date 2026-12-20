@@ -1,0 +1,554 @@
+{
+  "version": 1,
+  "source": "6ee66af78f6b035eff4861c3a1c22d8680446c868ab588035050cdba3817f3ba.json",
+  "audio_sha256": "8592d6c879ac77c8ece86ff7d55263be3e19c6283b9359501b123fbece9d3dcd",
+  "duration": 34.714,
+  "repeat_seconds": 35,
+  "language": "en",
+  "words": [
+    {
+      "start": 6.5840000000000005,
+      "end": 6.904,
+      "text": "Mode.",
+      "speaker": null
+    },
+    {
+      "start": 7.224,
+      "end": 7.5440000000000005,
+      "text": "Put",
+      "speaker": null
+    },
+    {
+      "start": 7.5440000000000005,
+      "end": 7.704000000000001,
+      "text": "the",
+      "speaker": null
+    },
+    {
+      "start": 7.704000000000001,
+      "end": 8.184000000000001,
+      "text": "flower",
+      "speaker": null
+    },
+    {
+      "start": 8.184000000000001,
+      "end": 8.264,
+      "text": "in",
+      "speaker": null
+    },
+    {
+      "start": 8.904,
+      "end": 8.984,
+      "text": "I",
+      "speaker": null
+    },
+    {
+      "start": 9.064,
+      "end": 9.224,
+      "text": "know,",
+      "speaker": null
+    },
+    {
+      "start": 9.304,
+      "end": 9.544,
+      "text": "I'm",
+      "speaker": null
+    },
+    {
+      "start": 9.544,
+      "end": 9.624,
+      "text": "just",
+      "speaker": null
+    },
+    {
+      "start": 9.704,
+      "end": 10.024000000000001,
+      "text": "awful,",
+      "speaker": null
+    },
+    {
+      "start": 10.104,
+      "end": 10.344000000000001,
+      "text": "Jim.",
+      "speaker": null
+    },
+    {
+      "start": 10.424,
+      "end": 10.504000000000001,
+      "text": "I",
+      "speaker": null
+    },
+    {
+      "start": 10.504000000000001,
+      "end": 10.664000000000001,
+      "text": "was",
+      "speaker": null
+    },
+    {
+      "start": 10.664000000000001,
+      "end": 10.824000000000002,
+      "text": "so",
+      "speaker": null
+    },
+    {
+      "start": 10.824000000000002,
+      "end": 11.144,
+      "text": "scared",
+      "speaker": null
+    },
+    {
+      "start": 11.992,
+      "end": 12.152000000000001,
+      "text": "In",
+      "speaker": null
+    },
+    {
+      "start": 12.152000000000001,
+      "end": 12.472000000000001,
+      "text": "fact,",
+      "speaker": null
+    },
+    {
+      "start": 12.552000000000001,
+      "end": 12.712000000000002,
+      "text": "he",
+      "speaker": null
+    },
+    {
+      "start": 12.712000000000002,
+      "end": 12.872,
+      "text": "is",
+      "speaker": null
+    },
+    {
+      "start": 12.872,
+      "end": 13.112,
+      "text": "quite",
+      "speaker": null
+    },
+    {
+      "start": 13.112,
+      "end": 13.432,
+      "text": "severe",
+      "speaker": null
+    },
+    {
+      "start": 13.432,
+      "end": 13.592,
+      "text": "on",
+      "speaker": null
+    },
+    {
+      "start": 14.856,
+      "end": 15.176,
+      "text": "Next",
+      "speaker": null
+    },
+    {
+      "start": 15.256,
+      "end": 15.496,
+      "text": "take",
+      "speaker": null
+    },
+    {
+      "start": 15.496,
+      "end": 15.736,
+      "text": "either",
+      "speaker": null
+    },
+    {
+      "start": 15.736,
+      "end": 15.896,
+      "text": "a",
+      "speaker": null
+    },
+    {
+      "start": 15.896,
+      "end": 16.136,
+      "text": "large",
+      "speaker": null
+    },
+    {
+      "start": 16.136,
+      "end": 16.776,
+      "text": "tablespoon",
+      "speaker": null
+    },
+    {
+      "start": 16.776,
+      "end": 16.856,
+      "text": "of",
+      "speaker": null
+    },
+    {
+      "start": 18.023999999999997,
+      "end": 18.424,
+      "text": "Only,",
+      "speaker": null
+    },
+    {
+      "start": 18.503999999999998,
+      "end": 19.224,
+      "text": "unfortunately,",
+      "speaker": null
+    },
+    {
+      "start": 19.384,
+      "end": 19.624,
+      "text": "he's",
+      "speaker": null
+    },
+    {
+      "start": 20.856,
+      "end": 20.936,
+      "text": "I",
+      "speaker": null
+    },
+    {
+      "start": 21.016000000000002,
+      "end": 21.176000000000002,
+      "text": "never",
+      "speaker": null
+    },
+    {
+      "start": 21.256,
+      "end": 21.336000000000002,
+      "text": "know",
+      "speaker": null
+    },
+    {
+      "start": 21.416,
+      "end": 21.576,
+      "text": "you",
+      "speaker": null
+    },
+    {
+      "start": 21.576,
+      "end": 21.736,
+      "text": "were",
+      "speaker": null
+    },
+    {
+      "start": 21.736,
+      "end": 21.896,
+      "text": "so",
+      "speaker": null
+    },
+    {
+      "start": 21.896,
+      "end": 22.216,
+      "text": "brave,",
+      "speaker": null
+    },
+    {
+      "start": 22.376,
+      "end": 22.696,
+      "text": "Jim.",
+      "speaker": null
+    },
+    {
+      "start": 23.72,
+      "end": 23.8,
+      "text": "look",
+      "speaker": null
+    },
+    {
+      "start": 23.96,
+      "end": 24.12,
+      "text": "at",
+      "speaker": null
+    },
+    {
+      "start": 24.12,
+      "end": 24.36,
+      "text": "it",
+      "speaker": null
+    },
+    {
+      "start": 24.36,
+      "end": 24.68,
+      "text": "from",
+      "speaker": null
+    },
+    {
+      "start": 24.68,
+      "end": 25.0,
+      "text": "time",
+      "speaker": null
+    },
+    {
+      "start": 25.0,
+      "end": 25.32,
+      "text": "to",
+      "speaker": null
+    },
+    {
+      "start": 25.32,
+      "end": 25.64,
+      "text": "time.",
+      "speaker": null
+    },
+    {
+      "start": 26.04,
+      "end": 26.2,
+      "text": "A",
+      "speaker": null
+    },
+    {
+      "start": 26.2,
+      "end": 26.52,
+      "text": "faint",
+      "speaker": null
+    },
+    {
+      "start": 26.68,
+      "end": 27.16,
+      "text": "fetid",
+      "speaker": null
+    },
+    {
+      "start": 27.240000000000002,
+      "end": 27.64,
+      "text": "smell",
+      "speaker": null
+    },
+    {
+      "start": 27.64,
+      "end": 27.8,
+      "text": "came",
+      "speaker": null
+    },
+    {
+      "start": 27.8,
+      "end": 28.04,
+      "text": "from",
+      "speaker": null
+    },
+    {
+      "start": 28.04,
+      "end": 28.2,
+      "text": "him",
+      "speaker": null
+    },
+    {
+      "start": 28.28,
+      "end": 28.6,
+      "text": "and",
+      "speaker": null
+    },
+    {
+      "start": 29.080000000000002,
+      "end": 29.4,
+      "text": "mister",
+      "speaker": null
+    },
+    {
+      "start": 29.48,
+      "end": 30.2,
+      "text": "Quilter",
+      "speaker": null
+    },
+    {
+      "start": 30.2,
+      "end": 30.36,
+      "text": "has",
+      "speaker": null
+    },
+    {
+      "start": 30.36,
+      "end": 30.76,
+      "text": "missed",
+      "speaker": null
+    },
+    {
+      "start": 30.76,
+      "end": 31.0,
+      "text": "his",
+      "speaker": null
+    },
+    {
+      "start": 31.0,
+      "end": 31.64,
+      "text": "chance.",
+      "speaker": null
+    },
+    {
+      "start": 31.880000000000003,
+      "end": 32.120000000000005,
+      "text": "Then",
+      "speaker": null
+    },
+    {
+      "start": 32.2,
+      "end": 32.68,
+      "text": "placed",
+      "speaker": null
+    },
+    {
+      "start": 32.68,
+      "end": 32.92,
+      "text": "the",
+      "speaker": null
+    },
+    {
+      "start": 32.92,
+      "end": 33.16,
+      "text": "pan",
+      "speaker": null
+    },
+    {
+      "start": 33.16,
+      "end": 33.32,
+      "text": "on",
+      "speaker": null
+    },
+    {
+      "start": 33.32,
+      "end": 33.480000000000004,
+      "text": "a",
+      "speaker": null
+    },
+    {
+      "start": 33.480000000000004,
+      "end": 33.8,
+      "text": "strong",
+      "speaker": null
+    }
+  ],
+  "vad": [
+    {
+      "start": 0.43596875,
+      "end": 1.1953437500000001
+    },
+    {
+      "start": 1.78596875,
+      "end": 2.9672187500000002
+    },
+    {
+      "start": 3.37221875,
+      "end": 5.684093750000001
+    },
+    {
+      "start": 6.46034375,
+      "end": 6.966593750000001
+    },
+    {
+      "start": 7.35471875,
+      "end": 8.50221875
+    },
+    {
+      "start": 9.025343750000001,
+      "end": 11.25284375
+    },
+    {
+      "start": 12.012218750000002,
+      "end": 14.15534375
+    },
+    {
+      "start": 14.931593750000001,
+      "end": 17.05784375
+    },
+    {
+      "start": 17.98596875,
+      "end": 19.96034375
+    },
+    {
+      "start": 20.65221875,
+      "end": 22.69409375
+    },
+    {
+      "start": 23.65596875,
+      "end": 25.613468750000003
+    },
+    {
+      "start": 26.28846875,
+      "end": 28.48221875
+    },
+    {
+      "start": 29.258468750000002,
+      "end": 31.43534375
+    },
+    {
+      "start": 32.025968750000004,
+      "end": 34.37159375
+    }
+  ],
+  "diarization_source": "1c8406ec9d5df3edaa35a36cce2c801a4f865c3f39d05af0f462bf8feb519ad3.json",
+  "turns": [
+    {
+      "start": 0.43596875,
+      "end": 1.1953437500000001,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 1.78596875,
+      "end": 2.9672187500000002,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 3.37221875,
+      "end": 5.684093750000001,
+      "speaker": "SPEAKER_00"
+    },
+    {
+      "start": 6.46034375,
+      "end": 6.966593750000001,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 7.35471875,
+      "end": 8.50221875,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 9.025343750000001,
+      "end": 11.25284375,
+      "speaker": "SPEAKER_00"
+    },
+    {
+      "start": 12.012218750000002,
+      "end": 14.15534375,
+      "speaker": "SPEAKER_01"
+    },
+    {
+      "start": 14.931593750000001,
+      "end": 14.94846875,
+      "speaker": "SPEAKER_01"
+    },
+    {
+      "start": 14.94846875,
+      "end": 17.05784375,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 17.98596875,
+      "end": 19.96034375,
+      "speaker": "SPEAKER_01"
+    },
+    {
+      "start": 20.65221875,
+      "end": 22.69409375,
+      "speaker": "SPEAKER_00"
+    },
+    {
+      "start": 23.65596875,
+      "end": 25.613468750000003,
+      "speaker": "SPEAKER_02"
+    },
+    {
+      "start": 26.28846875,
+      "end": 28.48221875,
+      "speaker": "SPEAKER_00"
+    },
+    {
+      "start": 29.258468750000002,
+      "end": 31.43534375,
+      "speaker": "SPEAKER_01"
+    },
+    {
+      "start": 32.025968750000004,
+      "end": 34.37159375,
+      "speaker": "SPEAKER_02"
+    }
+  ]
+}

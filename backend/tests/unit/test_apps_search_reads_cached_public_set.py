@@ -27,6 +27,8 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from database.cache_manager import InMemoryCacheManager  # noqa: E402
+from database.apps_catalog_cache import PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY as CATALOG_KEY  # noqa: E402
 from routers import apps as apps_mod  # noqa: E402
 
 UID = 'uid-apps-search'
@@ -96,12 +98,13 @@ def env(monkeypatch):
     firestore = _FakeFirestore(docs)
     cache: dict[str, object] = {}
 
+    memory = InMemoryCacheManager()
+
     monkeypatch.setattr(apps_db, 'db', firestore)
-    # raising=False so the control run against the pre-fix source still executes and fails on the
-    # behavioural assertion (a Firestore stream per request) rather than erroring at setup.
-    monkeypatch.setattr(apps_db, 'get_generic_cache', lambda key: cache.get(key), raising=False)
+    monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: cache.get(CATALOG_KEY))
     monkeypatch.setattr(
-        apps_db, 'set_generic_cache', lambda key, data, ttl=None: cache.__setitem__(key, data), raising=False
+        apps_db, 'set_public_approved_apps_cache', lambda data, ttl=None: cache.__setitem__(CATALOG_KEY, data)
     )
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: {})
@@ -116,6 +119,7 @@ def env(monkeypatch):
 
     Env.firestore = firestore
     Env.cache = cache
+    Env.memory = memory
     Env.docs = docs
     return Env
 
@@ -127,7 +131,7 @@ def test_search_populates_the_shared_cache_on_a_cold_read(env):
     assert [a['id'] for a in response.json()['data']] == ['a1']
     assert env.firestore.collection_obj.streams == 1
 
-    cached = env.cache[apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY]
+    cached = env.cache[CATALOG_KEY]
     assert [a['id'] for a in cached] == ['a1', 'a2', 'a3']
     # Cached as reduced records, matching the marketplace list path.
     assert 'chat_prompt' not in cached[0]
@@ -185,6 +189,29 @@ def test_default_browse_and_filters_are_served_from_the_cache(env):
     assert no_cap.json()['data'] == []
 
     assert env.firestore.collection_obj.streams == 0
+
+
+def test_redis_warm_cache_serves_a_fresh_process_without_streaming(env):
+    """Another instance (empty process cache) reads the compressed Redis copy, not Firestore."""
+    assert env.client.get('/v2/apps/search', params={'q': 'grok', 'limit': 100}).status_code == 200
+    env.memory.clear()
+    env.firestore.collection_obj.streams = 0
+
+    response = env.client.get('/v2/apps/search', params={'q': 'calendar', 'limit': 100})
+
+    assert [a['id'] for a in response.json()['data']] == ['a3']
+    assert env.firestore.collection_obj.streams == 0
+
+
+def test_search_annotations_never_leak_into_the_shared_catalog(env):
+    """The router writes per-user fields (enabled, installs, ratings) onto the records it is handed."""
+    env.client.get('/v2/apps/search', params={'limit': 100})
+
+    shared = apps_db.get_public_approved_apps_cached_db()
+
+    assert [a['id'] for a in shared] == ['a1', 'a2', 'a3']
+    for record in shared:
+        assert not {'enabled', 'installs', 'rating_avg', 'rating_count'} & set(record)
 
 
 def test_my_apps_still_reads_firestore(env):

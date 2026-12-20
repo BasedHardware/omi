@@ -1,0 +1,135 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/task_interventions/intervention_5ba10a74401d54ffc5ca1f34dd448be5": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attribution_chain_id": {
+            "stringValue": "attr_e62e9418fecb40e53491ccf4f9625fef"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "dedupe-1"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-01T12:20:00Z"
+          },
+          "intervention_id": {
+            "stringValue": "intervention_5ba10a74401d54ffc5ca1f34dd448be5"
+          },
+          "subject_id": {
+            "stringValue": "task-1"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "surface": {
+            "stringValue": "suggested"
+          }
+        }
+      }
+    },
+    "id_seed": 38032,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-outcome-matching-chain",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "outcome-attribution"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "attribution_chain_id": "attr_e62e9418fecb40e53491ccf4f9625fef",
+      "occurred_at": "2026-12-01T12:00:00Z",
+      "outcome_code": "task_completed",
+      "outcome_id": "outcome_654169c6da65bcf21aa9179d08ec9d5e",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/task_outcomes/outcome_654169c6da65bcf21aa9179d08ec9d5e": {
+        "fields": {
+          "_request_hash": {
+            "stringValue": "06d95fb0f84a1536ada1dbc5b2d33f5c84daad81994d6a8647452d8f99f7b5ea"
+          },
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attribution_chain_id": {
+            "stringValue": "attr_e62e9418fecb40e53491ccf4f9625fef"
+          },
+          "occurred_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "outcome_code": {
+            "stringValue": "task_completed"
+          },
+          "outcome_id": {
+            "stringValue": "outcome_654169c6da65bcf21aa9179d08ec9d5e"
+          },
+          "subject_id": {
+            "stringValue": "task-1"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "attribution_chain_id": "attr_e62e9418fecb40e53491ccf4f9625fef",
+      "outcome_code": "task_completed",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/outcomes",
+    "query": []
+  }
+}

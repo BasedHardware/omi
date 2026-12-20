@@ -30,10 +30,6 @@ os.environ.setdefault(
 
 import database.action_items as action_items_db
 import database.vector_db as vector_db
-from config.action_item_identity import (
-    ACTION_ITEM_IDENTITY_PRESERVE_ENV,
-    action_item_identity_preserve_enabled,
-)
 from utils import task_sync
 from utils.conversations import action_item_identity, process_conversation, smart_merge
 from utils.conversations.action_item_identity import identity_key, plan_replacement
@@ -314,7 +310,6 @@ def _warm():
 
 @pytest.fixture
 def world(monkeypatch):
-    monkeypatch.delenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raising=False)
     return World(monkeypatch)
 
 
@@ -490,30 +485,7 @@ def test_smart_merge_survivor_refresh_does_not_resend_exported_tasks(world, monk
     assert {k: v for k, v in world.ids('survivor').items() if k != NOTES} == exported_ids
 
 
-# --------------------------------------------------------------------------- kill switch
-
-
-@pytest.mark.parametrize('raw', ['false', 'off', '0', ' OFF ', 'of', 'flase', 'disable'])
-def test_flag_off_recreates_every_task_under_fresh_ids_exactly_as_before(world, monkeypatch, raw):
-    monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raw)
-    world.process('conv-1', [_item(BUDGET, DUE)])
-    first_id = world.ids()[BUDGET]
-    world.process('conv-1', [_item(BUDGET, DUE)])
-
-    assert world.ids()[BUDGET] != first_id
-    assert world.external == [BUDGET, BUDGET]  # today's duplicate, reproduced under the kill switch
-    assert world.creates == [{}, {}]  # never passes document_ids
-    # The replaced row's reminder is cancelled and the new id scheduled, as before.
-    assert [kind for kind, _ in world.reminders] == ['schedule', 'reconcile', 'schedule']
-
-
-@pytest.mark.parametrize('raw, enabled', [(None, True), ('', True), ('  ', True), ('true', True), ('ON', True)])
-def test_flag_parse_defaults_on(monkeypatch, raw, enabled):
-    if raw is None:
-        monkeypatch.delenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raising=False)
-    else:
-        monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raw)
-    assert action_item_identity_preserve_enabled() is enabled
+# --------------------------------------------------------------------------- first processing
 
 
 def _scrub(value):
@@ -527,31 +499,20 @@ def _scrub(value):
     return value
 
 
-def _first_processing_trace(monkeypatch, flag: Optional[str]):
+def _first_processing_trace(monkeypatch):
     world = World(monkeypatch)
-    if flag is None:
-        monkeypatch.delenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raising=False)
-    else:
-        monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, flag)
     world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE), _item(BUDGET)])
     return _scrub((world.events, world.reminders, world.external, world.creates, world.store.docs, world.store.events))
 
 
 def test_first_processing_is_identical_with_the_flag_on_and_off(monkeypatch):
-    on = _first_processing_trace(monkeypatch, None)
-    off = _first_processing_trace(monkeypatch, 'false')
-
-    assert on == off
-    events = on[0]
+    trace = _first_processing_trace(monkeypatch)
+    events = trace[0]
     assert [event[0] for event in events].index('deliver_queued') < [event[0] for event in events].index('vectors')
 
 
-def _process_and_reprocess_trace(monkeypatch, flag: Optional[str]):
+def _process_and_reprocess_trace(monkeypatch):
     world = World(monkeypatch)
-    if flag is None:
-        monkeypatch.delenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raising=False)
-    else:
-        monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, flag)
     world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE)])
     world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE), _item(NOTES)])
     trace = (world.events, world.reminders, world.external, world.creates, world.store.docs, world.store.events)
@@ -559,16 +520,23 @@ def _process_and_reprocess_trace(monkeypatch, flag: Optional[str]):
 
 
 def test_a_planner_error_falls_back_to_the_kill_switch_plan_and_still_writes_the_tasks(monkeypatch, caplog):
-    _, off = _process_and_reprocess_trace(monkeypatch, 'false')
+    original_plan = action_item_identity._plan
+
+    def recreate(conversation_id, items, prior_rows, trigger=None):
+        return action_item_identity._unchanged(list(items))
+
+    monkeypatch.setattr(action_item_identity, '_plan', recreate)
+    _, off = _process_and_reprocess_trace(monkeypatch)
+    monkeypatch.setattr(action_item_identity, '_plan', original_plan)
 
     def broken(description):
         raise RuntimeError('synthetic planner defect')
 
     monkeypatch.setattr(action_item_identity, 'identity_key', broken)
     with caplog.at_level(logging.INFO, logger=action_item_identity.__name__):
-        world, failed = _process_and_reprocess_trace(monkeypatch, None)
+        world, failed = _process_and_reprocess_trace(monkeypatch)
 
-    # First processing and the reprocess both match the flag-off writer call for call.
+    # First processing and the reprocess both match a fresh-id replace call for call.
     assert failed == off
     assert sorted(data['description'] for data in world.store.tasks('conv-1').values()) == sorted(
         [BUDGET, VENUE, NOTES]
@@ -680,9 +648,6 @@ def test_late_planner_error_has_flag_off_fields_and_does_not_mutate_inputs(monke
     items = [{'description': BUDGET, 'due_at': DUE, 'provenance': [{'source': 'synthetic'}]}]
     prior = [_row('cloud', BUDGET, exported=True, export_platform='asana')]
     snapshot = deepcopy((items, prior))
-    monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, 'false')
-    off = plan_replacement('c', items, prior)
-    monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, 'true')
     calls = []
     monkeypatch.setattr(action_item_identity, 'record_fallback', lambda **kw: calls.append(kw))
 
@@ -692,7 +657,7 @@ def test_late_planner_error_has_flag_off_fields_and_does_not_mutate_inputs(monke
 
     monkeypatch.setattr(action_item_identity, '_emit', fail_after_matching)
     failed = plan_replacement('c', items, prior)
-    assert failed == off and (items, prior) == snapshot
+    assert failed == action_item_identity._unchanged(items) and (items, prior) == snapshot
     assert failed.create_kwargs() == {} and failed.reused_ids == frozenset()
     assert failed.deliverable(items) == items
     assert calls == [
@@ -905,19 +870,6 @@ def test_create_action_items_batch_reserves_given_ids_and_mints_the_rest(world):
     assert world.store.tasks()['kept-id']['description'] == 'a'
 
 
-def test_flag_is_evaluated_for_each_replacement(world, monkeypatch):
-    world.process('conv-1', [_item(BUDGET)])
-    original = world.ids()[BUDGET]
-    monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, 'false')
-    world.process('conv-1', [_item(BUDGET)])
-    replacement = world.ids()[BUDGET]
-    assert replacement != original
-    monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, 'true')
-    world.process('conv-1', [_item(BUDGET)])
-    assert world.ids()[BUDGET] == replacement
-    assert world.external == [BUDGET, BUDGET]
-
-
 def test_duplicate_pairing_reserves_due_matches_before_exported_fallback():
     prior = [
         _row('exported', 'Call mom', exported=True, due_at=DUE),
@@ -971,16 +923,14 @@ def test_telemetry_is_bounded_and_carries_no_ids_or_text(monkeypatch, caplog):
             return SimpleNamespace(inc=lambda amount=1: counted.__setitem__(outcome, counted.get(outcome, 0) + amount))
 
     monkeypatch.setattr(action_item_identity, 'OMI_ACTION_ITEM_IDENTITY_TOTAL', _Counter())
-    monkeypatch.delenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, raising=False)
     prior = [_row('secret-id-1', 'Call mom', exported=True), _row('secret-id-2', 'Pay rent')]
     with caplog.at_level(logging.INFO, logger=action_item_identity.__name__):
         plan_replacement(
             'c', [{'description': 'Call mom'}, {'description': 'Pay rent'}, {'description': 'Buy milk'}], prior
         )
-        monkeypatch.setenv(ACTION_ITEM_IDENTITY_PRESERVE_ENV, 'off')
         plan_replacement('c', [{'description': 'Call mom'}], prior)
 
-    assert counted == {'skipped_already_exported': 1, 'reused_identity': 1, 'new': 1, 'disabled': 1}
+    assert counted == {'skipped_already_exported': 2, 'reused_identity': 1, 'new': 1}
     assert set(counted) <= set(action_item_identity.OUTCOMES)
     text = caplog.text
     assert 'event=action_item_identity' in text

@@ -4,7 +4,7 @@
 
 [[scenario]]
 scenario = "batch_unit_end_to_end"
-budget_reads = 455
+budget_reads = 465
 unit = "batch_unit"
 owner = "fsreads-lead"
 review_by = "2026-12-11"
@@ -36,11 +36,11 @@ notes = "pending_work.pending_work (GET /v1/pending-work), Home step projection 
 
 [[scenario]]
 scenario = "sync_upload_accept"
-budget_reads = 45
+budget_reads = 46
 unit = "accepted_upload"
 owner = "firestore-cost-owner"
 review_by = "2026-12-11"
-notes = "routers.sync.sync_local_files_v2 (POST /v2/sync-local-files) through durable one-unit batch acceptance: 37 document reads including 16 from batch privacy; ceil(37 * 1.20) = 45. Uses the real auth dependency with synthetic token verification, local archive storage, and in-memory Redis and artifact storage."
+notes = "routers.sync.sync_local_files_v2 (POST /v2/sync-local-files) through durable one-unit batch acceptance: 46 document reads including 23 from batch privacy and 8 live deletion marker reads within that caller. Pin the measured total with no extra headroom. Uses the real auth dependency with synthetic token verification, local archive storage, and in-memory Redis and artifact storage."
 
 [[scenario]]
 scenario = "sync_job_status_poll"
@@ -52,9 +52,9 @@ notes = "routers.sync.get_sync_job_status (GET /v2/sync-local-files/{job_id}): q
 
 [[scenario]]
 scenario = "sync_request_privacy"
-budget_reads = 45
+budget_reads = 46
 unit = "successful_batch_upload"
 owner = "firestore-cost-owner"
 review_by = "2026-12-11"
-notes = "Same successful routers.sync.sync_local_files_v2 request as sync_upload_accept: 37 total reads, ceil(37 * 1.20) = 45. Pin the measured 16 reads from database.batch_pipeline_privacy:read with no caller headroom. Uses a valid privacy token and both bpp_generation_memo and bpp_owner_memo_enforce at 100%; SCA-3610's 20 to 28 was a production mean across successful requests."
-caller_budget_reads = {"database.batch_pipeline_privacy:read" = 16}
+notes = "Same successful routers.sync.sync_local_files_v2 request as sync_upload_accept: 46 total reads. Pin the measured 23 reads from database.batch_pipeline_privacy:read with no caller headroom. The deletion marker is read live before a privacy memo may allow a write, including for legacy writers that leave the memo token unchanged. Uses a valid privacy token and both bpp_generation_memo and bpp_owner_memo_enforce at 100%."
+caller_budget_reads = {"database.batch_pipeline_privacy:read" = 23}

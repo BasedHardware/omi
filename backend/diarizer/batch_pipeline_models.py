@@ -12,7 +12,10 @@ from typing import TypeGuard
 import math
 import wave
 from typing import Any, Callable
+from collections.abc import Sequence
+import logging
 import numpy as np
+from prometheus_client import Counter
 
 try:
     import torch  # type: ignore[reportMissingImports]  # Optional GPU runtime dependency, absent in backend venv
@@ -29,11 +32,13 @@ from config.batch_pipeline_providers import provider_config
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from utils.batch_pipeline.word_validation import validate_words
 from diarizer import asr_spend
+from diarizer import batch_pipeline_phrase_boost as phrase_boost
 from diarizer.batch_pipeline import (
     PipelineWorker,
     SAMPLE_RATE,
     bounded_window_words,
     crop_model_vad_spans,
+    is_fatal_cuda_error,
     padded_retry_fits,
     padded_retry_seconds,
 )
@@ -47,13 +52,33 @@ from diarizer.batch_pipeline_flight import (
 )
 from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, mask_pcm, read_context
 from utils.batch_pipeline import leaf_timings
+from utils.batch_pipeline.compute_client import set_vocabulary_sink
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
 
 # NeMo label-looping CUDA graph modes; both replay the eager algorithm exactly.
 # "no_graphs" is NeMo's stateful test path and never a production mode.
 _GRAPH_MODES = frozenset({'full_graph', 'no_while_loops'})
 
+# Kernel fast path (SCA-5987): size the TDT label-looping graph state once for
+# the largest primary ASR call. 900 projected steps (80 ms each, 72 s) cover a
+# 30 s window with 2 s context on each side and short padded retries; a longer
+# call still grows the graph exactly as stock NeMo does. Dev-L4 replay: 19
+# post-warmup recaptures became 0, same words on 244/244 units.
+TDT_RESERVED_STEPS = 900
 
-def pin_parakeet_decoding(model, *, cuda_graphs):
+TDT_GRAPH_CAPTURES = Counter(
+    'omi_batch_asr_tdt_graph_captures_total',
+    'TDT CUDA graph captures under the kernel fast path: reserved is the one startup-shaped capture per '
+    'process (again after a phrase-boost reallocation), grown is a call larger than the reservation',
+    ['shape'],
+    registry=None,
+)
+COLLECTORS = (TDT_GRAPH_CAPTURES,)
+
+
+def pin_parakeet_decoding(model, *, cuda_graphs, phrase_boosting=False):
     """Persist the chosen decoding mode across NeMo's first timestamp initialization.
 
     A one-shot toggle is insufficient: transcribe(timestamps=True) rebuilds
@@ -61,6 +86,10 @@ def pin_parakeet_decoding(model, *, cuda_graphs):
     run batched label-looping greedy TDT (arXiv 2406.06220); graphs only remove
     per-step kernel launches. NeMo recaptures only when a call exceeds the
     captured batch or frame count, so varying window counts replay one graph.
+
+    phrase_boosting builds this one decoder with per-stream biasing. It replaces
+    the plain decoder, never sits beside it: two graph computers on one model
+    fail replay with an illegal memory access (NeMo 2.7.1).
     """
     config = deepcopy(model.cfg.decoding)
     # Some checkpoints use a structured DictConfig with initially absent fields.
@@ -75,6 +104,9 @@ def pin_parakeet_decoding(model, *, cuda_graphs):
         config.strategy = 'greedy_batch'
         config.compute_timestamps = True
         config.greedy.use_cuda_graph_decoder = cuda_graphs
+        # NeMo 2.7.1's greedy config defaults this to False. Always set it: a
+        # plain re-pin copies the live config, which may hold a boosted pin.
+        config.greedy.enable_per_stream_biasing = phrase_boosting
     model.change_decoding_strategy(config, verbose=False)
     if not cuda_graphs:
         model.decoding.decoding.disable_cuda_graphs()
@@ -95,17 +127,78 @@ def assert_decoding_mode(model, cuda_graphs):
         raise RuntimeError('worker CUDA graph policy violated; restart required')
 
 
+def reserve_tdt_graph(model, *, rows: int, steps: int = TDT_RESERVED_STEPS) -> bool:
+    """Capture the TDT graph state at least ``rows`` x ``steps`` instead of each call's own shape.
+
+    NeMo 2.7.1 re-captures whenever a call has more rows or projected time steps
+    than the captured state, so a fresh worker recaptured 19 times as window
+    counts and lengths grew. This keeps real lengths (rows past the batch get
+    length 0) and dynamic encoder shapes; only the persistent decoder buffers
+    are sized up, which the dev-L4 replay measured at no peak-memory increase.
+    Install after pinning (and after phrase boosting reserves its multi-model),
+    before the first transcription. An unknown decoder layout keeps stock capture.
+    """
+    try:
+        computer = model.decoding.decoding.decoding_computer
+        original = computer._graph_reinitialize
+    except AttributeError:
+        logger.warning('event=batch_asr_tdt_reserve outcome=disabled reason=unsupported')
+        return False
+    if not callable(original):
+        logger.warning('event=batch_asr_tdt_reserve outcome=disabled reason=unsupported')
+        return False
+
+    def reserved(encoder_output_projected, *args, **kwargs):
+        batch, time, dim = encoder_output_projected.shape
+        grown = batch > rows or time > steps
+        TDT_GRAPH_CAPTURES.labels(shape='grown' if grown else 'reserved').inc()
+        if batch < rows or time < steps:
+            # Contents are never read: NeMo copies each call's encoder output in.
+            encoder_output_projected = encoder_output_projected.new_zeros(max(batch, rows), max(time, steps), dim)
+        return original(encoder_output_projected, *args, **kwargs)
+
+    # Through the phrase-boost proxy this lands on the real computer, whose own
+    # cuda_graphs_impl calls it.
+    computer._graph_reinitialize = reserved
+    logger.info('event=batch_asr_tdt_reserve outcome=enabled rows=%d steps=%d', rows, steps)
+    return True
+
+
 class ParakeetWords:
-    def __init__(self, model, *, cuda_graphs=None):
+    def __init__(self, model, *, cuda_graphs=None, boost=None, ids_tensor=None):
         self.model = model
         # None skips the assertion (unpinned fakes); a bool is the pinned mode.
         self.cuda_graphs = cuda_graphs
+        # (PhraseBoost, BiasingIdsProxy) from phrase_boost.install, or None: plain decoding.
+        self.boost = boost
+        self._ids_tensor = ids_tensor or self._device_ids
+        # Fed by the compute client's authorize responses; None without phrase boosting.
+        self.vocabularies = phrase_boost.OwnerVocabularies(self.prepare_vocabulary) if boost is not None else None
 
-    def transcribe_batch(self, samples):
+    def vocabulary_of(self, owner_id: str) -> phrase_boost.Vocabulary | None:
+        """The owner's latest vocabulary from /authorize-compute; None without phrase boosting."""
+        return self.vocabularies.of(owner_id) if self.vocabularies is not None else None
+
+    def prepare_vocabulary(self, vocabulary: phrase_boost.Vocabulary | None) -> bool:
+        """Build one owner's boosting tree off the GPU thread; a no-op without phrase boosting."""
+        return self.boost is not None and self.boost[0].prepare(vocabulary)
+
+    def transcribe_batch(
+        self, samples, biasing: Sequence[phrase_boost.Vocabulary | None] | None = None, *, before_launch=None
+    ):
+        """biasing: one vocabulary (or None) per sample. Ignored without phrase boosting.
+
+        before_launch (SCA-5987 PR B) runs after spend setup and boost binding, as the last
+        statement before the model call; it raises to refuse the launch with no spend record.
+        """
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
+        ids = self._biasing_ids(samples, biasing)
+        bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
-        with asr_spend.measure(torch, self.model, len(samples)) as outcomes:
+        with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
+            if before_launch is not None:
+                before_launch()
             hypotheses = self.model.transcribe(
                 samples,
                 batch_size=len(samples),
@@ -126,6 +219,24 @@ class ParakeetWords:
         if outcomes is not None:
             outcomes.extend('words' if words else 'empty' for words in result)
         return result
+
+    def _device_ids(self, ids):
+        if torch is None:
+            raise RuntimeError('phrase boosting requires the torch runtime')
+        return torch.tensor(ids, dtype=torch.long, device=self.model.device)
+
+    def _biasing_ids(self, samples, biasing):
+        """With phrase boosting, a fresh row-aligned id vector on every call (-1 rows unboosted)."""
+        if self.boost is None:
+            return None
+        boost, proxy = self.boost
+        if self.model.decoding.decoding.decoding_computer is not proxy:
+            # A decoding rebuild dropped the proxy and the reserved multi-model.
+            raise RuntimeError(phrase_boost.POLICY_VIOLATED)
+        if biasing is not None and len(biasing) != len(samples):
+            logger.warning('event=batch_asr_phrase_boost_cardinality samples=%d biasing=%d', len(samples), len(biasing))
+            biasing = None
+        return self._ids_tensor(boost.ids(biasing if biasing is not None else [None] * len(samples)))
 
     def recover_empty(self, samples, max_padded_seconds, *, before_dispatch=None, after_dispatch=None):
         """One full-capture, single-item retry with synthetic silence at both edges.
@@ -233,7 +344,8 @@ class StagedAudio:
         self._streams[id(item)] = (item, capture_stream(item, context))
         self._languages[id(item)] = (
             item,
-            stt_language(
+            getattr(item, 'session_language', None)
+            or stt_language(
                 context,
                 duration_seconds=item.duration_seconds,
                 expected_owner_id=item.owner_id,
@@ -373,6 +485,32 @@ def decode_pcm16_wav(body, overlap_samples=()):
     return np.frombuffer(raw, dtype='<i2').astype(np.float32) / 32768
 
 
+def arm_parakeet_decoding(model, config):
+    """Pin decoding; with phrase boosting, reserve and proxy its multi-model before any graph capture.
+
+    Boosting fails open: if the biasing decoder cannot be armed, re-pin the plain
+    decoder (nothing has been captured yet) and serve unboosted.
+    """
+    if config.parakeet_phrase_boosting:
+        try:
+            pin_parakeet_decoding(model, cuda_graphs=config.asr_cuda_graphs, phrase_boosting=True)
+            return phrase_boost.install(model, cuda_graphs=config.asr_cuda_graphs)
+        except Exception as exc:
+            if is_fatal_cuda_error(exc):
+                raise  # A poisoned CUDA context is never served; the chain quarantines it.
+            logger.error('event=batch_asr_phrase_boost_unavailable exception_type=%s', type(exc).__name__)
+            record_fallback(
+                component='stt_prerecorded',
+                from_mode='parakeet_phrase_boost',
+                to_mode='parakeet_unboosted',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+    pin_parakeet_decoding(model, cuda_graphs=config.asr_cuda_graphs)
+    return None
+
+
 def create_local_worker(
     *,
     fetch_audio,
@@ -394,15 +532,21 @@ def create_local_worker(
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('local model chain requires the dedicated batch GPU pool')
-    pin_parakeet_decoding(parakeet_model, cuda_graphs=config.asr_cuda_graphs)
-    words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs)
+    boost = arm_parakeet_decoding(parakeet_model, config)
+    if config.kernel_fastpath and config.asr_cuda_graphs:
+        # After phrase boosting reserved its multi-model, before any capture.
+        reserve_tdt_graph(parakeet_model, rows=config.batch_size)
+    words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs, boost=boost)
+    # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
+    # off, the client sends no header and the server reads nothing.
+    set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
     flight = (
         FlightPyannote.create(pyannote_model, vad_model, budget_seconds=config.flight_batch_seconds)
         if config.flight_batching
         else None
     )
     if flight is None and config.shared_embedding_trunk:
-        install_shared_trunk(pyannote_model)
+        install_shared_trunk(pyannote_model, fastpath=config.kernel_fastpath)
     # Flight batching shares segmentation its own way; the serial chain hands
     # VAD's raw scores to full-unit diarization instead of a second forward.
     reuse = (

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "dataset_sha256": "9a3e152eb968ef81690737932a96078c1410ee38e2438839599c481044da5652",
+  "counts": {
+    "days": 10,
+    "conversations": 40,
+    "segments": 415,
+    "keep": 141,
+    "keep_critical": 53,
+    "must_not_keep": 130,
+    "action_items": 58
+  },
+  "provenance": "invented scripted days; gold written by the day author, then a blind second pass (labels/)",
+  "second_pass": {
+    "days": 10,
+    "keep_agreement": 0.8357,
+    "second_keep_conflicts": 0,
+    "second_only_keep": 2,
+    "action_item_agreement": 0.9483,
+    "counts": {
+      "author_keep": 140,
+      "author_keep_found": 117,
+      "second_keep": 120,
+      "second_keep_conflicting": 0,
+      "second_keep_unlabeled": 2,
+      "author_actions": 58,
+      "author_actions_found": 55
+    },
+    "disagreements": 25
+  }
+}

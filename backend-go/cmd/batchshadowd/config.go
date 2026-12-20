@@ -42,16 +42,20 @@ const prodFirestoreProject = "based-hardware"
 
 var prodNamedDatabases = map[string]bool{"omi-uc1": true}
 
-// readFirestoreDatabase returns the shadow reader's database. Empty and "(default)"
-// keep the default database; the reader treats an empty id as the default.
+// readFirestoreDatabase requires a named database for the production project on real Firestore.
+// the reader treats an empty ID as the default database.
 func readFirestoreDatabase(lookup lookupEnv, project string) (string, error) {
 	raw, _ := lookup("FIRESTORE_DATABASE_ID")
 	database := strings.TrimSpace(raw)
 	if database == "" || database == "(default)" {
+		emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+		if project == prodFirestoreProject && emulator == "" {
+			return "", errors.New("FIRESTORE_DATABASE_ID must name a listed production database in based-hardware")
+		}
 		return "", nil
 	}
 	if !prodNamedDatabases[database] || project != prodFirestoreProject {
-		return "", errors.New("FIRESTORE_DATABASE_ID must be (default), or a listed production database in the production project")
+		return "", errors.New("FIRESTORE_DATABASE_ID names an unsupported database for FIRESTORE_PROJECT")
 	}
 	return database, nil
 }
@@ -195,10 +199,10 @@ func (c *config) readLimits(lookup lookupEnv) error {
 		}
 		limit.set(n)
 	}
-	// Each poll reads one deletion marker per owner before any budgeted work.
+	// The startup pass and each subsequent poll read one deletion marker per owner before any budgeted work.
 	// Those fixed reads for a full cohort may use at most half the daily cap,
 	// so the rest of the budget is left for ledger and owner-tail reads.
-	if fixed := maxCohort * int(24*time.Hour/c.poll); 2*fixed > c.readsPerDay {
+	if fixed := maxCohort * (1 + int(24*time.Hour/c.poll)); 2*fixed > c.readsPerDay {
 		return fmt.Errorf("BATCH_SHADOW_POLL_SECONDS=%d needs %d deletion-marker reads/day for %d owners, over half of BATCH_SHADOW_FIRESTORE_READS_PER_DAY=%d",
 			int(c.poll/time.Second), fixed, maxCohort, c.readsPerDay)
 	}

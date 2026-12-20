@@ -7,11 +7,23 @@ final class OmiDeviceHealthStore {
     /// Bumps when the audio-outage keys may have changed. Packet accounting
     /// reads those keys from UserDefaults only after a bump.
     private(set) var outageRevision: Int = 0
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    /// The policy keys are read on every audio packet on the main queue, so
+    /// they are cached here. Only `setPolicy` writes them; it refreshes the
+    /// cache from what UserDefaults actually stored.
+    private var _enabled = false
+    private var _epoch: Int64 = 0
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        reloadPolicy()
+    }
 
     private func bumpOutageRevision() { outageRevision &+= 1 }
-    var enabled: Bool { defaults.bool(forKey: "ble_health_enabled") }
-    var epoch: Int64 { Int64(defaults.integer(forKey: "ble_health_epoch")) }
+    private func reloadPolicy() {
+        _enabled = defaults.bool(forKey: "ble_health_enabled")
+        _epoch = Int64(defaults.integer(forKey: "ble_health_epoch"))
+    }
+    var enabled: Bool { _enabled }
+    var epoch: Int64 { _epoch }
     static var build: String {
         let info = Bundle.main.infoDictionary ?? [:]
         return "\(info["CFBundleShortVersionString"] as? String ?? "unknown")+\(info["CFBundleVersion"] as? String ?? "unknown")"
@@ -19,6 +31,7 @@ final class OmiDeviceHealthStore {
     func setPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
         bumpOutageRevision()
         defaults.set(false, forKey: "ble_health_enabled")
+        _enabled = false
         if retire || self.epoch != epoch {
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("ble_") || key.hasPrefix("battery_history_") {
                 defaults.removeObject(forKey: key)
@@ -28,6 +41,7 @@ final class OmiDeviceHealthStore {
         try? SafeDefaults.store(.int64(epoch), forKey: "ble_health_epoch", in: defaults)
         try? SafeDefaults.store(.bool(enabled), forKey: "ble_health_enabled", in: defaults)
         defaults.synchronize()
+        reloadPolicy()
     }
     // The reconnect event key is separate from the audio outage: the latter can
     // predate this disconnect after a process restart and owns audio accounting.

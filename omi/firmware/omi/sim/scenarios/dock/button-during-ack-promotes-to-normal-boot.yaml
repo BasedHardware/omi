@@ -1,0 +1,15 @@
+id: dock/button-during-ack-promotes-to-normal-boot
+summary: Pressing the user button during the dock acknowledgment cleanly promotes the wake into a normal boot.
+tags: [dock, guard]
+timeline:
+  - {t: 5000, hold: 3200}
+  - {t: 20000, vin: on}
+  - {t: 20150, tap: 120}
+end: 35000
+expect:
+  boot_count: 2
+  final: "running"
+  boots:
+    - {exit: poweroff, vin_arm: 1}
+    - {reset: off-wake, exit: stop, safe: false, boot_count: 1, log: ["Device initialized successfully"]}
+  invariants: [no-stuck-safe, poweroff-waits-release, no-watchdog]

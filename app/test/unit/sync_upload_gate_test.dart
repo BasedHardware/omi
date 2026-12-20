@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -507,14 +508,35 @@ void main() {
     expect(limiter.reason, RateLimitReason.backendBusy);
   });
 
-  test('only the closed record_capture_pending body code is read from a 5xx', () {
+  test('only exact record_capture_pending scopes a wait, malformed diagnostics are discarded', () {
     expect(
       syncUploadServerWaitReasonCode(http.Response('{"code":"record_capture_pending","detail":"x"}', 503)),
       'record_capture_pending',
     );
-    expect(syncUploadServerWaitReasonCode(http.Response('{"code":"sync_dispatch_unavailable"}', 503)), isNull);
+    for (final code in ['bad text', 'record_capture_pending ', 'UID@example.com', 'x\\ny', 'a' * 65, 123, null]) {
+      expect(syncUploadServerWaitReasonCode(http.Response(jsonEncode({'code': code}), 503)), isNull);
+    }
+    expect(syncUploadServerWaitReasonCode(http.Response('{"detail":{"code":"record_capture_pending"}}', 503)), isNull);
     expect(syncUploadServerWaitReasonCode(http.Response('Service Unavailable', 503)), isNull);
   });
+
+  for (final code in ['sync_batch_unavailable', 'capture_clock_identity_required', 'sync_dispatch_unavailable']) {
+    test('$code survives diagnostics and still pauses the whole account', () async {
+      final response = http.Response('{"code":"$code","retry_after_seconds":90,"detail":"private"}', 503,
+          headers: {'retry-after': '30'});
+      final reason = syncUploadServerWaitReasonCode(response);
+      expect(reason, code);
+      expect(isRecordingScopedSyncWaitReasonCode(reason), isFalse);
+      expect(syncUploadServerWaitSeconds(response), isNull);
+      final error = SyncUploadHttpException.server(response);
+      expect(error.reasonCode, code);
+      expect(error.retryAfterSeconds, 30);
+      expect(error.recordingWaitSeconds, isNull);
+      expect(error.toString(), isNot(contains('private')));
+      await expectLater(failingGate(error).upload([]), throwsA(same(error)));
+      expect(limiter.reason, RateLimitReason.backendBusy);
+    });
+  }
 
   test('one generic 429 closes admission and caps capacity backoff at 24 hours', () async {
     var uploads = 0;
@@ -643,6 +665,7 @@ void main() {
       'file_count': 0,
       'total_bytes': 0,
       'claims_live_capture': true,
+      'held_for_user': false,
       'upload_source': 'offline_audio_queue',
     });
     expect(events[1].properties, {...events[0].properties, 'duration_seconds': 1.25, 'result': 'accepted'});
@@ -683,12 +706,40 @@ void main() {
       'file_count': 0,
       'total_bytes': 0,
       'claims_live_capture': false,
+      'held_for_user': false,
       'upload_source': 'offline_audio_queue',
       'duration_seconds': 0.5,
       'failure_class': 'network',
     });
     expect(events[1].properties.toString(), isNot(contains('secret host')));
     expect(events[1].properties.keys, isNot(contains('error')));
+  });
+
+  test('a failed send of a Transcribe Later recording says it was held for the user', () async {
+    final events = <({String name, Map<String, dynamic> properties})>[];
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          throw const SocketException('offline'),
+      attemptIdFactory: () => 'attempt-held',
+      telemetryEmitter: (name, properties) => events.add((name: name, properties: properties)),
+    );
+
+    await expectLater(
+        gate.upload([], conversationId: 'recording-3', heldForUser: true), throwsA(isA<SocketException>()));
+
+    expect(events.map((event) => event.name),
+        [RecordingUploadTelemetry.startedEvent, RecordingUploadTelemetry.failedEvent]);
+    expect(events.map((event) => event.properties['held_for_user']), [true, true]);
   });
 
   test('classifies HTTP upload failures without reducing them to unknown', () {
@@ -701,7 +752,7 @@ void main() {
     expect(
         RecordingUploadTelemetry.failureClass(http.ClientException("Can't assign requested address", uri)), 'network');
     expect(RecordingUploadTelemetry.failureClass(http.ClientException('Broken pipe', uri)), 'network');
-    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'unknown');
+    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'refused');
   });
 
   test('telemetry failure never changes an accepted upload', () async {

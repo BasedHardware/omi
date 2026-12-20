@@ -178,6 +178,9 @@ class _Transaction:
     def create(self, ref, data):
         ref.create(data)
 
+    def delete(self, ref):
+        ref.delete()
+
 
 class TestDocumentShape:
     def test_payload_carries_exactly_the_schema_fields(self):

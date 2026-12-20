@@ -70,7 +70,12 @@ from utils.retrieval.tools import (
     process_recent_conversations,
 )
 from utils.retrieval.tools.app_tools import load_app_tools, get_tool_status_message
-from utils.device_tools import DEVICE_TOOL_NAMES, build_device_tools, device_tool_timeout_for_stream_budget
+from utils.device_tools import (
+    DEVICE_TOOL_NAMES,
+    DeviceToolGate,
+    build_device_tools,
+    device_tool_timeout_for_stream_budget,
+)
 from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.safety import (
@@ -1495,6 +1500,8 @@ async def execute_agentic_chat_stream(
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
+    voice_message_id: Optional[str] = None,
+    typed_message_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1675,11 +1682,14 @@ You have fetch_url_tool available. When the user shares any URL (starting with h
     # list so the cached tools prefix stays byte-stable for clients that declare
     # none, and stable per-client for those that do. Unlike app tools these are
     # immediately visible — the model cannot discover them via tool search.
+    # Closed by a voice_origin app that returns a receipt for this exact turn.
+    device_tool_gate = DeviceToolGate()
     device_tools = build_device_tools(
         uid,
         set(device_tool_names or ()),
         callback,
         timeout_seconds=device_tool_timeout,
+        gate=device_tool_gate,
     )
     if device_tools:
         device_tool_list = ', '.join(sorted(t.name for t in device_tools))
@@ -1735,6 +1745,9 @@ user chose not to send; acknowledge that rather than retrying.
         client_kind=client_kind,
         tools=core_tools + device_tools + app_tools,
         projection=projection,
+        voice_message_id=voice_message_id,
+        typed_message_id=typed_message_id,
+        device_tool_gate=device_tool_gate,
     )
 
     # Store config in context variable for tools that use agent_config_context

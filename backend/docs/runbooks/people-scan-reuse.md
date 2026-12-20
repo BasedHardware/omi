@@ -121,6 +121,35 @@ end of `purge_user_subtree`. The helper deletes owner-scoped rows from
 in each delete batch, and the purge still deletes the generation head after
 the subtree walk. The audit re-pins only `purge_user_subtree`.
 
+## Enrichment receipt account erasure scope audit 2026-12-06
+
+#27234 (SCA-6447) adds enrichment-receipt erasure to `purge_user_subtree`: it
+deletes `sync_reprocess_outbox` rows on the data-plane client by `uid` before the
+subtree walk, deletes legacy receipts keyed by the user's conversation and
+deleted-conversation IDs, and sweeps by `uid` and `receipt_owner_key` again after
+the walk. It also builds `user_ref` earlier, the same reference with no read.
+Re-audit found no People document in the new deletes, and the subtree walk, its
+generation-helper calls, the final `generation_ref(user_ref).delete()` and their
+order unchanged. 83806b1f925 re-pinned only `purge_user_subtree` without this
+note; the merge had left the pinned fingerprint behind, which kept the inventory
+test red on main.
+
+## Retraction tombstone scope audit 2026-12-10
+
+#27818 (SCA-7631) lets `speaker_auto_enroll.retract_conversation` finish when the
+source conversation is at Firestore's document size limit. Its inner `commit` gains
+a `use_tombstone` mode, used only after the first attempt fails with that limit: it
+reads `deleted_conversations/<id>` in the transaction, returns `False` before any
+write when the tombstone is absent, and skips the final update of the source
+conversation. `commit` now returns a bool and the caller records the fallback.
+Re-audit found the People writes unchanged: each is still `transaction.update(ref,
+change)` followed by `bump_people_generation(transaction, ref)` in the same
+transaction in both modes, and both early returns precede every People write. The
+skipped write is to the conversation, not a People document. The generation
+emulator contract (31 checks) and the speaker auto-enroll Firestore proof pass.
+Only `retract_conversation` and `retract_conversation.commit` are re-pinned; the
+merge had left both fingerprints behind, which kept the inventory test red on main.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

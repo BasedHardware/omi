@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only the v3 Home experiment changes: it opens on last session's rows instead of a skeleton. The Home other accounts see is unchanged, as for the v3 wire fragment."
+}

@@ -25,7 +25,7 @@ def artifact_rows(case, unit='unit-a'):
 
 
 @pytest.mark.parametrize('cleaned', [(), ('audio',), ('results',), ('audio', 'results')])
-def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned):
+def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned, caplog):
     now = datetime.now(timezone.utc)
     for row in artifact_rows(multi_unit):
         # These are the two observed field sets, written literally rather than
@@ -52,6 +52,33 @@ def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned):
         assert result['message'] == 'artifact_cleaned'
         assert result['failing_unit'] == 'unit-a'
         assert result['read_bytes'] == result['changed_segments'] == 0
+        assert any(
+            'outcome=unit_unavailable exception_type=ReferenceUnavailable reason=artifact_cleaned' in message
+            for message in caplog.messages
+        )
+
+
+@pytest.mark.parametrize('deleted', [('audio',), ('results',), ('audio', 'results')])
+def test_receipt_deleted_by_cleanup_after_completion_is_expired_not_missing_coverage(multi_unit, deleted):
+    """SCA-8001: cleanup deletes the receipt with its object 24 h after completion armed retention."""
+    namespace, rows = multi_unit.store.namespace, multi_unit.client.rows
+    for path, row in list(rows.items()):
+        if path[0] == namespace + '_artifacts' and row['segment_id'] == 'unit-a' and row['kind'] in deleted:
+            rows.pop(path)
+    rows[(namespace + '_results', 'unit-a')]['expires_at'] = datetime.now(timezone.utc) + timedelta(days=44)
+    result = replay(multi_unit)
+    assert result['outcome'] == 'skipped_expired', result
+    assert result['message'] == 'artifact_cleaned'
+    assert result['read_bytes'] == result['changed_segments'] == 0
+
+
+def test_receipt_missing_before_completion_armed_retention_is_still_missing_coverage(multi_unit):
+    namespace, rows = multi_unit.store.namespace, multi_unit.client.rows
+    rows.pop(next(path for path, row in rows.items() if path[0] == namespace + '_artifacts' and row['kind'] == 'audio'))
+    rows[(namespace + '_results', 'unit-a')].pop('expires_at', None)
+    with pytest.raises(references.ReferenceUnavailable) as caught:
+        references.load_reference(multi_unit.store, UID, 'unit-a', 'conversation')
+    assert (caught.value.outcome, str(caught.value)) == ('failed_incomplete_coverage', 'artifact_row_missing')
 
 
 @pytest.mark.parametrize(

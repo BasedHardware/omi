@@ -994,7 +994,11 @@ Default lists return `X-Omi-Next-Cursor`: send it as
 `cursor` with the same filters instead of `offset`. Cursors require
 `include_transcript=false` and no `folder_id` or `starred` filter. Prefer cursors
 for a changing account. Offset sweeps are not snapshots and can overlap when new
-conversations arrive. These headers are exposed to browser clients.
+conversations arrive. Always resume an offset sweep from `X-Omi-Next-Offset`.
+It counts stored rows, including rows the list skips, so it can be larger than
+`offset + limit`. A page can also be empty while `X-Omi-Has-More` is `true`; that
+is not the end, so keep following the header until `X-Omi-Has-More` is `false`.
+These headers are exposed to browser clients.
 
 Date filters compare **created_at**, not recording start time. Both bounds are
 inclusive ISO 8601 instants; missing timezone offsets mean UTC. A date-only end

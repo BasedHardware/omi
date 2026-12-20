@@ -28,8 +28,8 @@ class NativeBatteryHotPathContractTest {
     @Test fun `foreground notification updates are deduped and packet days do not rebuild a calendar`() {
         val service = source("app/android/app/src/main/kotlin/com/friend/ios/ble/OmiBleForegroundService.kt")
         val start = function(service, "override fun onStartCommand")
-        val foreground = start.indexOf("startForeground(NOTIFICATION_ID, buildNotification(\"Connecting to Omi...\"))")
-        val marked = start.indexOf("notificationGate.shouldPost(NOTIFICATION_TITLE, \"Connecting to Omi...\")")
+        val foreground = start.indexOf("BleForegroundStart.promote(")
+        val marked = start.indexOf("notificationGate.shouldPost(NOTIFICATION_TITLE, connectingText)")
         assertTrue(start, foreground >= 0 && marked > foreground)
 
         val update = function(service, "private fun updateNotification")

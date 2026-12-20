@@ -181,9 +181,13 @@ class TestReEnableHealthCheckMatchesDelivery:
     TRANSPORT_BASE = 'https://backup.example.invalid'
 
     def _transport(self, monkeypatch):
+        from testing.plugin_transport_test_keys import config_for
+
+        for name, value in config_for().items():
+            monkeypatch.setenv(name, value)
         monkeypatch.setenv(
             'OMI_PLUGIN_TRANSPORT_JSON',
-            json.dumps({self.TRANSPORT_APP: {'base_url': self.TRANSPORT_BASE, 'key': 'k' * 40}}),
+            json.dumps({self.TRANSPORT_APP: {'base_url': self.TRANSPORT_BASE}}),
         )
 
     def test_transport_app_is_probed_by_health_never_an_unsigned_delivery(self, monkeypatch):

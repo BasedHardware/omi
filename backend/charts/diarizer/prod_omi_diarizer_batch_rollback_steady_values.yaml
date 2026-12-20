@@ -1,0 +1,12 @@
+# Final rollback state: primary remains on-demand with the warm fallback retired.
+nodeSelector:
+  cloud.google.com/gke-nodepool: diarizer-batch-pool
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 18
+  queueDepthAverageValue: null
+  queueDepthExternalValue: 1.5
+warmFallback:
+  enabled: false
+  routeThroughService: false

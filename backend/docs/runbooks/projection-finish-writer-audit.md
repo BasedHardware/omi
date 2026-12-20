@@ -15,8 +15,7 @@ shorthand. The listen chart explicitly sets that flag true and
 (`charts/backend-listen/prod_omi_backend_listen_values.yaml:181,225`).
 
 The image launches `main:app` (`Dockerfile:63`). Startup calls
-`start_serving_from_env` (`main.py:247`). With the projection pump also off,
-serving=false makes that function return without starting its recurring task
+`start_serving_from_env` (`main.py:247`). Serving=false makes that function return without starting its recurring task
 (`utils/batch_pipeline/serving.py:405`). **This does not disable request-driven
 projection.** `serving_for_stage` constructs a `Projector` without checking the
 serving flag (`serving.py:374`).

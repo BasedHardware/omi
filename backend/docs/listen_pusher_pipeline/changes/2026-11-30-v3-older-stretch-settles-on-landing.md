@@ -71,7 +71,7 @@ and a pass's lookups share 10 s (`SIBLING_SECONDS`), far inside the 240 s builde
 main's plan. `has_pending` answers owed work as soon as it reads it, so a later failure of the same read cannot lose
 it, and its narrowing read has a 3 s timeout. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
-[Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+[Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3).
 
 ## Why
 

@@ -74,7 +74,7 @@ def test_pinned_en_goes_straight_to_parakeet_without_a_probe():
     assert probe.calls == []
 
 
-USER = {**MULTI_USER, 'live_stt_language_sessions': PROFILE}
+USER = {**MULTI_USER, 'live_stt_language_sessions_v2': PROFILE}
 LEGACY = {'STT_PRERECORDED_MODEL': 'parakeet,modulate-velma-2'}
 
 
@@ -378,7 +378,7 @@ def test_a_single_language_legacy_upload_is_selected_without_a_probe():
 JAPANESE_USER = {
     'language': 'ja',
     'transcription_preferences': {'single_language_mode': False},
-    'live_stt_language_sessions': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
+    'live_stt_language_sessions_v2': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
 }
 DECLARED_ROUTE = {'OMI_RELIABILITY_EXPERIMENTS': 'declared_unsupported_language_route'}
 
@@ -414,7 +414,7 @@ def test_without_legacy_every_other_upload_routes_the_same_with_and_without_the_
     assert (spoke_english.route, spoke_english.reason) == ('parakeet', 'gpu:probed')
     assert spoke_english.gpu_refused is False and spoke_english.language == 'en'
     # No profile hits: the declaration was never dropped, so the vendor already had this upload.
-    plain = {**JAPANESE_USER, 'live_stt_language_sessions': []}
+    plain = {**JAPANESE_USER, 'live_stt_language_sessions_v2': []}
     probe = lid('ja')
     assert without_legacy(plain, {}, env, probe).reason == 'vendor:unsupported_language' and probe.calls == []
     # An English speaker with an English pin keeps Parakeet without a probe.

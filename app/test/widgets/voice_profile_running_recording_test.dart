@@ -16,6 +16,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
@@ -168,7 +169,7 @@ class _Capture extends CaptureProvider {
   }
 
   @override
-  Future<void> pauseCapture() async => calls.add('pauseCapture');
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async => calls.add('pauseCapture');
   @override
   Future<void> onRecordProfileSettingChanged() async => calls.add('recordProfileChanged');
 }
@@ -551,7 +552,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
-    expect(find.textContaining('Finish it first'), findsOneWidget);
+    expect(find.textContaining('Open it at the top of Home and tap End Conversation'), findsOneWidget);
     expect(find.text('Learning your voice'), findsNothing);
     // No "just talk" instructions next to a notice that says not to.
     expect(find.textContaining('Just talk'), findsNothing);

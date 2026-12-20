@@ -10,10 +10,11 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from config import record_seal_rules
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database.record_wal_merge import RetainedMergeDeferred
-from database import pipeline_ledger
+from database import pipeline_ledger, record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
 from database import record_token_lease_metrics as lease_metrics
 from database.record_seal_wake import prepare_native_wake
+from database.record_producer_marker import pushd_marker_patch
 
 
 def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None) -> bool:
@@ -61,12 +62,14 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
     owner_ref = client.collection('users').document(uid)
     observed_at = time.time()
     admitted = False
+    paused_seal = False
     source_revision = 0
     failed_at = None
 
     @track_queue_transaction(firestore.transactional)
     def commit(tx):
-        nonlocal admitted, source_revision, failed_at
+        nonlocal admitted, source_revision, failed_at, paused_seal
+        paused_seal = False
         # A transactional retry re-runs this body; reset every observation so a
         # retry that takes an earlier return path cannot write a SEALED row for
         # a seal that never committed.
@@ -107,12 +110,17 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
             if row.get('record_admitted_at') is None:
                 patch['record_admitted_at'] = time.time()
                 admitted = True
+            if fields := custody.seal_fields(row):
+                patch.update(fields)
+                paused_seal = True
             tx.update(ref, patch)
         if wake is not None:
             tx.update(wake, {'available_at': 0, 'record_intake_retry_at': None})
         return None
 
     result = run_transactional(client, commit, transient=True)
+    if paused_seal:
+        custody.observe(custody.SEALS)
     # The ledger is written after the real seal commits, in its own CAS
     # transaction. A ledger failure can never fail the seal. Admission is
     # counted once per capture, not once per partial-seal repair.
@@ -220,6 +228,7 @@ def set_record_upload_pending(
             sessions[session] = value
             patch = {
                 'record_upload_sessions': sessions,
+                **pushd_marker_patch(row, sessions),
                 'record_audio_closed': False,
                 'record_upload_revision': int(row.get('record_upload_revision') or 0) + 1,
             }
@@ -243,7 +252,7 @@ def set_record_upload_pending(
             if isinstance(sessions[session], dict) and 'abandoned_at' in sessions[session]:
                 return False  # Only repair's retained-tail proof may release this fence.
             sessions.pop(session)
-            tx.update(ref, {'record_upload_sessions': sessions})
+            tx.update(ref, {'record_upload_sessions': sessions, **pushd_marker_patch(row, sessions)})
         return True
 
     result = run_transactional(client, commit, transient=True)
@@ -273,7 +282,7 @@ def abandon_record_upload_session(uid: str, conversation_id: str, session: str, 
             return False  # Absent/legacy tokens cannot acquire an invented identity.
         if 'abandoned_at' not in producer:
             sessions[session] = {**producer, 'abandoned_at': time.time()}
-            tx.update(ref, {'record_upload_sessions': sessions})
+            tx.update(ref, {'record_upload_sessions': sessions, **pushd_marker_patch(row, sessions)})
         return True
 
     return run_transactional(client, commit, transient=True)
@@ -420,7 +429,7 @@ def renew_record_token_lease(
             sessions[key].pop('abandoned_at', None)
             changed = True
         if changed or reactivated:
-            patch: dict[str, object] = {'record_upload_sessions': sessions}
+            patch: dict[str, object] = {'record_upload_sessions': sessions, **pushd_marker_patch(row, sessions)}
             recovery = None
             if reactivated:
                 revision = int(row.get('record_upload_revision') or 0) + 1

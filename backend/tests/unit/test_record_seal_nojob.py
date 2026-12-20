@@ -369,3 +369,13 @@ def test_private_cursor_permissions_and_rejects_public_directory(tmp_path, monke
     directory.chmod(0o755)
     with pytest.raises(ValueError):
         module.write_cursor(path, SCOPE[0])
+
+
+def test_pause_between_plan_and_apply_does_not_block_registration(source):
+    from database import record_pause_custody as custody
+
+    _, client, _ = source
+    result = plan(source)
+    client.rows[PATH][custody.EXPOSED] = True
+    assert apply(source, result) == {'sealed_registered': 1}
+    assert client.rows[PATH][custody.SEALED] and client.rows[JOB_PATH][custody.EXPOSED]

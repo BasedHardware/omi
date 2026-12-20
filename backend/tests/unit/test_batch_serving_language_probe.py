@@ -9,6 +9,7 @@ from config.policy import BatchUnitPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils import funded_processing, stt_cap_dispatch
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
@@ -19,6 +20,7 @@ from utils.sync.legacy_dark import LegacySyncMode
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
     monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-never-sent')
@@ -64,7 +66,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode.ON)
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     monkeypatch.setattr(intake, 'admit', admit)
     monkeypatch.setattr(

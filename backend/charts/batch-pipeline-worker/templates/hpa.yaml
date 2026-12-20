@@ -35,7 +35,11 @@ spec:
     - type: External
       external:
         metric:
-          name: omi_batch_pipeline_admissible_ready_units
+          # claimableExcludesDeep (SCA-5987): FRESH + RECENT only. DEEP is
+          # idle-only work and never buys a GPU, matching the chain metric,
+          # which already leaves deep-only flights out. false = all three.
+          # ternary refuses a string "false", so a rollback cannot silently no-op.
+          name: {{ ternary "omi_batch_pipeline_foreground_claimable_ready_units" (ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady) (and .Values.autoscaling.useClaimableReady .Values.autoscaling.claimableExcludesDeep) }}
           selector:
             matchLabels:
               worker_release: {{ .Release.Name }}
@@ -48,7 +52,9 @@ spec:
     - type: External
       external:
         metric:
-          name: omi_batch_pipeline_gpu_chain_busy_seconds
+          # useGpuStageBusy (SCA-5987): GPU leaf stage time with a lock
+          # backstop; false = worker_flight lock-held wall time (rollback).
+          name: {{ ternary "omi_batch_pipeline_gpu_stage_busy_seconds" "omi_batch_pipeline_gpu_chain_busy_seconds" .Values.autoscaling.useGpuStageBusy }}
           selector:
             # Stage timers carry only the stage label (no worker_release), so
             # the rule scopes by namespace and gates freshness per pod; a
@@ -56,11 +62,31 @@ spec:
             matchLabels:
               namespace: {{ .Release.Namespace }}
         target:
-          # Fleet worker_flight wall seconds/second, including host-side chain
-          # work; this is not GPU utilization. The target must preserve the
-          # zero-starvation replay at the measured 0.56 per-worker ceiling.
+          # worker_flight: fleet lock-held wall seconds/second, including
+          # host-side chain work. gpu_stage: vad+asr+diarize seconds/second
+          # of non-deep flights, never below 0.66 x worker_flight. The same
+          # 0.56 target covers both (replay: docs/batch-pipeline-hpa-frontier.md).
           type: AverageValue
           averageValue: {{ .instance.chainTarget | quote }}
+    {{- if and .Values.autoscaling.scheduledFloor (eq .instance.name .Release.Name) }}
+    {{- if .Values.autoscaling.balancedPools.enabled }}
+    {{- fail "scheduledFloor reads one fleet-wide floor; it needs a single HPA, not balancedPools" }}
+    {{- end }}
+    - type: External
+      external:
+        metric:
+          # scheduledFloor (SCA-5987): the adapter returns the replica floor for
+          # the time of day, so target 1 asks for exactly that many workers. The
+          # primary HPA alone reads it; a -borrow fleet stays demand-only.
+          name: omi_batch_pipeline_scheduled_floor_replicas
+          selector:
+            matchLabels:
+              worker_release: {{ .Release.Name }}
+              namespace: {{ .Release.Namespace }}
+        target:
+          type: AverageValue
+          averageValue: "1"
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- if and .Values.enabled .Values.autoscaling.enabled }}

@@ -90,8 +90,10 @@ def stage_summary(stage: str, run_dir: Path) -> tuple[dict[str, Any], list[str]]
         if entry.get('timings'):
             out['timings'] = entry['timings']
         warnings.extend(str(w) for w in entry.get('warnings') or [])
+        out['quality'] = entry.get('quality')
         if entry.get('pipeline') == 'v3':
-            driver = (entry.get('driver') or {}).get('summary') or {}
+            driver = entry.get('driver') or {}
+            driver = driver.get('summary', driver)
             out['v3'] = {
                 'visible': sum(1 for c in conversations if (c.get('v3') or {}).get('visible')),
                 'recordings': (entry.get('plan') or {}).get('arrivals'),
@@ -199,7 +201,14 @@ class ChainStage:
         self.composite = composite
 
     def inputs(self, ctx: Any) -> dict[str, str]:
+        selection = (((ctx.overlay or {}).get('model_config') or {}).get('v3') or {}).get('stt_cassette')
+        extra = {}
+        if isinstance(selection, str) and selection:
+            from testing.pipeline_lab.v3.feed import cassette_bundle
+
+            extra['v3_stt_bundle'] = keys.hash_dir(cassette_bundle(selection) / 'ingest')
         return {
+            **extra,
             'corpus': keys.hash_dir(ctx.store.day_dir(ctx.day.day_id), skip=('audio',)),
             'engine': str(ctx.engine),
             'env': keys.hash_json({name: os.environ.get(name) for name in OUTPUT_ENV}),
@@ -225,6 +234,12 @@ class ChainStage:
 
     def restore(self, ctx: Any, output: dict[str, Any]) -> None:
         ctx.run_extra.update(output.get('run_extra') or {})
+        if self.stage == CHAIN_STAGES[0] and (ctx.run_dir / 'quality.json').is_file():
+            # Call logs and spend belong to the original execution, not the restored run.
+            from testing.pipeline_lab.quality_metrics import day_metrics
+            from testing.pipeline_lab.store import atomic_write_json
+
+            atomic_write_json(ctx.run_dir / 'quality.json', day_metrics(ctx.run_dir))
 
     def run(self, ctx: Any) -> StageResult:
         self.composite.ensure(ctx)

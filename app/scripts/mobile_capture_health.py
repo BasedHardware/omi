@@ -37,7 +37,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 WINDOW_HOURS = 48
@@ -53,6 +53,7 @@ DEFAULT_PROJECT_ID = "302298"
 QUERY_TIMEOUT_SECONDS = 240
 POLL_SECONDS = 3
 PLATFORM_OS = {"ios": "iOS", "android": "Android"}
+SAMPLE_PCT_SQL = "toFloatOrNull(toString(properties['omi_sample_pct']))"
 
 QueryRunner = Callable[[str], list]
 
@@ -68,6 +69,7 @@ class BuildStats:
     version: str | None
     observed_pendant_users: int | None = None
     observed_wedge_users: int | None = None
+    sampled_events: int = 0
 
     @property
     def rate(self) -> float | None:
@@ -101,9 +103,10 @@ def _identifier(value: str) -> str:
 def wedge_query(hours: int = WINDOW_HOURS) -> str:
     triggers = ", ".join(_identifier(t) for t in CAPTURE_LOSS_TRIGGERS)
     return f"""
-SELECT os, build, sum(w), count() FROM (
+SELECT os, build, sum(w), count(), sum(sampled) AS sampled_events FROM (
   SELECT properties['$os'] AS os, toString(properties['$app_build']) AS build, person_id,
-         max(100.0 / greatest(coalesce(toFloatOrNull(toString(properties['omi_sample_pct'])), 100.0), 0.01)) AS w
+         max(100.0 / greatest(coalesce({SAMPLE_PCT_SQL}, 100.0), 0.01)) AS w,
+         countIf({SAMPLE_PCT_SQL} < 100) AS sampled
   FROM events
   WHERE event = 'Capture Wedge Detected' AND properties['trigger'] IN ({triggers})
     AND timestamp >= now() - INTERVAL {int(hours)} HOUR AND properties['$os'] IN ('iOS', 'Android')
@@ -117,10 +120,11 @@ def pendant_query(hours: int = WINDOW_HOURS) -> str:
     # (100% for canaryBuilds), so reweight by 100 / omi_sample_pct alongside raw
     # observed distinct users for the sample-size floor.
     return f"""
-SELECT os, build, any(ver), sum(w), count() FROM (
+SELECT os, build, any(ver), sum(w), count(), sum(sampled) AS sampled_events FROM (
   SELECT properties['$os'] AS os, toString(properties['$app_build']) AS build, person_id,
          any(properties['$app_version']) AS ver,
-         max(100.0 / greatest(coalesce(toFloatOrNull(toString(properties['omi_sample_pct'])), 100.0), 0.01)) AS w
+         max(100.0 / greatest(coalesce({SAMPLE_PCT_SQL}, 100.0), 0.01)) AS w,
+         countIf({SAMPLE_PCT_SQL} < 100) AS sampled
   FROM events
   WHERE event = 'Device Session Ended' AND timestamp >= now() - INTERVAL {int(hours)} HOUR
     AND properties['$os'] IN ('iOS', 'Android')
@@ -143,6 +147,7 @@ def build_stats(run: QueryRunner, hours: int = WINDOW_HOURS) -> Stats:
             int(round(float(weighted_users or 0))),
             version if isinstance(version, str) else None,
             observed_pendant_users=obs_p,
+            sampled_events=int(row[5] or 0) if len(row) >= 6 else 0,
         )
     for row in run(wedge_query(hours)):
         if len(row) >= 4:
@@ -153,12 +158,12 @@ def build_stats(run: QueryRunner, hours: int = WINDOW_HOURS) -> Stats:
             obs_w = None
         key = (str(os_name), str(build))
         existing = stats.get(key, BuildStats(0.0, 0, None))
-        stats[key] = BuildStats(
-            float(weighted or 0),
-            existing.pendant_users,
-            existing.version,
-            observed_pendant_users=existing.observed_pendant_users,
+        sampled_wedges = int(row[4] or 0) if len(row) >= 5 else 0
+        stats[key] = replace(
+            existing,
+            wedge_users=float(weighted or 0),
             observed_wedge_users=obs_w,
+            sampled_events=existing.sampled_events + sampled_wedges,
         )
     return stats
 
@@ -221,7 +226,7 @@ def _rows(payload: object) -> list:
 
 
 def posthog_runner(api_key: str, *, host: str = DEFAULT_HOST, project_id: str = DEFAULT_PROJECT_ID) -> QueryRunner:
-    """Runs HogQL with refresh=async and polls: blocking queries cap at ~10 s."""
+    """Run a fresh HogQL query asynchronously and poll for the result."""
     base = f"{host.rstrip('/')}/api/projects/{project_id}/query/"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
@@ -235,7 +240,7 @@ def posthog_runner(api_key: str, *, host: str = DEFAULT_HOST, project_id: str = 
             raise CaptureHealthError(f"PostHog query failed: {exc}") from exc
 
     def run(hogql: str) -> list:
-        started = request(base, {"query": {"kind": "HogQLQuery", "query": hogql}, "refresh": "async"})
+        started = request(base, {"query": {"kind": "HogQLQuery", "query": hogql}, "refresh": "force_async"})
         if isinstance(started.get("results"), list):
             return _rows(started)
         query_id = (started.get("query_status") or {}).get("id")

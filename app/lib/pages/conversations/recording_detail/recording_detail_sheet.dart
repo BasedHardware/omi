@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
@@ -32,7 +34,7 @@ class _RecordingDetailSheet extends StatefulWidget {
   State<_RecordingDetailSheet> createState() => _RecordingDetailSheetState();
 }
 
-class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
+class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with WidgetsBindingObserver {
   List<double>? _waveform;
   bool _loadingWaveform = false;
   Timer? _ticker;
@@ -41,21 +43,48 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadWaveform();
-    _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (mounted && (_provider?.isPlaying(widget.recording) ?? false)) setState(() {});
-    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _provider = context.read<LocalRecordingsProvider>();
+    final provider = context.read<LocalRecordingsProvider>();
+    if (!identical(provider, _provider)) {
+      _provider?.removeListener(_syncTicker);
+      _provider = provider..addListener(_syncTicker);
+    }
+    _syncTicker();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
+
+  /// The 5 Hz position tick runs only while this recording plays and the app is in front.
+  void _syncTicker() {
+    final active = mounted &&
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed &&
+        (_provider?.isPlaying(widget.recording) ?? false);
+    if (!active) {
+      _ticker?.cancel();
+      _ticker = null;
+      return;
+    }
+    _ticker ??= Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @visibleForTesting
+  bool get tickerActive => _ticker != null;
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _provider?.removeListener(_syncTicker);
     _ticker?.cancel();
+    _ticker = null;
     if (_provider != null && _provider!.isPlaying(widget.recording)) {
       _provider!.togglePlayback(widget.recording);
     }
@@ -177,13 +206,25 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
                     ],
                   ),
                   const SizedBox(height: 32),
-                  OmiButton.secondary(
-                    label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
-                    icon: Icons.cloud_upload_outlined,
-                    isLoading: rec.isBusy,
-                    expand: true,
-                    onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
-                  ),
+                  // Past the server's age limit it can only be played, shared or deleted.
+                  if (rec.onDeviceOnly)
+                    Text(l10n.onDeviceAudioWaiting,
+                        textAlign: TextAlign.center, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))
+                  else if (phoneOnlyTooOld(rec, clock.now()))
+                    Text(
+                      l10n.phoneOnlyTooOld,
+                      key: const ValueKey('recording_detail_too_old'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    )
+                  else
+                    OmiButton.secondary(
+                      label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
+                      icon: Icons.cloud_upload_outlined,
+                      isLoading: rec.isBusy,
+                      expand: true,
+                      onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
+                    ),
                   const SizedBox(height: OmiSpacing.lg),
                 ],
               ),

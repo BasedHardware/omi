@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "name": "c-b29-wal-exact-bounds-receipt-replay",
+  "tier": "C",
+  "rules": [
+    "B29"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b29-wal-exact-bounds-receipt-replay-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 0,
+      "sha256": "d556fb4755433205499fe48c4dc03e69703aad7cb9b8385d2e41be7e536b3701"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "wal_bundle",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b29-wal-exact-bounds-receipt-replay-c-u1",
+      "device": "d1",
+      "wal": {
+        "file_count": 20,
+        "largest_file_bytes": 16777216,
+        "total_bytes": 167772160,
+        "max_frames_in_file": 200000
+      }
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "set_flag",
+      "name": "record_wal_handoff_enabled",
+      "value": false
+    },
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "wal_bundle"
+  ]
+}

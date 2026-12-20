@@ -114,6 +114,19 @@ def inside(t, windows):
     return any(left <= t < right for left, right in windows)
 
 
+def _subtract(windows, cut_left, cut_right):
+    kept = []
+    for left, right in windows:
+        if cut_right <= left or cut_left >= right:
+            kept.append((left, right))
+            continue
+        if left < cut_left:
+            kept.append((left, cut_left))
+        if cut_right < right:
+            kept.append((cut_right, right))
+    return kept
+
+
 def phase_windows(lifecycle, brightness, duration):
     periods = [(max(0, start), min(duration, end), value(row, 'application-period'))
                for row in lifecycle for start, end in [interval(row)] if end > start]
@@ -127,18 +140,29 @@ def phase_windows(lifecycle, brightness, duration):
     levels = sorted((seconds(row, 'start'), float(value(row, 'brightness')))
                     for row in brightness if value(row, 'brightness') is not None)
     unlock = None
-    for (previous_t, previous), (t, current) in zip(levels, levels[1:]):
-        if duration - 10 <= t < duration and inside(t, background):
-            # AOD can be nonzero. Require restoration to the pre-lock brightness
-            # band as well as a substantial jump over the preceding locked value.
-            pre_lock = [level for at, level in levels if at <= previous_t and inside(at, foreground)]
-            if foreground and not pre_lock:
-                pre_lock = [level for at, level in levels if at <= foreground[0][0]]
-            if pre_lock and current >= 0.8 * max(pre_lock) and current >= previous + 20:
-                unlock = t
-                background = [(start, min(end, t)) for start, end in background if start < t]
-                break
-    return {'all': [(0, duration)], 'foreground': foreground, 'background': background}, periods, unlock
+    bright = []
+    for index, ((previous_t, previous), (t, current)) in enumerate(zip(levels, levels[1:])):
+        if not inside(t, background):
+            continue
+        # AOD can be nonzero. Require restoration to the pre-lock brightness
+        # band as well as a substantial jump over the preceding locked value.
+        pre_lock = [level for at, level in levels if at <= previous_t and inside(at, foreground)]
+        if foreground and not pre_lock:
+            pre_lock = [level for at, level in levels if at <= foreground[0][0]]
+        if not pre_lock or current < 0.8 * max(pre_lock) or current < previous + 20:
+            continue
+        if duration - 10 <= t < duration:
+            # The phone was unlocked to stop the capture: the rest is not locked.
+            unlock = t
+            background = [(start, min(end, t)) for start, end in background if start < t]
+            break
+        # A lit screen inside a background period (lock-screen wake, notification
+        # read) is a different display state: exclude it until the display dims.
+        end = next((at for at, level in levels[index + 2:] if level < 0.8 * max(pre_lock)), duration)
+        bright.append((t, end))
+        background = _subtract(background, t, end)
+    windows = {'all': [(0, duration)], 'foreground': foreground, 'background': background}
+    return windows, periods, unlock, bright
 
 
 def phase_summary(tables, pid, windows):
@@ -160,9 +184,15 @@ def phase_summary(tables, pid, windows):
             weighted += power * span
             covered += span
             count += 1
-        result['system_power'] = {'pct_per_hr': round(weighted / covered, 6) if covered else None,
+        # Overlapping rows (a duplicated track) can make coverage exceed wall time.
+        # A rate weighted over that double-counted time is not a measurement.
+        excess = covered > wall + max(1e-3, wall * 1e-4)
+        result['system_power'] = {'pct_per_hr': round(weighted / covered, 6) if covered and not excess else None,
                                   'coverage_s': round(covered, 6), 'samples': count,
                                   'init_spikes_filtered': spikes}
+        if excess:
+            result['system_power']['rejected'] = 'coverage_exceeds_wall'
+
     if 'ProcessSubsystemPowerImpact' in tables:
         table = tables['ProcessSubsystemPowerImpact']
         groups = {}
@@ -316,7 +346,7 @@ def read_trace(trace, process_name, target_pid, dsym_dir, run):
     }
     lifecycle = tables.get('ProcessLifecycleChange')
     display = tables.get('DisplayBrightnessLevel')
-    windows, periods, unlock = phase_windows(
+    windows, periods, unlock, bright = phase_windows(
         [row for row in lifecycle.rows if lifecycle.pid(row) == pid] if lifecycle else [],
         display.rows if display else [], duration)
     phases = {name: phase_summary(tables, pid, window) for name, window in windows.items()}
@@ -331,4 +361,4 @@ def read_trace(trace, process_name, target_pid, dsym_dir, run):
             'charging_intervals': len(charging.rows) if charging else None,
             'verified_unplugged': charging is not None and not charging.rows,
             'lifecycle_periods': [{'start_s': left, 'end_s': right, 'state': phase} for left, right, phase in periods],
-            'unlock_tail_start_s': unlock, 'phases': phases}
+            'unlock_tail_start_s': unlock, 'background_bright_excluded_s': bright, 'phases': phases}

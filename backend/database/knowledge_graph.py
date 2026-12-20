@@ -4,14 +4,18 @@ import uuid
 import logging
 
 from google.cloud.firestore_v1 import FieldFilter
+from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]
 
 from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 
-from ._client import db
+from ._client import db, run_transactional
+from .conversation_effect_fence import ConversationEffectFenced
+from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none
 from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
+from config.on_demand_gates import kg_prune_enabled
 from database.firestore_read_origin import read_origin
 from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
@@ -902,10 +906,61 @@ def _citation_nodes(nodes_ref: Any, memory_ids: List[str]) -> List[Any]:
         return list(nodes_ref.stream())
 
 
+@transactional
+def _prune_citations_from_row(
+    transaction: Any,
+    client: Any,
+    uid: str,
+    row_ref: Any,
+    retracted: set[str],
+    *,
+    nodes_ref: Any = None,
+) -> bool:
+    """Use live write authority after discovering a node or edge candidate."""
+    try:
+        require_active_account(transaction, client, uid)
+    except ConversationEffectFenced:
+        return False
+
+    current = row_ref.get(transaction=transaction)
+    if not current.exists:
+        return False
+    row = _typed_doc(current)
+    if nodes_ref is not None and any(
+        not isinstance(node_id, str)
+        or not node_id
+        or "/" in node_id
+        or not nodes_ref.document(node_id).get(transaction=transaction).exists
+        for node_id in (row.get("source_id"), row.get("target_id"))
+    ):
+        transaction.delete(row_ref)
+        return True
+
+    citations = set(row.get("memory_ids") or [])
+    if citations.isdisjoint(retracted):
+        return False
+    remaining = sorted(citations - retracted)
+    if not remaining:
+        transaction.delete(row_ref)
+    else:
+        update: Dict[str, Any] = {"memory_ids": remaining}
+        if nodes_ref is None:
+            update["updated_at"] = datetime.now(timezone.utc)
+        transaction.update(row_ref, update)
+    return True
+
+
 @read_origin('task:kg_citation_prune')
 def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client: Any = None) -> int:
-    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations."""
+    """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations.
+
+    ``OMI_KG_PRUNE_ENABLED=false`` (config.on_demand_gates) pauses it: the node and
+    edge sweeps below read the owner's whole graph on every retraction.
+    """
     if not memory_ids:
+        return 0
+    if not kg_prune_enabled():
+        logger.info('kg_citation_prune skipped reason=disabled retracted_memory_count=%d', len(memory_ids))
         return 0
     retracted = set(memory_ids)
     client = _firestore_client(db_client)
@@ -916,17 +971,8 @@ def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client
 
     for doc in _citation_nodes(nodes_ref, memory_ids):
         node_doc: KnowledgeNodeDoc = cast(KnowledgeNodeDoc, _typed_doc(doc))
-        existing_ids = set(node_doc.get("memory_ids") or [])
-        if not existing_ids.intersection(retracted):
-            continue
-        remaining = sorted(existing_ids - retracted)
-        if remaining:
-            doc.reference.set(
-                {**node_doc, "memory_ids": remaining, "updated_at": datetime.now(timezone.utc)}, merge=True
-            )
-        else:
-            doc.reference.delete()
-        pruned += 1
+        if not retracted.isdisjoint(node_doc.get("memory_ids") or []):
+            pruned += run_transactional(client, _prune_citations_from_row, client, uid, doc.reference, retracted)
 
     surviving_node_ids: set[str] = {cast(str, doc.id) for doc in nodes_ref.stream()}
 
@@ -934,18 +980,13 @@ def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client
         edge_doc: KnowledgeEdgeDoc = cast(KnowledgeEdgeDoc, _typed_doc(doc))
         source_id = edge_doc.get("source_id")
         target_id = edge_doc.get("target_id")
-        if source_id not in surviving_node_ids or target_id not in surviving_node_ids:
-            doc.reference.delete()
-            pruned += 1
-            continue
-        existing_ids = set(edge_doc.get("memory_ids") or [])
-        if not existing_ids.intersection(retracted):
-            continue
-        remaining = sorted(existing_ids - retracted)
-        if remaining:
-            doc.reference.set({**edge_doc, "memory_ids": remaining}, merge=True)
-        else:
-            doc.reference.delete()
-        pruned += 1
+        if (
+            source_id not in surviving_node_ids
+            or target_id not in surviving_node_ids
+            or not retracted.isdisjoint(edge_doc.get("memory_ids") or [])
+        ):
+            pruned += run_transactional(
+                client, _prune_citations_from_row, client, uid, doc.reference, retracted, nodes_ref=nodes_ref
+            )
 
     return pruned

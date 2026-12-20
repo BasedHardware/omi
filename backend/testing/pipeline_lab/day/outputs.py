@@ -14,7 +14,7 @@ from testing.pipeline_lab.chain.export import memory as normalize_memory
 from testing.pipeline_lab.chain.export import notification as normalize_notification
 from testing.pipeline_lab.stack.io import iso, parse_time, plain
 
-DAILY_SUMMARY_FIELDS = ('headline', 'overview', 'highlights', 'memories_learned', 'stats', 'date')
+DAILY_SUMMARY_FIELDS = ('headline', 'overview', 'highlights', 'memories_learned', 'stats', 'date', 'conversation_refs')
 GOAL_FIELDS = (
     'id',
     'title',
@@ -70,6 +70,10 @@ def contract_daily_summary(row: Mapping[str, Any] | None) -> dict[str, Any] | No
         'highlights': plain(list(highlights) if isinstance(highlights, list) else [highlights]),
     }
     out.update({name: plain(row.get(name)) for name in ('date', 'stats', 'memories_learned') if name in row})
+    if 'conversation_refs' in row:
+        out['conversation_ids'] = sorted(
+            {str(ref['id']) for ref in row['conversation_refs'] or [] if isinstance(ref, Mapping) and ref.get('id')}
+        )
     return out
 
 

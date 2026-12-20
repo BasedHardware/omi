@@ -3,6 +3,7 @@ package finalization
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -17,11 +18,10 @@ type Outbox interface {
 	Admit(ctx context.Context, a queue.Admitting, req AdmissionRequest, decide func(rules.AdmissionFacts) rules.AdmissionAction) (Intent, error)
 }
 
-// FoldedAdmission plans from the serving source and arbitrates bind versus
-// expiry on that same conversation. Planning never transfers custody.
+// FoldedAdmission binds the serving source after reserve succeeds. A Firestore
+// retry can call reserve again for the same intent. Queue activation follows commit.
 type FoldedAdmission interface {
-	PlanFoldedSync(context.Context, queue.Admitting, Ref) (intent Intent, bound bool, err error)
-	BindFoldedSync(context.Context, queue.Admitting, Intent) error
+	AdmitFoldedSync(ctx context.Context, a queue.Admitting, req AdmissionRequest, reserve func(Intent, bool) error) (Intent, error)
 	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
 }
 
@@ -55,6 +55,7 @@ type Conversation struct {
 	Batch              rules.BatchFacts
 	AppPlatform        string
 	Discarded          bool
+	Historical         bool
 	RecordingLayer     bool
 	UntrustedCapture   bool
 	NoDerivedEffects   bool
@@ -93,6 +94,26 @@ type Documents interface {
 	ApplyFinalization(ctx context.Context, g queue.Guarded, claim Claim, before Conversation, notes *Notes, inputHash string, outputHash string) error
 }
 
+// AtomicFanoutDocuments commits completion and the fanout claim in one transaction.
+// A multi-mode adapter must advertise support for its configured mode.
+type AtomicFanoutDocuments interface {
+	Documents
+	SupportsInlineFanout() bool
+	ApplyAndClaimFanout(context.Context, queue.Guarded, Claim, Conversation, *Notes, string, string) (Fanout, error)
+}
+
+// ErrAtomicFanoutRequired prevents a serving plan from losing its atomicity on replay.
+var ErrAtomicFanoutRequired = errors.New("finalization: inline fanout requires atomic documents")
+
+// RequireAtomicFanout validates the same capability at registration and execution.
+func RequireAtomicFanout(d Documents) (AtomicFanoutDocuments, error) {
+	atomic, ok := d.(AtomicFanoutDocuments)
+	if !ok || !atomic.SupportsInlineFanout() {
+		return nil, ErrAtomicFanoutRequired
+	}
+	return atomic, nil
+}
+
 // FanoutState is the transactional outcome of acquiring ordinary fanout.
 type FanoutState uint8
 
@@ -101,13 +122,15 @@ const (
 	FanoutStale FanoutState = iota
 	FanoutAcquired
 	FanoutCommitted
+	FanoutSettled // The apply transaction also closed the job without derived effects.
 )
 
 // Fanout is a current document snapshot taken by the claim transaction.
 type Fanout struct {
-	State        FanoutState
-	Key          string
-	Conversation Conversation
+	State                 FanoutState
+	Key                   string
+	Conversation          Conversation
+	SummaryLedgerObserved bool
 }
 
 // TerminalState is the outcome of recovering durable completion or closing an
@@ -136,7 +159,7 @@ type Lifecycle interface {
 	// Begin returns whether the job snapshot requires prior completion reconciliation.
 	Begin(ctx context.Context, g queue.Guarded, claim Claim) (bool, error)
 	ClaimFanout(ctx context.Context, g queue.Guarded, claim Claim) (Fanout, error)
-	CompleteFanout(ctx context.Context, g queue.Guarded, claim Claim, dropped bool) (TerminalState, error)
+	CompleteFanout(ctx context.Context, g queue.Guarded, claim Claim, dropped, summaryLedgerObserved bool) (TerminalState, error)
 	ReconcileCompletion(ctx context.Context, g queue.Guarded, claim Claim) (TerminalState, error)
 	Fence(ctx context.Context, g queue.Guarded, claim Claim) (TerminalState, error)
 	DeadLetter(ctx context.Context, g queue.Guarded, claim Claim, cause queue.Cause, transient bool) (TerminalState, error)
@@ -230,6 +253,7 @@ const (
 type NotesMinimum struct {
 	DecidedBy    string `json:"decided_by"`
 	Title        string `json:"title"`
+	Emoji        string `json:"emoji"`
 	Discarded    bool   `json:"discarded"`
 	Reason       string `json:"reason"`
 	RulesVersion int64  `json:"rules_version"`
@@ -242,12 +266,12 @@ func (n NotesMinimum) EmptyTranscriptDiscard() bool {
 
 // CompletionRequest describes one guarded text call.
 type CompletionRequest struct {
-	Step, Feature      string
-	JobCreatedAt       time.Time
-	Messages           []Message
-	AppPlatform        string
-	NotesV2OperationID string
-	BYOK               *BYOK
+	Step, Feature string
+	JobCreatedAt  time.Time
+	Messages      []Message
+	AppPlatform   string
+	BYOK          *BYOK
+	NotesV2Key    string
 }
 
 // BYOK contains a live provider credential.
@@ -263,7 +287,10 @@ type Gateway interface {
 	OperationID(g queue.Guarded, step string) string
 	Complete(ctx context.Context, g queue.Guarded, req CompletionRequest) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
-	RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error)
+}
+
+type notesV2Gateway interface {
+	RecoverNotesV2(context.Context, queue.Guarded, string) (string, error)
 }
 
 // Effects run only after ownership has been acquired. Implementations deduplicate
@@ -284,10 +311,10 @@ type Target struct {
 
 // IntegrationEvent identifies the claimed conversation revision, in lane 5's shape.
 type IntegrationEvent struct {
-	ConversationID    string
-	Revision          int64
-	FanoutKey         string
-	Locked, Discarded bool
+	ConversationID                string
+	Revision                      int64
+	FanoutKey                     string
+	Locked, Discarded, Historical bool
 }
 
 // IntegrationTargets resolves the current owner settings and delivery projections.
@@ -303,7 +330,8 @@ type DeliveryBudget struct {
 }
 
 // Integrations sends each eligible target under the current guard using the
-// revision key. On the final attempt a transient delivery is reported as dropped.
+// revision key. Empty targets recover pending bookkeeping without sending.
+// On the final attempt a transient delivery is reported as dropped.
 type Integrations interface {
 	Deliver(ctx context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error)
 }

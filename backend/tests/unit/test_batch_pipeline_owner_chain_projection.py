@@ -9,6 +9,7 @@ discovery cursors, follow-up scheduler and ``Serving.reconcile`` run on it.
 
 import asyncio
 import itertools
+import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -318,6 +319,21 @@ def chain(log, owner, content, count, *, prefix=None):
 
 
 # --- chain walk ---------------------------------------------------------------
+
+
+def test_busy_walk_keeps_its_result_and_debug_diagnostics(monkeypatch, caplog):
+    @contextmanager
+    def busy(*_):
+        yield False
+
+    monkeypatch.setattr(projection, 'owner_drain_enabled', lambda: True)
+    monkeypatch.setattr(projection, 'projection_claim', busy)
+    with caplog.at_level(logging.DEBUG, logger=projection.logger.name):
+        walk = projector_for(ResultLog()).walk_owner(BURST, budget_seconds=1)
+    assert walk.stop == 'claim_busy'
+    events = [r for r in caplog.records if 'action=owner_chain' in r.getMessage()]
+    assert len(events) == 2
+    assert all(r.levelno == logging.DEBUG for r in events)
 
 
 def test_walk_assigns_owner_rows_in_chain_order_and_skips_other_owners():

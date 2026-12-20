@@ -315,13 +315,31 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
                 self.assertTrue(any(f"{pinecone_key}=" in error for error in errors), errors)
 
         missing_removal = self.prod.replace(
-            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,/secrets/firebase/service-account.json\n",
+            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json\n",
             "",
             1,
         )
         self.assertNotEqual(missing_removal, self.prod)
         errors = POLICY.validate_deploy_workflow(missing_removal, production=True)
         self.assertTrue(any("--remove-secrets=PINECONE_API_KEY,PINECONE_HOST" in error for error in errors), errors)
+
+    def test_rejects_retired_desktop_config_key_binding_or_missing_removal(self) -> None:
+        binding = "            DESKTOP_LEGACY_ANTHROPIC_KEY=DESKTOP_LEGACY_ANTHROPIC_KEY:latest\n"
+        anchor = "            ANTHROPIC_API_KEY=DESKTOP_ANTHROPIC_API_KEY:latest\n"
+        for production, text in ((True, self.prod), (False, self.dev)):
+            with self.subTest(production=production):
+                self.assertEqual(POLICY.validate_deploy_workflow(text, production=production), [])
+                rebound = text.replace(anchor, anchor + binding, 1)
+                self.assertNotEqual(rebound, text)
+                errors = POLICY.validate_deploy_workflow(rebound, production=production)
+                self.assertTrue(
+                    any("DESKTOP_LEGACY_ANTHROPIC_KEY=" in e or "retired desktop" in e for e in errors),
+                    errors,
+                )
+                unremoved = text.replace("AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,", "AGENT_GEMINI_API_KEY,", 1)
+                self.assertNotEqual(unremoved, text)
+                errors = POLICY.validate_deploy_workflow(unremoved, production=production)
+                self.assertTrue(any("--remove-secrets=" in error for error in errors), errors)
 
     def test_rejects_missing_release_compatibility_gate(self) -> None:
         mutated = self.stable.replace("Verify live desktop-backend chat compatibility", "Compatibility omitted")

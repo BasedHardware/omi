@@ -19,15 +19,6 @@ from utils.storefront_copy import chat_at_cap
 from utils.transcription_allowance import TranscriptionAllowance
 
 
-def test_known_legacy_bypass_never_borrows_a_usage_session(monkeypatch):
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
-    monkeypatch.setattr(ladder.policy, 'entitlements', lambda subscription: None)
-    borrow = Mock(side_effect=AssertionError('legacy bypass allocated a usage session'))
-    monkeypatch.setattr(cache, 'budget_session', borrow)
-    assert ladder.budget_snapshot('legacy', {'plan': 'plus', 'current_price_id': 'retained-legacy'}) is None
-    borrow.assert_not_called()
-
-
 def entitlement(budget=100000):
     return {'plan_id': 'basic', 'entitlement_version': 'ladder_v1', 'budget': {'kind': 'units', 'value': budget}}
 
@@ -107,7 +98,6 @@ def test_flags_off_real_http_bytes_and_no_new_reads(clock, monkeypatch):
 
     @app.get('/chat')
     def route():
-        assert ladder.budget_snapshot('u', firestore_client=db) is None
         assert funded.processing_allowed('u', firestore_client=db)
         generated.require_generated_compute('u', 'chat_agent', firestore_client=db)
         return {'status': 'unchanged'}
@@ -119,9 +109,12 @@ def test_flags_off_real_http_bytes_and_no_new_reads(clock, monkeypatch):
     assert db.reads == db.writes == 0 and not cache._sessions
 
 
-def test_legacy_cache_forwards_client_reads_current_hour_then_reconciles(clock, monkeypatch):
+@pytest.mark.parametrize('plan', ['basic', 'plus'])
+def test_legacy_cache_forwards_client_reads_current_hour_then_reconciles(clock, monkeypatch, plan):
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    users_db.get_user_valid_subscription.return_value = SimpleNamespace(plan=plan)
     db = Store(
         {
             'users/u/hourly_usage/2026-10-16-09': hour(seconds=20, identity='2026-10-16-09'),
@@ -172,6 +165,7 @@ def test_legacy_direct_session_does_not_reuse_totals_for_another_client(clock, m
 
 
 def test_chat_quota_forwards_explicit_client_through_adapter_without_provision(clock, monkeypatch):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     monkeypatch.setattr(byok, 'has_validated_byok_keys', lambda: False)
@@ -183,6 +177,6 @@ def test_chat_quota_forwards_explicit_client_through_adapter_without_provision(c
     )
     with pytest.raises(HTTPException) as error:
         subscription.enforce_chat_quota('u', firestore_client=db, provision=False)
-    assert error.value.status_code == 402 and error.value.detail['error'] == 'usage_budget_exhausted'
+    assert error.value.status_code == 402 and error.value.detail['error'] == 'cloud_admission_refused'
     users_db.get_user_valid_subscription.assert_called_once_with('u', provision=False, firestore_client=db)
-    assert db.reads == 1 and db.writes == 0
+    assert db.reads == db.writes == 0

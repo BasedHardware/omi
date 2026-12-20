@@ -120,6 +120,8 @@ def world(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    # The End lock is proved on the Standard outline path; outline Flex (default on) has its own unit coverage.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     monkeypatch.setenv(reliability_experiments.ENV, BASE)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True))
     world = World()
@@ -274,7 +276,7 @@ async def _story(world, arm, *, end_first=False):
     seen['wakes_at'] = [
         round((kwargs['at'] - pressed_at).total_seconds())
         for seen_uid, kwargs in world.wakes
-        if seen_uid == uid and set(kwargs) == {'at'} and kwargs['at'] > pressed_at
+        if seen_uid == uid and set(kwargs) - {'source'} == {'at'} and kwargs['at'] > pressed_at
     ]
     seen['mark_left'] = redis_db.r.exists(end_priority.mark_key(uid))
     seen['yields_counted'] = int(redis_db.r.get(end_priority.yields_key(uid)) or 0)

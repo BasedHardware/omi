@@ -112,6 +112,7 @@ cloud_run:
     # enforces the bounds.
     max_instances: {owner: redis_guard, floor: 8, ceiling: 40}
   backend-integration:
+    memory: 3Gi
     env:
       # SCA-4928: pin the admitted Integration 200/20/class16 cadence.
       BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: '200'
@@ -178,7 +179,7 @@ cloud_tasks:
   conversations-v3-memory:
     # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
     # rewrite of an automatic conversation's summary (late speech joined a conversation that already
-    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # shows one). Fewer slots than the summary queue; a 409 retry (the owner already extracts another
     # conversation, or the conversation is held) is retried by the queue.
     enabled: true
     max_concurrent_dispatches: 64
@@ -189,12 +190,13 @@ cloud_tasks:
     log_sampling_ratio: 0.1
   conversations-v3-user:
     # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
-    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
-    # pass holds the owner for a moment, and the user is waiting.
+    # off the queue automatic work waits in. The short first backoff matters: a 409 retry (locked/deferred)
+    # means another pass holds the owner for a moment while the user is waiting; 25 attempts with 2s->60s
+    # backoff gives a ~20 min retry budget so contended Ends survive an active background pass.
     enabled: true
     max_concurrent_dispatches: 32
     max_dispatches_per_second: 20
-    max_attempts: 10
+    max_attempts: 25
     min_backoff: 2s
     max_backoff: 60s
     log_sampling_ratio: 1.0

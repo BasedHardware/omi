@@ -46,6 +46,26 @@ def test_router_follows_the_load_balancers_path_rules(path, service):
     assert edge_router.upstream_for_routes(PRODUCTION_ROUTES, "backend", path) == service
 
 
+def test_weighted_receipt_wait_rule_routes_to_its_majority_arm():
+    root = "https://compute/backendServices/"
+    rule = {"paths": ["/v2/sync-local-files/receipts/wait"]}
+    url_map = {
+        "hostRules": [{"hosts": ["api.omi.me"], "pathMatcher": "api"}],
+        "pathMatchers": [{"name": "api", "defaultService": root + "custom-domains-api-omi-me-backend-49a4-be", "pathRules": [rule]}],
+    }
+    for weights, service in (((90, 10), "backend"), ((0, 100), "backend-integration")):
+        rule["routeAction"] = {
+            "weightedBackendServices": [
+                {"backendService": root + "custom-domains-api-omi-me-backend-49a4-be", "weight": weights[0]},
+                {"backendService": root + "custom-domains-api-omi-me-receipts-49a4-be", "weight": weights[1]},
+            ]
+        }
+        assert prod_snapshot._routes(url_map)[0] == [("/v2/sync-local-files/receipts/wait", service)]
+    rule.pop("routeAction")
+    rule["service"] = root + "custom-domains-api-omi-me-receipts-49a4-be"
+    assert prod_snapshot._routes(url_map)[0] == [("/v2/sync-local-files/receipts/wait", "backend-integration")]
+
+
 def test_container_env_separates_settings_from_secrets():
     container = {
         "envFrom": [{"configMapRef": {"name": "shared"}}],
@@ -96,6 +116,26 @@ def test_routes_come_from_the_api_host_matcher_most_specific_first():
         ("/v4/listen", "backend-listen"),
         ("/v1/mcp", "backend-integration"),
     ]
+
+
+def test_route_rule_map_routes_every_path_as_its_path_rule_form_did():
+    # Fixtures cut from the live map and its SCA-9172 route-rule conversion.
+    fixtures = Path(__file__).resolve().parents[3] / "backend/tests/unit/fixtures/urlmap_route_rules"
+    before = json.loads((fixtures / "before.json").read_text())
+    converted = json.loads((fixtures / "converted.json").read_text())
+    old_routes, old_default = prod_snapshot._routes(before)
+    new_routes, new_default = prod_snapshot._routes(converted)
+    assert new_default == old_default == "backend"
+    assert sorted(new_routes) == sorted(old_routes)
+    samples = {pattern.replace("*", "url-map-sample") for pattern, _ in old_routes} | {"/v4/listen", "/other"}
+    for path in sorted(samples):
+        assert edge_router.upstream_for_routes(new_routes, new_default, path) == edge_router.upstream_for_routes(
+            old_routes, old_default, path
+        ), path
+    api = next(m for m in converted["pathMatchers"] if m["name"] == "api-omi-me")
+    api["routeRules"][0]["matchRules"][0]["headerMatches"] = [{"headerName": ":method", "exactMatch": "GET"}]
+    with pytest.raises(ValueError, match="unsupported route rule match"):
+        prod_snapshot._routes(converted)
 
 
 def test_live_queue_settings_keep_productions_retry_contract_and_cap_concurrency():

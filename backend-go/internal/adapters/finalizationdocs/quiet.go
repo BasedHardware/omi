@@ -40,7 +40,7 @@ func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
 		field[string](rows.job, "conversation_id") != ref.ID) {
 		return quietRows{}, finalization.ErrInvalid
 	}
-	rows.written, err = tx.GetVersion(path, &rows.row)
+	rows.written, err = readConversationVersion(tx, ref, path, &rows.row)
 	return rows, err
 }
 

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "FC-spawned-isolate-outlives-engine-root",
+  "family": "resource-lifecycle",
+  "violated_contract": "A long-lived Dart isolate spawned with Isolate.spawn joins its parent's isolate group and keeps that group, including its whole heap, alive until it exits. Destroying a FlutterEngine shuts down only the engine's root isolate, so a worker that waits on its own port forever (a persistent SQLite or index worker) leaks one isolate group per engine teardown. Android builds and destroys engines repeatedly (headless WorkManager runs, Activity recreation), and every group's pages share one process-wide 4 GiB compressed Dart heap; once it fills, the next engine aborts while deserializing its snapshot (Crashlytics 85c581ed, pages.cc:1534 Out of memory).",
+  "canonical_prevention": "Every long-lived worker isolate stops when the isolate that spawned it exits: pass the parent's Isolate handle in and serve requests from a WorkerPort, or call sendWhenParentExits (app/lib/utils/isolate_parent_exit.dart) on the worker's request port and call the returned stop callback however the worker ends. Release what the worker holds and let it exit on parentExitedMessage. Native resources the parent owns and the worker uses must be duplicated into a worker-owned handle, because the parent's handle is finalized once the parent exits. The guard test kills a stand-in root isolate and asserts the worker's exit listener fires.",
+  "canonical_prevention_artifact": [
+    "app/lib/utils/isolate_parent_exit.dart",
+    "app/test/unit/isolate_parent_exit_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/utils/persistent_isolate.dart",
+    "app/lib/utils/wal_index_worker.dart",
+    "app/lib/utils/wal_index_lock.dart",
+    "app/lib/utils/isolate_parent_exit.dart",
+    "app/lib/services/on_device/sherpa_batch_engine.dart",
+    "app/lib/services/wals/mobile_batch_vad.dart"
+  ],
+  "status": "open"
+}

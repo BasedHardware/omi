@@ -33,12 +33,12 @@ RESET_BITS = {
     "off-wake": 1 << 5,
 }
 
-EV_BUTTON, EV_CHARGER, EV_BATTERY, EV_PANIC, EV_CONNECTED, EV_SD, EV_APP_MUTE, EV_DFU = 1, 2, 3, 4, 5, 6, 7, 8
+EV_BUTTON, EV_CHARGER, EV_BATTERY, EV_PANIC, EV_CONNECTED, EV_SD, EV_APP_MUTE, EV_DFU, EV_VIN = 1, 2, 3, 4, 5, 6, 7, 8, 9
 # Image-management events an SMP client can cause (sim_plan.h enum omi_sim_dfu_op).
 DFU_OPS = {"chunk": 1, "chunk-image1": 2, "chunk-net": 3, "stopped": 4, "pending": 5}
 SD_STATES = {"ok": 0, "absent": 1, "slow": 2, "dead": 3}
 FAULT_OPS = {"settings_init": 1, "settings_load": 2, "settings_save": 3}
-LEVELS = ("button", "charger", "battery_mv", "connected", "sd")
+LEVELS = ("button", "charger", "vin", "battery_mv", "connected", "sd")
 POWER_ACTIONS = ("cycle", "pin_reset", "soft_reset")
 EXITS = ("stop", "watchdog", "fatal", "poweroff")
 MAX_BOOTS = 64
@@ -85,7 +85,7 @@ def normalize_timeline(raw):
                 cursor += int(ms)
         elif key == "button":
             events.append((t, "button", _bool(value, key), index))
-        elif key in ("charger", "connected"):
+        elif key in ("charger", "connected", "vin"):
             events.append((t, key, _bool(value, key), index))
         elif key == "battery_mv":
             events.append((t, key, int(value), index))
@@ -144,7 +144,7 @@ def discover(root, patterns=None):
 
 def level_at(events, initial, kind, t):
     """Level of a scripted input at time t (events at exactly t apply)."""
-    defaults = {"button": False, "charger": False, "battery_mv": 3900,
+    defaults = {"button": False, "charger": False, "vin": False, "battery_mv": 3900,
                 "connected": False, "sd": "ok"}
     init_key = "charging" if kind == "charger" else kind
     value = initial.get(init_key, defaults[kind])
@@ -156,18 +156,23 @@ def level_at(events, initial, kind, t):
     return value
 
 
-def boot_config(scenario, start, stop_ms, reset, boot_index):
+def boot_config(scenario, start, stop_ms, reset, boot_index, wake_ctx=None):
     """Text for boot.cfg, plus the events delivered inside this boot."""
     events = scenario["events"]
     initial = scenario["initial"]
+    wake_ctx = wake_ctx or {}
     lines = [f"# boot {boot_index} at scenario t={start} ms",
              f"reset {RESET_BITS[reset]}",
              f"button {int(level_at(events, initial, 'button', start))}",
              f"charging {int(level_at(events, initial, 'charger', start))}",
+             f"vin {int(level_at(events, initial, 'vin', start))}",
+             f"button_latched {int(bool(wake_ctx.get('button_latched', False)))}",
+             f"vin_latched {int(bool(wake_ctx.get('vin_latched', False)))}",
+             f"prev_vin_arm {int(wake_ctx.get('prev_vin_arm', 0))}",
              f"battery_mv {int(level_at(events, initial, 'battery_mv', start))}",
              f"connected {int(level_at(events, initial, 'connected', start))}",
              f"sd {SD_STATES[level_at(events, initial, 'sd', start)]} {int(initial.get('sd_ready_ms', 0))}"]
-    codes = {"button": EV_BUTTON, "charger": EV_CHARGER, "battery_mv": EV_BATTERY,
+    codes = {"button": EV_BUTTON, "charger": EV_CHARGER, "vin": EV_VIN, "battery_mv": EV_BATTERY,
              "connected": EV_CONNECTED, "sd": EV_SD, "panic": EV_PANIC,
              "app_mute": EV_APP_MUTE, "dfu": EV_DFU}
     for t, kind, value in events:
@@ -200,6 +205,7 @@ def run_power_model(scenario, execute):
     power = [(t, v) for t, k, v in events if k == "power"]
     boots = []
     t, reset, warm = 0, "power-on", False
+    wake_ctx = {}
     final = "running"
     while True:
         if len(boots) >= MAX_BOOTS:
@@ -210,7 +216,7 @@ def run_power_model(scenario, execute):
         if stop_ms <= 0:
             final = "running"
             break
-        cfg = boot_config(scenario, t, stop_ms, reset, len(boots))
+        cfg = boot_config(scenario, t, stop_ms, reset, len(boots), wake_ctx=wake_ctx)
         result = execute(len(boots), cfg, stop_ms, warm)
         if result["exit"] not in EXITS:
             raise ScenarioError(f"boot {len(boots)}: unclassified exit {result['exit']!r}")
@@ -220,6 +226,7 @@ def run_power_model(scenario, execute):
         boots.append(result)
         t_exit = t + int(result["uptime_ms"])
         exit_class = result["exit"]
+        wake_ctx = {}
         if exit_class == "stop":
             if stop_at >= end:
                 final = "running"
@@ -239,9 +246,13 @@ def run_power_model(scenario, execute):
             t, reset, warm = t_exit, "software", True
         else:  # poweroff
             retains = bool(initial.get("off_retains_ram", False))
-            release_wake = WAKE_ON_RELEASE in result.get("log", "")
+            release_wake = bool(result["state"].get("button_wake_on_release")) or (
+                WAKE_ON_RELEASE in result.get("log", "")
+            )
+            vin_arm = int(result["state"].get("vin_arm", 0))
             if result["state"].get("button_held_at_poweroff") and not release_wake:
                 t, reset, warm = t_exit, "off-wake", retains
+                wake_ctx = {"button_latched": True, "vin_latched": False, "prev_vin_arm": vin_arm}
             elif result["state"].get("button_held_at_poweroff"):
                 # Armed for release: System OFF wakes when the jam clears.
                 release = next((et for et, k, v in events if k == "button" and not v and et > t_exit), None)
@@ -249,17 +260,42 @@ def run_power_model(scenario, execute):
                     final = "off"
                     break
                 t, reset, warm = release, "off-wake", retains
+                wake_ctx = {"button_latched": True, "vin_latched": False, "prev_vin_arm": vin_arm}
             else:
                 press = next((et for et, k, v in events if k == "button" and v and et > t_exit), None)
+                vin_t = None
+                if vin_arm == 1:  # DOCK_WAKE_ARM_HIGH
+                    if level_at(events, initial, "vin", t_exit):
+                        vin_t = t_exit
+                    else:
+                        vin_t = next((et for et, k, v in events if k == "vin" and v and et > t_exit), None)
+                elif vin_arm == 2:  # DOCK_WAKE_ARM_LOW
+                    if not level_at(events, initial, "vin", t_exit):
+                        vin_t = t_exit
+                    else:
+                        vin_t = next((et for et, k, v in events if k == "vin" and not v and et > t_exit), None)
                 cycle = next((pt for pt, pv in power if pt > t_exit and pv == "cycle"), None)
-                if press is not None and press < end and (cycle is None or press < cycle):
-                    t, reset, warm = press, "off-wake", retains
-                elif cycle is not None and cycle < end:
+                candidates = []
+                if press is not None and press < end:
+                    candidates.append(press)
+                if vin_t is not None and vin_t < end:
+                    candidates.append(vin_t)
+                if cycle is not None and cycle < end:
+                    candidates.append(cycle)
+                if not candidates:
+                    final = "off"
+                    break
+                earliest = min(candidates)
+                if cycle is not None and cycle == earliest and (press is None or cycle < press) and (vin_t is None or cycle < vin_t):
                     t = cycle + int(initial.get("power_off_ms", 500))
                     reset, warm = "power-on", False
                 else:
-                    final = "off"
-                    break
+                    t, reset, warm = earliest, "off-wake", retains
+                    wake_ctx = {
+                        "button_latched": press is not None and press == earliest,
+                        "vin_latched": vin_t is not None and vin_t == earliest,
+                        "prev_vin_arm": vin_arm,
+                    }
         if t >= end:
             final = "off" if exit_class == "poweroff" else "running"
             break

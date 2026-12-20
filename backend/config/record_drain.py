@@ -59,9 +59,11 @@ def record_drain_lease_seconds() -> int:
 
 
 def record_drain_privacy_defer_seconds() -> int:
-    """How long a privacy-blocked record_pending row leaves the drain page (privacy ruling faf00e).
+    """How long a privacy-blocked row leaves a bounded scan through a fence-exempt defer (privacy ruling faf00e).
 
-    Kill switch: 0 restores the previous behavior (the blocked row stays due and is retried every pass).
+    One window for both such defers: a record_pending row off the drain page, and an overflow-stamped
+    ready row out of the overflow pump's scan (#27881). Kill switch: 0 restores the previous behavior
+    for both (the blocked row stays due and is retried every pass).
     """
     try:
         value = int(os.getenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '900'))
@@ -102,8 +104,18 @@ def barrier_retry_delay(age_seconds: float) -> int:
 # partial-continuation failures keep the 60 s retry. The ceiling bounds both a
 # late tail that lands without a seal wake and the residual defer after the
 # kill switch is turned off to 15 minutes.
+# Serving off (SCA-7495): the drain only resumes or routes to Go; a row Go cannot
+# take stays record_pending until serving returns, so it backs off like a refusal.
+PYTHON_SERVING_OFF = 'python batch serving off'
+# Strict admission listing (raw_audio_read): an uncovered raw pack is unreadable.
+# A custody manifest can still land after the media, so both back off by age.
+RAW_CAPTURE_NO_MANIFEST = 'raw capture has no unique custody manifest'
+UNCOVERED_RAW_INVALID = 'uncovered raw capture is invalid'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
+        PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
@@ -119,6 +131,33 @@ FAILURE_BACKOFF_REASONS = frozenset(
         'unit has no capture end',
     }
 )
+# Not-ready reasons can clear on their own (serving returns, the tail lands);
+# every other backoff reason is a deterministic refusal of the retained capture
+# and is dead-lettered instead of retried every 15 minutes forever.
+TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
+    {
+        PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+    }
+)
+DETERMINISTIC_RECORD_ADMISSION_REFUSALS = FAILURE_BACKOFF_REASONS - TRANSIENT_RECORD_ADMISSION_BACKOFF
+# A custody manifest lands with its media; one still missing a day after the
+# row was queued will not arrive, so the strict raw refusals turn deterministic.
+RAW_REFUSAL_GRACE_SECONDS = 86400
+AGED_RECORD_ADMISSION_REFUSALS = frozenset({RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID})
+
+
+def deterministic_record_admission_refusal(message: str, age_seconds: float) -> bool:
+    """A refusal the same retained capture repeats forever: dead-letter it."""
+    return message in DETERMINISTIC_RECORD_ADMISSION_REFUSALS or (
+        message in AGED_RECORD_ADMISSION_REFUSALS and age_seconds >= RAW_REFUSAL_GRACE_SECONDS
+    )
+
+
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
 

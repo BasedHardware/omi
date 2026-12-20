@@ -120,11 +120,13 @@ def _load_memory_service(monkeypatch):
 
         database.memories = memories_db_mod
         database.vector_db = vector_db_mod
+    service_mod._prod_recent_search_memories = service_mod.memories_db.recent_search_memories
     service_mod._prod_get_memories = service_mod.memories_db.get_memories
     service_mod._prod_get_memories_by_ids = service_mod.memories_db.get_memories_by_ids
     service_mod._prod_list_memory_updated_or_created_index = (
         service_mod.memories_db.list_memory_updated_or_created_index
     )
+    monkeypatch.setattr(service_mod.memories_db, "recent_search_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(service_mod.memories_db, "get_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         service_mod.memories_db,
@@ -301,6 +303,44 @@ def test_memory_service_search_permanent_provider_still_503(service_mod):
         service.search('uid-test', 'query')
     assert exc.value.status_code == 503
     assert service._canonical.search.call_count == 1
+
+
+def test_search_mcp_ranks_canonical_and_historical_hits_by_one_cosine_scale(service_mod, monkeypatch):
+    # Prod repro 2026-12-14: canonical hits carried a rank placeholder (1.0, 0.9999, ...)
+    # that outranked every historical cosine, so an unrelated canonical memory scored 1.0.
+    from models.memories import MemoryDB
+
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")  # SCA-8262: historical vector search is opt-in.
+    date = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
+    canonical_rows = [
+        {"memory_id": "canon-korea", "content": "David likes Korea", "date": date, "vector_score": 0.41},
+        {"memory_id": "canon-keyword", "content": "David drinks oat milk", "date": date, "vector_score": 0.0},
+    ]
+    canonical_calls = []
+
+    def canonical_search(uid, query, **kwargs):
+        canonical_calls.append(kwargs)
+        return [dict(row) for row in canonical_rows]
+
+    historical = MemoryDB(**_sample_memory_dict("hist-home") | {"content": "David is currently based in New York City"})
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    service.history.search = MagicMock(return_value=[service_mod.MemorySearchMatch(memory=historical, score=0.6017)])
+    service.canonical_statuses = MagicMock(return_value={})
+    with patch.object(service_mod, "search_canonical_memories", side_effect=canonical_search):
+        rows = service.search_mcp("uid-test", "where David lives", limit=5, project_fields=lambda _memory: {})
+        assert canonical_calls[-1]["similarity_ranked"] is True
+        assert [(row["id"], row["relevance_score"]) for row in rows] == [
+            ("hist-home", 0.6017),
+            ("canon-korea", 0.41),
+            ("canon-keyword", 0.0),
+        ]
+
+        # Other search consumers keep the hybrid order and its rank scores.
+        canonical_rows[0].pop("vector_score")
+        canonical_rows[1].pop("vector_score")
+        matches = service.search("uid-test", "where David lives", limit=5)
+        assert "similarity_ranked" not in canonical_calls[-1]
+        assert [match.memory.id for match in matches] == ["canon-korea", "canon-keyword", "hist-home"]
 
 
 def test_memory_service_list_retries_transient_provider_before_503(service_mod):

@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shimmer/shimmer.dart';
@@ -15,8 +18,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
-import 'package:omi/ui/components/omi_live_indicators.dart';
-import 'package:omi/ui/components/omi_spinner.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/widgets/device_widget.dart';
@@ -133,14 +135,16 @@ void main() {
     },
   );
 
-  testWidgets('home-row spinner keeps the mark and does not schedule frames', (
+  testWidgets('home-row spinner turns the OmiSpinner arc at 30 fps without a vsync ticker', (
     tester,
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
-        home: QuietSpinner(
-          key: Key('conversation_tile_transcribing'),
-          size: OmiSpinnerSize.small,
+        home: Center(
+          child: QuietSpinner(
+            key: Key('conversation_tile_transcribing'),
+            size: OmiSpinnerSize.small,
+          ),
         ),
       ),
     );
@@ -148,18 +152,132 @@ void main() {
       find.byKey(const Key('conversation_tile_transcribing')),
       findsOneWidget,
     );
-    expect(find.byType(OmiSpinner), findsOneWidget);
-    final gated = tester.widget<TickerMode>(
-      find.descendant(
-        of: find.byType(QuietSpinner),
-        matching: find.byType(TickerMode),
+    // A muted indeterminate CircularProgressIndicator freezes at t = 0 and
+    // paints a dot at 12 o'clock, not an arc (SCA-7091 follow-up).
+    expect(
+      find.descendant(of: find.byType(QuietSpinner), matching: find.byType(CircularProgressIndicator)),
+      findsNothing,
+    );
+    expect(tester.getSize(find.byType(QuietSpinner)), const Size.square(16));
+    final arc = tester.widget<OmiSpinnerArc>(find.byType(OmiSpinnerArc));
+    expect(arc.size, OmiSpinnerSize.small);
+    expect(OmiSpinnerArc.sweep, greaterThan(math.pi));
+    expect(debugQuietSpinnerClockSpinners, 1);
+
+    // The arc is a cached layer: turning it moves the layer and never
+    // re-records the stroke.
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: find.byType(OmiSpinnerArc), matching: find.byType(RepaintBoundary)).first,
+    );
+    boundary.debugResetMetrics();
+
+    // Small even steps (12 degrees), 30 a second: smooth, not quarter-turn jumps.
+    final angles = <double>[];
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(kQuietSpinnerFrame);
+      angles.add(_spinnerTurns(tester));
+      expect(tester.binding.transientCallbackCount, 0);
+    }
+    for (var i = 1; i < angles.length; i++) {
+      final step = (angles[i] - angles[i - 1]) % 1;
+      expect(step, closeTo(1 / 30, 0.002));
+    }
+    expect(angles.toSet().length, 30);
+    expect(boundary.debugSymmetricPaintCount, 0);
+    expect(boundary.debugAsymmetricPaintCount, greaterThan(0));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(debugQuietSpinnerClockSpinners, 0);
+  });
+
+  testWidgets('home-row spinners share one clock and turn together', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Column(children: [QuietSpinner(), QuietSpinner(), QuietSpinner()]),
       ),
     );
-    expect(gated.enabled, isFalse);
-    for (var i = 0; i < 60; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    expect(debugQuietSpinnerClockSpinners, 3);
+    await tester.pump(kQuietSpinnerFrame * 7);
+    final turns = tester
+        .widgetList<Transform>(
+          find.descendant(of: find.byType(QuietSpinner), matching: find.byType(Transform)),
+        )
+        .map((t) => t.transform.storage[1])
+        .toSet();
+    expect(turns.length, 1);
+    expect(turns.single, isNot(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(debugQuietSpinnerClockSpinners, 0);
+  });
+
+  testWidgets('home-row spinner settles to a slow pulse after its timeout and spins again on return', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: Center(child: QuietSpinner())));
+    await tester.pump(kQuietSpinnerTimeout - kQuietSpinnerFrame);
+    expect(_spinnerTransform, findsOneWidget);
+
+    await tester.pump(kQuietSpinnerFrame);
+    expect(_spinnerTransform, findsNothing);
+    expect(debugQuietSpinnerClockSpinners, 0);
+    expect(find.byType(OmiSpinnerArc), findsOneWidget);
+    expect(_opacity(tester, QuietSpinner), 1);
+    await tester.pump(kAmbientMotionStep);
+    expect(_opacity(tester, QuietSpinner), 0.45);
     expect(tester.binding.transientCallbackCount, 0);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(_spinnerTransform, findsOneWidget);
+    expect(debugQuietSpinnerClockSpinners, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('home-row spinner holds a still arc under reduce motion, a muted ticker, or in the background', (
+    tester,
+  ) async {
+    for (final home in const <Widget>[
+      TickerMode(enabled: false, child: QuietSpinner()),
+      MediaQuery(data: MediaQueryData(disableAnimations: true), child: QuietSpinner()),
+    ]) {
+      await tester.pumpWidget(MaterialApp(home: home));
+      await tester.pump(kQuietSpinnerFrame * 10);
+      expect(_spinnerTransform, findsNothing);
+      expect(find.byType(OmiSpinnerArc), findsOneWidget);
+      expect(debugQuietSpinnerClockSpinners, 0);
+      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    await tester.pumpWidget(const MaterialApp(home: QuietSpinner()));
+    expect(debugQuietSpinnerClockSpinners, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(kQuietSpinnerFrame * 10);
+    expect(_spinnerTransform, findsNothing);
+    expect(debugQuietSpinnerClockSpinners, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(debugQuietSpinnerClockSpinners, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('ambient motion restarts its timer when the step changes', (
+    tester,
+  ) async {
+    Widget probe(Duration step) => MaterialApp(
+          home: AmbientMotion(
+            step: step,
+            builder: (context, active, phase) => Text('$phase', textDirection: TextDirection.ltr),
+          ),
+        );
+    await tester.pumpWidget(probe(const Duration(seconds: 10)));
+    await tester.pumpWidget(probe(const Duration(milliseconds: 100)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -339,6 +457,14 @@ void main() {
   });
 }
 
+Finder get _spinnerTransform => find.descendant(of: find.byType(QuietSpinner), matching: find.byType(Transform));
+
+/// The spinner's rotation as a fraction of a turn, in [0, 1).
+double _spinnerTurns(WidgetTester tester) {
+  final m = tester.widget<Transform>(_spinnerTransform).transform.storage;
+  return (math.atan2(m[1], m[0]) / (2 * math.pi)) % 1;
+}
+
 double _opacity(WidgetTester tester, Type host) {
   return tester
       .widget<Opacity>(
@@ -405,6 +531,9 @@ class _WatchProbe extends StatelessWidget {
 }
 
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   bool isConnected = false;
 

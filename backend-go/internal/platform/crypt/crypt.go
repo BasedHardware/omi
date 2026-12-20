@@ -19,6 +19,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -60,6 +61,14 @@ type Codec struct{ secret []byte }
 
 // New returns a codec for the deployment secret, used as raw UTF-8 bytes as Python does.
 func New(secret string) Codec { return Codec{[]byte(secret)} }
+
+// Sign is HMAC-SHA256 of message under the deployment secret, as Python's
+// hmac.digest(ENCRYPTION_SECRET, message, 'sha256').
+func (c Codec) Sign(message []byte) []byte {
+	mac := hmac.New(sha256.New, c.secret)
+	mac.Write(message)
+	return mac.Sum(nil)
+}
 
 // aead derives the user's key: HKDF-SHA256 over the secret, salted with the user id.
 func (c Codec) aead(uid string) (cipher.AEAD, error) {
@@ -374,4 +383,22 @@ func standardJSON(value any, compressed bool) ([]byte, error) {
 		}
 	}
 	return nil, ErrUnreadable
+}
+
+// StandardJSON opens an enhanced JSON field for an explicit protection-level
+// migration. Validate the shape and decoded budget before storing standard zlib.
+func (c Codec) StandardJSON(uid, envelope string, compressed bool, prefix byte) ([]byte, error) {
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.plain(uid, Transcript{Segments: payload, Compressed: compressed})
+	if err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > maxTranscript || raw[0] != prefix || !json.Valid(raw) {
+		return nil, ErrUnreadable
+	}
+	return deflate(raw)
 }

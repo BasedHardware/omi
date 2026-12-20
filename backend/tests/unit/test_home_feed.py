@@ -310,6 +310,20 @@ def test_prepared_feed_preserves_a_prior_encrypted_headline_when_note_evidence_i
     assert card['title'] == 'Discussion notes'
 
 
+def test_rollback_home_read_preserves_feed_item_without_retired_episode_id(store):
+    path = 'users/u/conversations/c'
+    store.put(path, conversation(episode_id='retired-episode'))
+    drain(store)
+    legacy_items = home_feed.feed('u', firestore_client=store)['items']
+    assert [item['id'] for item in legacy_items] == ['conversation:c']
+
+    # Write the Go-shaped handback row with the same prepared Home receipt.
+    handback = dict(store.docs[path])
+    assert handback.pop('episode_id') == 'retired-episode'
+    store.put(path, handback)
+    assert home_feed.feed('u', firestore_client=store)['items'] == legacy_items
+
+
 def test_projected_get_never_reads_members_transcripts_or_calls_generation(store, monkeypatch):
     store.put('users/u/conversations/c', conversation())
     drain(store)

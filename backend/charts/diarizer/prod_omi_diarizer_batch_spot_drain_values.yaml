@@ -1,0 +1,13 @@
+# Spot migration drain stage. The fallback remains deployed and on-demand, but
+# both Services select only the primary while the NEG/queue drain is verified.
+warmFallback:
+  enabled: true
+  routeThroughService: false
+  maxTotalReplicas: 18
+service:
+  selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
+    app.kubernetes.io/name: diarizer
+    omi.ai/diarizer-batch-route: prod
+gateway:
+  connectionDrainingSeconds: 900

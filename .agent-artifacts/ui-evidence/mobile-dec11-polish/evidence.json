@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-before.png",
+      "platform": "mobile-ios",
+      "description": "Before. Home fixture with speech duration only.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-after.png",
+      "platform": "mobile-ios",
+      "description": "After. Same Home fixture with elapsed window time and the last transcript line.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

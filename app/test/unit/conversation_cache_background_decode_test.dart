@@ -261,6 +261,7 @@ void main() {
     var prefs = await _prefs({});
     final oldWrite = prefs.cacheConversations([_conversation('old')]);
     prefs = await _prefs({
+      'cachedConversationsOwner': 'fixture-owner',
       'cachedConversations': [jsonEncode(_conversation('replacement').toJson())]
     });
     await oldWrite;
@@ -268,6 +269,9 @@ void main() {
     final ownerWrite = prefs.cacheConversations([_conversation('old-owner')]);
     prefs.uid = 'another-fixture-owner';
     await ownerWrite;
+    expect(prefs.cachedConversations, isEmpty);
+    expect(prefs.cachedConversationsOwner, 'fixture-owner');
+    prefs.uid = 'fixture-owner';
     expect(prefs.cachedConversations.map((row) => row.id), ['replacement']);
   });
 }

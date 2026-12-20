@@ -20,7 +20,7 @@ filename = 'data/more/18-42-24-841626.wav'
 
 
 def execute() -> None:
-    client = OpenAI()
+    client = OpenAI(api_key=os.environ["OMI_STT_EXPERIMENT_OPENAI_API_KEY"])
     with open(filename, "rb") as file:
         transcription = client.audio.transcriptions.create(
             file=(filename, file.read()),

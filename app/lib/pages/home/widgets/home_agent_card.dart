@@ -22,10 +22,12 @@ import 'package:omi/utils/other/temp.dart';
 
 /// Shows the card when [AgentCardGate] allows it and a conversation exists; otherwise [fallback].
 class HomeAgentCard extends StatefulWidget {
-  const HomeAgentCard({super.key, required this.fallback, this.gate, this.openConnect, this.hasConversation});
+  const HomeAgentCard(
+      {super.key, required this.fallback, this.gate, this.openConnect, this.hasConversation, this.choose});
 
   /// What the slot shows when the card does not.
   final Widget fallback;
+  final Widget Function(Widget? agent)? choose;
 
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
@@ -78,17 +80,19 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
     final hasConversation = widget.hasConversation ??
         context.select<ConversationProvider?, bool>((c) => c?.conversations.isNotEmpty ?? false);
     _eligibilityTimer?.cancel();
-    if (!hasConversation || gate.isDone) return widget.fallback;
+    if (!hasConversation || gate.isDone) return widget.choose?.call(null) ?? widget.fallback;
     final wait = gate.timeUntilEligible;
     if (wait > Duration.zero) {
       _eligibilityTimer = Timer(wait, () => setState(() {}));
-      return widget.fallback;
+      return widget.choose?.call(null) ?? widget.fallback;
     }
     return FutureBuilder<bool>(
       future: gate.nothingConnected(),
       builder: (context, snapshot) {
-        if (snapshot.data != true || gate.isDone) return widget.fallback;
-        return _AgentCard(onOpen: _open, onDismiss: _dismiss, gate: gate);
+        if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
+        final agent =
+            snapshot.data == true && !gate.isDone ? _AgentCard(onOpen: _open, onDismiss: _dismiss, gate: gate) : null;
+        return widget.choose?.call(agent) ?? agent ?? widget.fallback;
       },
     );
   }

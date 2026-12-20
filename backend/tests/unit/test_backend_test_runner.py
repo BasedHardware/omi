@@ -175,7 +175,7 @@ def test_file_isolation_failure_prints_exact_rerun_guidance(tmp_path):
     assert "Do not use bare pytest for fast-unit timing failures" in result.stdout
 
 
-def test_file_isolation_caps_native_pools_and_scrubs_hook_git_environment(tmp_path):
+def test_file_isolation_caps_native_pools_and_scrubs_hook_git_and_google_environment(tmp_path):
     selected_tests = tmp_path / "selected-tests.txt"
     selected_tests.write_text("tests/unit/test_example_success.py\n", encoding="utf-8", newline="\n")
     captured_environment = tmp_path / "native-thread-environment.txt"
@@ -188,6 +188,7 @@ def test_file_isolation_caps_native_pools_and_scrubs_hook_git_environment(tmp_pa
         "  printf '%s\\n' \"$OMP_NUM_THREADS\" \"$OPENBLAS_NUM_THREADS\" \"$MKL_NUM_THREADS\" "
         "\"$VECLIB_MAXIMUM_THREADS\" \"$NUMEXPR_NUM_THREADS\" \"$BLIS_NUM_THREADS\" "
         "\"${GIT_DIR-unset}\" \"${GIT_WORK_TREE-unset}\" \"${GIT_INDEX_FILE-unset}\" "
+        "\"${GOOGLE_APPLICATION_CREDENTIALS-unset}\" \"${CLOUDSDK_CONFIG-unset}\" \"${CLOUDSDK_CORE_PROJECT-unset}\" "
         "> \"$CAPTURED_ENVIRONMENT\"\n"
         "fi\n"
         "exit 0\n",
@@ -202,6 +203,10 @@ def test_file_isolation_caps_native_pools_and_scrubs_hook_git_environment(tmp_pa
         "GIT_DIR": subprocess.check_output(["git", "rev-parse", "--git-dir"], cwd=BACKEND_DIR, text=True).strip(),
         "GIT_WORK_TREE": str(BACKEND_DIR.parent),
         "GIT_INDEX_FILE": str(tmp_path / "outer-index"),
+        # An agent shell on a GCP tier must not lend its credentials to unit tests.
+        "GOOGLE_APPLICATION_CREDENTIALS": str(tmp_path / "agent-adc.json"),
+        "CLOUDSDK_CONFIG": str(tmp_path / "agent-gcloud"),
+        "CLOUDSDK_CORE_PROJECT": "prod-project",
     }
     for variable in (
         "OMP_NUM_THREADS",
@@ -223,7 +228,7 @@ def test_file_isolation_caps_native_pools_and_scrubs_hook_git_environment(tmp_pa
     )
 
     assert result.returncode == 0
-    assert captured_environment.read_text(encoding="utf-8").splitlines() == ["1"] * 6 + ["unset"] * 3
+    assert captured_environment.read_text(encoding="utf-8").splitlines() == ["1"] * 6 + ["unset"] * 6
 
     overrides = {
         "OMP_NUM_THREADS": "2",
@@ -243,7 +248,7 @@ def test_file_isolation_caps_native_pools_and_scrubs_hook_git_environment(tmp_pa
     )
 
     assert override_result.returncode == 0
-    assert captured_environment.read_text(encoding="utf-8").splitlines() == list(overrides.values()) + ["unset"] * 3
+    assert captured_environment.read_text(encoding="utf-8").splitlines() == list(overrides.values()) + ["unset"] * 6
 
 
 def test_file_isolation_reuses_first_worker_that_finishes(tmp_path):
@@ -625,8 +630,11 @@ def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_p
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix timeout and Bash 3 fallback probes')
-@pytest.mark.parametrize('with_timeout', [True, False])
-def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout):
+@pytest.mark.parametrize(
+    'with_timeout,enforce,failed_first',
+    [(True, None, False), (True, '0', False), (True, '0', True), (False, None, False)],
+)
+def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, with_timeout, enforce, failed_first):
     import shutil
 
     if with_timeout and shutil.which('timeout') is None:
@@ -637,9 +645,9 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
     # Avoid an extra env/PATH interpreter launch inside the unchanged 100ms probe.
     _write_executable(
         fake_python,
-        '#!/bin/bash\n'
-        'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
-        '  exec sleep 2\n'
+        '#!/bin/bash\n' 'if [[ "${!#}" == tests/unit/test_hanging_probe.py ]]; then\n'
+        # A test that failed before the hang leaves conftest's failure marker.
+        + (': > "$BACKEND_UNIT_FILE_FAILED_MARKER"\n' if failed_first else '') + '  exec sleep 2\n'
         'fi\n'
         'echo after-probe-ran\n',
     )
@@ -654,6 +662,9 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
         'BACKEND_PYTEST_PARALLEL_SESSION': '0',
         'BACKEND_UNIT_FILE_BUDGET_SECONDS': '0.1',
     }
+    environment.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
+    if enforce is not None:
+        environment['BACKEND_UNIT_TIMING_ENFORCE'] = enforce
     if not with_timeout:
         # Hide only the optional timeout lookup; preserve the caller's PATH.
         startup = tmp_path / 'no-timeout.sh'
@@ -672,9 +683,17 @@ def test_file_budget_bounds_hang_and_preserves_no_timeout_fallback(tmp_path, wit
         capture_output=True,
         timeout=10,
     )
-    assert result.returncode == (1 if with_timeout else 0), result.stdout + result.stderr
+    enforced = with_timeout and (enforce is None or failed_first)
+    assert result.returncode == (1 if enforced else 0), result.stdout + result.stderr
     assert 'after-probe-ran' in result.stdout
-    if with_timeout:
+    if enforce == '0' and not failed_first:
+        # merge_group/main push: the hang is still killed and reported, but does not fail the run.
+        assert (
+            'Backend unit file timed out (not enforced on this run)::tests/unit/test_hanging_probe.py exceeded 0.1s'
+            in result.stdout
+        )
+        assert '::error' not in result.stdout
+    elif with_timeout:
         assert 'Backend unit file timed out::tests/unit/test_hanging_probe.py exceeded 0.1s' in result.stdout
         assert 'tests/unit/test_hanging_probe.py (status 124)' in result.stdout
     else:

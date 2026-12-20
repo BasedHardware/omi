@@ -5,9 +5,8 @@ and persistence live in `utils/llm/memories.py`, `utils/llm/working_observations
 and `utils/memory/`. This package must not own HTTP routes, Firestore writes, or
 request-scoped BYOK credentials.
 
-The only inbound edge from outside this subtree is
-`migrations/007_genesis_ledger_backfill.py`, which imports rollout helpers for
-offline genesis-ledger backfill.
+No production module outside this subtree imports it. Offline genesis-ledger
+helpers live in `rollout.py` and are exercised by unit tests.
 
 ## Module map
 

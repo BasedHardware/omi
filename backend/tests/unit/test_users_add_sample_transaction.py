@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core import retry as api_retry
 
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -74,11 +74,11 @@ def users_db():
         "firebase_admin": MagicMock(),
         "firebase_admin.auth": MagicMock(),
     }
+    users_path = os.path.join(str(_BACKEND), "database", "users.py")
+    # Name every import the hand-built stubs above stop serving, instead of an ImportError at setup.
+    assert stub_import_gaps("database.users", users_path, fakes) == []
     with stub_modules(fakes):
-        module = load_module_fresh(
-            "database.users",
-            os.path.join(str(_BACKEND), "database", "users.py"),
-        )
+        module = load_module_fresh("database.users", users_path)
         yield module
 
 

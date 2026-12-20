@@ -8,10 +8,6 @@ dotenv_dir = os.path.join(os.path.dirname(__file__), '../../')
 load_dotenv(dotenv_path=f'{dotenv_dir}/.env')
 os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = f"{dotenv_dir}/google-credentials.json"
 
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-
-llm_mini = ChatOpenAI(model='gpt-4o-mini')
-embeddings = OpenAIEmbeddings(model="text-embedding-3-large")
 import routers.chat as chat_routers
 
 

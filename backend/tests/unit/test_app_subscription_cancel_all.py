@@ -22,20 +22,18 @@ class _Sub(dict):
     id = property(lambda self: self['id'])
 
 
-class _Updated:
-    def __init__(self, sub_id):
-        self.sub_id = sub_id
-
-    def to_dict(self):
-        return {
-            'cancel_at_period_end': True,
-            'current_period_end': 1800000000 if self.sub_id == 'sub_1' else 1900000000,
-        }
-
-
 @pytest.fixture
 def stripe_mock(monkeypatch):
-    state = SimpleNamespace(search=[], search_unavailable=False, recorded=[], modified=[], fail_on=set(), queries=[])
+    state = SimpleNamespace(
+        search=[],
+        search_unavailable=False,
+        recorded=[],
+        modified=[],
+        fail_on=set(),
+        queries=[],
+        scheduled=set(),
+        unconfirmed=set(),
+    )
 
     def search(query, limit=None):
         if state.search_unavailable:
@@ -47,7 +45,17 @@ def stripe_mock(monkeypatch):
         if sub_id in state.fail_on:
             raise stripe.error.APIError('Stripe is unavailable', http_status=500)
         state.modified.append((sub_id, kwargs))
-        return _Updated(sub_id)
+        if sub_id not in state.unconfirmed:
+            state.scheduled.add(sub_id)
+        return retrieve(sub_id)
+
+    def retrieve(sub_id):
+        return {
+            'status': state.recorded_status.get(sub_id, 'active'),
+            'metadata': {'uid': 'user-1', 'app_id': 'app-1'},
+            'cancel_at_period_end': sub_id in state.scheduled,
+            'current_period_end': 1800000000 if sub_id == 'sub_1' else 1900000000,
+        }
 
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', staticmethod(search))
@@ -55,13 +63,23 @@ def stripe_mock(monkeypatch):
     monkeypatch.setattr(
         stripe_utils.stripe.Subscription,
         'retrieve',
-        staticmethod(lambda sub_id: {'status': state.recorded_status[sub_id]}),
+        staticmethod(retrieve),
     )
     monkeypatch.setattr(payment, 'find_app_subscription', lambda *a, **k: state.primary)
     monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda *a: state.recorded)
     state.primary = None
     state.recorded_status = {}
     return state
+
+
+def test_subscription_read_reports_cancellable_duplicate_when_latest_is_terminal(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_latest', 'status': 'canceled'}
+    stripe_mock.search = [_Sub(id='sub_duplicate', status='active')]
+
+    result = payment.get_app_subscription('app-1', uid='user-1')
+
+    assert result['subscription']['status'] == 'canceled'
+    assert result['has_cancellable_subscription'] is True
 
 
 def test_every_live_subscription_for_the_app_is_cancelled(stripe_mock):
@@ -135,7 +153,7 @@ def test_no_live_subscription_is_404(stripe_mock):
     assert exc.value.status_code == 404
 
 
-def test_stripe_error_returns_clear_4xx_not_500_and_still_cancels_the_rest(stripe_mock):
+def test_provider_error_is_retryable_and_still_cancels_the_rest(stripe_mock):
     stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
     stripe_mock.search = [_Sub(id='sub_1', status='active'), _Sub(id='sub_2', status='active')]
     stripe_mock.fail_on = {'sub_1'}
@@ -143,8 +161,8 @@ def test_stripe_error_returns_clear_4xx_not_500_and_still_cancels_the_rest(strip
     with pytest.raises(HTTPException) as exc:
         payment.cancel_app_subscription('app-1', uid='user-1')
 
-    assert exc.value.status_code == 400
-    assert exc.value.detail == 'Could not cancel subscription. Please try again.'
+    assert exc.value.status_code == 503
+    assert exc.value.detail == 'Could not confirm cancellation for all purchases. Please try again.'
     assert [sid for sid, _ in stripe_mock.modified] == ['sub_2']
 
 
@@ -166,14 +184,30 @@ def test_modify_subscription_raises_instead_of_returning_none(stripe_mock):
         stripe_utils.modify_subscription('sub_1', cancel_at_period_end=True)
 
 
-def test_response_describes_the_primary_subscription_when_several_are_cancelled(stripe_mock):
+def test_response_describes_the_last_paid_through_date_when_several_are_cancelled(stripe_mock):
     stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
     stripe_mock.search = [_Sub(id='sub_2', status='active'), _Sub(id='sub_1', status='active')]
 
     result = payment.cancel_app_subscription('app-1', uid='user-1')
 
     assert [sid for sid, _ in stripe_mock.modified] == ['sub_1', 'sub_2']
-    assert result['current_period_end'] == 1800000000
+    assert result['current_period_end'] == 1900000000
+
+
+def test_duplicate_unconfirmed_then_retry_skips_the_confirmed_purchase(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
+    stripe_mock.search = [_Sub(id='sub_2', status='active')]
+    stripe_mock.unconfirmed = {'sub_2'}
+
+    with pytest.raises(HTTPException) as exc:
+        payment.cancel_app_subscription('app-1', uid='user-1')
+    assert exc.value.status_code == 503
+    assert stripe_mock.scheduled == {'sub_1'}
+
+    stripe_mock.unconfirmed.clear()
+    stripe_mock.modified.clear()
+    assert payment.cancel_app_subscription('app-1', uid='user-1')['status'] == 'success'
+    assert [sid for sid, _ in stripe_mock.modified] == ['sub_2']
 
 
 def test_subscriptions_that_never_billed_are_not_cancel_targets(stripe_mock):

@@ -1,0 +1,29 @@
+{
+  "path": "/v1/mcp/action-items?cursor=eyJ2IjoxLCJrIjoicmVzdF9nZXRfYWN0aW9uX2l0ZW1zIiwidSI6InVpZC10ZXN0LW1jcCIsInAiOnsib2Zmc2V0IjoxMDB9LCJmIjoiNWZlZTRjNDYwNDQxOGFmYiJ9&completed=true&due_start_date=2026-01-01T00:00:00Z&limit=1",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 200,
+  "body": [
+    {
+      "id": "next",
+      "description": "",
+      "completed": false,
+      "created_at": null,
+      "due_at": null,
+      "completed_at": null,
+      "conversation_id": null,
+      "source": "legacy",
+      "updated_at": null,
+      "deleted": null
+    }
+  ],
+  "rows": [
+    {
+      "id": "next"
+    }
+  ],
+  "offset": 100,
+  "limit": 2
+}

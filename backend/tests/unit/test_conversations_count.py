@@ -959,6 +959,8 @@ def test_pending_bridge_preserves_user_curated_rows_and_layer_counts_use_aggrega
         'created_at',
         'recording',
         'home_hidden',
+        'home_hidden_reason',
+        'pre_pairing_quarantined',
     )
     expected_pending_projection = expected_projection + (
         'sync_bridge_pending',
@@ -1055,3 +1057,35 @@ def test_filtered_hidden_layer_over_budget_fails_explicitly():
     with pytest.raises(HTTPException) as error:
         count_hidden(_CountQuery(docs, []), include_discarded=False, sources=['omi'])
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('hide_home', [True, False])
+def test_pre_pairing_quarantined_rows_excluded_from_visibility_counts(hide_home):
+    from database.conversation_visibility_counts import count_hidden
+
+    docs = [
+        {'id': 'visible', 'discarded': False, 'status': 'completed', 'source': 'omi', 'created_at': _T1},
+        {
+            'id': 'quarantined',
+            'discarded': False,
+            'status': 'completed',
+            'source': 'omi',
+            'created_at': _T1,
+            'home_hidden': True,
+            'home_hidden_reason': 'pre_account_untrusted_capture',
+            'pre_pairing_quarantined': True,
+        },
+        {
+            'id': 'quarantined-deleted',
+            'discarded': False,
+            'deleted': True,
+            'status': 'completed',
+            'source': 'omi',
+            'created_at': _T1,
+            'home_hidden': True,
+            'home_hidden_reason': 'pre_account_untrusted_capture',
+            'pre_pairing_quarantined': True,
+        },
+    ]
+    assert count_hidden(_CountQuery(docs, []), include_discarded=False, hide_home=hide_home) == 2
+    assert count_hidden(_CountQuery(docs, []), include_discarded=True, hide_home=hide_home) == 2

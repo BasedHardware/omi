@@ -176,6 +176,7 @@ def start(
             'scope_skipped': False,
             'cursor_audio': None,
             'cursor_text': None,
+            'rolled_into': None,
         }
         if current.get('state') != 'processing':
             stage_queue_rows(tx, 'processing_backlog_choices', 'in')
@@ -188,13 +189,18 @@ def start(
     return result
 
 
-def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
+def roll_allowed(row: dict, *, unlimited: bool, upgrade_releases: bool) -> bool:
+    """The plan side of a roll: a trial grant, or an Unlimited owner's tap or (switch on) upgrade release."""
+    return bool(row.get('trial_grant') or (unlimited and (upgrade_releases or not row.get('automatic'))))
+
+
+def roll(uid: str, *, period: str, cutoff: float, unlimited: bool, upgrade_releases: bool) -> dict | None:
     """Carry an owner's own earlier-month choice into ``period``; never creates one.
 
     The caller has just confirmed the owner's recovery spends no finite
     allowance, or that this is a trial grant. A manual choice rolls with a new
-    cutoff. A trial grant keeps its remaining hours, cutoff and cursors. A
-    conversion intent never rolls. Each gets a new token (fencing out any worker
+    cutoff, as does an upgrade release (it keeps ``automatic``, so it stays
+    throttled). A trial grant keeps its remaining hours, cutoff and cursors. Each gets a new token (fencing out any worker
     of the old month) and the new period. A reservation carries over to finish
     under its source's idempotent claim and receipts.
     """
@@ -207,7 +213,8 @@ def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
         previous = row.get('period')
         if (
             row.get('state') != 'processing'
-            or (row.get('automatic') and not row.get('trial_grant'))
+            # Re-checked on this read: a row promoted since the caller's read must not roll on a finite plan.
+            or not roll_allowed(row, unlimited=unlimited, upgrade_releases=upgrade_releases)
             or not isinstance(previous, str)
             or previous >= period
             or row.get('lease_until', 0) > time.time()
@@ -224,6 +231,8 @@ def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
             'cursor_text': None,
             'lease_until': 0,
             'rolled_from': previous,
+            # Consent from an earlier month: it stops if the owner later moves to a finite plan.
+            'rolled_into': period,
         }
         if row.get('trial_grant'):
             for kept in ('cutoff', 'remaining', 'cursor_audio', 'cursor_text'):
@@ -427,6 +436,7 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
                     'cursor_audio': None,
                     'cursor_text': None,
                     'lease_until': 0,
+                    'rolled_into': None,
                 },
             )
             return True

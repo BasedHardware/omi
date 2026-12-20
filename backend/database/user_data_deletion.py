@@ -2,8 +2,10 @@
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from itertools import islice
 
 from config.refactor_modes import default_on
+from config.selfheal_pilot import PILOT_ID
 from database.speaker_evidence_verification import record_checked_sweep
 from database.action_item_fence import fenced_action_item_commit
 from database.home_feed_writer import suppress_during_account_erasure
@@ -16,20 +18,50 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
+from database.enrichment_outbox_schema import (
+    ENRICHMENT_OUTBOX_COLLECTION,
+    RECEIPT_OWNER_FIELD,
+    key as enrichment_key,
+    receipt_owner_key,
+)
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
+from database.plugin_user_state import purge_plugin_user_state
 from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
-from database.apps import apps_collection, PUBLIC_APPROVED_APPS_CACHE_KEY, search_apps_db
-from database.redis_db import delete_app_cache_by_id, delete_generic_cache
+from database.apps import (
+    apps_collection,
+    invalidate_popular_apps_cache_db,
+    invalidate_public_approved_apps_cache,
+    PUBLIC_APPROVED_APPS_CACHE_KEY,
+    delete_reviews_by_uid,
+    reviewed_app_ids_by_uid,
+    search_apps_db,
+)
+from database.redis_db import delete_app_cache_by_id, delete_generic_cache, remove_app_review_uid
 from utils.observability import speaker_evidence_erasure as metrics
 
 SPEAKER_EVIDENCE_ERASURE_CHECK_ENV = 'SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED'
 
 logger = logging.getLogger(__name__)
+
+
+def purge_selfheal_pilot_rows(uid: str, client: Any) -> None:
+    """Leave a discoverable parent until all events are gone, even after a partial wipe."""
+    state = client.collection('selfheal_pilot_runs').document(PILOT_ID)
+    rows = state.collection('rows').where(filter=FieldFilter('uid', '==', uid)).limit(100)
+    while page := list(rows.stream()):
+        for snapshot in page:
+            ref = snapshot.reference
+            # Fence charging before enumerating children. An interrupted sweep
+            # can find this row on retry even when the user root is gone.
+            ref.set({'uid': uid})
+            for event in ref.collection('cost_events').list_documents():
+                event.delete()
+            ref.delete()
 
 
 def purge_finalization_jobs(uid: str, client: Any) -> None:
@@ -56,6 +88,34 @@ def purge_finalization_jobs(uid: str, client: Any) -> None:
             batch.delete(job.reference)
         batch.commit()
         deleted += len(page)
+
+
+def _purge_outbox_matches(collection, client: Any, field: str, value: str) -> None:
+    query = collection.where(filter=FieldFilter(field, '==', value)).select([]).limit(450)
+    while page := list(query.stream()):
+        batch = client.batch()
+        for row in page:
+            batch.delete(row.reference)
+        batch.commit()
+
+
+def _purge_legacy_enrichment_receipts(owner, collection, client: Any) -> None:
+    # Older receipts have no owner field. Commit their removal before deleting
+    # the conversation IDs, so an interrupted wipe never loses its lookup keys.
+    for name in ('conversations', 'deleted_conversations'):
+        refs = owner.collection(name).list_documents()
+        while page := list(islice(refs, 225)):
+            candidates = [
+                collection.document(enrichment_key(owner.id, ref.id + suffix))
+                for ref in page
+                for suffix in ('', '\0effects')
+            ]
+            existing = [row.reference for row in client.get_all(candidates, field_paths=[]) if row.exists]
+            if existing:
+                batch = client.batch()
+                for ref in existing:
+                    batch.delete(ref)
+                batch.commit()
 
 
 def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
@@ -86,24 +146,53 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # client's project). A failed delete must propagate so the account wipe
     # retries it.
     data_plane = get_data_plane_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    enrichment_outbox = data_plane.collection(ENRICHMENT_OUTBOX_COLLECTION)
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
+    _purge_legacy_enrichment_receipts(user_ref, enrichment_outbox, data_plane)
+
     cohort_ref = data_plane.collection('rollout_cohorts').document(uid)
     # Child audit rows (go_finalization_audit) survive a parent delete, so erase them first.
     for sub in cohort_ref.collections():
         delete_collection(sub, client=data_plane)
     cohort_ref.delete()
+    # Plugins-service credentials (Notion CRM, Zapier, Multion) live outside users/{uid}.
+    purge_plugin_user_state(uid, data_plane)
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+    deleted_popular = False
     for app in search_apps_db(uid, my_apps=True):
         app_id = app.get('id')
         if not isinstance(app_id, str) or not app_id:
             raise ValueError('creator-owned app missing id during account deletion')
+        if app.get('is_popular'):
+            deleted_popular = True
         app_ref = client.collection(apps_collection).document(app_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
         app_ref.delete()
         delete_app_cache_by_id(app_id)
-    user_ref = client.collection('users').document(uid)
+    # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
+    # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
+    # retries while Firestore still lists the apps; it goes again after, for a reader that
+    # refilled the cache from Firestore in between.
+    reviewed_app_ids = reviewed_app_ids_by_uid(uid, client)
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
+    delete_reviews_by_uid(uid, reviewed_app_ids, client)
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
+    # After the deletes, so a concurrent reader cannot refill a catalog that still lists these apps.
+    # The shared invalidator also drops process copies here and on every other instance; the legacy
+    # key is for revisions that predate the compressed copy. Cache trouble never fails the wipe:
+    # the copies expire on their own TTL.
+    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+    try:
+        invalidate_public_approved_apps_cache()
+        if deleted_popular:
+            invalidate_popular_apps_cache_db()
+    except Exception as e:
+        logger.warning(f"Public app catalog invalidation failed during account deletion: {e}")
     atomic_root = account_authority_writer_enabled()
     root_exists = user_ref.get().exists
 
@@ -148,7 +237,12 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         logger.info(f"Deleting user document: {uid}")
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
+    purge_selfheal_pilot_rows(uid, data_plane)
     purge_finalization_jobs(uid, client)
+    # Sweep again after the subtree. A receipt settled after the first UID
+    # scan is still findable by its owner handle, even on a rootless retry.
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
+    _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
     purge_keyed_notes_attempts(uid, data_plane)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 

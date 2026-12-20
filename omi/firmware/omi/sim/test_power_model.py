@@ -177,6 +177,42 @@ class OracleTests(unittest.TestCase):
                  {"index": 2, "reset": "off-wake", "exit": "stop", "state": {"safe": True, "latch_reason": 2}}]
         self.assertEqual(len(pm.inv_no_stuck_safe(boots, {})), 1)
 
+    def test_vin_wake_two_phase_and_button_priority(self):
+        sc = {
+            "initial": {},
+            "events": pm.normalize_timeline([
+                {"t": 10000, "vin": "on"},
+                {"t": 20000, "vin": "off"},
+                {"t": 30000, "vin": "on"},
+                {"t": 30000, "button": "press"},
+            ]),
+            "end": 40000,
+        }
+        seen_cfgs = []
+        replies = [
+            {"exit": "poweroff", "uptime_ms": 5000, "state": {"vin_arm": 1}, "log": ""},
+            {"exit": "poweroff", "uptime_ms": 400, "state": {"vin_arm": 2}, "log": ""},
+            {"exit": "poweroff", "uptime_ms": 100, "state": {"vin_arm": 1}, "log": ""},
+            {"exit": "stop", "uptime_ms": 10000, "state": {"vin_arm": 0}, "log": ""},
+        ]
+
+        def execute(idx, cfg, stop_ms, warm):
+            seen_cfgs.append(cfg)
+            return dict(replies[idx])
+
+        out = pm.run_power_model(sc, execute)
+        self.assertEqual(len(out["boots"]), 4)
+        self.assertEqual(out["boots"][1]["start_ms"], 10000)
+        self.assertIn("vin_latched 1\n", seen_cfgs[1])
+        self.assertIn("button_latched 0\n", seen_cfgs[1])
+        self.assertIn("prev_vin_arm 1\n", seen_cfgs[1])
+        self.assertEqual(out["boots"][2]["start_ms"], 20000)
+        self.assertIn("vin_latched 1\n", seen_cfgs[2])
+        self.assertIn("prev_vin_arm 2\n", seen_cfgs[2])
+        self.assertEqual(out["boots"][3]["start_ms"], 30000)
+        self.assertIn("button_latched 1\n", seen_cfgs[3])
+        self.assertIn("vin_latched 1\n", seen_cfgs[3])
+
 
 class CatalogTests(unittest.TestCase):
     def test_every_scenario_loads_and_baseline_bugs_document_the_bug(self):

@@ -1,7 +1,7 @@
 # 2026-12-01: the ordered merge's head wait gets a retry when it ends, and is skipped behind units that cannot arrive
 
 Behaviour and switches:
-[head wait: retry timer and gone-head skip](../../listen_pusher_pipeline.mdx#head-wait-retry-timer-and-gone-head-skip-per-account-rules).
+[head wait: retry timer and gone-head skip](../batch-pipeline.md#head-wait-retry-timer-and-gone-head-skip-per-account-rules).
 Both are parts of the per-account rule `commit_wake` in the Omi flag store (the rule that already switches
 the commit wake), default off. With no rule nothing changes. One rule for the three, so an account is on the
 push path as a whole or not at all; the scans' pace, which cannot be per account, has its own rule

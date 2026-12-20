@@ -1,0 +1,16 @@
+{
+  "id": "paywall-trial-yearly-only",
+  "kind": "question",
+  "owner": "Goal: Conversion",
+  "question": "Does offering the 7-day free trial on the yearly plan only (monthly sold without free days, charged at start) earn more paid subscribers and revenue per paywall viewer than the trial on both plans? Exposure is $feature_flag_called with $feature_flag = paywall-trial-yearly-only (control | yearly_only); this event says which plan each checkout was for, with or without a trial, and how it ended. Paid subscribers and revenue come from Stripe joined by account (product/experiments/paywall-trial-yearly-only.md).",
+  "query": "contracts/analytics/consumers/paywall-trial-yearly-only.sql",
+  "events": [
+    "paywallTrialTermsCheckout"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero events is expected while the paywall-trial-yearly-only rule is absent, inactive or at 0%, and on builds without the experiment. Absence is not a paywall failure."
+}

@@ -32,7 +32,14 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.conversation_purge_switches import gate_peer_busy_enabled
 from config.firestore_read_levers import lever_enabled
+from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
+from database.account_deletion_projection_fence import read_account_deletion_projection_fence
+from database.canonical_apply_errors import (
+    CanonicalApplyAccountDeletionBlocked,
+    CanonicalApplyStateUnavailable,
+)
 from database.privacy_check_metrics import POST_WINDOW_SWEEPS, PURGE_COMPLETED, observe_post_window_pending
 from database._client import get_firestore_client
 from database import rpc_deadline
@@ -211,9 +218,20 @@ def segment_ref(client: Any, job: str, namespace: str, segment_id: str) -> Any:
 
 
 def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """Whether a run owns this obligation row right now (renewals move ``lease_until``, never ``due_at``)."""
+    """Whether a run or a committed throttle cooldown bars another claim."""
     lease_until = row.get('lease_until')
     return lease_until is not None and lease_until > (now or _now())
+
+
+def next_purge_generation(snapshot: Any, row: dict[str, Any]) -> int:
+    # A completed obligation can be recreated at the same path while Tasks still
+    # reserves its name. Use the server version, including for sealed followers.
+    elapsed = snapshot.update_time - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return max(int(row.get('generation') or 0) + 1, elapsed // timedelta(microseconds=1))
+
+
+def _redrive_delay(attempts: int) -> timedelta:
+    return timedelta(seconds=min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS))
 
 
 def claim_dispatch(
@@ -241,15 +259,16 @@ def claim_dispatch(
         lease_until = row.get('lease_until')
         if due is None or due > current or (lease_until is not None and lease_until > current):
             return None
-        generation = int(row.get('generation') or 0) + 1
+        generation = (
+            next_purge_generation(snapshot, row) if collection == COLLECTION else int(row.get('generation') or 0) + 1
+        )
         attempts = int(row.get('attempts') or 0) + 1
-        delay = min(REDRIVE_SECONDS * 2 ** min(attempts - 1, 16), MAX_REDRIVE_SECONDS)
         transaction.update(
             ref,
             {
                 'generation': generation,
                 'attempts': attempts,
-                **_schedule(row, current + timedelta(seconds=delay)),
+                **_schedule(row, current + _redrive_delay(attempts)),
                 'dispatched_at': current,
             },
         )
@@ -266,10 +285,12 @@ def defer(
     firestore_client: Any = None,
     collection: str = COLLECTION,
     generation: int | None = None,
+    observed: dict[str, Any] | None = None,
 ) -> None:
     """Make an obligation due after ``seconds`` (e.g. its dispatch could not be enqueued).
 
-    With ``generation``, only while that is still the obligation's generation.
+    A queue response can race a re-arm, a lease or even a finished delivery.
+    Only replace the schedule seen before probing or written by our claim.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection(collection).document(job)
@@ -281,6 +302,14 @@ def defer(
         row = snapshot.to_dict() or {}
         if generation is not None and int(row.get('generation') or 0) != generation:
             return
+        if observed is not None:
+            if _arm(row) != _arm(observed) or lease_held(row, now=now):
+                return
+            expected = _scheduled_at(observed)
+            if generation != observed.get('generation'):
+                expected = row['dispatched_at'] + _redrive_delay(row['attempts'])
+            if _scheduled_at(row) != expected or row.get('last_outcome') != observed.get('last_outcome'):
+                return
         transaction.update(ref, _schedule(row, (now or _now()) + timedelta(seconds=seconds)))
 
     _in_transaction(client, body)
@@ -561,6 +590,7 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
+    from database.batch_go_privacy import push_conversation_deletion
     from database.batch_pipeline_conversation_purge import ArtifactUploadPending, PurgeCheckpointed, purge_conversation
 
     # The run's budget and its absolute RPC deadline start at entry: admission is debited too.
@@ -605,6 +635,8 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
+            if not push_conversation_deletion(uid, conversation_id):
+                raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'
@@ -644,11 +676,18 @@ def _finish_failed(finish: Callable[[str], bool]) -> None:
         pass  # The lease expires; the original failure is what the queue must see.
 
 
+# SCA-7987: a foreground delete's audio erasure or a retention sweep holds the gate only for a short
+# operation, exactly like a same-kind delete. Losing to one is a busy hand-off (durable due_at, HTTP 200),
+# not a failure the queue retries as a 500. An account wipe or an unreadable gate stays a failure.
+TRANSIENT_PEER_GATE_KINDS = frozenset({'audio_conversation_deletion', 'retention_cleanup'})
+
+
 def lost_gate_to_peer(error: BaseException, uid: str) -> bool:
     if type(error).__name__ == 'HTTPException' and getattr(error, 'status_code', None) == 409:
         return True  # the cascade's nested gate mapped a same-account peer to account_gate_busy
+    peers = TRANSIENT_PEER_GATE_KINDS if gate_peer_busy_enabled() else frozenset()
     try:
-        return legal_holds.gate_busy_with_peer(error, uid, kind=GATE_KIND) is True
+        return legal_holds.gate_busy_with_peer(error, uid, kind=GATE_KIND, peer_kinds=peers) is True
     except Exception:  # noqa: BLE001 - an unreadable gate is a plain failure (redriven)
         return False
 
@@ -691,9 +730,15 @@ def run_erasure_job(
             # Account deletion supersedes: the wipe removed the subtree, tombstone included.
             return 'no_tombstone' if finish('completed') else 'superseded'
         assert_account_deletion_permitted(uid)
+        fence = read_account_deletion_projection_fence(uid, db_client=client)
+        if fence.status == ACCOUNT_DELETION_INVALID_STATUS:
+            raise CanonicalApplyStateUnavailable('canonical apply account deletion marker is malformed')
+        if fence.blocks_projection_writes:
+            finish('held')
+            return 'held'
         try:
             erase(uid, conversation_id, [str(source) for source in audio_source_ids])
-        except LegalHoldActive:
+        except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
             raise
         except Exception as error:
             if not lost_gate_to_peer(error, uid):
@@ -701,15 +746,12 @@ def run_erasure_job(
             logger.info('conversation erasure waiting for the account gate job=%s', job)
             finish('busy')
             return 'busy'
-    except LegalHoldActive:
+    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
         finish('held')
         return 'held'
     except BaseException:
-        try:
-            finish('failed')
-        except Exception:
-            pass  # The lease expires; the original failure is what the queue must see.
+        _finish_failed(finish)
         raise
     return 'erased' if finish('completed', erased_audio_source_ids=audio_source_ids) else 'superseded'
 

@@ -4,6 +4,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from utils.other import playback_cache as cache
@@ -89,6 +90,26 @@ def route_app():
     app.include_router(sync.router)
     app.dependency_overrides[sync.verify_audio_merge_cloud_tasks_oidc] = lambda: 0
     return app, sync
+
+
+@pytest.mark.parametrize('schema_version', [1, 2])
+def test_audio_merge_deletion_fence_returns_conflict(monkeypatch, route_app, schema_version):
+    app, sync = route_app
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    deletion_fence = Mock(return_value=True)
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', deletion_fence)
+    acquire_lock = Mock()
+    monkeypatch.setattr(sync, 'try_acquire_job_run_lock', acquire_lock)
+    payload = {'schema_version': schema_version, 'uid': 'synthetic', 'conversation_id': 'conversation'}
+    if schema_version == 1:
+        payload.update(audio_file_id='file', timestamps=[1000.0])
+
+    response = TestClient(app).post('/v2/audio-merge-jobs/run', json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {'status': 'account_pending_deletion'}
+    deletion_fence.assert_called_once_with('synthetic')
+    acquire_lock.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -356,7 +377,9 @@ def test_timeline_origin_change_invalidates_immutable_playback(monkeypatch):
     enqueue.assert_called_once()
 
 
-@pytest.mark.parametrize('reason', ['merge_failed', 'chunks_missing', 'empty_audio', 'source_changed'])
+@pytest.mark.parametrize(
+    'reason', ['merge_failed', 'piece_readiness_expired', 'chunks_missing', 'empty_audio', 'source_changed']
+)
 @pytest.mark.parametrize('conversation', [False, True])
 def test_only_old_failed_merges_get_one_generation_scoped_retry(monkeypatch, reason, conversation):
     from datetime import datetime, timezone
@@ -375,12 +398,26 @@ def test_only_old_failed_merges_get_one_generation_scoped_retry(monkeypatch, rea
     blob.download_as_bytes.assert_not_called()
     clock[0] = 1900
     token = storage.get_playback_failure_retry_epoch(*args, **kwargs)
-    assert token == ('mf123' if reason == 'merge_failed' else None)
+    # Readiness expiry is transient (pieces can land later), but only conversation markers carry it.
+    retryable = reason == 'merge_failed' or (conversation and reason == 'piece_readiness_expired')
+    assert token == ('mf123' if retryable else None)
     blob.download_as_bytes.assert_called_once_with(if_generation_match=123)
     monkeypatch.setenv('PLAYBACK_MANIFEST_RECOVERY_ENABLED', 'false')
     blob.reload.reset_mock()
     assert storage.get_playback_failure_retry_epoch(*args, **kwargs) is None
     blob.reload.assert_not_called()
+
+
+def test_readiness_expiry_retry_is_scoped_to_the_current_fingerprint(monkeypatch):
+    from datetime import datetime, timezone
+    from utils.other import storage
+
+    blob = Mock(generation=7, updated=datetime.fromtimestamp(1000, timezone.utc))
+    blob.download_as_bytes.return_value = b'old-fp:piece_readiness_expired'
+    monkeypatch.setattr(storage, '_conversation_playback_unavailable_blob', lambda *_: blob)
+    monkeypatch.setattr(storage.time, 'time', lambda: 1900)
+    assert storage.get_playback_failure_retry_epoch('u', 'c', fingerprint='new-fp') is None
+    assert storage.get_playback_failure_retry_epoch('u', 'c', fingerprint='old-fp') == 'mf7'
 
 
 @pytest.mark.parametrize('failure', [NotFound('expired'), PreconditionFailed('marker replaced')])

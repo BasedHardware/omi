@@ -11,14 +11,20 @@ import 'package:omi/backend/http/api/users.dart'
     show deleteDailySummary, getDailySummary, regenerateDailySummary, setDailySummaryVisibility;
 import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/http/api/review.dart' as review_api;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
+import 'package:omi/pages/activity/change_batches.dart';
 import 'package:omi/pages/conversations/background_conversations.dart';
 import 'package:omi/pages/action_items/day_tasks_page.dart';
 import 'package:omi/pages/conversation_detail/maps_util.dart';
 import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/daily_summaries_list.dart' show parseRecapDate;
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/settings/day_page_sections.dart';
 import 'package:omi/pages/settings/recap_metric_pages.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
@@ -37,12 +43,16 @@ class DailySummaryDetailPage extends StatefulWidget {
   final DayConversationsFetcher? dayConversationsFetcher;
   final DayTasksFetcher? dayTasksFetcher;
 
+  /// The changes Dream made, for the day's one-line note; defaults to `GET /v1/review/changes`.
+  final Future<ApiResult<ReviewChangesPage>> Function({String? cursor})? loadChanges;
+
   const DailySummaryDetailPage({
     super.key,
     required this.summaryId,
     this.summary,
     this.dayConversationsFetcher,
     this.dayTasksFetcher,
+    this.loadChanges,
   });
 
   @override
@@ -58,6 +68,12 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
   /// The day's background conversations: Home leaves them out, so the recap lists them.
   List<ServerConversation> _background = const [];
+
+  /// The day's other conversations, newest first: the Day page's Conversations section.
+  List<ServerConversation> _dayConversations = const [];
+
+  /// What Dream changed that day (changes not undone), for the one-line note.
+  ({int people, int other}) _dreamCounts = (people: 0, other: 0);
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
 
@@ -89,6 +105,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         source: 'direct',
       );
       _loadBackground(widget.summary!);
+      _loadDreamChanges(widget.summary!);
       return;
     }
 
@@ -107,6 +124,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           source: 'api_fetch',
         );
         _loadBackground(summary);
+        _loadDreamChanges(summary);
       }
     }
   }
@@ -364,6 +382,22 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                     _buildKnowledgeNuggetsSection(summary),
                   ],
                   if (summary.locations.isNotEmpty) ...[const SizedBox(height: 32), _buildLocationsMap(summary)],
+                  if (_dreamCounts.people > 0 || _dreamCounts.other > 0) ...[
+                    const SizedBox(height: 32),
+                    DreamDayRow(
+                      people: _dreamCounts.people,
+                      other: _dreamCounts.other,
+                      onReview: () => openActivityLog(context, source: 'day_page'),
+                    ),
+                  ],
+                  if (_dayConversations.isNotEmpty) ...[
+                    const SizedBox(height: 32),
+                    DayConversationsSection(
+                      title: _buildSectionTitle(context.l10n.conversations),
+                      conversations: _dayConversations,
+                      onRetried: () => _loadBackground(summary),
+                    ),
+                  ],
                   if (_background.isNotEmpty) ...[const SizedBox(height: 32), _buildBackgroundSection()],
                 ]),
               ),
@@ -840,15 +874,29 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     final day = parseRecapDate(summary.date);
     if (day == null) return;
     final (start, end) = dayDateBounds(day);
-    final fetch =
-        widget.dayConversationsFetcher ?? fetchDayConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
+    final fetch = widget.dayConversationsFetcher ??
+        fetchRecapBackgroundConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
     try {
       final result = await fetch(startDate: start, endDate: end);
       if (!mounted || !result.ok) return;
-      setState(() => _background = result.items.where(leftToDailyRecap).toList());
+      setState(() {
+        _background = result.items.where(leftToDailyRecap).toList();
+        _dayConversations = result.items.where((c) => !leftToDailyRecap(c) && !c.deleted && !c.discarded).toList()
+          ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      });
     } catch (_) {
       // The section is a convenience; the recap reads fine without it.
     }
+  }
+
+  /// The newest page of Dream's changes covers the last days; an older recap simply shows no note.
+  /// Accounts outside the Review cohort get 404 and no note.
+  Future<void> _loadDreamChanges(DailySummary summary) async {
+    final day = parseRecapDate(summary.date);
+    if (day == null) return;
+    final result = await (widget.loadChanges ?? review_api.getReviewChanges)();
+    if (!mounted || result is! ApiSuccess<ReviewChangesPage>) return;
+    setState(() => _dreamCounts = dayChangeCounts(result.data.changes, day));
   }
 
   Widget _buildBackgroundSection() {

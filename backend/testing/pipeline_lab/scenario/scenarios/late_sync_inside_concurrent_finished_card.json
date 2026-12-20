@@ -1,6 +1,6 @@
 {
   "name": "late_sync_inside_concurrent_finished_card",
-  "description": "Owner-account shape (2026-12-01, after #26927), synthetic. Another phone P records live (0-600 s) while the owner's device records a talk it syncs later. P's card is published and finished. F1 (0-120 s) lands at 3600 s and joins P's card, spending its one late rewrite. F2 (121-240 s) lands on F1's recording at 3900 s; its turns alternate in time with P's turns. Each of P's lines used to close F2's late run, so every F2 turn became a card of about 10 s (11 cards). With the 10-minute sync window on, F2's turns stay one conversation.",
+  "description": "Owner-account shape (2026-12-01, after #26927), synthetic. Another phone P records live (0-600 s) while the owner's device records a talk it syncs later. P's card is published and finished. F1 (0-120 s) lands at 3600 s and joins P's card, spending its one late rewrite. F2 (121-240 s) lands on F1's recording at 3900 s; its turns alternate in time with P's turns. Each of P's lines used to close F2's late run, so every F2 turn became a card of about 10 s (11 cards). With the 10-minute sync window on, F2's turns stay one conversation. Since H07 (multi-burst late speech) F2 is a later burst inside the published card's span: it joins that card without a notes call (110 words, under max(100, 25% of the card)), so no turn is a card of its own.",
   "env": {
     "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "*"
   },
@@ -228,19 +228,20 @@
       "holders": 1
     },
     {
-      "label": "live_card_keeps_only_the_first_file",
+      "label": "live_card_takes_the_second_file_as_a_burst",
       "conversation_of": "Live",
       "recordings": [
         "Live",
         "F1"
       ],
-      "lines": 72,
-      "holders": 1
+      "lines": 83,
+      "holders": 1,
+      "rewrites": 1
     },
     {
-      "label": "second_file_is_one_more_conversation_not_one_per_turn",
+      "label": "second_file_is_not_one_card_per_turn",
       "conversation_of": "F1",
-      "holders": 2
+      "holders": 1
     }
   ],
   "budget": {
