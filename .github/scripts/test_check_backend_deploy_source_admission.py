@@ -706,6 +706,7 @@ class WorkflowContractTests(unittest.TestCase):
         stubs = r"""
         helm() {
           case "$*" in
+            template*templates/intake-service.yaml*) cat "$RUNNER_TEMP/service" ;;
             template*) cat "$RUNNER_TEMP/target" ;;
             *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
             *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
@@ -745,6 +746,7 @@ class WorkflowContractTests(unittest.TestCase):
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                        EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
                        VALUES=json.dumps({"image": {"digest": digest}}))
+            env.pop("WORKERD_INTAKE_APPROVED_DIGEST", None)
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
             (root / "manifest").write_text("kind: Deployment\n")
@@ -762,6 +764,31 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotEqual(run(preflight).returncode, 0)
             self.assertFalse((root / "job").exists())
             (root / "live").write_text(json.dumps(live))
+            # An empty pin must skip the Service render just like an unset variable.
+            pin = "WORKERD_INTAKE_APPROVED_DIGEST"
+            result = run(preflight, **{pin: ""})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            candidate = json.loads((root / "target").read_text())
+            labels = {"omi_image_revision": "b" * 40, "omi_intake_revision_tail": "b" * 24}
+            candidate["spec"]["template"]["metadata"] = {"labels": labels}
+            (root / "target").write_text(json.dumps(candidate))
+            for approved, selector in (
+                (digest, labels),
+                (target, {}),
+                (target, {**labels, "omi_intake_revision_tail": "a" * 24}),
+                (target, {**labels, "extra": "absent"}),
+                (target, labels),
+            ):
+                with self.subTest(approved=approved, selector=selector):
+                    (root / "job").unlink(missing_ok=True)
+                    (root / "service").write_text(json.dumps({"spec": {"selector": selector}}))
+                    result = run(preflight, **{pin: approved})
+                    valid = approved == target and selector == labels
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    self.assertEqual((root / "job").exists(), valid)
+            (root / "output").unlink()
+            (root / "service").unlink()
+            (root / "target").write_text(json.dumps(live).replace(digest, target))
             result = run(preflight)
             self.assertEqual(result.returncode, 0, result.stderr)
             receipt = (root / "output").read_text().strip().removeprefix("rollback=")

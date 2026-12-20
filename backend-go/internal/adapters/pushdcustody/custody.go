@@ -48,8 +48,8 @@ type Fence interface {
 	// CheckWrite refuses a write for an owner being deleted, an account held by a running
 	// destructive operation, or a tombstoned conversation. An unreadable authority refuses.
 	CheckWrite(ctx context.Context, uid, conversationID string) error
-	// CheckCommitted reports a tombstone that appeared during the write, or an error when
-	// the owner may no longer receive a receipt.
+	// CheckCommitted runs CheckWrite after an upload, distinguishing erasure
+	// from unavailable authority. Success also fences the next immediate write.
 	CheckCommitted(ctx context.Context, uid, conversationID string) (bool, error)
 }
 
@@ -75,7 +75,6 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 		return pushd.Receipt{}, pushd.ErrCustodyWindow
 	}
 	win := sealed.Window()
-	capture := win.Capture()
 	name := win.ObjectName()
 	digest := win.PCMSHA256()
 	var r route
@@ -95,30 +94,23 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 			manifestIdentity = digest
 		}
 	}
-	media, err := w.archive(ctx, object{
-		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM, supplied: capture, pinned: r.mediaGeneration,
-		conversationID: win.ConversationID, encrypted: encrypted,
+	media, err := w.commitMedia(ctx, win.ConversationID, object{
+		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM,
+		supplied: win.Capture(), pinned: r.mediaGeneration, encrypted: encrypted,
 	})
 	if err != nil {
 		return pushd.Receipt{}, err
 	}
-	manifest, err := pushd.Manifest(pushd.MediaRef{
-		Bucket: w.Bucket, Path: media.path, Generation: media.generation, SHA256: media.digest,
-	}, capture, win.Frames)
-	if err != nil {
-		return pushd.Receipt{}, err
-	}
-	stored, err := w.archive(ctx, object{
-		uid: uid, prefix: pushd.CustodyManifestPrefix, name: name, raw: manifest,
-		identity: manifestIdentity, pinned: r.manifestGeneration,
-		supplied: pushd.ManifestSupplied(win.ConversationID), conversationID: win.ConversationID, encrypted: encrypted,
+	stored, err := w.commitManifest(ctx, media, win, object{
+		uid: uid, prefix: pushd.CustodyManifestPrefix, name: name, identity: manifestIdentity,
+		pinned: r.manifestGeneration, supplied: pushd.ManifestSupplied(win.ConversationID), encrypted: encrypted,
 	})
 	if err != nil {
 		return pushd.Receipt{}, err
 	}
 	receipt := pushd.Receipt{
-		Bucket: w.Bucket, Path: media.path, Generation: media.generation, SHA256: media.digest,
-		ManifestPath: stored.path, ManifestGeneration: stored.generation, ManifestSHA256: stored.digest,
+		Bucket: w.Bucket, Path: media.path, Generation: media.version(), SHA256: media.digest,
+		ManifestPath: stored.path, ManifestGeneration: stored.version(), ManifestSHA256: stored.digest,
 		PCMSHA256: digest, ConversationID: win.ConversationID, Start: win.Start,
 		Samples: win.Samples(), SampleRate: win.SampleRate,
 	}
@@ -130,65 +122,110 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 	return receipt, nil
 }
 
+func (w Writer) commitMedia(ctx context.Context, cid string, o object) (committed, error) {
+	write, err := w.prepare(o)
+	if err != nil {
+		return committed{}, err
+	}
+	if o.pinned == "" {
+		check := w.Fence.CheckWrite
+		if cid != "" && w.RegionalBucket == "" {
+			check = w.Fence.CheckMedia
+		}
+		if err = check(ctx, o.uid, cid); err != nil {
+			return committed{}, err
+		}
+	}
+	return write(ctx)
+}
+
+func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.Window, o object) (committed, error) {
+	manifest, err := pushd.Manifest(pushd.MediaRef{
+		Bucket: w.Bucket, Path: media.path, Generation: media.version(), SHA256: media.digest,
+	}, win.Capture(), win.Frames)
+	var writeManifest upload
+	if err == nil {
+		o.raw = manifest
+		writeManifest, err = w.prepare(o)
+	}
+	// Only local encoding separates media creation from this check. Run it
+	// even on encoding failure so a concurrent purge can erase the generation.
+	// Published routes pin both generations and only verify existing objects.
+	if o.pinned == "" {
+		if fenceErr := w.checkCommitted(ctx, o.uid, win.ConversationID, media); fenceErr != nil {
+			return committed{}, errors.Join(fenceErr, err)
+		}
+	}
+	if err != nil {
+		return committed{}, err
+	}
+	stored, err := writeManifest(ctx)
+	if err != nil || o.pinned != "" {
+		return stored, err
+	}
+	return stored, w.checkCommitted(ctx, o.uid, win.ConversationID, stored)
+}
+
 // object is one archive_capture_bytes call.
 type object struct {
 	uid, prefix, name string
 	identity, pinned  string
 	raw               []byte
 	supplied          []pushd.JSONMember
-	conversationID    string
 	encrypted         bool
 }
 
-type committed struct{ path, generation, digest string }
+type committed struct {
+	path, digest string
+	generation   int64
+}
 
-// archive is archive_capture_bytes: provenance metadata over the plaintext, encryption for
-// an enhanced owner, the fence before the write, a create-only upload, and the tombstone
-// re-check after it.
-func (w Writer) archive(ctx context.Context, o object) (committed, error) {
+func (c committed) version() string { return strconv.FormatInt(c.generation, 10) }
+
+type upload func(context.Context) (committed, error)
+
+// prepare performs all local work before the write fence.
+func (w Writer) prepare(o object) (upload, error) {
 	sum := sha256.Sum256(o.raw)
 	digest := hex.EncodeToString(sum[:])
 	if o.identity == "" {
 		o.identity = digest
 	}
 	path := pushd.ArchivePath(o.prefix, o.uid, o.name, o.identity, o.encrypted)
+	manifest := o.prefix == pushd.CustodyManifestPrefix
 	if o.pinned != "" {
-		return w.verifyPinned(ctx, path, digest, o.pinned, o.prefix == pushd.CustodyManifestPrefix)
+		return func(ctx context.Context) (committed, error) {
+			return w.verifyPinned(ctx, path, digest, o.pinned, manifest)
+		}, nil
 	}
 	metadata, err := pushd.Provenance(o.raw, o.supplied, o.encrypted)
 	if err != nil {
-		return committed{}, err
+		return nil, err
 	}
 	payload := o.raw
 	if o.encrypted {
 		if payload, err = w.Codec.SealAudioChunk(o.uid, o.raw); err != nil {
-			return committed{}, err
+			return nil, err
 		}
 	}
-	if w.Bucket == w.RegionalBucket && o.prefix == pushd.CustodyManifestPrefix && len(payload) > maxManifestBytes {
-		return committed{}, ErrCollision
+	if w.Bucket == w.RegionalBucket && manifest && len(payload) > maxManifestBytes {
+		return nil, ErrCollision
 	}
-	check := w.Fence.CheckWrite
-	if o.prefix == pushd.CustodyMediaPrefix && o.conversationID != "" && w.RegionalBucket == "" {
-		check = w.Fence.CheckMedia
+	return func(ctx context.Context) (committed, error) {
+		generation, err := w.create(ctx, path, payload, metadata, digest, manifest)
+		if err != nil {
+			return committed{}, err
+		}
+		return committed{path: path, generation: generation, digest: digest}, nil
+	}, nil
+}
+
+func (w Writer) checkCommitted(ctx context.Context, uid, cid string, stored committed) error {
+	deleted, err := w.Fence.CheckCommitted(ctx, uid, cid)
+	if err != nil || !deleted {
+		return err
 	}
-	if fenceErr := check(ctx, o.uid, o.conversationID); fenceErr != nil {
-		return committed{}, fenceErr
-	}
-	generation, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
-	if err != nil {
-		return committed{}, err
-	}
-	// A purge may list this prefix while the upload is in flight: re-check after the
-	// commit and never issue custody for data deleted during the write.
-	deleted, err := w.Fence.CheckCommitted(ctx, o.uid, o.conversationID)
-	if err != nil {
-		return committed{}, err
-	}
-	if deleted {
-		return committed{}, errors.Join(ErrDeleted, w.erase(ctx, path, generation))
-	}
-	return committed{path: path, generation: strconv.FormatInt(generation, 10), digest: digest}, nil
+	return errors.Join(ErrDeleted, w.erase(ctx, stored.path, stored.generation))
 }
 
 const maxManifestBytes = 4 << 20
@@ -208,7 +245,7 @@ func (w Writer) verifyPinned(ctx context.Context, path, digest, pinned string, m
 	if obj.Generation != generation || obj.Metadata["sha256"] != digest || (manifest && (obj.Size == 0 || obj.Size > maxManifestBytes)) {
 		return committed{}, ErrCollision
 	}
-	return committed{path: path, generation: pinned, digest: digest}, nil
+	return committed{path: path, generation: generation, digest: digest}, nil
 }
 
 // create uploads with ifGenerationMatch=0. An object already at the path is reused only

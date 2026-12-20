@@ -1572,7 +1572,7 @@ jobs:
             kubectl create --dry-run=client -f - -o json > "$RUNNER_TEMP/candidate.json"
           kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json > "$RUNNER_TEMP/live.json"
           # Older charts ignore unknown values. Verify the actual selector before installation.
-          if [[ -n "$WORKERD_INTAKE_APPROVED_DIGEST" ]]; then
+          if [[ -n "${WORKERD_INTAKE_APPROVED_DIGEST:-}" ]]; then
             [[ "$WORKERD_DIGEST" == "$WORKERD_INTAKE_APPROVED_DIGEST" ]]
             helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" -f "$CHART/values-prod.yaml" \
               -f "$RELEASE_VALUES" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false \

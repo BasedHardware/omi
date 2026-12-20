@@ -240,10 +240,10 @@ With Helm on PATH, run `bash backend-go/deploy/workerd/test-render.sh` from the 
 
 ### Pinning intake during mixed worker revisions
 
-The protected prod variable `WORKERD_INTAKE_APPROVED_DIGEST` defaults to empty.
-Release can set it to the reviewed workerd image digest (`sha256:` and 64 lowercase
-hex digits). Include the same `intake.approvedDigest` in the admitted release
-identity. This affects **all** traffic on the shared intake Service, including
+**Keep the pin off.** The protected prod variable `WORKERD_INTAKE_APPROVED_DIGEST`
+defaults to empty. Its proposed value is the reviewed workerd image digest
+(`sha256:` and 64 lowercase hex digits), bound to `intake.approvedDigest` in
+the release identity. This affects **all** traffic on the shared intake Service, including
 privacy, session and compute traffic. Erase has its own Service. The pin adds
 the remaining 24 digits to the existing 40-digit pod revision and selects both.
 An earlier unlabelled pod cannot match. If no matching pod is ready, clients
@@ -257,8 +257,49 @@ retain both through rollback. Do not infer a drain from zero reservations.
 
 The workflow checks the selector before install and refuses a rollback or
 failed-install restore to an unpinned or differently pinned listener while
-the variable is set. Prepare a reviewed recovery image before enabling the
-pin. A failed install may require a forward repair. A digest change can leave
-the shared listener with no endpoints during rollout. After custody handback
-and confirmed drain, clearing the variable permits only an explicitly disarmed
-listener-off rollback from a pinned listener. Never bypass this via direct Helm.
+the variable is set. The rollback checks currently compare stored values only.
+An older chart can store those values without rendering a selector. A failed
+latest Helm revision also blocks ordinary forward install. A replacement
+image alone cannot recover the release.
+
+#### Recovery design for workflow-owner and GKE review (SCA-9678)
+
+These are proposed activation prerequisites. They are not implemented by the
+digest pin. Keep Record off until the following controls pass together.
+
+1. **Separate compute from privacy.** Release and GKE should keep the existing
+   session and privacy listener available independently of the compute selector.
+   Provide a dedicated compute origin, TLS identity and audience, and reject
+   compute calls on the old listener after clients migrate. Both listeners must
+   share durable owner refusals. Verify a deletion is acknowledged and enforced
+   while compute has zero endpoints. Keep a failed refusal pending for retry.
+2. **Drain existing connections.** Block new Record admission and claims, pause
+   retry consumers, and wait for in-flight calls to settle or expire. Close Go
+   idle transports and Python httpx pools after active requests finish. Retire
+   legacy backends and wait for connection drain. Recreate clients exclusively
+   on the compute origin. Verify EndpointSlice ready pod UIDs and image IDs,
+   then probe pull, authorization, first and recovery rechecks on pooled and
+   fresh connections. No fallback to the shared origin. Pending rows, including
+   deferred retries, must remain durable and inaccessible to old consumers.
+3. **Prepare recovery before each change.** Keep a known-good serving pool
+   ready until its replacement passes. Bind the approved source, chart,
+   namespace, revision, manifest hash and image to the change and its specific
+   recovery target. Parse the actual stored Helm manifest for rollback and
+   restore. Require one expected Service and Deployment, exact selectors and
+   matching pod labels and image. Verify again immediately before mutation.
+   Refuse missing, duplicate or mismatched resources even with matching values.
+4. **Handle a failed latest revision explicitly.** Under the existing release
+   lock, a separate reviewed recovery action should require the exact failed
+   revision and last deployed receipt, then recheck history and live resource
+   identities. For failed first pin, leave compute closed and restore only
+   the verified privacy/session baseline with legacy compute access barred.
+   For failed A-to-B rotation, restore the preapproved guarded A after proving
+   its ready endpoints. Do not require A to equal B or relax normal install
+   checks. Stop on drift. Keep migrations 015 and 018. Require a deployed Helm
+   revision, live selector checks, a deletion acknowledgement and a marked
+   retry refusal before considering any resumption.
+
+Exercise both failures with interrupted restore and a second recovery attempt.
+Require one current worker per retried call, no new dispatch after retention
+and no lost work. A successful Deployment readiness probe alone cannot prove
+these properties.
