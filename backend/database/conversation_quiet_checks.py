@@ -25,6 +25,7 @@ from database.quiet_check_retirement import (
 from database._client import get_firestore_client
 from database import conversation_finalization_jobs as jobs_db
 from models.conversation_continuity import continuation_timeout
+from config.capture_retention import RETAINED_AT
 from config.refactor_modes import serving_for, quiet_empty_exit_enabled
 from config.server_batch import owned, proven_empty
 from config import listen_reconnect
@@ -90,7 +91,7 @@ def arm_quiet_check(
     def arm(transaction: Any) -> dict[str, Any] | None:
         row = row_ref.get(transaction=transaction).to_dict() or {}
         job = job_ref.get(transaction=transaction).to_dict() or {}
-        if not python_owns_finalization(row):
+        if RETAINED_AT in row or not python_owns_finalization(row):
             return None
         if row.get('source') not in QUIET_SOURCES or row.get('status') != 'in_progress':
             return None
@@ -173,7 +174,8 @@ def arm_quiet_check(
 def quiet_empty_candidate(row: dict[str, Any]) -> bool:
     """Metadata fence; storage emptiness and lease expiry are separate proofs."""
     return bool(
-        proven_empty(row)
+        RETAINED_AT not in row
+        and proven_empty(row)
         and not row.get('has_content')
         and not row.get('audio_files')
         and not row.get('record_audio_partial')
@@ -229,6 +231,10 @@ def _evaluate_quiet_check(
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': FINALIZATION_OWNER_REFUSAL if row else 'missing_conversation'}
+        if RETAINED_AT in row:
+            stage_quiet_retirement(transaction, job)
+            transaction.update(job_ref, quiet_done_fields(now))
+            return {'status': 'done', 'reason': 'retained_without_transcription'}
         deadline = quiet_deadline(row, job.get('quiet_timeout_seconds'), uid=job['uid'])
         lease_expiry = jobs_db.recording_session_lease_expiry(
             transaction,

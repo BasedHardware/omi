@@ -324,6 +324,8 @@ class ListenPusherSession:
         conversation_id: str,
         finalization_job_id: Optional[str] = None,
         dispatch_generation: Optional[int] = None,
+        *,
+        background_rollover: bool = False,
     ):
         """Request pusher to process a conversation through its durable lease."""
         terminal = self.terminal_conversation_requests.get(conversation_id)
@@ -361,6 +363,9 @@ class ListenPusherSession:
                 payload['finalization_job_id'] = pending['finalization_job_id']
                 payload['dispatch_generation'] = pending.get('dispatch_generation') or 1
                 payload['finalization_result_protocol'] = FINALIZATION_RESULT_PROTOCOL
+                # Reconnect and retry frames default to realtime.
+                if background_rollover and not payload['byok_keys']:
+                    payload['background_rollover'] = True
             data.extend(bytes(json.dumps(payload), "utf-8"))
             await self.pusher_ws.send(cast(bytes, data))
             logger.info(f"Sent process_conversation request to pusher: {conversation_id} {self.uid} {self.session_id}")
