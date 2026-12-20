@@ -1453,7 +1453,7 @@ void main() {
     expect(find.text('In 7 days'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  test('one recovery attempt counts sign-in and restored access once', () {
+  test('duplicate sign-in callbacks preserve recovery and count each event once', () {
     final events = <PlayRestoreEvent>[];
     final flow = PlayRestoreFlow(record: (event) async => events.add(event));
     flow.accountChanged(true);
@@ -1462,9 +1462,26 @@ void main() {
     flow.beginSwitch();
     flow.accountChanged(false);
     flow.accountChanged(true);
+    flow.accountChanged(true);
     flow.restored();
     flow.restored();
     expect(events, [PlayRestoreEvent.signInCompleted, PlayRestoreEvent.restoreSucceeded]);
+  });
+
+  test('signing out after sign-in ends recovery until a new switch', () {
+    final events = <PlayRestoreEvent>[];
+    final flow = PlayRestoreFlow(record: (event) async => events.add(event));
+    flow.beginSwitch();
+    flow.accountChanged(true);
+    flow.accountChanged(false);
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events, [PlayRestoreEvent.signInCompleted]);
+    flow.beginSwitch();
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events,
+        [PlayRestoreEvent.signInCompleted, PlayRestoreEvent.signInCompleted, PlayRestoreEvent.restoreSucceeded]);
   });
 
   for (final brightness in Brightness.values) {

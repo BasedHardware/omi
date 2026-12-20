@@ -17,12 +17,14 @@ class PlayRestoreFlow {
 
   void accountChanged(bool signedIn) {
     if (_expires == null) return;
-    if (_signedIn || DateTime.now().isAfter(_expires!)) {
+    if (DateTime.now().isAfter(_expires!) || (!signedIn && _signedIn)) {
       _expires = null;
-    } else if (signedIn) {
-      _signedIn = true;
-      unawaited(record(PlayRestoreEvent.signInCompleted));
+      return;
     }
+    // Both auth and ID-token listeners can report the same sign-in.
+    if (!signedIn || _signedIn) return;
+    _signedIn = true;
+    unawaited(record(PlayRestoreEvent.signInCompleted));
   }
 
   void restored() {
