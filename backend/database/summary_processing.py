@@ -15,6 +15,7 @@ from utils.observability import batch_rollout
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
+from database import conversation_headroom
 from database._client import firestore_failure_reason, is_retryable_firestore_transaction_error, run_transactional
 from models.finalization_owner import python_owns_finalization
 from database.enrichment_outbox_schema import summary_receipt_fields
@@ -58,10 +59,24 @@ def claim_from_snapshot(client: Any, uid: str, conversation_id: str, row: dict[s
         return False
     reference = client.collection('users').document(uid).collection('conversations').document(conversation_id)
     try:
-        reference.update(
-            {'summary_processing_owner': context['owner'], 'summary_processing_lease_until': context['lease_until']},
-            option=firestore.LastUpdateOption(revision),
-        )
+        patch = {'summary_processing_owner': context['owner'], 'summary_processing_lease_until': context['lease_until']}
+        if row.get('source') == 'external_integration' and conversation_headroom.enabled():
+
+            @firestore.transactional
+            def claim(tx):
+                snapshot = reference.get(transaction=tx)
+                if not snapshot.exists or snapshot.update_time != revision or context['lease_until'] <= time.time():
+                    return False
+                conversation_headroom.check_owner(tx, client, uid)
+                changes = dict(patch)
+                conversation_headroom.make_space(tx, reference, uid, snapshot.to_dict(), changes)
+                tx.update(reference, changes)
+                return True
+
+            if not run_transactional(client, claim):
+                return False
+        else:
+            reference.update(patch, option=firestore.LastUpdateOption(revision))
     except (FailedPrecondition, NotFound):
         return False
     context['claimed'] = True

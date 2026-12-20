@@ -1361,6 +1361,428 @@
       "invariants": [
         "a checks-manifest edit selects every backend unit test that reads the manifest, in PR and merge-group selection alike"
       ]
+    },
+    {
+      "id": "ci_file_readers_deploy_backend_stack",
+      "risk": "high",
+      "sources": [
+        ".github/actions/deploy-backend-stack/action.yml"
+      ],
+      "tests": [
+        "tests/unit/test_backend_listen_helm_defaults.py",
+        "tests/unit/test_batch_pipeline_cohort_config.py",
+        "tests/unit/test_batch_pipeline_recovery_runtime_contract.py",
+        "tests/unit/test_cloud_run_forbidden_env_deploy.py",
+        "tests/unit/test_cloud_run_service_identity.py",
+        "tests/unit/test_conversation_erasure_queue_deploy.py",
+        "tests/unit/test_dev_fleet_probe.py",
+        "tests/unit/test_fleet_deployment.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_record_token_lease_deploy.py",
+        "tests/unit/test_resolve_service_images.py",
+        "tests/unit/test_runtime_image_contracts.py",
+        "tests/unit/test_runtime_percent_export.py",
+        "tests/unit/test_smoke_what_matters_now.py",
+        "tests/unit/test_sync_ledger_fence_cutover.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a actions/deploy-backend-stack/action.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_deploy_workflow_actions",
+      "risk": "high",
+      "sources": [
+        ".github/actions/deployment-notifier/action.yaml",
+        ".github/actions/deployment-summary/action.yml"
+      ],
+      "tests": [
+        "tests/unit/test_deploy_workflow_input_hardening.py",
+        "tests/unit/test_pusher_auto_deploy_paths.py",
+        "tests/unit/test_verify_backend_release_vector.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a actions/deployment-notifier/action.yaml or actions/deployment-summary/action.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_pusher_auto_deploy_inputs",
+      "risk": "high",
+      "sources": [
+        ".github/actions/firestore-readiness/action.yml",
+        ".github/scripts/pusher_image_only.py",
+        ".github/scripts/pusher_image_rehearsal.py"
+      ],
+      "tests": [
+        "tests/unit/test_firestore_cutover_workloads.py",
+        "tests/unit/test_pusher_auto_deploy_paths.py",
+        "tests/unit/test_pusher_image_only_probe_retry.py",
+        "tests/unit/test_record_seal_cluster_repair_deploy.py",
+        "tests/unit/test_verify_pusher_release_source.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a actions/firestore-readiness/action.yml or scripts/pusher_image_only.py or scripts/pusher_image_rehearsal.py edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_check_deployment_concurrency",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/check-deployment-concurrency.py"
+      ],
+      "tests": [
+        "tests/unit/test_prod_train_lock.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/check-deployment-concurrency.py edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_check_duplicate_routes",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/check_duplicate_routes.py"
+      ],
+      "tests": [
+        "tests/unit/test_app_roles_route_census.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/check_duplicate_routes.py edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_deploy_diarizer_batch",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/deploy_diarizer_batch.py"
+      ],
+      "tests": [
+        "tests/unit/test_deploy_diarizer_batch.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/deploy_diarizer_batch.py edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_test_detect_changes_scope_fetch",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/test_detect_changes_scope_fetch.py"
+      ],
+      "tests": [
+        "tests/unit/test_listen_pusher_stack_ci_wiring.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/test_detect_changes_scope_fetch.py edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_verify_backend_deploy_levers",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/verify_backend_deploy_levers.py"
+      ],
+      "tests": [
+        "tests/unit/test_verify_backend_release_vector.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/verify_backend_deploy_levers.py edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_verify_backend_release_floor",
+      "risk": "high",
+      "sources": [
+        ".github/scripts/verify_backend_release_floor.py"
+      ],
+      "tests": [
+        "tests/unit/test_cloud_run_holdback_scripts.py",
+        "tests/unit/test_integration_canary_workflow.py",
+        "tests/unit/test_split_release_controls.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a scripts/verify_backend_release_floor.py edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_backend_emulator_proofs",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/backend-emulator-proofs.yml"
+      ],
+      "tests": [
+        "tests/unit/test_auto_dev_backend_scope.py",
+        "tests/unit/test_listen_pusher_stack_ci_wiring.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_replay_harness.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/backend-emulator-proofs.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_config_train",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/config_train.yml"
+      ],
+      "tests": [
+        "tests/unit/test_config_train.py",
+        "tests/unit/test_prod_train_lock.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/config_train.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_desktop_backend_auto_dev",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/desktop_backend_auto_dev.yml"
+      ],
+      "tests": [
+        "tests/unit/test_managed_spend_ledger.py",
+        "tests/unit/test_proactivity_v2_flag_env_contract.py",
+        "tests/unit/test_render_backend_runtime_env.py",
+        "tests/unit/test_resolve_agent_vm_sha_release.py",
+        "tests/unit/test_tts_deploy_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/desktop_backend_auto_dev.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_desktop_backend_prod",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/desktop_backend_prod.yml"
+      ],
+      "tests": [
+        "tests/unit/test_managed_spend_ledger.py",
+        "tests/unit/test_proactivity_v2_flag_env_contract.py",
+        "tests/unit/test_resolve_agent_vm_sha_release.py",
+        "tests/unit/test_runtime_image_contracts.py",
+        "tests/unit/test_universal_memory_service.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/desktop_backend_prod.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_scheduler_reconcile",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_admin.yml",
+        ".github/workflows/gcp_scheduler_reconcile.yml"
+      ],
+      "tests": [
+        "tests/unit/test_scheduler_reconcile.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_admin.yml or workflows/gcp_scheduler_reconcile.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_backend",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend.yml"
+      ],
+      "tests": [
+        "tests/unit/test_batch_pipeline_recovery_runtime_contract.py",
+        "tests/unit/test_db_resize_workflow.py",
+        "tests/unit/test_firestore_cutover_workloads.py",
+        "tests/unit/test_integration_canary_controller.py",
+        "tests/unit/test_prod_train_lock.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_runtime_image_contracts.py",
+        "tests/unit/test_smoke_what_matters_now.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_backend.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_backend_auto_dev",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_auto_dev.yml"
+      ],
+      "tests": [
+        "tests/unit/test_auto_dev_backend_scope.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_smoke_what_matters_now.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_backend_auto_dev.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_runtime_image_workflows",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_listen_helm.yml",
+        ".github/workflows/gcp_llm_gateway.yml"
+      ],
+      "tests": [
+        "tests/unit/test_admit_listen_edge_image.py",
+        "tests/unit/test_admit_role_image.py",
+        "tests/unit/test_prod_train_lock.py",
+        "tests/unit/test_reconcile_listen_neg_zones.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_render_gke_backend_config.py",
+        "tests/unit/test_runtime_image_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_backend_listen_helm.yml or workflows/gcp_llm_gateway.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_backend_pusher",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_pusher.yml"
+      ],
+      "tests": [
+        "tests/unit/test_admit_role_image.py",
+        "tests/unit/test_record_token_lease_ci.py",
+        "tests/unit/test_render_gke_backend_config.py",
+        "tests/unit/test_verify_pusher_config_references.py",
+        "tests/unit/test_verify_pusher_image_revision_label.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_backend_pusher.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_backend_pusher_auto_deploy",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_pusher_auto_deploy.yml"
+      ],
+      "tests": [
+        "tests/unit/test_render_gke_backend_config.py",
+        "tests/unit/test_verify_pusher_image_revision_label.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_backend_pusher_auto_deploy.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_cloud_run_metrics_egress",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_cloud_run_metrics_egress.yml"
+      ],
+      "tests": [
+        "tests/unit/test_critical_failure_alerts.py",
+        "tests/unit/test_monitoring_telemetry_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_cloud_run_metrics_egress.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_diarizer",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_diarizer.yml"
+      ],
+      "tests": [
+        "tests/unit/test_admit_producer_proof.py",
+        "tests/unit/test_batch_pipeline_chart.py",
+        "tests/unit/test_check_release_tree.py",
+        "tests/unit/test_deploy_input_validation.py",
+        "tests/unit/test_prod_train_lock.py",
+        "tests/unit/test_worker_depth_only.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_diarizer.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_firestore_indexes",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_firestore_indexes.yml"
+      ],
+      "tests": [
+        "tests/unit/test_firestore_cutover_workloads.py",
+        "tests/unit/test_firestore_index_config.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_firestore_indexes.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_gcp_notifications_job",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_notifications_job.yml"
+      ],
+      "tests": [
+        "tests/unit/test_cloud_run_job_identity.py",
+        "tests/unit/test_daily_summary_job_resilience.py",
+        "tests/unit/test_daily_summary_monitoring_contract.py",
+        "tests/unit/test_notifications_job_orchestrator.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/gcp_notifications_job.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_sync_ledger_fence_cutover",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/sync_ledger_fence_cutover.yml"
+      ],
+      "tests": [
+        "tests/unit/test_dev_fleet_probe.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/sync_ledger_fence_cutover.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
+    },
+    {
+      "id": "ci_file_readers_web_checks",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/web-checks.yml"
+      ],
+      "tests": [
+        "tests/unit/test_firestore_index_selector_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/web-checks.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
+      ]
     }
   ]
 }

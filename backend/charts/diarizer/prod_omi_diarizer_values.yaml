@@ -234,10 +234,12 @@ gateway:
 # SCA-5987: share of /v2/embedding on the batch L4 MPS clients. 10 moves Cloud
 # Run callers (shared Gateway) only, 100 also moves in-cluster callers.
 # Step 1 (this file): 100 with the live T4 still up. On a live install the chart
-# refuses to raise percent above the live route, or to take the T4 to zero while
-# percent > 0, unless the L4 Service has a ready endpoint in every requiredZones
-# entry (templates/_helpers.tpl). Holding or lowering percent and restoring T4
-# replicas are never gated. Falsifier: /v2/embedding p95 above 150 ms or 5xx
+# refuses to raise percent above the live route unless the L4 Service has a
+# ready endpoint in every requiredZones entry, and refuses a zero T4 while
+# percent > 0 unless at least 2 of them are ready (templates/_helpers.tpl).
+# Holding or lowering percent and restoring T4 replicas are never gated.
+# Release order: step 1, then step 2, with the batch L4 floor still at 6; the
+# node-pool min moves 6 -> 3 only after the cutover holds. Falsifier: /v2/embedding p95 above 150 ms or 5xx
 # above 0.5% for 15 minutes. Rollback: percent 0 (the T4 is serving).
 # Step 2 (a later values change, after 100 holds clean): replicaCount 0 and
 # autoscaling.enabled false; the chart refuses it until the live route is at 100.

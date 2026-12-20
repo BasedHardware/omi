@@ -291,6 +291,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
             "LISTEN_EDGE_TRUSTED_CIDRS",
+            # SCA-8046: the listend promotion gate reads shadow VAD on the receiver.
+            "LISTEN_EDGE_SHADOW_VAD",
             # Listen selects the pushd destination and shadow cohort at session start.
             "LISTEN_PUSHD_ROUTE_MODE",
             "LISTEN_PUSHD_MIRROR_PERCENT",

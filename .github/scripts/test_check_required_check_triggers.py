@@ -16,6 +16,7 @@ REQUIRED_WORKFLOWS = (
     "backend-unit-tests.yml",
     "mobile-app-checks.yml",
     "mobile-pr-checks.yml",
+    "release-eligibility.yml",
     "ui-author-approval.yml",
 )
 

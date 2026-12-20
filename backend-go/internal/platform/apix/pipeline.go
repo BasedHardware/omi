@@ -45,6 +45,9 @@ type exchange struct {
 	undeclared bool
 	committed  bool
 	stack      string
+	// late is set when the response failed after its status was sent: a body write or a
+	// stream that ended in error. QuietSuccess still logs such a request.
+	late bool
 }
 
 // serveAPI is the API handler: CORS first, because a preflight has no route, then the mux.
@@ -84,7 +87,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: cors.Status, Reason: string(reason),
-	}, start)
+	}, start, reason == ReasonClientClosed)
 }
 
 // unmatched answers a request no route serves: 405 with Allow when the path exists under
@@ -112,7 +115,7 @@ func (s *Server) unmatched(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: x.status, Reason: string(x.reason),
-	}, start)
+	}, start, x.late)
 }
 
 func (s *Server) lookup(pattern string) *mounted {
@@ -366,14 +369,18 @@ func (x *exchange) finish(ctx context.Context) {
 		facts.Auth = x.principal.Class.String()
 		facts.TenantHash = x.s.tenantHash(x.principal.Tenant)
 	}
-	x.s.record(ctx, facts, x.start)
+	x.s.record(ctx, facts, x.start, x.late)
 }
 
-// record observes one finished request and writes its line.
-func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time) {
+// record observes one finished request and writes its line. late marks a response that
+// failed after its status was sent, which QuietSuccess must still log.
+func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time, late bool) {
 	elapsed := s.clock.Now().Sub(start)
 	facts.DurationMillis = elapsed.Milliseconds()
 	s.metrics.observe(facts.Unit, facts.Route, facts.Method, facts.Status, Reason(facts.Reason), elapsed.Seconds())
+	if s.cfg.QuietSuccess && !late && facts.Status < http.StatusBadRequest && facts.Stack == "" && !facts.Undeclared {
+		return
+	}
 	level := slog.LevelInfo
 	if facts.Status >= http.StatusInternalServerError {
 		level = slog.LevelError

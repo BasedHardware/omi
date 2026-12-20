@@ -138,8 +138,8 @@ def widened_patterns(existing: list[str], literal_paths: list[str]) -> list[str]
     return list(dict.fromkeys([*existing, *additions]))
 
 
-def changed_paths(root: Path, base: str, head: str) -> list[str]:
-    output = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", f"{base}...{head}")
+def changed_paths(root: Path, base: str, head: str, diff_filter: str = "ACMRT") -> list[str]:
+    output = git(root, "diff", "--name-only", "--no-renames", f"--diff-filter={diff_filter}", f"{base}...{head}")
     return [line for line in output.splitlines() if line]
 
 
@@ -176,6 +176,32 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     return len(patterns) - len(existing)
 
 
+def hydrate_base_blobs(root: Path, base: str, head: str) -> None:
+    """Fetch the base-side blobs of changed files in one promisor request.
+
+    A blobless clone materializes only HEAD's tree (with or without a sparse
+    checkout), so the changed files' blobs at the merge base are absent. Every
+    fast check that inspects a changed file's base version (new-file-headers,
+    deferred-work-markers, deployment-secret-boundary, ...) otherwise triggers
+    its own lazy promisor fetch per file: dozens of sequential HTTPS round
+    trips, which in Backend Emulator Proofs run 50422072258 attempt 1 pushed
+    the 3-minute Stage 1 step past its timeout on a commit that passed on
+    attempt 2. One diff over the changed paths, including deleted ones, makes
+    git batch all missing base blobs into a single fetch. A full non-blobless
+    checkout resolves the same diff locally.
+    """
+    changed = changed_paths(root, base, head, diff_filter="ACMRTD")
+    if not changed:
+        return
+    merge_base = git(root, "merge-base", base, head).strip()
+    subprocess.run(
+        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", merge_base, "--", *changed],
+        cwd=root,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="Diff base (a ref or SHA reachable in this checkout)")
@@ -193,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ensure_base(root, args.base)
         added = widen_sparse_checkout(root, args.base, args.head)
+        hydrate_base_blobs(root, args.base, args.head)
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
         return 2

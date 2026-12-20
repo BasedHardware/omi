@@ -488,8 +488,8 @@ async def admit_session_upload(
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
-            batch_rollout.go_intake_error.inc()
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
