@@ -887,6 +887,32 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     assert order[0] == 'spend' and order[-1] == 'unit_cost_daily'
 
 
+def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    loaded = []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    monkeypatch.setattr(loader, 'build_rows', lambda *a: pytest.fail('book-only must not build unit-cost rows'))
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: pytest.fail('book-only wrote spend'))
+    monkeypatch.setattr(
+        loader, 'load_plan_revenue', lambda rows, dates, snap, *a: loaded.append((rows, dates, snap)) or len(rows)
+    )
+    book = {'plan': 'unlimited_v2', 'paying_subs': 3, 'trialing_subs': 1, 'mrr_usd': 90.0, 'arpu_usd': 30.0}
+    write(tmp_path / 'stripe_plan_mrr.json', {'by_plan': [book, dict(book, plan='unmapped:price_x')]})
+    import sys
+
+    argv = ['load_bigquery.py', '--raw', str(tmp_path), '--run-id', 'book-only_r', '--book-only', DAY]
+    monkeypatch.setattr(sys, 'argv', argv)
+    loader.main()
+    [(rows, dates, snap)] = loaded
+    assert dates == [DAY]
+    assert [(r['date'], r['plan'], r['mrr_usd'], r['run_id']) for r in rows] == [
+        (DAY, 'unlimited_v2', 90.0, 'book-only_r')
+    ]
+    assert rows[0]['snapshot_date'] == snap
+
+
 def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
     loader = modules.loader
     order = []

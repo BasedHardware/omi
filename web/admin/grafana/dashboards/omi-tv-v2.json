@@ -3652,7 +3652,7 @@
     {
       "type": "timeseries",
       "title": "MRR by plan",
-      "description": "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). A day with no snapshot is a gap, never a line drawn across it (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
+      "description": "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). MRR is a stock: when a daily run failed, up to 3 missing days between two snapshots repeat the earlier book, and the tooltip names it (Carried from); a longer hole, or one the book moved more than 3% across, stays a gap (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -3707,6 +3707,11 @@
             {
               "selector": "other",
               "text": "Other",
+              "type": "number"
+            },
+            {
+              "selector": "carriedFrom",
+              "text": "Carried from",
               "type": "number"
             }
           ]
@@ -3859,6 +3864,57 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Carried from"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Carried from"
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -3884,7 +3940,8 @@
               "Pro": 3,
               "Plus": 4,
               "Architect": 5,
-              "Other": 6
+              "Other": 6,
+              "Carried from": 7
             },
             "excludeByName": {},
             "renameByName": {}

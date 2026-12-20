@@ -13,12 +13,19 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
-from database._client import get_data_plane_firestore_client
 from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID_HEADER, PILOT_MAX_SPEND_USD
 
 PILOT_STATE_COLLECTION = 'selfheal_pilot_runs'
 PILOT_CALL_TYPES = frozenset({'notes', 'diarization', 'embedding', 'downstream'})
 _CURRENT_ROW: ContextVar[tuple[str, str, str] | None] = ContextVar('selfheal_pilot_cost_row', default=None)
+
+
+def get_data_plane_firestore_client():
+    # Imported per call so modules that only need headers or rates (gateway
+    # client, finalizer, diarization) import without the Firestore client.
+    from database._client import get_data_plane_firestore_client as data_plane_client
+
+    return data_plane_client()
 
 
 def reservation_remaining_by_type(row: Mapping[str, Any]) -> dict[str, float] | None:
