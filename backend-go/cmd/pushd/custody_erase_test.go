@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
@@ -27,7 +28,7 @@ func TestPendingEraseRestart(t *testing.T) {
 			ctx := t.Context()
 			b := docstoretest.Open(t)
 			owner := pushdowner.Store{Docs: b.Store, Clock: clock.System{}}
-			if _, err := b.Raw.Doc("users/u/deleted_conversations/a").Set(ctx, map[string]any{"deleted": true}); err != nil {
+			if _, err := b.Raw.Doc("users/u/deleted_conversations/a").Set(ctx, map[string]any{"conversation_id": "a", "deleted_at": time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			target := pushd.CustodyErase{Bucket: "private", ConversationID: "a", MediaPath: "raw-live/u/a/m.bin", Path: prefix + "/u/a/m.bin", Generation: 123}
@@ -37,7 +38,7 @@ func TestPendingEraseRestart(t *testing.T) {
 			if err := owner.CheckReusable(ctx, "u", target); err == nil {
 				t.Fatal("reused pending object")
 			}
-			rows, err := b.Raw.Collection("users/u/pending_custody_erases").Documents(ctx).GetAll()
+			rows, err := b.Raw.Collection("custody_erase_owners/u/pending_custody_erases").Documents(ctx).GetAll()
 			if err != nil || len(rows) != 1 {
 				t.Fatal("missing durable cleanup", err)
 			}
@@ -47,6 +48,10 @@ func TestPendingEraseRestart(t *testing.T) {
 			}
 			var attempts atomic.Int32
 			w := eraseTestWriter(t, b, recovered, &attempts)
+			if err = w.RetryErase(ctx, "u", recovered); !errors.Is(err, pushdowner.ErrAuthority) {
+				t.Fatal("bare tombstone authorized delete", err)
+			}
+			seedEraseJob(t, b)
 			checkEraseBlocks(t, b, w, recovered)
 			if attempts.Load() != 0 {
 				t.Fatal("DELETE while blocked")
@@ -54,7 +59,7 @@ func TestPendingEraseRestart(t *testing.T) {
 			if err = w.RetryErase(ctx, "u", recovered); !errors.Is(err, pushdcustody.ErrStorage) {
 				t.Fatal("expected precondition failure", err)
 			}
-			if !b.Exists(t, "users/u/pending_custody_erases/"+rows[0].Ref.ID) {
+			if !b.Exists(t, "custody_erase_owners/u/pending_custody_erases/"+rows[0].Ref.ID) {
 				t.Fatal("lost pending row")
 			}
 			if err = w.RetryErase(ctx, "u", recovered); err != nil {
@@ -135,5 +140,13 @@ func TestPendingEraseOutranksDeletionSignal(t *testing.T) {
 	c.tail(t.Context())
 	if f.j.count("commit:a") != 1 || value(c.m.custodyWindows.WithLabelValues("deleted")) != 0 {
 		t.Fatal("retried or counted as deleted")
+	}
+}
+
+func seedEraseJob(t *testing.T, b docstoretest.Bench) {
+	t.Helper()
+	digest := sha256.Sum256([]byte("erasure\x00u\x00a"))
+	if _, err := b.Raw.Doc("conversation_erasure_jobs/"+hex.EncodeToString(digest[:20])).Set(t.Context(), map[string]any{"uid": "u", "conversation_id": "a", "accepted_at": time.Now()}); err != nil {
+		t.Fatal(err)
 	}
 }

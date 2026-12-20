@@ -38,6 +38,7 @@ type fence struct {
 	commitCheck int
 }
 
+func (*fence) BeginErase(context.Context, string, pushd.CustodyErase) error       { return nil }
 func (*fence) CheckReusable(context.Context, string, pushd.CustodyErase) error    { return nil }
 func (*fence) StageErase(context.Context, string, pushd.CustodyErase, bool) error { return nil }
 func (*fence) ResolveErase(context.Context, string, pushd.CustodyErase) error     { return nil }

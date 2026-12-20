@@ -41,6 +41,7 @@ const callTimeout = 10 * time.Second
 
 // EraseJournal retains failed conditional deletes across sockets and restarts.
 type EraseJournal interface {
+	BeginErase(ctx context.Context, uid string, target pushd.CustodyErase) error
 	CheckReusable(ctx context.Context, uid string, target pushd.CustodyErase) error
 	StageErase(ctx context.Context, uid string, target pushd.CustodyErase, replay bool) error
 	ResolveErase(ctx context.Context, uid string, target pushd.CustodyErase) error
@@ -273,6 +274,9 @@ func (w Writer) RetryErase(ctx context.Context, uid string, target pushd.Custody
 
 func (w Writer) erasePending(ctx context.Context, uid string, target pushd.CustodyErase, replay bool) error {
 	if err := w.Fence.StageErase(ctx, uid, target, replay); err != nil {
+		return errors.Join(ErrStorage, err)
+	}
+	if err := w.Fence.BeginErase(ctx, uid, target); err != nil {
 		return errors.Join(ErrStorage, err)
 	}
 	if err := w.erase(ctx, target.Path, target.Generation); err != nil {

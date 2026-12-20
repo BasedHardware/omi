@@ -116,6 +116,9 @@ func (w Writer) publish(ctx context.Context, uid string, r route, receipt pushd.
 		if r.mediaGeneration != "" {
 			return ErrCollision
 		}
+		if err := clearToPublish(tx, uid, receipt); err != nil {
+			return err
+		}
 		return tx.Update(r.ref, map[string]any{"published_for": cid, "receipt": fields})
 	})
 }
@@ -131,4 +134,24 @@ func validTimeline(win pushd.Window) bool {
 		}
 	}
 	return true
+}
+
+// Read both exact generations in the same transaction as publication.
+// StageErase reads this route before creating the pending record.
+func clearToPublish(tx *docstore.Tx, uid string, r pushd.Receipt) error {
+	for _, key := range []string{pushd.CustodyEraseKey(r.Bucket, r.Path, r.Generation), pushd.CustodyEraseKey(r.Bucket, r.ManifestPath, r.ManifestGeneration)} {
+		ref, err := docstore.Doc("custody_erase_owners", uid, "pending_custody_erases", key)
+		if err != nil {
+			return err
+		}
+		var row pushd.CustodyErase
+		exists, err := tx.Get(ref, &row)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return ErrCollision
+		}
+	}
+	return nil
 }

@@ -1,5 +1,7 @@
 """Reserve, publish and erase raw-live custody routes with the existing owner fences."""
 
+import hashlib
+
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -31,6 +33,17 @@ def reserve(uid, cid, path, choose_bucket):
     return commit(client.transaction())
 
 
+def _check_pending_erases(client, tx, uid, receipt):
+    # Match pushd.CustodyEraseKey. StageErase reads this route in the same
+    # transaction that creates the corresponding generation-specific row.
+    pending = client.collection('custody_erase_owners').document(uid).collection('pending_custody_erases')
+    for prefix in ('', 'manifest_'):
+        target = (receipt['bucket'], receipt[prefix + 'path'], str(receipt[prefix + 'generation']))
+        key = hashlib.sha256('\x00'.join(target).encode()).hexdigest()
+        if pending.document(key).get(transaction=tx).exists:
+            raise ValueError('raw-live custody generation pending erasure')
+
+
 def publish(uid, cid, receipt):
     client = get_firestore_client()
     ref = route_ref(client, uid, receipt['path'])
@@ -52,6 +65,7 @@ def publish(uid, cid, receipt):
                 if prior != receipt:
                     raise ValueError('raw-live custody receipt changed')
                 return
+            _check_pending_erases(client, tx, uid, receipt)
             tx.update(ref, {'published_for': cid, 'receipt': receipt})
 
     commit(client.transaction())
