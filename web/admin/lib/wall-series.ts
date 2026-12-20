@@ -907,7 +907,8 @@ function mrrTotal(day: Record<string, number> | undefined) {
   return day ? Object.values(day).reduce((s, v) => s + v, 0) : null;
 }
 /** FinOps book snapshotted on a day (by `snapshot_date`, as the MRR chart and
- * margin read it). A day without a snapshot is a gap, never a neighbour's book. */
+ * margin read it). A day without a snapshot is a gap, except a short failed-run
+ * gap the history bridged with the book before it (`carryBookGaps`). */
 function finopsMrr(f: FinopsHistory | undefined, day: Date) {
   return mrrTotal(f?.mrr[isoDay(day)]);
 }
@@ -928,6 +929,9 @@ export function revenueFrames(
     const row: Row = { source: "FinOps book" };
     for (const k of PLAN_KEYS) row[k] = round(plans[k] ?? 0, 0);
     row.total = round(mrrTotal(plans), 0);
+    // A carried day names the snapshot it repeats (tooltip "Carried from").
+    const from = legs.finops?.carriedFrom?.[day];
+    if (from) row.carriedFrom = Date.parse(ts(from));
     mrrPoints.set(day, row);
   }
   if (liveFallback) {
@@ -1902,8 +1906,9 @@ interface LegEntry {
 type Doc = LegDoc<LegEntry>;
 /** Bump a leg's version when its rows change shape, so a deploy refills it
  * that day instead of serving the old rows until the next UTC day.
- * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
