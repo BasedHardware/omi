@@ -22,14 +22,41 @@ def environments(text):
     }
 
 
-def forbidden_envs(text):
+def _cloud_run_section(text):
     doc = yaml.safe_load(text) or {}
-    cloud = doc.get('overlay', doc.get('environment_shared', {})).get('cloud_run', {})
+    return doc.get('overlay', doc.get('environment_shared', {})).get('cloud_run', {}) or {}
+
+
+def forbidden_envs(text):
+    cloud = _cloud_run_section(text)
     return {
-        (kind, name): set((config or {}).get('forbidden_env') or ())
+        (kind, name): set(config['forbidden_env'] or ())
         for kind in ('services', 'jobs')
         for name, config in (cloud.get(kind) or {}).items()
+        if isinstance(config, dict) and 'forbidden_env' in config
     }
+
+
+def effective_forbidden(base_text=None, overlay_text=None):
+    base_cloud = _cloud_run_section(base_text) if base_text else {}
+    overlay_cloud = _cloud_run_section(overlay_text) if overlay_text else {}
+    merged = {}
+    for kind in ('services', 'jobs'):
+        base_items = base_cloud.get(kind) or {}
+        overlay_items = overlay_cloud.get(kind) or {}
+        for name in base_items.keys() | overlay_items.keys():
+            base_cfg = base_items.get(name) if isinstance(base_items.get(name), dict) else {}
+            overlay_cfg = overlay_items.get(name) if isinstance(overlay_items.get(name), dict) else {}
+            merged[(kind, name)] = {**base_cfg, **overlay_cfg}
+    result = {}
+    for (kind, name), entry in merged.items():
+        own = set(entry.get('forbidden_env') or ())
+        source_name = entry.get('derive_from') if kind == 'services' else None
+        if isinstance(source_name, str) and ('services', source_name) in merged:
+            own |= set(merged[('services', source_name)].get('forbidden_env') or ())
+        if own:
+            result[(kind, name)] = own
+    return result
 
 
 def deletions(before, after, forbidden=None):
@@ -93,15 +120,16 @@ def rewritten(before, after, field, old):
     return not (new_checks - old_checks) and (name, old) in left - right
 
 
-def errors(configs, witnesses, prod_forbidden=None):
-    overlay_forbidden = dict(prod_forbidden or {})
+def errors(configs, witnesses, base_after=None, overlay_after=None):
     for path, _, after in configs:
-        if path == RUNTIME[0]:
-            overlay_forbidden = forbidden_envs(after)
+        if path == RUNTIME[1]:
+            base_after = after
+        elif path == RUNTIME[0]:
+            overlay_after = after
+    prod_forbidden = effective_forbidden(base_after, overlay_after)
     for path, before, after in configs:
         if path in RUNTIME:
-            forbidden = overlay_forbidden if path == RUNTIME[1] else forbidden_envs(after)
-            yield from deletions(before, after, forbidden)
+            yield from deletions(before, after, prod_forbidden)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
         for keys in left:
@@ -117,12 +145,22 @@ def errors(configs, witnesses, prod_forbidden=None):
 if __name__ == '__main__':
     refs = revisions()
     runtime_configs = list(changes(*refs, *RUNTIME, CHARTS))
-    prod_forbidden = None
-    if any(path == RUNTIME[1] for path, _, _ in runtime_configs) and not any(
-        path == RUNTIME[0] for path, _, _ in runtime_configs
-    ):
-        prod_forbidden = forbidden_envs(git('show', f'{refs[1]}:{RUNTIME[0]}'))
-    failures = list(errors(runtime_configs, list(changes(*refs, *WITNESSES)), prod_forbidden=prod_forbidden))
+    changed_paths = {path for path, _, _ in runtime_configs}
+    base_after = None
+    overlay_after = None
+    if changed_paths & set(RUNTIME):
+        if RUNTIME[0] not in changed_paths:
+            overlay_after = git('show', f'{refs[1]}:{RUNTIME[0]}')
+        if RUNTIME[1] not in changed_paths:
+            base_after = git('show', f'{refs[1]}:{RUNTIME[1]}')
+    failures = list(
+        errors(
+            runtime_configs,
+            list(changes(*refs, *WITNESSES)),
+            base_after=base_after,
+            overlay_after=overlay_after,
+        )
+    )
     for failure in failures:
         print(failure)
     sys.exit(bool(failures))

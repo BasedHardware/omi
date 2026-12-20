@@ -133,3 +133,68 @@ def test_deletion_allowed_when_listed_in_forbidden_env():
         )
     )
     assert len(failures) == 1 and 'POLLING_CACHE_ENABLED removed from backend.' in failures[0]
+
+
+def test_base_forbidden_env_inherited_and_overlay_override_respected():
+    base_before = """environment_shared:
+  cloud_run:
+    services:
+      backend:
+        env:
+          POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
+      backend-sync:
+        derive_from: backend
+        env:
+          POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
+    jobs:
+      base-only-job:
+        env:
+          JOB_FLAG_ENABLED: {value: 'true', category: rollout}
+"""
+    base_after = """environment_shared:
+  cloud_run:
+    services:
+      backend:
+        env: {}
+        forbidden_env:
+          - POLLING_CACHE_ENABLED
+      backend-sync:
+        derive_from: backend
+        env: {}
+    jobs:
+      base-only-job:
+        env: {}
+        forbidden_env:
+          - JOB_FLAG_ENABLED
+"""
+    overlay_without_forbidden = """overlay:
+  cloud_run:
+    services:
+      backend:
+        env: {}
+"""
+    # Base-only job and derived service inherit effective prod forbidden_env when prod overlay does not override it.
+    assert not list(
+        errors(
+            [('backend/deploy/runtime_env/_base.yaml', base_before, base_after)],
+            [],
+            overlay_after=overlay_without_forbidden,
+        )
+    )
+    # Explicit empty forbidden_env in prod overlay replaces the base list for that service.
+    overlay_clears_forbidden = """overlay:
+  cloud_run:
+    services:
+      backend:
+        forbidden_env: []
+"""
+    failures = list(
+        errors(
+            [('backend/deploy/runtime_env/_base.yaml', base_before, base_after)],
+            [],
+            overlay_after=overlay_clears_forbidden,
+        )
+    )
+    assert len(failures) == 2
+    assert any('POLLING_CACHE_ENABLED removed from backend.' in f for f in failures)
+    assert any('POLLING_CACHE_ENABLED removed from backend-sync.' in f for f in failures)
