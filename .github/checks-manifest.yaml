@@ -2062,6 +2062,17 @@ checks:
     triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
+  - id: backend-go-migrations-additive
+    command: ["python3", "backend-go/scripts/migrations_additive.py", "{base}"]
+    triggers: ["backend-go/**/migrations/*.sql", "backend-go/scripts/migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "David's ruling ANX ev_e278407d08dca124e343212db88251e8 (2026-12-20, amends R-20261202-01): a Go migration merges with no per-change approval only when a fail-closed classifier proves it additive (a nullable built-in ADD COLUMN the workerd installer applies on its own) and its name sorts after every applied migration in its directory (a new 015 below applied 016/017, as in #29332, is not); anything else needs deploy-approved, which approves its content hash"
+  - id: backend-go-migrations-additive-tests
+    command: ["python3", "backend-go/scripts/test_migrations_additive.py"]
+    triggers: ["backend-go/scripts/migrations_additive.py", "backend-go/scripts/test_migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Fixture tests for the additive-migration check: the allow-list, the sort-after-applied rule (#29332), the deploy-approved label and the push and merge-queue skip"
   - id: go-batch-step0-runner-fixtures
     command: ["python3", ".github/scripts/test_run_go_batch_step0.py"]
     triggers: [".github/scripts/run_go_batch_step0.sh", ".github/scripts/test_run_go_batch_step0.py", ".github/workflows/gcp_backend.yml", ".github/checks-manifest.yaml"]
