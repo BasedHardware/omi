@@ -872,6 +872,20 @@ def ensure_columns(name: str, show=None, run=None) -> list[str]:
     return missing
 
 
+def remove_stage(stage_ref: str) -> None:
+    """Report cleanup failures without masking a failed load or retrying a committed transaction."""
+    try:
+        subprocess.run(
+            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        sys.stderr.write(f"WARNING: FinOps stage cleanup failed for {stage_ref} ({error})\n")
+
+
 def load_replace(
     name: str,
     rows: list[dict],
@@ -926,9 +940,7 @@ def load_replace(
         bq(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
     finally:
         for stage_ref in stages:
-            subprocess.run(
-                _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref], capture_output=True, text=True
-            )
+            remove_stage(stage_ref)
     sys.stderr.write("  %s: replaced %d dates, inserted %d rows\n" % (name, len(dates), len(rows)))
     return len(rows)
 
@@ -1216,11 +1228,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))
         return {"plan_revenue_daily_trials": len(rows)}
     finally:
-        subprocess.run(
-            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
-            capture_output=True,
-            text=True,
-        )
+        remove_stage(stage_ref)
 
 
 def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:
