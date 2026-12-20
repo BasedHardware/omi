@@ -3094,6 +3094,7 @@ def get_conversations_without_photos(
         fields = set(Conversation.model_fields) - {'transcript_segments', 'transcript_segments_compressed'}
         fields.update(
             {
+                v3_policy.END_RECORD,
                 list_transcript.FIELD,
                 list_transcript.SOURCE_VERSION,
                 'home_source_version',
