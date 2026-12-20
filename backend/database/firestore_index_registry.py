@@ -2048,6 +2048,7 @@ INDEX_REQUIREMENTS = (
 # Firestore. Restoring indexes requires a collection-group backfill outside the reconciler.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('llm_gateway_attempts', 'keyed_notes_result'),
+    ('llm_gateway_attempts', 'ledger_expires_at'),
     # Gateway attempt payloads. Filter, order, and aggregation fields stay indexed.
     ('llm_gateway_attempts', 'actual_model_version'),
     ('llm_gateway_attempts', 'api_surface'),
@@ -2277,7 +2278,12 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             {
                 'collectionGroup': collection_group,
                 'fieldPath': field_path,
-                'ttl': False,
+                # Release owns this TTL policy separately. Declare only the index change.
+                **(
+                    {}
+                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
+                    else {'ttl': False}
+                ),
                 'indexes': [],
             }
         )

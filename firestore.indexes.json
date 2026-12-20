@@ -7508,6 +7508,11 @@
     },
     {
       "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "ledger_expires_at",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
       "fieldPath": "actual_model_version",
       "ttl": false,
       "indexes": []

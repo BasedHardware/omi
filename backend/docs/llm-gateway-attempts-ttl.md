@@ -30,6 +30,8 @@ Rollback: `gcloud firestore fields ttls update ledger_expires_at --collection-gr
 ## One-time Release procedure (SCA-6847)
 
 Deploy FinOps, chat cost and admin reader guards and verify writer stamping first. Verify the policy above is ACTIVE.
+Apply the field-exemptions workflow before back-stamping. Verify the ledger_expires_at
+index configuration is explicitly empty and its separately managed TTL remains ACTIVE.
 Use a single runner on the named database. Keep the segment JSON receipts including cursors private. From backend:
 
 ```bash
