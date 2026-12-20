@@ -589,7 +589,7 @@
         {"name": "SYNC_LEDGER_FENCE_MODE", "value": "legacy"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "true"}
       ],
-      "iam": ["roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only, and IAM database user apid-runtime@based-hardware.iam (held since receipts-wait)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (held since receipts-wait)", "apid-upload-grants.sql applied to that user as workerd_migrator, after apid-reader-grants.sql and before apid-install: NOT YET APPLIED in prod (needs David's approval, SCA-4373). Without it openUploads fails startup (session_privacy_refresh) and every admission is refused (cmd/apid TestUploadGrants)", "GCS staging access for apid-runtime@ on based-hardware-batch-pipeline-staging (applied before the #29399 re-land, SCA-4373)"],
+      "iam": ["roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only, and IAM database user apid-runtime@based-hardware.iam (held since receipts-wait)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (held since receipts-wait)", "apid-upload-grants.sql applied to that user as workerd_migrator, after apid-reader-grants.sql and before apid-install: applied 2026-12-20T16:12:53Z (David-approved, SCA-4373). Without it openUploads fails startup (session_privacy_refresh) and every admission is refused (cmd/apid TestUploadGrants)", "GCS staging access for apid-runtime@ on based-hardware-batch-pipeline-staging (applied before the #29399 re-land, SCA-4373)"],
       "routes": [
         {"unit": "synchttp-upload", "method": "POST", "pattern": "/v2/sync-local-files"}
       ],
