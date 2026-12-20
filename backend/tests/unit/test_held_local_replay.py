@@ -644,7 +644,7 @@ def _commit_payload(segment_ids: list[str]) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize('gone', ['soft_deleted', 'erased'])
+@pytest.mark.parametrize('gone', ['soft_deleted', 'erased', 'tombstoned'])
 def test_retry_after_the_replay_conversation_is_deleted_is_not_already_committed(monkeypatch, gone):
     store = _FakeBatchStore()
     store.seed_job('one', _sync_job('owner', capture_at=1000))
@@ -665,6 +665,8 @@ def test_retry_after_the_replay_conversation_is_deleted_is_not_already_committed
 
     if gone == 'soft_deleted':
         conversations.rows[('owner', cid)]['deleted'] = True
+    elif gone == 'tombstoned':
+        monkeypatch.setattr(replay.conversation_tombstones, 'is_deleted', lambda uid, c: c == cid)
     else:
         del conversations.rows[('owner', cid)]
     upserts = conversations.upsert_calls

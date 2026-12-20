@@ -317,13 +317,23 @@ def test_switch_off_during_proof_prevents_commit(source, monkeypatch):
     assert no_writes(source[1])
 
 
-def test_delete_empty_relists_storage_inside_the_delete_guard(source, monkeypatch):
+@pytest.mark.parametrize('late', ['one', 'over_budget'])
+def test_delete_empty_relists_storage_inside_the_delete_guard(source, monkeypatch, late):
     source[1].rows[PATH]['server_batch_audio_received'] = False
     monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: [])
     result = plan(source)
     assert result['entries'][0]['disposition'] == 'delete_empty'
-    listings = iter([[], [{'path': 'chunks/late.bin', 'timestamp': 100.0, 'size': 1}]])
-    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: next(listings))
+    calls = []
+
+    def listing(*_a, **_kw):
+        calls.append(1)
+        if len(calls) == 1:
+            return []
+        if late == 'over_budget':
+            raise TimeoutError('listing budget exceeded')
+        return [{'path': 'chunks/late.bin', 'timestamp': 100.0, 'size': 1}]
+
+    monkeypatch.setattr(repair, 'list_audio_chunks', listing)
     raw_delete = Mock(side_effect=AssertionError('no GCS delete'))
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', raw_delete)
     assert apply(source, result) == {'state_changed': 1}

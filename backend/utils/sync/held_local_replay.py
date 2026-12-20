@@ -397,7 +397,10 @@ def default_persist_create(
 def replay_conversation_visible(uid: str, conversation_id: str) -> bool:
     """Whether a recorded replay target still exists and is not soft-deleted."""
     saved = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['deleted'])
-    return saved is not None and not conversations_db.is_soft_deleted(saved)
+    if saved is None or conversations_db.is_soft_deleted(saved):
+        return False
+    # A non-cascade delete writes only the tombstone before it purges audio.
+    return not conversation_tombstones.is_deleted(uid, conversation_id)
 
 
 def _invalidate_held_summary_cache(uid: str) -> None:
@@ -483,7 +486,6 @@ def commit_held_local_transcript(
     persist_rejoin: Callable[..., dict[str, Any]] | None = None,
     persist_create: Callable[..., dict[str, Any]] | None = None,
     invalidate_cache: Callable[[str], None] | None = None,
-    conversation_visible: Callable[[str, str], bool] | None = None,
     now: float | None = None,
 ) -> HeldLocalCommitOutcome:
     """Commit locally transcribed segments for ``allowance_held`` units, then atomically supersede them.
@@ -519,7 +521,7 @@ def commit_held_local_transcript(
         if isinstance(replayed_cid, str) and replayed_cid:
             # The fence is only an acknowledgement while the conversation it
             # points at is still visible; never report a deleted row as committed.
-            if not (conversation_visible or replay_conversation_visible)(uid, replayed_cid):
+            if not replay_conversation_visible(uid, replayed_cid):
                 raise HeldUnitNotFound('target_conversation_not_found')
             return HeldLocalCommitOutcome(
                 conversation_id=replayed_cid,
