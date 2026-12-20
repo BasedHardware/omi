@@ -1296,8 +1296,33 @@ describe("monthly software profit, trial-adjusted", () => {
       expect(headline.softwareProfit).toEqual([
         { date: "2026-11-27T00:00:00Z", value: null },
       ]);
-      expect(ledgerSoftwareProfitByDay(ledger).size).toBe(0);
+      expect(
+        Array.from(ledgerSoftwareProfitByDay(ledger).values()).every(
+          (v) => v == null
+        )
+      ).toBe(true);
     }
+  });
+
+  it("keeps Sw profit/mo on the tile's day: — when that day lacks 2026-12-18.1, never an older day's figure", () => {
+    const l = profitLedger(8);
+    l.margin[6] = {
+      ...l.margin[6],
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    const tile = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
+    expect(tile.headlineDay).toBe("2026-11-26");
+    expect(tile.rows.at(-1)?.profitPerMonth).toBeNull();
+    const headline = headlineFrames(
+      { ledger: l },
+      null,
+      new Date("2026-11-28T12:00:00Z")
+    );
+    expect(headline.softwareProfit).toEqual([
+      { date: "2026-11-27T00:00:00Z", value: null },
+    ]);
   });
 
   it("puts the headline basis the view names on the Sw profit/mo health stat", () => {

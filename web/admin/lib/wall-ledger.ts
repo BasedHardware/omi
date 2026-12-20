@@ -337,18 +337,17 @@ export function memoProdSaasUsd(lines: LedgerLine[]): number {
   return sum;
 }
 
-/** 7-day settled monthly software profit ($/mo) per renderable ledger day.
- * Days without a 7-day figure are absent, never $0. */
+/** 7-day settled monthly software profit ($/mo) per usable ledger day, on profit
+ * basis 2026-12-18.1 only, as on the Software profit tile. A usable day without
+ * those figures is null (shown —), never the old basis or an older day; a gap
+ * day is absent, never $0. */
 export function ledgerSoftwareProfitByDay(ledger: LedgerHistory | undefined) {
   ledger = usableLedger(ledger);
   const lines = linesByDay(ledger);
-  const out = new Map<string, number>();
+  const out = new Map<string, number | null>();
   for (const m of ledger?.margin ?? []) {
     if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
-    // Profit basis 2026-12-18.1 only, as on the Software profit tile; never the old basis.
-    const value = headlineProfit(m)?.profit;
-    if (value == null) continue;
-    out.set(m.day, value);
+    out.set(m.day, headlineProfit(m)?.profit ?? null);
   }
   return out;
 }
