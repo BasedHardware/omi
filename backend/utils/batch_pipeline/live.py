@@ -51,6 +51,9 @@ from config.record_drain import (
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
     PYTHON_SERVING_OFF,
+    RAW_CAPTURE_NO_MANIFEST,
+    UNCOVERED_RAW_INVALID,
+    deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
     record_drain_barrier_backoff_enabled,
@@ -132,6 +135,8 @@ _RETRY_REASONS = frozenset(
         'retained capture tail not durable yet',
         'retained capture unit budget exceeded',
         'retained source has no aligned audio',
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'truncated encrypted audio length',
         'unit has no capture end',
         'work identity must match projection binding',
@@ -876,7 +881,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     # Keep the workload on the worker stack for HTTP read attribution.
     def list_admission_chunks():
-        return list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True)
+        return list_audio_chunks(
+            uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True, strict_raw=True
+        )
 
     chunks = await run_blocking(storage_executor, list_admission_chunks)
     if not chunks:
@@ -1258,6 +1265,31 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 return latest.get('state') != 'dead', False
             now = time.time()
             expired = False
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
+            if (
+                batch_held_dead_letter_enabled()
+                and not_ready
+                and not barrier_open
+                and deterministic_record_admission_refusal(str(barrier_error), age)
+                # Only our own unchanged lease: a seal wake or a peer's newer
+                # lease written during admission means the inputs moved.
+                and latest.get('available_at') == lease
+            ):
+                # The same retained bytes refuse the same way on every attempt:
+                # dead-letter instead of re-listing and re-downloading forever.
+                latest.update(
+                    state='dead',
+                    merge_pending=False,
+                    dead_letter_reason='record_admission_refused',
+                    record_dead_letter_at=now,
+                )
+                tx.put('jobs', segment, latest)
+                return False, True
             if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
                 deadline = latest.get('record_dead_letter_deadline_at')
                 if deadline is None:
@@ -1276,12 +1308,6 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                     )
                     expired = True
             delay = 60
-            enqueued = latest.get('enqueued_at')
-            age = (
-                max(0.0, now - enqueued)
-                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                else 0.0
-            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
@@ -1323,14 +1349,16 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         _admission_stage.reset(stage)
         if progressed:
             admitted += 1
-        if expired and metrics is not None:
+        if expired and barrier_open and metrics is not None:
+            # This counter and its alert are scoped to record_barrier_aged; a
+            # record_admission_refused letter is counted as attempt outcome=expired.
             metrics.record_dead_letter.inc()
         if barrier_open and metrics is not None and barrier_cause_metrics_enabled():
             _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
             if expired:
                 _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
         if expired:
-            return 'expired', 'barrier_open'
+            return 'expired', 'barrier_open' if barrier_open else _attempt_reason(barrier_error)
         if failed:
             return 'retry', _attempt_reason(barrier_error)
         if progressed:
