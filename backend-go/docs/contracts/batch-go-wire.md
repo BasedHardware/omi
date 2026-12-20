@@ -144,6 +144,18 @@ refund. Ordinary release cannot reopen any authorized route, including
 vendors. Session deletion and privacy refusal block both authorized defer
 and GPU retry. Neither is a retryable policy hold.
 
+Sessionstore migration 018 requires manual installation after 015 and
+before worker coexistence. Keep both migrations through binary rollback.
+The trigger covers the legacy native GPU defer that decrements attempts
+while clearing an authorized reservation. It preserves the attempt and
+meters non-BYOK work. The current handler preserves attempts itself, so
+its update cannot fire that trigger. The grant trigger arms
+first-check evidence for newly issued legacy authorizations and prevents
+regrant of a revoked reservation. Grants already outstanding at migration
+lack proof and remain chargeable when dispatch is uncertain. A current first
+funding hold is checked on lookup miss and on a missed conditional update
+after Firestore. Releasing a revoked grant never enters the trigger.
+
 A 409 on authorized defer triggers one same-token `fail` without quarantine
 or worker failure evidence for compatibility with older workerd. Only a
 `retry` receipt confirms requeue. This fallback uses the normal GPU failure

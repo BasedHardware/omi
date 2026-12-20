@@ -284,3 +284,44 @@ var _ interface {
 	Abandon(context.Context, string, string, string) (bool, error)
 	Lease(string) Lease
 } = Store{}
+
+func TestSealLedgerFallback(t *testing.T) {
+	b, s := recordBench(t)
+	s.Config.LedgerTTL = 26 * time.Hour
+	write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})
+	write(t, b, conversation, row{"record_lane_owner": "batch_live_v1"})
+	begin(t, s, "mine", false)
+	staged, observed := 0, 0
+	s.Config.ObserveSeal = func(context.Context, Observation) { observed++ }
+	outcome, err := s.sealWithLedger(t.Context(), "owner", "capture", "mine", func(tx *docstore.Tx, event Observation) error {
+		staged++
+		if e := s.writeLedger(tx, event); e != nil {
+			return e
+		}
+		return errors.New("synthetic ledger failure")
+	})
+	if err != nil || outcome != Sealed || staged != 1 || observed != 1 {
+		t.Fatalf("fallback %v %v staged=%d observed=%d", outcome, err, staged, observed)
+	}
+	if _, err = s.ClearAndSeal(t.Context(), "owner", "capture", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	ledger := read(t, b, "users/owner/pipeline_ledger/capture")
+	if !truthy(read(t, b, conversation)[closedField]) || ledger["stage"] != "sealed" || ledger["attempt"] != int64(1) || observed != 1 {
+		t.Fatal("seal or ledger replayed")
+	}
+}
+
+func TestSealLedgerRefusal(t *testing.T) {
+	b, s := recordBench(t)
+	s.Config.LedgerTTL = 26 * time.Hour
+	write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})
+	write(t, b, conversation, row{"record_lane_owner": "batch_live_v1"})
+	begin(t, s, "mine", false)
+	for _, refusal := range []error{ErrRetained, docstore.ErrOwnerDeleting} {
+		_, err := s.sealWithLedger(t.Context(), "owner", "capture", "mine", func(*docstore.Tx, Observation) error { return refusal })
+		if !errors.Is(err, refusal) || b.Exists(t, "users/owner/pipeline_ledger/capture") || truthy(read(t, b, conversation)[closedField]) {
+			t.Fatalf("crossed fence %v", err)
+		}
+	}
+}

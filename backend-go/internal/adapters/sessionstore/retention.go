@@ -124,7 +124,15 @@ func (s *Store) recheckNative(ctx context.Context, a queue.Admitting, key sessio
 	// Consume ambiguous evidence too. No later recheck may undo that grant.
 	keepGrant := allowed || !beforeDispatch
 	tag, err := s.pool.Exec(ctx, decide, a.Tenant(), key, token, id, keepGrant)
-	return allowed && tag.RowsAffected() == 1, err
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		// Entitlement may have changed while Firestore was being read.
+		// Only the same live reservation with unused evidence can refund.
+		return false, s.recordFundingHold(ctx, a, key, token, beforeDispatch)
+	}
+	return allowed, nil
 }
 
 // The SQL update still compares the same Finish and eligibility after the read.

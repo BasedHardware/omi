@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -164,5 +168,129 @@ func TestNativeGPUDeferAccounting(t *testing.T) {
 				t.Logf("mode=%s expiry=%d paid=%d attempts=%d speech=0", mode, pass, calls, attempts)
 			}
 		})
+	}
+}
+
+func TestNativeGPUFundingDuringRead(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
+		t.Fatal("admit")
+	}
+	leases, err := f.store.Claim(ctx, session.GPU, 1, 400, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim %v", err)
+	}
+	h := leases[0]
+	var armed atomic.Bool
+	db := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Write:   func(string, string, string) {},
+		Read: func(collection, _, _ string, _ int) {
+			if collection == "users/conversations" && armed.CompareAndSwap(true, false) {
+				if e := f.queue.HoldCondition(ctx, f.uid, queue.Entitlement, 999999); e != nil {
+					t.Error(e)
+				}
+			}
+		},
+	})
+	if _, err = db.Raw.Doc("users/"+f.uid+"/conversations/recording").Set(ctx, f.recording()); err != nil {
+		t.Fatal(err)
+	}
+	f.store.NativeDocs = db.Store
+	f.scope(func(a queue.Admitting) error {
+		if ok, e := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation()); e != nil || !ok {
+			t.Fatalf("grant %v", e)
+		}
+		armed.Store(true)
+		if ok, e := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); e != nil || ok || armed.Load() {
+			t.Fatalf("held recheck %t %v", ok, e)
+		}
+		return nil
+	})
+	lease := batch.ExternalLease{Key: batch.UnitKey{OwnerID: f.uid, SegmentID: string(h.Chunk.Key)}, Token: h.Token}
+	if receipt, e := f.runtime.gpu.Settle(ctx, batch.Settlement{Lease: lease, Action: rules.ComputeDefer, RetryAfter: time.Minute}); e != nil || !receipt.Changed {
+		t.Fatalf("defer %v", e)
+	}
+	if f.count("SELECT attempts FROM session_chunks") != 0 || f.count("SELECT coalesce(sum(paid_calls),0) FROM owner_usage") != 0 {
+		t.Fatal("unstarted dispatch charged")
+	}
+}
+
+func TestLegacyNativeGPUDefer(t *testing.T) {
+	for _, funding := range []string{"platform", "byok"} {
+		t.Run(funding, func(t *testing.T) {
+			f := openRecordFixture(t, nil)
+			ctx := t.Context()
+			if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
+				t.Fatal("admit")
+			}
+			leases, err := f.store.Claim(ctx, session.GPU, 1, 400, time.Minute)
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("claim %v", err)
+			}
+			h := leases[0]
+			if _, err = f.pool.Exec(ctx, "UPDATE session_chunks SET metadata=metadata || jsonb_build_object('funding',$1::text)", funding); err != nil {
+				t.Fatal(err)
+			}
+			f.scope(func(a queue.Admitting) error {
+				if ok, e := f.store.Authorize(ctx, a, h.Chunk.Key, h.Reservation()); e != nil || !ok {
+					t.Fatalf("grant %v", e)
+				}
+				if ok, e := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); e != nil || !ok {
+					t.Fatalf("permission %v", e)
+				}
+				return nil
+			})
+			// The legacy worker cannot supply a new receipt or a schema hint.
+			const legacy = `UPDATE session_chunks SET state='pending',reservation=NULL,reserved_at=NULL,
+				lease_until=NULL,authorized_at=NULL,attempts=attempts-1
+				WHERE reservation=$1 AND state='reserved' AND authorized_at IS NOT NULL`
+			want := 1
+			if funding == "byok" {
+				want = 0
+			}
+			for pass := range 2 {
+				result, e := f.pool.Exec(ctx, legacy, h.Reservation())
+				if e != nil || result.RowsAffected() != int64(1-pass) {
+					t.Fatalf("legacy defer %v", e)
+				}
+				if e = f.store.ExpireAuthorized(ctx); e != nil {
+					t.Fatal(e)
+				}
+				if f.count("SELECT attempts FROM session_chunks") != 1 || f.count("SELECT coalesce(sum(paid_calls),0) FROM owner_usage") != want {
+					t.Fatal("wrong legacy accounting")
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyNativeGPUGrant(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
+		t.Fatal("admit")
+	}
+	leases, err := f.store.Claim(ctx, session.GPU, 1, 400, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim %v", err)
+	}
+	h := leases[0]
+	const legacy = "UPDATE session_chunks SET authorized_at=statement_timestamp() WHERE reservation=$1 AND authorized_at IS NULL"
+	result, err := f.pool.Exec(ctx, legacy, h.Reservation())
+	if err != nil || result.RowsAffected() != 1 || f.count("SELECT count(*) FROM session_chunks WHERE gpu_first_check_token=reservation") != 1 {
+		t.Fatalf("legacy grant %v %v", result, err)
+	}
+	f.setRetention(true, nil)
+	f.scope(func(a queue.Admitting) error {
+		if ok, e := f.store.RecheckGPU(ctx, a, h.Chunk.Key, h.Reservation(), true); e != nil || ok {
+			t.Fatalf("retained recheck %v %v", ok, e)
+		}
+		return nil
+	})
+	f.setRetention(false, nil)
+	if result, err = f.pool.Exec(ctx, legacy, h.Reservation()); err != nil || result.RowsAffected() != 0 {
+		t.Fatalf("legacy regrant %v %v", result, err)
 	}
 }
