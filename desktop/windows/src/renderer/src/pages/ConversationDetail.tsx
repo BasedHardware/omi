@@ -295,7 +295,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
         // Let StrictMode clean up a discarded mount before issuing a marked request.
         await Promise.resolve()
         if (cancelled) return
-        const c = await fetchConversation(userOpen && reloadNonce === 0 ? 'open' : 'refresh')
+        const c = await fetchConversation(userOpen ? 'open' : 'refresh')
         if (cancelled) return
         setConv(c)
 

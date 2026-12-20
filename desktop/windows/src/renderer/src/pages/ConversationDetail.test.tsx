@@ -224,11 +224,8 @@ it('does not replay an open from restored history state', async () => {
   await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
 })
 
-it('opens once per click under StrictMode and receives notes on a read-only poll', async () => {
-  getMock.mockResolvedValueOnce({
-    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
-  })
-  const { getByText, findByText } = render(
+function renderSourceLink() {
+  return render(
     <StrictMode>
       <MemoryRouter>
         <Link to="/conversations/conv1" state={{ userOpen: 'conv1' }}>
@@ -244,6 +241,44 @@ it('opens once per click under StrictMode and receives notes on a read-only poll
       </MemoryRouter>
     </StrictMode>
   )
+}
+
+it('keeps an explicit open marked on retry and follows writing to saved notes', async () => {
+  getMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
+  })
+  const { getByText, findByText } = renderSourceLink()
+  fireEvent.click(getByText('Open source'))
+  fireEvent.click(await findByText('Try again'))
+  await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
+  const marker = { headers: { 'X-Omi-Recording-Detail': '1' } }
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', marker],
+    ['/v1/conversations/conv1', marker],
+    ['/v1/conversations/conv1', { params: { status_poll: 1 } }]
+  ])
+})
+
+it('keeps an unmarked retry read-only', async () => {
+  getMock.mockRejectedValueOnce(new Error('offline'))
+  const { findByText } = render(
+    <MemoryRouter>
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  fireEvent.click(await findByText('Try again'))
+  await findByText('Discussed the roadmap.')
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', {}],
+    ['/v1/conversations/conv1', {}]
+  ])
+})
+
+it('opens once per click under StrictMode and receives notes on a read-only poll', async () => {
+  getMock.mockResolvedValueOnce({
+    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
+  })
+  const { getByText, findByText } = renderSourceLink()
   fireEvent.click(getByText('Open source'))
   await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
   expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
