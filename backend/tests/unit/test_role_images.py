@@ -375,7 +375,7 @@ def test_summary_prints_the_service_images_opt_in_line():
     line = role_images.service_images_line(manifest)
     assert line == (
         f'backend=gcr.io/p/backend-api@{DIGEST} backend-sync=gcr.io/p/backend-workers@{DIGEST} '
-        f'backend-sync-backfill=gcr.io/p/backend-workers@{DIGEST} backend-integration=gcr.io/p/backend-workers@{DIGEST}'
+        f'backend-integration=gcr.io/p/backend-workers@{DIGEST}'
     )
     assert line in text
 

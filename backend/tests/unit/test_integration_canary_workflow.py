@@ -161,7 +161,6 @@ def test_unbound_adapter_preflight_precedes_provider_writers_and_native_repair_i
             assert 'inputs.integration_only }}" != true' in script
         if step.get('id') in {
             'deploy-backend',
-            'sync-backfill',
             'shift-cloud-run-traffic',
             'configure-sync-queue',
             'deploy-backend-sync',
@@ -418,7 +417,6 @@ def step_script(name, values=None, *, index=-1):
         'inputs.admitted_sha': SOURCE,
         'steps.capture-backend-revision.outputs.revision': 'backend-new',
         'steps.capture-backend-sync-revision.outputs.revision': 'sync-new',
-        'steps.sync-backfill.outputs.revision': 'backfill-new',
         'steps.capture-backend-integration-revision.outputs.revision': 'integration-new',
     }
     context.update(values or {})
@@ -489,8 +487,8 @@ def test_actual_traffic_shell_routes_only_through_controller_for_ruled_source(ca
     )
     assert result.returncode == 0
     calls = log.read_text().splitlines()
-    assert len(calls) == 4
-    assert all('update-traffic ' + role in calls[i] for i, role in enumerate(SERVICES[:3]))
+    assert len(calls) == len(SERVICES)
+    assert all('update-traffic ' + role in calls[i] for i, role in enumerate(SERVICES[:-1]))
     if canary == 'true':
         assert 'integration_canary_controller.py promote --state' in calls[-1]
         assert not any('update-traffic backend-integration' in call for call in calls)

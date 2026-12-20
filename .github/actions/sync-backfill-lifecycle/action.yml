@@ -211,7 +211,7 @@ runs:
         fi
 
     - name: Resolve live sync-backfill maxScale
-      if: ${{ inputs.mode == 'worker' || inputs.mode == 'platform' || inputs.mode == 'dispatch' }}
+      if: ${{ inputs.mode == 'worker' || (inputs.project_id != 'based-hardware' && (inputs.mode == 'platform' || inputs.mode == 'dispatch')) }}
       id: live-max-scale
       shell: bash
       env:
@@ -238,7 +238,7 @@ runs:
             | if length > 3 then "40"
               elif tonumber > 500 then "40" else . end')"
         echo "max_scale=$MAX_SCALE" >> "$GITHUB_OUTPUT"
-        # Resolve in worker AND platform/dispatch invocations, which reconcile the queue separately.
+        # Prod queues are ops-owned and need no live worker cap.
         DISPATCH_LIMIT=$((MAX_SCALE * 6))
         if (( DISPATCH_LIMIT > 90 )); then DISPATCH_LIMIT=90; fi
         if (( DISPATCH_LIMIT < 1 )); then DISPATCH_LIMIT=1; fi
@@ -280,7 +280,7 @@ runs:
         echo "revision=backend-sync-backfill-${{ inputs.revision_suffix }}" >> "$GITHUB_OUTPUT"
 
     - name: Bind backend-sync invoker to backfill worker
-      if: ${{ inputs.mode == 'platform' }}
+      if: ${{ inputs.mode == 'platform' && inputs.project_id != 'based-hardware' }}
       shell: bash
       run: |
         INVOKER_SA="$(

@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Mapping, Protocol, Sequence, cast
 from urllib.parse import urlsplit
 
-SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill')
+SERVICES = ('backend', 'backend-sync')
 FENCE_MODE_ENV = 'SYNC_LEDGER_FENCE_MODE'
 FENCE_MODES = frozenset({'legacy', 'standby', 'active'})
 

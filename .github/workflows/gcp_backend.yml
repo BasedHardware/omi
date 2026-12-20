@@ -132,11 +132,11 @@ on:
           - all
           - cloud-run-only
       cloud_run_service:
-        description: 'Cloud Run deploy target; all retains the existing four-service path'
+        description: 'Cloud Run deploy target (all deploys backend, backend-sync and backend-integration)'
         required: false
         default: 'all'
         type: choice
-        options: [all, backend, backend-sync, backend-sync-backfill, backend-integration]
+        options: [all, backend, backend-sync, backend-integration]
       # Named standard Integration and Sync dispatches may append ` max=<n>` to the revision.
       selected_rollback_revision:
         description: 'Named standard deploy only. Exact revision admitted at 100% serving before dispatch.'
@@ -484,7 +484,7 @@ jobs:
                   "$CLOUD_RUN_SERVICE" != all || "$SERVICE" != backend || "$DEPLOY_GATEWAY" != false ||
                   -n "$SERVICE_IMAGES" || -n "${SELECTED_ROLLBACK_REVISION:-}" ||
                   "$SKIP_ELIGIBILITY" != false || "$BREAK_GLASS_LOCK" != false ]]; then
-              echo '::error::Digest promotion requires the four-service Cloud Run scope and normal admission.' >&2
+              echo '::error::Digest promotion requires the full Cloud Run scope and normal admission.' >&2
               exit 1
             fi
           fi
@@ -494,7 +494,7 @@ jobs:
           fi
           CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-all}"
           SELECTED_ROLLBACK_REVISION="${SELECTED_ROLLBACK_REVISION:-}"
-          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration) ;; *) exit 1 ;; esac
+          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-integration) ;; *) exit 1 ;; esac
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
@@ -740,7 +740,6 @@ jobs:
             --include-cloud-run \
             --cloud-run-service backend \
             --cloud-run-service backend-sync \
-            --cloud-run-service backend-sync-backfill \
             --cloud-run-service backend-integration || true
 
   # Source admission is shared by deploy and image-only modes so they enforce the

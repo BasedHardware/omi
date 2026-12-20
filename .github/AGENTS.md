@@ -12,7 +12,7 @@ These rules apply to GitHub Actions workflows and custom actions under `.github/
   `.github/scripts/check-deployment-concurrency.py`; use
   `cancel-in-progress: false` so a newer run cannot interrupt a remote mutation
   or a staged validation/traffic promotion.
-- `deploy-backend-stack-<environment>` intentionally covers the four backend
+- `deploy-backend-stack-<environment>` intentionally covers the three active backend
   Cloud Run services, traffic repair, backend-listen, LLM gateway, and
   backend-secrets. Those paths share mutable releases, while unrelated services
   retain their own groups and may deploy in parallel.

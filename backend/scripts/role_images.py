@@ -54,7 +54,6 @@ TRANSIENT_BUILD_ERROR_MARKERS = ("httpReadSeeker: failed open: could not fetch c
 STACK_SERVICES = (
     "backend",
     "backend-sync",
-    "backend-sync-backfill",
     "backend-integration",
     "backend-listen",
     "llm-gateway",

@@ -42,7 +42,6 @@ def render(script):
         'inputs.integration_image': '',
         'steps.capture-backend-revision.outputs.revision': 'backend-new',
         'steps.capture-backend-sync-revision.outputs.revision': 'backend-sync-new',
-        'steps.sync-backfill.outputs.revision': 'backend-sync-backfill-new',
         'steps.capture-backend-integration-revision.outputs.revision': 'backend-integration-new',
     }
 
@@ -352,7 +351,6 @@ def test_each_role_writer_requires_its_exact_scope_on_success_failure_and_cancel
     role_steps = {
         'backend': ['deploy-backend', 'attach-backend-gmp-sidecar', 'capture-backend-revision'],
         'backend-sync': ['deploy-backend-sync', 'capture-backend-sync-revision'],
-        'backend-sync-backfill': ['sync-backfill'],
         'backend-integration': ['deploy-backend-integration', 'capture-backend-integration-revision'],
     }
     for role, identifiers in role_steps.items():
@@ -694,3 +692,43 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     # Every helm write in the job names the allowlisted release and never sets a positive weight.
     for step in helm['steps']:
         assert 'canary.weight=1' not in step.get('run', '') and 'canary.weight=10' not in step.get('run', '')
+
+
+@pytest.mark.parametrize('mode', ['platform', 'dispatch'])
+def test_prod_all_skips_zero_scale_backfill(tmp_path, mode):
+    output = tmp_path / 'env'
+    subprocess.run(
+        ['bash', '-c', render(step('Validate deploy profile boundary')['run'])],
+        env=dict(
+            os.environ,
+            CLOUD_RUN_SERVICE='all',
+            SERVICE_IMAGES='',
+            ROLLBACK_REVISION='backend-integration-provfix-off1114',
+            GITHUB_WORKSPACE=str(ROOT),
+            GITHUB_ENV=str(output),
+        ),
+        check=True,
+    )
+    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration' in output.read_text().splitlines()
+    assert selected() == ('backend', 'backend-sync', 'backend-integration')
+    with pytest.raises(ValueError):
+        selected('backend-sync-backfill')
+    assert step('Deploy sync-backfill worker')['if'] == '${{ false }}'
+    assert all('backend-sync-backfill' not in s.get('run', '') for s in STEPS)
+
+    # The retired worker may have maxScale=0. Neither shared mode may read
+    # that cap or bind IAM, but both must still reach the ops-owned queue exit.
+    lifecycle = yaml.safe_load((ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text())
+    active = {}
+    for nested in lifecycle['runs']['steps']:
+        condition = nested['if'][3:-2].replace('inputs.mode', repr(mode))
+        condition = condition.replace('inputs.project_id', repr('based-hardware'))
+        condition = re.sub(r'inputs\.[a-z_]+', repr('true'), condition)
+        if eval(condition.replace('||', 'or').replace('&&', 'and'), {'__builtins__': {}}):
+            active[nested['name']] = nested
+    assert 'Resolve live sync-backfill maxScale' not in active
+    assert 'Bind backend-sync invoker to backfill worker' not in active
+    assert all('deploy-cloudrun' not in s.get('uses', '') for s in active.values())
+    queue = active['Reconcile bounded sync backfill queue']
+    result = subprocess.run(['bash', '-c', render(queue['run'])], capture_output=True, text=True, check=True)
+    assert 'ops file and config-train' in result.stdout

@@ -256,7 +256,7 @@ elif args[:3] != ['run', 'services', 'replace']:
             'GITHUB_WORKSPACE': str(ROOT),
             'GMP_TEST_CALLS': str(log),
             'GMP_TEST_FAILURE': failure or '',
-            'SELECTED_CLOUD_RUN_SERVICES': 'backend backend-sync backend-sync-backfill backend-integration',
+            'SELECTED_CLOUD_RUN_SERVICES': 'backend backend-sync backend-integration',
         },
         text=True,
         capture_output=True,

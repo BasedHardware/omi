@@ -2,7 +2,7 @@
 
 Empty ``service_images`` (the default) resolves every service to exactly the
 image the stack ships today: the fat ``gcr.io/<project>/<service>:<short sha>``
-for the Cloud Run four and listen, and ``llm-gateway:<short sha>`` for the
+for the Cloud Run services and listen, and ``llm-gateway:<short sha>`` for the
 gateway. A deploy opts a service onto its role image by passing
 ``service=<ref>`` pairs, separated by spaces or commas, for example::
 
@@ -26,8 +26,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "runtime_images.json"
-# Today all four Cloud Run services ship the one fat image built for the base service.
-CLOUD_RUN_SERVICES = ("backend", "backend-sync", "backend-sync-backfill", "backend-integration")
+# Today all three Cloud Run services ship the one fat image built for the base service.
+CLOUD_RUN_SERVICES = ("backend", "backend-sync", "backend-integration")
 SERVICES = (*CLOUD_RUN_SERVICES, "backend-listen", "llm-gateway")
 
 Inspector = Callable[[str], dict[str, Any]]
@@ -122,7 +122,7 @@ def resolve(
     outputs["llm_gateway"] = gateway or f"gcr.io/{project}/llm-gateway:{short_sha}"
     outputs["llm_gateway_repository"] = gateway.split("@")[0] if gateway else ""
     outputs["llm_gateway_digest"] = gateway.split("@")[1] if gateway else ""
-    # The release vector covers the Cloud Run four and listen; the gateway step checks
+    # The release vector covers the Cloud Run services and listen; the gateway step checks
     # its own Deployment image against the digest after rollout.
     outputs["release_vector_args"] = " ".join(
         f"--service-image {s}={r}" for s, r in sorted(pairs.items()) if s != "llm-gateway"

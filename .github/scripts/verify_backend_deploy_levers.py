@@ -12,7 +12,7 @@ import yaml
 
 MANIFEST = 'backend/deploy/runtime_env.yaml'
 LEVER_MANIFEST = 'backend/deploy/firestore_read_levers_manifest.json'
-SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+SERVICES = ('backend', 'backend-sync', 'backend-integration')
 LEVERS = 'FIRESTORE_READ_LEVERS'
 
 

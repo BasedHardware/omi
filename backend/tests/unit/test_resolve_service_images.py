@@ -11,7 +11,6 @@ DIGEST = 'sha256:' + 'c' * 64
 ROLES = {
     'backend': 'api',
     'backend-sync': 'workers',
-    'backend-sync-backfill': 'workers',
     'backend-integration': 'workers',
     'backend-listen': 'realtime',
     'llm-gateway': 'gateway',
@@ -50,7 +49,6 @@ def test_empty_resolves_every_service_to_the_image_it_ships_today():
     assert outputs == {
         'backend': fat,
         'backend_sync': fat,
-        'backend_sync_backfill': fat,
         'backend_integration': fat,
         'backend_listen': fat,
         'backend_listen_repository': f'gcr.io/{PROJECT}/backend',

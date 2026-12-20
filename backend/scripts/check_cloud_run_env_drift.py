@@ -73,7 +73,7 @@ from sync_backfill_routing import compose_expected_routing, read_routing  # noqa
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 DEFAULT_REGION = 'us-central1'
-DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-integration')
 HASH_LENGTH = 12
 REDACTED_HASH = 'redacted'
 
