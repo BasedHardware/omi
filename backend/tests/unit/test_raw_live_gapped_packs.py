@@ -924,3 +924,52 @@ def test_pinned_manifest_reuses_encoded_body_but_requires_live_generation(
     monkeypatch.setenv('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED', 'true')
     with pytest.raises(NotFound):
         read()
+
+
+def _shift(frames, start):
+    base = frames[0][0]
+    return [(start + (at - base), pcm) for at, pcm in frames]
+
+
+def test_admission_listing_rejects_middle_gapped_pack_without_manifest(remote, monkeypatch, native_opus):
+    # LC-4: a middle gapped pack whose manifest is missing is silently skipped by the
+    # tolerant listing, leaving a hole no unit covers. Admission must refuse instead.
+    wire(remote, monkeypatch)
+    receipts = []
+    for index, frames in enumerate(
+        [
+            [(1000.0, tone(320, 1)), (1000.02, tone(320, 2))],
+            _shift(gapped_frames(), 2000.0),
+            [(3000.0, tone(320, 1)), (3000.02, tone(320, 2))],
+        ]
+    ):
+        monkeypatch.setattr(sys.modules[__name__], 'NAME', f'{CID}/0/0/session/{index}')
+        receipts.append(build_pack(remote, frames)[0])
+    remote.blobs[receipts[1].manifest_path].data = None
+
+    listing = dict(max_count=4096, require_archive=True, source_metadata=True, client=client(remote))
+    chunks = storage.list_audio_chunks(UID, CID, **listing)
+    assert 2000.0 not in {chunk['timestamp'] for chunk in chunks}
+    assert {chunk['timestamp'] for chunk in chunks} >= {1000.0, 3000.0}
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        storage.list_audio_chunks(UID, CID, strict_raw=True, **listing)
+
+
+@pytest.mark.asyncio
+async def test_partial_listing_passes_strict_raw(monkeypatch):
+    from utils.batch_pipeline import record_partial
+
+    calls = []
+
+    def listing(*args, **kwargs):
+        calls.append(kwargs)
+        raise ValueError('raw capture has no unique custody manifest')
+
+    monkeypatch.setattr(record_partial, 'list_audio_chunks', listing)
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        await record_partial.prepare_run(
+            None, {'owner_id': UID, 'conversation_id': CID}, {}, None, None, None, None, 0.0
+        )
+    assert calls[0]['strict_raw'] is True
+    assert calls[0]['require_archive'] is True
+    assert calls[0]['source_metadata'] is True

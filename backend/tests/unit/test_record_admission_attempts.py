@@ -192,3 +192,33 @@ async def test_real_admission_attributes_barrier_and_discovery_separately(monkey
     assert callers == (['utils.batch_pipeline.live:list_admission_chunks'] if closed else [])
     stage, reason = ('discovery', 'inventory_limit') if closed else ('barrier', 'barrier_open')
     assert counts(metrics) == [({'stage': stage, 'outcome': 'retry', 'reason': reason}, 1)]
+
+
+@pytest.mark.asyncio
+async def test_admission_listing_is_strict_and_missing_manifest_stays_pending(monkeypatch):
+    # LC-4: admission lists raw packs strictly, and a missing custody manifest can still
+    # arrive later, so it retries instead of being dead-lettered.
+    store = _store(1)
+    store.rows['jobs', 's0'].update(conversation_id='conversation', record_snapshot={}, record_content_id='synthetic')
+    store.client = Mock()
+    store.client.collection().document().collection().document().get().to_dict.return_value = {
+        'record_lane_owner': 'batch_live_v1',
+        'status': 'completed',
+        'record_audio_closed': True,
+        'finished_at': 'finish',
+        'record_upload_revision': 2,
+    }
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
+    monkeypatch.setattr(live.go_native_record, 'resume', AsyncMock(return_value=None))
+    monkeypatch.setattr(live, 'create_storage_client', Mock())
+    monkeypatch.setattr(live, 'create_artifact_store', Mock())
+    listing = Mock(side_effect=ValueError('raw capture has no unique custody manifest'))
+    monkeypatch.setattr(live, 'list_audio_chunks', listing)
+    await live.drain_recordings(store)
+    assert listing.call_count == 1
+    assert listing.call_args.kwargs['strict_raw'] is True
+    assert listing.call_args.kwargs['require_archive'] is True
+    job = store.rows['jobs', 's0']
+    assert job['state'] == 'record_pending'
+    assert 'dead_letter_reason' not in job

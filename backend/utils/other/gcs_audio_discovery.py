@@ -43,6 +43,7 @@ def list_chunk_inventory(
     strict_refresh,
     playback_sources,
     list_raw,
+    strict_raw=False,
 ) -> list[dict[str, Any]]:
     bucket = client.bucket(primary_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
@@ -122,6 +123,7 @@ def list_chunk_inventory(
             source_metadata=source_metadata and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED'),
             memo=None if strict_refresh else raw_memo,
             on_archive_error=archive_failed,
+            strict_raw=strict_raw,
         )
 
     collect(blobs if probe_primary else chain(blobs, derived_blobs))

@@ -1290,10 +1290,13 @@ def list_audio_chunks(
     strict_refresh: bool = False,
     playback_sources: list[dict[str, Any]] | None = None,
     listing_memo: ReadMemo | None = None,
+    strict_raw: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
     ``require_archive``: a failed raw-archive listing raises.
+    ``strict_raw``: a raw pack without a unique custody manifest raises instead of being skipped
+    (admission only: a skipped middle pack would otherwise leave a silent hole in the units).
 
     Returns:
         List of dicts with chunk info: {'timestamp': float, 'path': str, 'size': int}
@@ -1318,6 +1321,7 @@ def list_audio_chunks(
         strict_refresh=strict_refresh,
         playback_sources=playback_sources,
         list_raw=list_packs,
+        strict_raw=strict_raw,
     )
 
 

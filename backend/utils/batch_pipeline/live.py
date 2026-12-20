@@ -51,6 +51,7 @@ from config.record_drain import (
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
     PYTHON_SERVING_OFF,
+    DETERMINISTIC_RECORD_ADMISSION_REFUSALS,
     failure_backs_off,
     failure_retry_delay,
     record_drain_barrier_backoff_enabled,
@@ -871,7 +872,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     # Keep the workload on the worker stack for HTTP read attribution.
     def list_admission_chunks():
-        return list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True)
+        return list_audio_chunks(
+            uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True, strict_raw=True
+        )
 
     chunks = await run_blocking(storage_executor, list_admission_chunks)
     if not chunks:
@@ -1219,6 +1222,21 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 return latest.get('state') != 'dead', False
             now = time.time()
             expired = False
+            if (
+                batch_held_dead_letter_enabled()
+                and not_ready
+                and not barrier_open
+                and str(barrier_error) in DETERMINISTIC_RECORD_ADMISSION_REFUSALS
+            ):
+                # The same retained bytes refuse the same way on every attempt:
+                # dead-letter instead of re-listing and re-downloading forever.
+                latest.update(
+                    state='dead',
+                    merge_pending=False,
+                    dead_letter_reason='record_admission_refused',
+                )
+                tx.put('jobs', segment, latest)
+                return False, False
             if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
                 deadline = latest.get('record_dead_letter_deadline_at')
                 if deadline is None:

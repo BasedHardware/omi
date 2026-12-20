@@ -125,6 +125,18 @@ FAILURE_BACKOFF_REASONS = frozenset(
         'unit has no capture end',
     }
 )
+# Not-ready reasons can clear on their own (serving returns, the tail lands);
+# every other backoff reason is a deterministic refusal of the retained capture
+# and is dead-lettered instead of retried every 15 minutes forever.
+TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
+    {
+        PYTHON_SERVING_OFF,
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+    }
+)
+DETERMINISTIC_RECORD_ADMISSION_REFUSALS = FAILURE_BACKOFF_REASONS - TRANSIENT_RECORD_ADMISSION_BACKOFF
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
 

@@ -438,17 +438,17 @@ def admit(
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    # A sealed recording with one GPU unit has no sibling to
-                    # reorder, even if a merge writer still has its guard off.
-                    single_gpu_unit = (
+                    # Every on-time GPU sibling, including unit 0 of a multi-unit
+                    # recording whose own end is older than the fresh-capture lag;
+                    # otherwise ordered merge holds it as catch-up at the depth cap.
+                    gpu_sibling = (
                         not binding.partial_record
-                        and len(binding.segment_ids) == 1
                         and enqueue is None
                         and proposal is None
                         and item.priority == Priority.FRESH
                         and record_intake_extended_fresh_enabled()
                     )
-                    if single_gpu_unit or record_fresh_merge_enabled():
+                    if gpu_sibling or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')

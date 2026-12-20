@@ -276,10 +276,12 @@ def raw_chunks_for_listing(
     source_metadata=False,
     memo=None,
     on_archive_error=None,
+    strict_raw=False,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
         return []
+    strict = {'strict': True} if strict_raw else {}
     try:
         packs = (
             list_raw(
@@ -291,9 +293,10 @@ def raw_chunks_for_listing(
                 timeout=timeout or 10,
                 max_count=max_count or 10000,
                 **({'source_metadata': True} if source_metadata else {}),
+                **strict,
             )
             if include_raw or require_archive
-            else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}))
+            else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
