@@ -592,12 +592,13 @@ FIELD_SITES = {
             ('record_transcription_empty',),
         )
     ],
-    # Home visibility defaults and response metadata only; no lifecycle writes.
+    # The compact card and its age classifier project a waiting End as processing.
+    # Both maps are read-only and leave the stored conversation untouched.
     'database/home_feed.py': [
         (
             'feed.project',
             'status',
-            "row.get('home_status') or 'completed'",
+            "status; literal aliases=[('status', ('processing',))]",
             (
                 'detail_id',
                 'emoji',
@@ -617,6 +618,24 @@ FIELD_SITES = {
                 'status',
                 'summary_available',
                 'title',
+            ),
+        ),
+        ('feed.project', 'status', "status; literal aliases=[('status', ('processing',))]", ('finished_at', 'status')),
+    ],
+    # The decoded Home/detail copy withholds live-only notes until stored speech arrives.
+    'utils/conversations/home_titles.py': [
+        (
+            'project_home',
+            'status',
+            "'processing'",
+            (
+                'home_step',
+                'status',
+                'structured',
+                'summary_covers_through',
+                'summary_output_present',
+                'tile_state',
+                'v3_notes_written',
             ),
         ),
     ],
