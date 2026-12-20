@@ -325,8 +325,15 @@ class TranscriptionService: @unchecked Sendable {
     connect()
   }
 
-  /// Stop the transcription service
-  func stop(discardBufferedAudio: Bool = false) {
+  /// Stop the transcription service. Returns the PCM it could not send (WS-1): the
+  /// replay buffer and partial chunk when the socket is down, so a caller that starts a
+  /// replacement session can hand it over with `enqueueReplayPrefix`. Empty when
+  /// connected (everything was flushed) or when `discardBufferedAudio` is set.
+  @discardableResult
+  func stop(discardBufferedAudio: Bool = false) -> Data {
+    // Flush or take before `shouldReconnect` drops and before `disconnect()` clears
+    // `isConnected`: a connected stop must still send on this socket.
+    let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
     shouldReconnect = false
     reconnectTask?.cancel()
     reconnectTask = nil
@@ -334,6 +341,7 @@ class TranscriptionService: @unchecked Sendable {
     watchdogTask = nil
 
     if discardBufferedAudio {
+      // Owner replacement revokes the authority to send buffered audio.
       audioBufferLock.lock()
       audioBuffer = Data()
       pendingAudio.removeAll()
@@ -341,13 +349,49 @@ class TranscriptionService: @unchecked Sendable {
       pendingAudioTruncatedBytes = 0
       unsettledReplayBatch = nil
       audioBufferLock.unlock()
-    } else {
-      // Ordinary turn finalization flushes its final partial chunk. Owner
-      // replacement revokes that authority and discards it instead.
-      flushAudioBuffer()
     }
 
     disconnect()
+    return unsent
+  }
+
+  /// Connected: send the partial chunk and anything still pending on this socket and
+  /// return empty. Otherwise: take the partial chunk and the replay buffer, oldest
+  /// first, and clear them.
+  private func flushOrTakePendingAudio() -> Data {
+    audioBufferLock.lock()
+    if isConnected && !awaitingStaleReplayLocked {
+      if !audioBuffer.isEmpty {
+        // The partial chunk is the newest audio.
+        pendingAudio.append(audioBuffer)
+        pendingAudioBytes += audioBuffer.count
+        audioBuffer = Data()
+      }
+      flushPendingAudioLocked()  // releases audioBufferLock
+      return Data()
+    }
+    var unsent = Data(capacity: pendingAudioBytes + audioBuffer.count)
+    // A partial chunk left from before the drop is older than anything deferred after it.
+    unsent.append(audioBuffer)
+    for chunk in pendingAudio { unsent.append(chunk) }
+    audioBuffer = Data()
+    pendingAudio.removeAll()
+    pendingAudioBytes = 0
+    pendingAudioTruncatedBytes = 0
+    unsettledReplayBatch = nil
+    audioBufferLock.unlock()
+    return unsent
+  }
+
+  /// Queue PCM from a previous session ahead of this one's audio; it is sent first on
+  /// the next open. No-op once connected or for empty data. Callable before `start()`.
+  func enqueueReplayPrefix(_ data: Data) {
+    guard !data.isEmpty else { return }
+    audioBufferLock.lock()
+    defer { audioBufferLock.unlock() }
+    guard !isConnected else { return }
+    RealtimeOmniService.appendBoundedAudio(
+      data, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
   }
 
   /// Tell the live listen session why this recording is being closed before the
@@ -440,7 +484,15 @@ class TranscriptionService: @unchecked Sendable {
       let chunk = audioBuffer
       audioBuffer = Data()
       audioBufferLock.unlock()
-      sendAudioChunk(chunk)
+      // WS-3: a failed live frame goes back to the front of the replay buffer. The
+      // completion runs before handleSendFailure, so it is queued before the socket
+      // is marked down and ahead of any audio deferred after it.
+      sendAudioChunk(chunk) { [weak self] succeeded in
+        guard !succeeded, let self else { return }
+        self.audioBufferLock.lock()
+        self.restoreReplayFrameLocked(chunk, batch: ReplayBatch(generation: self.socketGeneration))
+        self.audioBufferLock.unlock()
+      }
     } else {
       audioBufferLock.unlock()
     }
