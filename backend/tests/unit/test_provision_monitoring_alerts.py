@@ -1017,95 +1017,105 @@ def test_census_apply_migrates_live_queue_phone_rules_without_owner_contact(prov
     assert all(api.live[uid]['notification_settings']['receiver'] == TELEGRAM_RECEIVER for uid in QUEUE_SILENT_UIDS)
 
 
-@pytest.fixture
-def census_cutover(provisioner, monkeypatch):
+def reviewed_age_rules(provisioner, monkeypatch, uids):
     import hashlib
 
-    retirement = provisioner.census_age_retirement
-    uid = 'omi-census-age-b-result_ready'
-    assert len(retirement.reviewed()) == 27 and uid in retirement.reviewed()
-    old = {**rule(uid), 'provenance': '', 'ruleGroup': 'retired'}
-    replacement = rule('replacement')
-    frozen = json.dumps(provisioner.comparable(old), sort_keys=True, separators=(',', ':')).encode()
-    monkeypatch.setattr(retirement, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
-    monkeypatch.setattr(provisioner.monitoring_scope, 'select_uids', lambda scope: ['replacement'])
-    return old, {replacement['uid']: replacement}
+    original = {uid: {**rule(uid), 'provenance': 'api', 'ruleGroup': 'retired'} for uid in uids}
+    hashes = {
+        uid: hashlib.sha256(
+            json.dumps(provisioner.comparable(item), sort_keys=True, separators=(',', ':')).encode()
+        ).hexdigest()
+        for uid, item in original.items()
+    }
+    monkeypatch.setattr(provisioner.census_age_retirement, 'reviewed', lambda: hashes)
+    return original
 
 
-def test_census_cutover_verifies_replacement_then_pauses_only_reviewed_rules(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
-    unknown = rule('omi-census-age-b-unowned')
-    api = FakeGrafana({uid: old, unknown['uid']: unknown})
-    backup = tmp_path / 'backup'
-    assert provisioner.reconcile(api, desired, scope='census') == [
-        'replacement: absent',
-        f'{uid}: retired census age rule still active',
-    ]
+def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    scope = provisioner.monitoring_scope.resolve('census')
+    desired = provisioner.scoped_rules(full_desired, scope)
+    age_uids = set(provisioner.census_age_retirement.reviewed())
+    assert len(desired) == 33
+    assert len(age_uids) == 27
+
+    age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
+    canaries = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    live = {**desired, **canaries, **age_rules}
+    before_age = copy.deepcopy({uid: live[uid] for uid in age_uids})
+    api = FakeGrafana(live)
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, rules: [])
+    backup = tmp_path / 'census-backup.json'
+
+    assert provisioner.reconcile(api, desired, backup=backup, scope='census', canary_rules=full_desired) == []
     assert api.writes == []
+    assert {uid: api.live[uid] for uid in age_uids} == before_age
+    assert all(api.live[uid]['isPaused'] is False for uid in age_uids)
 
-    def verify_backup():
-        assert json.loads(backup.read_text())['rules'] == [old]
-
-    api.before_write = verify_backup
-    assert provisioner.reconcile(api, desired, scope='census', backup=backup) == []
-    assert [(method, body['uid'], editable) for method, _, body, editable in api.writes] == [
-        ('POST', 'replacement', True),
-        ('PUT', uid, True),
-    ]
-    assert api.live[uid] == {**old, 'isPaused': True}
-    assert api.live[unknown['uid']] == unknown
-    assert json.loads(backup.read_text())['rules'] == [old]
-    api.writes.clear()
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'rerun') == []
-    assert provisioner.reconcile(api, desired) == [f'{unknown["uid"]}: live but uncommitted (retained)']
-    assert api.writes == []
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['scope'] == 'census'
+    assert {item['uid'] for item in snapshot['rules']} == set(desired)
+    assert not (age_uids & {item['uid'] for item in snapshot['rules']})
+    assert snapshot['created_uids'] == []
 
 
-def test_census_cutover_blocks_on_replacement_readback_or_absent_scope_member(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: old})
-    api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup') == ['replacement: absent']
-    assert api.live[old['uid']]['isPaused'] is False
-    assert [entry[2]['uid'] for entry in api.writes] == ['replacement']
-    with pytest.raises(ValueError, match='requires every committed replacement'):
-        provisioner.reconcile(api, {}, scope='census', backup=tmp_path / 'incomplete')
+def test_census_drift_still_checks_each_of_its_33_scoped_rules(provisioner):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
+    assert len(desired) == 33
+
+    for uid, expected in desired.items():
+        live = copy.deepcopy(desired)
+        live[uid]['title'] = expected['title'] + ' drift'
+        api = FakeGrafana(live)
+        assert provisioner.reconcile(api, desired, scope='census') == [f'{uid}: divergent fields: title']
+        assert api.writes == []
 
 
-@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}])
-def test_census_cutover_refuses_repurposed_or_foreign_rule(provisioner, tmp_path, census_cutover, changes):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: {**old, **changes}})
-    with pytest.raises(ValueError, match='historical census rule changed or belongs to another provisioner'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup')
-    assert api.writes == []
+def test_census_scoped_backup_can_restore_a_rule_without_touching_age_rules(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
+    age_uids = set(provisioner.census_age_retirement.reviewed())
+    age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
+    canaries = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    target = next(iter(desired))
+    previous = {**desired[target], 'title': 'pre-apply definition'}
+    live = {**desired, target: previous, **canaries, **age_rules}
+    before_age = copy.deepcopy({uid: live[uid] for uid in age_uids})
+    api = FakeGrafana(live)
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, rules: [])
+    backup = tmp_path / 'before-apply.json'
+
+    assert provisioner.reconcile(api, desired, backup=backup, scope='census', canary_rules=full_desired) == []
+    assert [entry[2]['uid'] for entry in api.writes] == [target]
+    snapshot = json.loads(backup.read_text())
+    assert {item['uid'] for item in snapshot['rules']} == set(desired)
+    assert next(item for item in snapshot['rules'] if item['uid'] == target) == previous
+
+    restore_rules = {item['uid']: item for item in snapshot['rules']}
+    assert (
+        provisioner.reconcile(
+            api,
+            restore_rules,
+            backup=tmp_path / 'before-restore.json',
+            scope='census',
+            canary_rules=full_desired,
+        )
+        == []
+    )
+    assert provisioner.comparable(api.live[target]) == provisioner.comparable(previous)
+    assert {uid: api.live[uid] for uid in age_uids} == before_age
+    assert all(entry[2]['uid'] not in age_uids for entry in api.writes)
 
 
-def test_census_cutover_fences_edits_after_backup_and_checks_pause_readback(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
-    api = FakeGrafana({uid: old})
-    api.before_write = lambda: api.live[uid].update(title='another owner edited this')
-    with pytest.raises(ValueError, match='changed after backup'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'race')
-    assert api.live[uid]['isPaused'] is False
-    api = FakeGrafana({uid: {**old, 'provenance': 'api'}, **desired})
-    api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'blocked') == [
-        f'{uid}: retired census age rule still active'
-    ]
-    assert api.live[uid]['isPaused'] is False
-    assert [(method, path, editable) for method, path, _, editable in api.writes] == [
-        ('PUT', f'{provisioner.API}/{uid}', True)
-    ]
-
-
-def test_census_retirement_api_provenance_put_sends_disable_provenance_header(provisioner, census_cutover, monkeypatch):
-    old, _ = census_cutover
-    old = {**old, 'provenance': 'api'}
-    uid = old['uid']
-    live = copy.deepcopy(old)
+def test_census_retirement_helper_sends_api_header_and_reads_back_each_put(provisioner, monkeypatch):
+    uids = ('omi-census-age-b-result_ready', 'omi-census-age-b-retry')
+    original = reviewed_age_rules(provisioner, monkeypatch, uids)
+    live = copy.deepcopy(original)
     requests = []
 
     class Response:
@@ -1123,26 +1133,49 @@ def test_census_retirement_api_provenance_put_sends_disable_provenance_header(pr
 
     class Opener:
         def open(self, request, timeout):
-            requests.append(request)
-            if request.get_method() == 'GET':
-                return Response(copy.deepcopy(live))
-            assert request.get_method() == 'PUT'
+            path_uid = request.full_url.rsplit('/', 1)[-1]
+            method = request.get_method()
             headers = {key.lower(): value for key, value in request.header_items()}
+            requests.append((method, path_uid, headers, request.data))
+            if method == 'GET':
+                return Response(copy.deepcopy(live[path_uid]))
+            assert method == 'PUT'
             body = json.loads(request.data)
             if headers.get('x-disable-provenance') == 'true':
-                live.update(body)
-            return Response(copy.deepcopy(live))
+                live[path_uid].update(body)
+            return Response(copy.deepcopy(live[path_uid]))
 
     monkeypatch.setattr(provisioner.urllib.request, 'build_opener', lambda *_args: Opener())
     api = provisioner.Grafana('https://monitor.omi.me', 'test-token')
     provisioner.census_age_retirement.pause(
-        api, provisioner.API, {uid: old}, provisioner.definition, provisioner.comparable
+        api, provisioner.API, original, provisioner.definition, provisioner.comparable
     )
 
-    assert len(requests) == 2
-    pause_request = requests[1]
-    assert pause_request.get_method() == 'PUT'
-    assert pause_request.full_url.endswith(f'{provisioner.API}/{uid}')
-    assert json.loads(pause_request.data) == {**provisioner.definition(old), 'isPaused': True}
-    assert {key.lower(): value for key, value in pause_request.header_items()}['x-disable-provenance'] == 'true'
-    assert live['isPaused'] is True
+    assert [(method, uid) for method, uid, *_ in requests] == [
+        (method, uid) for uid in uids for method in ('GET', 'PUT', 'GET')
+    ]
+    for index, uid in enumerate(uids):
+        get_before, put, get_after = requests[index * 3 : index * 3 + 3]
+        assert get_before[0] == get_after[0] == 'GET'
+        assert put[0] == 'PUT' and put[1] == uid
+        assert put[2]['x-disable-provenance'] == 'true'
+        assert json.loads(put[3]) == {**provisioner.definition(original[uid]), 'isPaused': True}
+        assert live[uid]['isPaused'] is True
+
+
+def test_census_retirement_silent_noop_fails_before_success_or_next_put(provisioner, monkeypatch, capsys):
+    uids = ('omi-census-age-b-result_ready', 'omi-census-age-b-retry')
+    original = reviewed_age_rules(provisioner, monkeypatch, uids)
+    api = FakeGrafana(original)
+    api.ignore_writes = True
+
+    with pytest.raises(ValueError, match='census pause did not persist'):
+        provisioner.census_age_retirement.pause(
+            api, provisioner.API, original, provisioner.definition, provisioner.comparable
+        )
+
+    assert len(api.writes) == 1
+    assert api.writes[0][0] == 'PUT'
+    assert api.writes[0][1] == f'{provisioner.API}/{uids[0]}'
+    assert api.live[uids[0]]['isPaused'] is False
+    assert capsys.readouterr().out == ''

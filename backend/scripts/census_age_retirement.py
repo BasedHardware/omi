@@ -52,4 +52,13 @@ def pause(api, path, original, definition, comparable):
         if current['isPaused']:
             continue
         api.request(f'{path}/{uid}', {**definition(current), 'isPaused': True}, 'PUT', editable=True)
+        updated = api.request(f'{path}/{uid}')
+        if (
+            not isinstance(updated, dict)
+            or updated.get('uid') != uid
+            or updated.get('provenance', '') != saved.get('provenance', '')
+            or updated.get('isPaused') is not True
+            or not matches(updated, comparable)
+        ):
+            raise ValueError(f'{uid}: census pause did not persist')
         print(f'PAUSED {uid}')
