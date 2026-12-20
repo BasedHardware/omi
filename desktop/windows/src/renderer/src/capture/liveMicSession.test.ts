@@ -80,7 +80,7 @@ import {
   waitForLiveMicSessionReady
 } from './liveMicSession'
 import { MAX_RECONNECT_ATTEMPTS, STABLE_CONNECTION_MS } from './liveRescue'
-import { LISTEN_CLOSED_ERROR } from '../lib/transcriptionClient'
+import { LISTEN_CLOSED_ERROR, LISTEN_TRANSPORT_ERROR } from '../lib/transcriptionClient'
 
 const insertLocalConversation = vi.fn(async (_row: unknown) => {})
 const notifyConversationsChanged = vi.fn()
@@ -318,6 +318,24 @@ describe('startLiveMicSession in-place reconnect', () => {
     expect(stop).toHaveBeenCalledOnce()
     expect(reconnect).toHaveBeenCalledTimes(MAX_RECONNECT_ATTEMPTS)
     expect(getLiveMicSessionHealth()).toBe('failed')
+    ctrl.stop()
+  })
+
+  it('a failed reopen handshake retries in place instead of tearing down the session', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(reconnect).toHaveBeenCalledOnce()
+    // The reopen fails its handshake (ECONNREFUSED) while the network is still down.
+    latest().cb.onError(
+      Object.assign(new Error('connect ECONNREFUSED'), { name: LISTEN_TRANSPORT_ERROR })
+    )
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(reconnect).toHaveBeenCalledTimes(2)
+    expect(stop).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
     ctrl.stop()
   })
 

@@ -226,6 +226,9 @@ class TranscriptionService: @unchecked Sendable {
     init(generation: Int) { self.generation = generation }
   }
   private var unsettledReplayBatch: ReplayBatch?
+  /// Restore order for live frames that failed on one socket (WS-3): every failure from
+  /// the same generation shares this batch, so they return in send order.
+  private var liveFailureBatch: ReplayBatch?
 
   /// True while a replay batch from an older socket has sends in flight. Caller holds `audioBufferLock`.
   private var awaitingStaleReplayLocked: Bool {
@@ -371,9 +374,10 @@ class TranscriptionService: @unchecked Sendable {
       return Data()
     }
     var unsent = Data(capacity: pendingAudioBytes + audioBuffer.count)
-    // A partial chunk left from before the drop is older than anything deferred after it.
-    unsent.append(audioBuffer)
+    // Any deferral moves the partial chunk into pendingAudio first, so a partial still
+    // here only follows restored failed frames, which are older.
     for chunk in pendingAudio { unsent.append(chunk) }
+    unsent.append(audioBuffer)
     audioBuffer = Data()
     pendingAudio.removeAll()
     pendingAudioBytes = 0
@@ -483,15 +487,15 @@ class TranscriptionService: @unchecked Sendable {
     if audioBuffer.count >= audioBufferSize {
       let chunk = audioBuffer
       audioBuffer = Data()
+      let generation = socketGeneration
       audioBufferLock.unlock()
-      // WS-3: a failed live frame goes back to the front of the replay buffer. The
-      // completion runs before handleSendFailure, so it is queued before the socket
-      // is marked down and ahead of any audio deferred after it.
+      // WS-3: a failed live frame goes back to the replay buffer, ahead of audio
+      // deferred after it. The completion runs before handleSendFailure, so it is
+      // queued before the socket is marked down.
       sendAudioChunk(chunk) { [weak self] succeeded in
         guard !succeeded, let self else { return }
         self.audioBufferLock.lock()
-        self.restoreReplayFrameLocked(chunk, batch: ReplayBatch(generation: self.socketGeneration))
-        self.audioBufferLock.unlock()
+        self.restoreLiveFrameLocked(chunk, generation: generation)
       }
     } else {
       audioBufferLock.unlock()
@@ -595,6 +599,22 @@ class TranscriptionService: @unchecked Sendable {
       return
     }
     flushPendingAudioLocked()
+  }
+
+  /// Restore a failed live frame sent on socket `generation`. Failures from one socket
+  /// share a batch, so several in-flight frames keep their send order. If that socket
+  /// was already replaced and the new one is idle, replay now so the frame is not
+  /// stranded until the next drop. Caller holds `audioBufferLock`; this releases it.
+  private func restoreLiveFrameLocked(_ frame: Data, generation: Int) {
+    if liveFailureBatch?.generation != generation {
+      liveFailureBatch = ReplayBatch(generation: generation)
+    }
+    restoreReplayFrameLocked(frame, batch: liveFailureBatch!)
+    if isConnected, generation != socketGeneration, !awaitingStaleReplayLocked {
+      flushPendingAudioLocked()  // releases audioBufferLock
+      return
+    }
+    audioBufferLock.unlock()
   }
 
   /// Put a failed replay frame back ahead of audio deferred after it. Caller holds `audioBufferLock`.

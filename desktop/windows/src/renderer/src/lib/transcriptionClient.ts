@@ -1,5 +1,6 @@
 import { auth } from './firebase'
 import { startOmiListen, type OmiListenHandle } from './omiListenClient'
+export { LISTEN_TRANSPORT_ERROR } from './omiListenClient'
 import type {
   BackendSegment,
   ListenMode,

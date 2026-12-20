@@ -1,5 +1,6 @@
 import {
   LISTEN_CLOSED_ERROR,
+  LISTEN_TRANSPORT_ERROR,
   startTranscription,
   type TranscriptionHandle
 } from '../lib/transcriptionClient'
@@ -294,8 +295,11 @@ export function startLiveMicSession(): LiveMicController {
           // session in place, so the capture graph keeps feeding and the main
           // process buffers that PCM across the backoff. Anything else (a source
           // failure, a startup failure) restarts the lane as before.
+          // A transport error includes a reopen whose handshake failed: retry it in
+          // place too, so the buffered PCM survives a longer outage.
           const reopenInPlace =
-            (e as Error).name === LISTEN_CLOSED_ERROR &&
+            ((e as Error).name === LISTEN_CLOSED_ERROR ||
+              (e as Error).name === LISTEN_TRANSPORT_ERROR) &&
             handle !== null &&
             isRetryableDropError((e as Error).message, (e as Error).name)
           if (!reopenInPlace) stopHandle()

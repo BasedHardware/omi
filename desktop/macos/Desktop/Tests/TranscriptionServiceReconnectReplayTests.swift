@@ -169,6 +169,25 @@ import XCTest
 
     // MARK: - WS-3: a failed live frame is replayed
 
+    func testSeveralFailedLiveFramesKeepSendOrder() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = true
+      service.audioFrameSinkForTesting = { _ in false }
+
+      // Both sends are in flight before either failure reports back.
+      service.sendCompletionQueueForTesting.suspend()
+      service.sendAudio(chunk(0))
+      service.sendAudio(chunk(1))
+      service.sendCompletionQueueForTesting.resume()
+      service.sendCompletionQueueForTesting.sync {}
+
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<2))
+    }
+
     func testFailedLiveFrameIsReplayedAheadOfLaterAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)

@@ -36,6 +36,14 @@ export type OmiListenHandle = {
   reconnect: () => Promise<void>
 }
 
+/** `Error.name` of a backend socket failure (a transport error, or a reconnect that
+ *  could not reopen). The capture side is unaffected, so the session can be retried
+ *  in place; source failures keep their DOMException name. */
+export const LISTEN_TRANSPORT_ERROR = 'ListenTransportError'
+
+const transportError = (message: string): Error =>
+  Object.assign(new Error(message), { name: LISTEN_TRANSPORT_ERROR })
+
 let nextSessionId = 1
 
 /**
@@ -87,7 +95,7 @@ export async function startOmiListen(
     } else if (msg.kind === 'event') {
       cb.onEvent(msg.event)
     } else if (msg.kind === 'error') {
-      cb.onError(new Error(msg.message), msg.fatal)
+      cb.onError(transportError(msg.message), msg.fatal)
     } else if (msg.kind === 'closed') {
       if (stopped) return
       if (readyNotified) {
@@ -169,7 +177,7 @@ export async function startOmiListen(
         // getIdToken refreshes an expired token; the session may be hours old.
         await open(await user.getIdToken())
       } catch (e) {
-        if (!stopped) cb.onError(e instanceof Error ? e : new Error(String(e)), true)
+        if (!stopped) cb.onError(transportError(e instanceof Error ? e.message : String(e)), true)
       }
     }
   }
