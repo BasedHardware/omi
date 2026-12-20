@@ -78,6 +78,8 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment, 'run_blocking', run_blocking)
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, signature: state['event'])
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **kwargs: None)
+    monkeypatch.setattr(payment.stripe_checkout, 'claim', lambda uid, token: None)
+    monkeypatch.setattr(payment.stripe_checkout, 'finish', lambda uid, token, completed: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     # Production re-reads the row _update_subscription_from_session just wrote.
     # A missing row is a new checkout; an open paid period unlocks.

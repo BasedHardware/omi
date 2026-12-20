@@ -152,6 +152,8 @@ def cancellation(monkeypatch):
         'get_user_subscription',
         Mock(return_value=payment.Subscription(stripe_subscription_id='sub_year')),
     )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', lambda uid, customers: set())
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', Mock(return_value={'revision': 'rev_1'}))
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', mocks.update)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', Mock(return_value=True))

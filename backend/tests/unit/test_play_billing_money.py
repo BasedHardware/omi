@@ -280,6 +280,8 @@ def webhook(monkeypatch):
         return False
 
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', no_fence)
+    monkeypatch.setattr(payment.stripe_checkout, 'claim', lambda uid, token: None)
+    monkeypatch.setattr(payment.stripe_checkout, 'finish', lambda uid, token, completed: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.row)
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.row)

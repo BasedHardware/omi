@@ -466,7 +466,24 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
 
 
 # incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
-CANCELABLE_APP_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+CANCELABLE_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+
+
+def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> set[str]:
+    """Search covers separate customers. List also finds legacy purchases without uid."""
+    query = f"metadata['uid']:'{_search_escape(uid)}'"
+    ids = {
+        sub['id']
+        for sub in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
+        if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
+    }
+    for customer in customer_ids:
+        ids.update(
+            sub['id']
+            for sub in stripe.Subscription.list(customer=customer, status='all', limit=100).auto_paging_iter()
+            if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
+        )
+    return ids
 
 
 def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
@@ -477,7 +494,7 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
     return [
         subscription.id
         for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
-        if subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+        if subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
     ]
 
 
@@ -489,7 +506,7 @@ def app_subscription_is_cancelable(subscription_id: str) -> bool:
         if error.code == 'resource_missing' or error.http_status == 404:
             return False
         raise
-    return subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+    return subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
 
 
 def _search_escape(value: str) -> str:

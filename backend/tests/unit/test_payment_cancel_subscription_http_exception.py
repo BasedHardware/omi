@@ -85,6 +85,9 @@ def cancellation(monkeypatch):
         renewal_state=Mock(return_value={'revision': 'revision_fixture'}),
         feedback=Mock(),
     )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_123')
+    monkeypatch.setattr(payment.stripe.Subscription, 'search', MagicMock())
+    monkeypatch.setattr(payment.stripe.Subscription, 'list', MagicMock())
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
@@ -262,3 +265,49 @@ def test_cancel_subscription_endpoint_source_has_http_exception_reraise():
     http_pos = func_source.index('except HTTPException:')
     generic_pos = func_source.index('except Exception as e:')
     assert http_pos < generic_pos, 'except HTTPException must precede generic except Exception'
+
+
+def test_duplicate_plans_retry_only_unconfirmed_and_keep_marketplace_and_other_owners(cancellation):
+    def sub(sid, customer='cus_123', **metadata):
+        return {'id': sid, 'status': 'active', 'customer': customer, 'metadata': metadata}
+
+    stored = sub('sub_123', uid='test_uid')
+    legacy = sub('sub_legacy')
+    separate = sub('sub_other', 'cus_other', uid='test_uid')
+    app = sub('sub_app', uid='test_uid', app_id='app_fixture')
+    foreign = sub('sub_foreign', uid='different')
+    rows = {row['id']: row for row in (stored, legacy, separate, app, foreign)}
+    payment.stripe.Subscription.search.return_value.auto_paging_iter.return_value = [stored, separate, app]
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [stored, legacy, foreign, app]
+    cancellation.retrieve.side_effect = rows.__getitem__
+    writes = []
+
+    def modify(sid, **kwargs):
+        writes.append(sid)
+        if sid != 'sub_other' or writes.count(sid) > 1:
+            rows[sid].update(kwargs)
+        return rows[sid]
+
+    cancellation.modify.side_effect = modify
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 503
+    cancellation.update.assert_not_called()
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    assert writes == ['sub_legacy', 'sub_other', 'sub_other', 'sub_123']
+    cancellation.update.assert_called_once()
+
+
+def test_discovery_failure_cannot_report_success(cancellation):
+    payment.stripe.Subscription.search.side_effect = payment.stripe.APIConnectionError('offline')
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 500
+    cancellation.update.assert_not_called()
+    cancellation.modify.assert_not_called()
+
+
+def test_missing_pointer_still_reaches_legacy_customer_subscription(cancellation):
+    cancellation.read.return_value = payment.Subscription()
+    live = {'id': 'sub_legacy', 'customer': 'cus_123', 'status': 'active'}
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
+    cancellation.retrieve.return_value = live
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_legacy', cancel_at_period_end=True)
+    cancellation.update.assert_not_called()

@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import stripe_checkout
 from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
@@ -75,6 +77,8 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment, 'get_plan_type_from_price_id', lambda price: PlanType(price.removeprefix('price_')))
     monkeypatch.setattr(payment, 'get_plan_limits', lambda plan: PlanLimits(transcription_seconds=123))
     monkeypatch.setattr(payment, 'get_basic_plan_limits', lambda: PlanLimits(transcription_seconds=7))
+    state.checkout_store = StrictFirestore({('users', 'fixture-user'): {}})
+    monkeypatch.setattr(stripe_checkout, 'get_firestore_client', lambda: state.checkout_store)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid} if state.owner else None)
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.current)
@@ -100,7 +104,9 @@ def lane(monkeypatch):
         lambda *args: stripe.Subscription.construct_from(state.stripe_obj, 'fixture'),
     )
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', effect('stripe_metadata'))
-    monkeypatch.setattr(payment.stripe.Subscription, 'cancel', effect('stripe_cancel'))
+    monkeypatch.setattr(
+        payment.stripe.Subscription, 'cancel', lambda sid: effect('stripe_cancel')(sid) or {'status': 'canceled'}
+    )
     monkeypatch.setattr(payment.stripe_utils, 'cancel_subscription_for_account_deletion', effect('deletion_cancel'))
     return state
 
@@ -1140,7 +1146,7 @@ def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, s
     assert lane.current.stripe_subscription_id == 'sub-old'
 
 
-def test_checkout_cancel_failure_currently_still_activates(lane, monkeypatch):
+def test_checkout_cancel_failure_retries_before_activation(lane, monkeypatch):
     lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-old')
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     lane.event = {
@@ -1163,9 +1169,8 @@ def test_checkout_cancel_failure_currently_still_activates(lane, monkeypatch):
         raise RuntimeError('fixture cancellation failed')
 
     monkeypatch.setattr(payment.stripe.Subscription, 'cancel', fail)
-    run(lane)
-    assert lane.current.plan == PlanType.plus
-    assert lane.current.stripe_subscription_id == 'sub-current'
+    assert _post_webhook().status_code == 503
+    assert lane.current.stripe_subscription_id == 'sub-old'
 
 
 def test_missing_profile_currently_does_not_block_subscription_mutation(lane):
@@ -2444,3 +2449,47 @@ def test_schedule_event_reads_both_discounts_and_retries_a_failed_read(lane, two
         run(lane)
     assert raised.value.status_code == 503
     assert lane.current == before
+
+
+def test_overlapping_checkouts_retry_even_when_created_event_already_moved_pointer(lane, monkeypatch):
+    uid = 'fixture-user'
+    store = lane.checkout_store
+    lane.event = _checkout_event()
+    lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-current')
+    lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
+    # First session holds the lease. The other delivery must get a retryable HTTP response.
+    assert stripe_checkout.claim(uid, 'first') is None
+    assert _post_webhook().status_code == 503
+    assert lane.calls == []
+    stripe_checkout.finish(uid, 'first', 'sub-first')
+    canceled = []
+
+    def cancel(sid):
+        canceled.append(sid)
+        return {'status': 'canceled'}
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'cancel', lambda sid: {'status': 'active'})
+    assert _post_webhook().status_code == 503
+    assert store.rows[('users', uid)][stripe_checkout.FIELD]['subscription_id'] == 'sub-first'
+    monkeypatch.setattr(payment.stripe.Subscription, 'cancel', cancel)
+    assert _post_webhook().status_code == 200
+    assert canceled == ['sub-first']
+    assert store.rows[('users', uid)][stripe_checkout.FIELD]['subscription_id'] == 'sub-current'
+    # Replaying the canceled first session must leave the winner alone.
+    lane.event['data']['object']['subscription'] = 'sub-first'
+    lane.stripe_obj = event(EVENTS[1], 'canceled', sub_id='sub-first')['data']['object']
+    assert _post_webhook().status_code == 200
+    assert canceled == ['sub-first']
+    assert lane.current.stripe_subscription_id == 'sub-current'
+
+
+def test_expired_checkout_worker_cannot_release_new_worker(lane):
+    uid = 'fixture-user'
+    stripe_checkout.claim(uid, 'old')
+    state = lane.checkout_store.rows[('users', uid)][stripe_checkout.FIELD]
+    state['lease_until'] = datetime.fromtimestamp(0, timezone.utc)
+    stripe_checkout.claim(uid, 'new')
+    with pytest.raises(stripe_checkout.CheckoutBusy):
+        stripe_checkout.finish(uid, 'old', 'sub-old')
+    stripe_checkout.finish(uid, 'new', 'sub-new')
+    assert stripe_checkout.claim(uid, 'next') == 'sub-new'
