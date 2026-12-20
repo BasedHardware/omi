@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
@@ -42,6 +43,25 @@ class _RetryInfoDevice extends BtDevice {
     reads++;
     return copyWith(firmwareRevision: resolvedFirmware, type: resolvedType);
   }
+}
+
+/// Counts every look at its elements.
+class _CountedList extends ListBase<String> {
+  _CountedList(this._items);
+  final List<String> _items;
+  int reads = 0;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+  @override
+  String operator [](int index) {
+    reads++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('read only');
 }
 
 void main() {
@@ -287,6 +307,49 @@ void main() {
         expect(provider.accountPairedDevice, isNull, reason: 'still not for b after a second visit');
       });
     }
+
+    test('a returning owner gets one answer before Device Settings, in the same run and relaunched', () async {
+      var provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await provider.setConnectedDevice(null);
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice, isNull);
+      expect(prefs.accountBtDevice, isNull);
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      expect(prefs.accountBtDevice?.device.id, pendant.id);
+
+      provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+      addTearDown(provider.dispose);
+      expect(provider.pairedDevice, isNull);
+      expect(prefs.accountBtDevice?.device.id, pendant.id);
+    });
+
+    test('asking again reads no pairing record until one changes', () async {
+      final others = _CountedList(['another-pendant']);
+      final receipts = _CountedList(['not-a-receipt']);
+      final provider = await start({
+        'uid': 'a',
+        'btDevice': jsonEncode(pendant.toJson()),
+        'pairedDeviceIds:b': others,
+        SharedPreferencesUtil.pairedDeviceReceiptsKey: receipts,
+      });
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      expect(others.reads, isPositive);
+      expect(receipts.reads, isPositive);
+      others.reads = receipts.reads = 0;
+      for (var i = 0; i < 50; i++) {
+        expect(provider.accountPairedDevice?.id, pendant.id);
+        expect(prefs.accountBtDevice, isNull);
+      }
+      expect((others.reads, receipts.reads), (0, 0));
+      await prefs.saveStringList('pairedDeviceIds:c', [pendant.id]);
+      expect(provider.accountPairedDevice, isNull, reason: 'someone else is now known to have connected it');
+    });
 
     test('two accounts that both connected it each keep it', () async {
       final provider = await start({

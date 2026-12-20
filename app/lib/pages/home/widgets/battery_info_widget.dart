@@ -101,7 +101,8 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
           selector: (_, provider) => (
             provider.displayBatteryLevel,
             provider.connectedDevice,
-            provider.accountPairedDevice,
+            // A live pill needs no owner.
+            provider.connectedDevice == null ? provider.accountPairedDevice : null,
             provider.isConnecting,
             provider.isCharging,
           ),
@@ -200,7 +201,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 onTap: () async {
                   OmiHaptics.selection();
                   final devices = context.read<DeviceProvider>();
-                  final uid = SharedPreferencesUtil().uid;
+                  final uid = SharedPreferencesUtil().savedDeviceOwnership?.uid;
                   // Asked again on every tap and change: the account or the saved device can go while this pill or the
                   // sheet is up, and Connect reaches the saved device, so another one's link is no success.
                   bool current(String? connectedId) =>
@@ -208,7 +209,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                       (saved != null
                           ? _stillSaved(saved)
                           : mounted &&
-                              SharedPreferencesUtil().uid == uid &&
+                              SharedPreferencesUtil().savedDeviceOwnership?.uid == uid &&
                               devices.accountPairedDevice?.id == pairedDevice.id);
                   // The phone mic's one Start lives here: no pendant, so offer the phone.
                   if (phoneMicSheetAvailable(context)) {

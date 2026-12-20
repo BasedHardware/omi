@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -99,6 +100,25 @@ class _RealDevice extends DeviceProvider {
   int userReconnects = 0;
   @override
   Future<void> reconnectSavedDeviceFromUser(String trigger) async => userReconnects++;
+}
+
+/// Counts every look at its elements.
+class _CountedList extends ListBase<String> {
+  _CountedList(this._items);
+  final List<String> _items;
+  int reads = 0;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+  @override
+  String operator [](int index) {
+    reads++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('read only');
 }
 
 class _Offline extends ConnectivityPlatform {
@@ -998,6 +1018,71 @@ void main() {
         await tester.pumpAndSettle();
         expect(title, findsNothing);
         expect(sheet, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('unrelated provider updates read no pairing record, connected or not', (tester) async {
+      await pumpLoaded(tester);
+      final others = _CountedList(['omi-z']);
+      SharedPreferences.setMockInitialValues({
+        'uid': 'u1',
+        'btDevice': jsonEncode(x.toJson()),
+        'pairedDeviceIds:u2': others,
+      });
+      await SharedPreferencesUtil.rawPreferences!.reload();
+      real(tester).notifyListeners();
+      await tester.pump();
+      expect(pillSaysAway, findsOneWidget, reason: 'nobody is known to have connected it');
+      expect(others.reads, isPositive);
+      others.reads = 0;
+      for (var i = 0; i < 20; i++) {
+        real(tester).notifyListeners();
+        await tester.pump();
+      }
+      expect(others.reads, 0);
+      // A live pill needs no owner at all, even when a record has just changed.
+      link(tester, x);
+      await tester.pump();
+      await tester.runAsync(() => prefs.saveStringList('pairedDeviceIds:u3', ['omi-z']));
+      for (var i = 0; i < 20; i++) {
+        real(tester).notifyListeners();
+        await tester.pump();
+      }
+      expect(others.reads, 0);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    for (final (name, loaded, bad) in <(String, bool, Map<String, Object>)>[
+      ('a mistyped uid', true, {'uid': 7}),
+      ('a mistyped uid with nothing loaded', false, {'uid': 7}),
+      (
+        'a mistyped history',
+        true,
+        {
+          'pairedDeviceIds:u1': 'omi-x',
+          'pairedDeviceIds:u2': [x.id]
+        }
+      ),
+      ('a saved device that is not JSON', true, {'btDevice': 'not-json'}),
+      ('a mistyped saved device', true, {'btDevice': true}),
+      ('a saved device with no usable id', true, {'btDevice': '{"id":7,"type":"omi"}'}),
+    ]) {
+      testWidgets('$name: the real provider offers nothing and writes nothing', (tester) async {
+        await pumpLoaded(tester);
+        if (!loaded) real(tester).pairedDevice = null;
+        SharedPreferences.setMockInitialValues({'uid': 'u1', 'btDevice': jsonEncode(x.toJson()), ...bad});
+        final stored = SharedPreferencesUtil.rawPreferences!;
+        await stored.reload();
+        Map<String, Object?> contents() => {for (final key in stored.getKeys()) key: stored.get(key)};
+        final before = contents();
+        real(tester).notifyListeners();
+        await tester.pump();
+        expect(pillSaysConnect, findsOneWidget);
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+        await stored.reload();
+        expect(contents(), before);
         debugDefaultTargetPlatformOverride = null;
       });
     }

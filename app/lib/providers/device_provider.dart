@@ -99,12 +99,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// [pairedDevice], only while it is the saved device and the signed-in account's to reconnect.
   BtDevice? get accountPairedDevice {
     final id = pairedDevice?.id ?? '';
-    final prefs = SharedPreferencesUtil();
-    final uid = prefs.uid;
-    if (id.isEmpty || uid.isEmpty || !prefs.isSavedBtDevice(id)) return null;
-    final connected = _connectedFor?.id == id ? _connectedFor?.uid == uid : null;
-    final paired = prefs.accountEverPaired(id);
-    final offered = connected == true || (paired ?? connected ?? _loadedFor == uid);
+    if (id.isEmpty) return null;
+    final saved = SharedPreferencesUtil().savedDeviceOwnership;
+    if (saved == null || saved.id.toUpperCase() != id.toUpperCase()) return null;
+    final connected = _connectedFor?.id == id ? _connectedFor?.uid == saved.uid : null;
+    final offered = connected == true || (saved.paired ?? connected ?? _loadedFor == saved.uid);
     return offered ? pairedDevice : null;
   }
 
@@ -1343,15 +1342,27 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// migration declined or refused) cannot reconnect at all, so Connect first offers Apple's picker
   /// for it; picking it authorizes the saved identifier and the reconnect below then reaches it
   /// (SCA-6563).
+  ///
+  /// The picker can stay up while the account or the saved device changes, and the service reconnects whatever is
+  /// saved, so the request is dropped unless both are still the ones it was made for.
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    final generation = _sessionGeneration;
+    final request = ++_userReconnects;
+    final prefs = SharedPreferencesUtil();
+    final uid = prefs.uid;
+    final saved = prefs.btDevice;
     updateConnectingStatus(true);
     try {
-      await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
+      await AccessorySetup.instance.authorizeSaved(saved);
+      if (!_isCurrent(generation) || prefs.uid != uid || prefs.btDevice.id != saved.id) return;
       await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
-      updateConnectingStatus(false);
+      // A later session or a newer Connect owns the state now.
+      if (_isCurrent(generation) && request == _userReconnects) updateConnectingStatus(false);
     }
   }
+
+  int _userReconnects = 0;
 
   void setIsConnected(bool value) {
     isConnected = value;
