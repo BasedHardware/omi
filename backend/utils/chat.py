@@ -596,7 +596,13 @@ async def process_voice_message_segment_stream(
     messages = list(
         reversed(
             Message.deserialize_many_safe(
-                await run_blocking(db_executor, chat_db.get_messages, uid, limit=10),
+                await run_blocking(
+                    db_executor,
+                    chat_db.get_messages,
+                    uid,
+                    limit=10,
+                    chat_session_id=chat_session.id if chat_session else None,
+                ),
                 on_error=_log_skipped_message,
             )
         )
