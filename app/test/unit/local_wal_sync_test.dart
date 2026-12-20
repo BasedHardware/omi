@@ -4043,10 +4043,10 @@ void main() {
       persisted = [];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (MethodCall call) async {
-          if (call.method == 'getApplicationDocumentsDirectory') return directory.path;
-          return null;
-        },
+        (MethodCall call) async =>
+            const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+                ? directory.path
+                : null,
       );
     });
 

@@ -89,11 +89,11 @@ func (p Ports) callback(ctx context.Context, c apix.Call, r callback) (page, err
 }
 func (p Ports) callbackPage(ctx context.Context, c apix.Call, r callback) page {
 	const fallback = "omi://x/callback"
-	if r.problem != "" || r.code == "" || r.state == "" {
-		if r.problem == "" {
-			r.problem = "missing_code"
-		}
-		return page{fallback + "?error=" + r.problem, "Connection cancelled"}
+	if r.problem != "" {
+		return page{fallback + "?error=access_denied", "Connection cancelled"}
+	}
+	if r.code == "" || r.state == "" {
+		return page{fallback + "?error=missing_code", "Connection cancelled"}
 	}
 	g, err := p.State.Consume(ctx, c, r.state)
 	if err != nil || g.Owner == "" {

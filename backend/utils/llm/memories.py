@@ -29,6 +29,8 @@ from utils.llms.memory import get_prompt_memories
 from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
+from utils.llm import background_flex
+from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 import logging
 
 logger = logging.getLogger(__name__)
@@ -389,6 +391,14 @@ def extract_memory_log_from_text(
         return None
 
 
+def _flex_deadline() -> float | None:
+    """Inside a background memory Flex scope the gateway may hold the reply for the whole budget (Flex, then the
+    Standard reserve), so wait as long as memory L1 does instead of the 15s background first-byte deadline."""
+    if background_flex.budget_ms('memories') > 0:
+        return FOREGROUND_REQUEST_TIMEOUT_SECONDS
+    return None
+
+
 def extract_memories_from_text(
     uid: str,
     text: str,
@@ -425,7 +435,7 @@ def extract_memories_from_text(
             'format_instructions': parser.get_format_instructions(),
         }
         prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
-        model = llm if llm is not None else get_llm('memories')
+        model = llm if llm is not None else get_llm('memories', request_timeout=_flex_deadline())
     except Exception as e:
         logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
         from utils.memory.promotion_flex import PromotionFlexDeferred

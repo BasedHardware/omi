@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
@@ -71,6 +72,7 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('omi-server-held-replay-');
     SharedPreferences.setMockInitialValues({'uid': 'owner-a', 'userPrimaryLanguage': 'en'});
     await SharedPreferencesUtil.init();
+    FlutterSecureStorage.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => tempDir.path);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -220,6 +222,7 @@ void main() {
     }
 
     final replay = ServerHeldLocalReplay(
+      now: () => DateTime.utc(2026, 12, 18, pass + 1),
       api: HeldLocalReplayApi(baseUrl: 'http://127.0.0.1:1/', send: fakeSend),
       conversations: ConversationApi(baseUrl: 'http://127.0.0.1:1/', send: fakeSend),
     );

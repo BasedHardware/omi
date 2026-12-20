@@ -141,7 +141,8 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
     ApiProblem(
       kind,
       statusCode: response.statusCode,
-      retryAfter: kind == ApiProblemKind.rateLimited ? parseApiRetryAfter(response, now) : null,
+      retryAfter:
+          kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
       detail: _boundedDetail(response.body),
     ),
   );
@@ -237,7 +238,9 @@ Future<ApiResult<Uint8List>> executeApiBytes({
       ApiProblem(
         kind,
         statusCode: response.statusCode,
-        retryAfter: kind == ApiProblemKind.rateLimited ? parseApiRetryAfter(response, clock) : null,
+        retryAfter: kind == ApiProblemKind.rateLimited || response.statusCode == 503
+            ? parseApiRetryAfter(response, clock)
+            : null,
         detail: _boundedDetail(response.body),
       ),
     );

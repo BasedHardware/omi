@@ -2484,6 +2484,43 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: prose-hold-guard
+    command: ["python3", ".github/scripts/check_prose_hold.py", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    requires_pr_body: true
+    reason: "Reject PRs carrying active DO NOT MERGE, HOLD FOR DAVID, or ## Release hold markers without a HOLD_LIFTED: trailer"
+  - id: prose-hold-guard-tests
+    command: ["python3", ".github/scripts/test_check_prose_hold.py"]
+    triggers: [".github/scripts/check_prose_hold.py", ".github/scripts/test_check_prose_hold.py", ".github/scripts/pr_metadata.py", ".github/scripts/pr_preflight.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify prose-hold detection, HOLD_LIFTED: clearance, and code-block exemptions"
+  - id: unbounded-firestore-scan-lint
+    command: ["python3", ".github/scripts/check_unbounded_firestore_scans.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["backend/utils/**/*.py", ".github/scripts/check_unbounded_firestore_scans.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Block new unbounded .collection('users'|'conversations')...stream() scans in backend/utils/ without .where()/.limit() or # allow-full-scan: <budget-ref>"
+  - id: unbounded-firestore-scan-lint-tests
+    command: ["python3", ".github/scripts/test_check_unbounded_firestore_scans.py"]
+    triggers: [".github/scripts/check_unbounded_firestore_scans.py", ".github/scripts/test_check_unbounded_firestore_scans.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify unbounded Firestore collection scan AST lint and allow-full-scan exemptions"
+  - id: red-line-path-notice
+    command: ["python3", ".github/scripts/check_red_line_paths.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend/routers/payment.py", "backend/**/dsar_export*.py", "backend/utils/notifications.py", "backend/utils/other/notifications.py", "backend/utils/notification_text.py", "backend/utils/llm/notifications.py", "backend/utils/llm/proactive_notification.py", ".github/scripts/check_red_line_paths.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    reason: "Emit a clear Hygiene red-line notice on edits to payments, DSAR exports, or bulk notification copy"
+  - id: red-line-path-notice-tests
+    command: ["python3", ".github/scripts/test_check_red_line_paths.py"]
+    triggers: [".github/scripts/check_red_line_paths.py", ".github/scripts/test_check_red_line_paths.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify red-line path notice matches payment, DSAR export, and bulk notification copy paths"
 
 exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"

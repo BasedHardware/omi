@@ -4,7 +4,14 @@
 // local WAV transcription, bounded commit batching, and Home publication. Preserves all server
 // bytes until commit succeeds and degrades cleanly when the server lacks held-replay routes.
 
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/held_replay_queue.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/held_local_replay.dart';
@@ -102,7 +109,9 @@ class ServerHeldReplayOutcome {
 }
 
 class ServerHeldLocalReplay {
-  ServerHeldLocalReplay({required this.api, required this.conversations});
+  ServerHeldLocalReplay({required this.api, required this.conversations, this.now, this.rollback = false});
+  final DateTime Function()? now;
+  final bool rollback;
 
   final HeldLocalReplayApi api;
   final ConversationApi conversations;
@@ -115,23 +124,49 @@ class ServerHeldLocalReplay {
     required String defaultLanguage,
     Future<bool> Function()? prepareTranscription,
     Set<String> activeLocalJobIds = const {},
+    Future<bool> Function(Set<String> jobs)? hasLocalClaim,
     bool transcribeNow = false,
   }) async {
-    final allUnits = <HeldLocalUnit>[];
+    final owner = SharedPreferencesUtil().uid;
+    bool active() => owner.isNotEmpty && shouldContinue() && owner == SharedPreferencesUtil().uid;
+    int clock() => (now ?? DateTime.now)().millisecondsSinceEpoch;
+    if (!active()) return const ServerHeldReplayOutcome();
+    HeldReplayQueue? existing;
+    if (await HeldReplayQueue.exists(owner)) {
+      existing = await HeldReplayQueue.open(owner);
+      if (await existing.limited(clock())) return const ServerHeldReplayOutcome();
+    }
+
+    Future<Never> rateLimit(Duration? wait) async {
+      if (active()) {
+        final queue = existing ?? await HeldReplayQueue.open(owner);
+        if (active()) await queue.throttle(clock() + (wait ?? const Duration(minutes: 5)).inMilliseconds);
+      }
+      throw OnDeviceUploadRateLimited(wait);
+    }
+
+    bool report() =>
+        AnalyticsManager.deviceHealthRecordingEnabled &&
+        SharedPreferencesUtil().getBool('product_analytics_enabled', defaultValue: true);
+    bool throttled(ApiProblem problem) => problem.kind == ApiProblemKind.rateLimited || problem.retryAfter != null;
+    // Best-effort deltas travel only on the next ordinary first page. Discard
+    // while opted out, and never introduce a telemetry wake or retry.
+    final failures = await existing?.takeFailures(clock());
+    final allUnits = <String, HeldLocalUnit>{};
     String? cursor;
     for (var page = 0; page < _heldMaxListPages; page++) {
-      if (!shouldContinue()) return const ServerHeldReplayOutcome();
-      final res = await api.listHeldUnits(cursor: cursor, limit: _heldMaxUnitsPerCommit);
+      if (!active()) return const ServerHeldReplayOutcome();
+      final res = await api.listHeldUnits(
+          cursor: cursor, limit: _heldMaxUnitsPerCommit, failures: report() ? failures ?? const {} : const {});
       switch (res) {
         case ApiSuccess<HeldLocalListPage>(:final data):
-          allUnits.addAll(data.units);
+          for (final unit in data.units) {
+            allUnits[unit.segmentId] = unit;
+          }
           cursor = data.nextCursor;
           if (cursor == null || data.units.isEmpty) page = _heldMaxListPages;
         case ApiFailure<HeldLocalListPage>(:final problem):
-          if (problem.kind == ApiProblemKind.rateLimited) {
-            throw OnDeviceUploadRateLimited(problem.retryAfter);
-          }
-          // Older backend or unavailable replay stage: degrade quietly without failing the run.
+          if (throttled(problem)) await rateLimit(problem.retryAfter);
           if (problem.kind == ApiProblemKind.notFound ||
               (problem.kind == ApiProblemKind.server && problem.statusCode == 503)) {
             return const ServerHeldReplayOutcome();
@@ -140,207 +175,238 @@ class ServerHeldLocalReplay {
       }
     }
 
-    final groups = groupServerHeldUnits(allUnits, activeLocalJobIds: activeLocalJobIds);
-    if (groups.isEmpty) return const ServerHeldReplayOutcome();
-
+    final groups = groupServerHeldUnits(allUnits.values.toList(), activeLocalJobIds: activeLocalJobIds);
+    if (!active() || (groups.isEmpty && existing == null)) return const ServerHeldReplayOutcome();
+    final queue = existing ?? await HeldReplayQueue.open(owner);
     var committedConversations = 0;
     var committedUnits = 0;
     var stoppedForHeat = false;
     String? lastError;
-
-    var prepared = false;
-    for (final group in groups) {
-      if (!shouldContinue()) break;
-      if (!transcribeNow && await controller.phoneIsHot()) {
-        stoppedForHeat = true;
-        break;
-      }
-      if (!prepared) {
-        if (prepareTranscription != null && !await prepareTranscription()) break;
-        if (!shouldContinue()) break;
-        prepared = true;
-      }
-      final batchOutcome = await _processGroup(
-        group: group,
-        transcribeWav: transcribeWav,
-        publish: publish,
-        shouldContinue: shouldContinue,
-        defaultLanguage: defaultLanguage,
-      );
-      committedConversations += batchOutcome.committedConversations;
-      committedUnits += batchOutcome.committedUnits;
-      if (batchOutcome.error != null) lastError = batchOutcome.error;
+    final outcomes = <String, int>{};
+    void count(String reason, [int n = 1]) => outcomes.update(reason, (v) => v + n, ifAbsent: () => n);
+    Future<bool> ready() async {
+      if (!active()) return false;
+      if (!transcribeNow && await controller.phoneIsHot()) stoppedForHeat = true;
+      return !stoppedForHeat && active();
     }
 
-    return ServerHeldReplayOutcome(
-      committedConversations: committedConversations,
-      committedUnits: committedUnits,
-      stoppedForHeat: stoppedForHeat,
-      error: lastError,
-    );
-  }
-
-  Future<ServerHeldReplayOutcome> _processGroup({
-    required HeldReplayGroup group,
-    required Future<OnDeviceBatchResult> Function(Uint8List wav, String language) transcribeWav,
-    required void Function(ServerConversation) publish,
-    required bool Function() shouldContinue,
-    required String defaultLanguage,
-  }) async {
-    final batchUnitIds = <String>[];
-    final batchUnits = <HeldLocalUnit>[];
-    final batchSegments = <TranscriptSegment>[];
-    var committedConversations = 0;
-    var committedUnits = 0;
-    final groupOrigin = group.units.first.captureAt;
-
-    Future<String?> flushBatch() async {
-      if (batchUnitIds.isEmpty || batchSegments.isEmpty) {
-        batchUnitIds.clear();
-        batchUnits.clear();
-        batchSegments.clear();
-        return null;
+    Future<void> fail(HeldRow claim, String reason, {String? error}) async {
+      if (!active()) return;
+      if (await queue.finish(claim, reason, clock(), report: report())) {
+        count(reason);
+        lastError ??= error;
       }
-      final first = batchUnits.first;
-      final last = batchUnits.last;
-      final startedAt = first.captureAt > 0
-          ? DateTime.fromMillisecondsSinceEpoch((first.captureAt * 1000).round(), isUtc: true)
-          : null;
-      final finishedAt = last.captureAt > 0
-          ? DateTime.fromMillisecondsSinceEpoch(((last.captureAt + last.durationSeconds) * 1000).round(), isUtc: true)
-          : null;
-      final sessionId = group.isLiveLaneRejoin
-          ? 'held-live-${group.targetConversationId}-${first.segmentId}-n${batchUnitIds.length}'
-          : 'held-sync-${first.segmentId}-n${batchUnitIds.length}';
-      final lang = first.language.isNotEmpty ? first.language : (defaultLanguage.isEmpty ? 'en' : defaultLanguage);
+    }
 
-      final commitRes = await api.commitHeldTranscript(
-        segmentIds: List<String>.of(batchUnitIds),
-        segments: List<TranscriptSegment>.of(batchSegments),
-        clientSessionId: sessionId,
-        targetConversationId: group.targetConversationId,
-        startedAt: startedAt,
-        finishedAt: finishedAt,
-        language: lang,
-      );
-      final flushedCount = batchUnitIds.length;
-      batchUnitIds.clear();
-      batchUnits.clear();
-      batchSegments.clear();
-
-      switch (commitRes) {
+    Future<void> send(HeldRow claim, String body, List<String> ids, String? target) async {
+      if (!active()) return;
+      final result = await api.commitHeldTranscript(body);
+      if (!active()) return;
+      switch (result) {
         case ApiSuccess<HeldLocalCommitResult>(:final data):
+          final ack = data.committedSegmentIds;
+          if (ack.length != ids.length ||
+              !ack.toSet().containsAll(ids) ||
+              (target != null && data.conversationId != target)) {
+            await fail(claim, 'commit_partial', error: 'held_commit_partial');
+            return;
+          }
+          if (!await queue.acknowledge(claim, clock())) return;
           committedConversations++;
-          committedUnits += flushedCount;
-          if (!shouldContinue()) return null;
+          committedUnits += ids.length;
+          count('committed', ids.length);
+          if (!active()) return;
           final detail = await conversations.byId(data.conversationId);
-          if (detail is ApiSuccess<ServerConversation>) {
-            publish(detail.data);
-          }
-          return null;
+          if (detail is ApiSuccess<ServerConversation> && active()) publish(detail.data);
         case ApiFailure<HeldLocalCommitResult>(:final problem):
-          if (problem.kind == ApiProblemKind.rateLimited) {
-            throw OnDeviceUploadRateLimited(problem.retryAfter);
+          if (throttled(problem)) {
+            await queue.throttle(clock() + (problem.retryAfter ?? const Duration(minutes: 5)).inMilliseconds);
           }
-          // 409 means the server already committed these units; skip cleanly without error.
-          if (problem.statusCode == 409) return null;
-          return 'held_commit_${problem.kind.name}';
+          final ambiguous = claim.reason != 'commit_probe' &&
+              (problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.decode);
+          await fail(claim, ambiguous ? 'commit_unknown' : 'commit_failed', error: 'held_commit_${problem.kind.name}');
+          if (throttled(problem)) throw OnDeviceUploadRateLimited(problem.retryAfter);
       }
     }
 
-    String? decodeError;
-    for (final unit in group.units) {
-      if (!shouldContinue()) break;
-      final audioRes = await api.downloadHeldAudio(unit.segmentId);
-      late final Uint8List wav;
-      switch (audioRes) {
-        case ApiSuccess<Uint8List>(:final data):
-          wav = data;
-        case ApiFailure<Uint8List>(:final problem):
-          if (problem.kind == ApiProblemKind.rateLimited) {
-            throw OnDeviceUploadRateLimited(problem.retryAfter);
-          }
-          // 404: unit already settled or gone; keep going with sibling units.
-          if (problem.kind == ApiProblemKind.notFound) continue;
-          // Any transport/server failure: abort group cleanly, preserving all server bytes.
-          return ServerHeldReplayOutcome(
-            committedConversations: committedConversations,
-            committedUnits: committedUnits,
-            error: 'held_audio_${problem.kind.name}',
-          );
-      }
-
-      if (!shouldContinue()) break;
-      final lang = unit.language.isNotEmpty ? unit.language : (defaultLanguage.isEmpty ? 'en' : defaultLanguage);
-      final OnDeviceBatchResult result;
-      try {
-        result = await transcribeWav(wav, lang);
-      } on SherpaDecodeQuarantined catch (error) {
-        if (error.scope == SherpaQuarantineScope.model) rethrow;
-        decodeError ??= 'held_audio_quarantined';
-        continue;
-      } on FormatException {
-        decodeError ??= 'held_audio_invalid_pcm';
+    final due = await queue.eligible(allUnits.keys.toList(), clock(), rollback);
+    // Only an ambiguous send can be replayed without a manifest entry. Never
+    // infer acknowledgement from absence, even on the last page.
+    for (final batch in await queue.batches(clock())) {
+      if (!await ready()) break;
+      final saved = await queue.read(batch);
+      final ids = (saved['ids'] as List).cast<String>();
+      final target = saved['target'] as String?;
+      final jobs = (saved['jobs'] as List).cast<String?>();
+      if (jobs.any(activeLocalJobIds.contains) ||
+          (hasLocalClaim != null && await hasLocalClaim(jobs.whereType<String>().toSet()))) {
         continue;
       }
-      final offset = (unit.captureAt - groupOrigin).clamp(0.0, double.infinity);
-      final unitSegments = _buildSegments(
-        result: result,
-        offset: offset,
-        durationFallback: unit.durationSeconds,
-        startIndex: batchSegments.length,
-      );
+      final ambiguous = batch.reason == 'commit_unknown' || batch.reason == 'commit_interrupted';
+      final eligible = ids.indexed.every((pair) {
+        final (i, id) = pair;
+        final current = allUnits[id];
+        if (current == null) return ambiguous;
+        return current.jobId == jobs[i] &&
+            current.recordOrigin == (target != null) &&
+            current.targetConversationId == target;
+      });
+      if (!active()) break;
+      // Allow only one identical probe after a lost response if the jobs
+      // disappeared. A lost probe cannot authorize another absent-job write.
+      final claim = await queue.claim(batch.key, 0, clock(),
+          rollback: false, commit: true, probe: eligible && ids.any((id) => !allUnits.containsKey(id)));
+      if (claim == null) continue;
+      if (!eligible) {
+        await fail(claim, 'commit_ineligible', error: 'held_commit_ineligible');
+        continue;
+      }
+      await send(claim, saved['body'] as String, ids, target);
+    }
 
-      if (unitSegments.isEmpty) continue;
-      if (batchSegments.isNotEmpty && batchSegments.length + unitSegments.length > _heldMaxSegmentsPerCommit) {
-        final flushErr = await flushBatch();
-        if (flushErr != null) {
-          return ServerHeldReplayOutcome(
-            committedConversations: committedConversations,
-            committedUnits: committedUnits,
-            error: flushErr,
-          );
+    var recognizerReady = false;
+    groupsLoop:
+    for (final group in groups) {
+      final units = <HeldLocalUnit>[];
+      final segments = <TranscriptSegment>[];
+      Future<void> flush() async {
+        if (units.isEmpty || !active()) return;
+        final first = units.first;
+        final last = units.last;
+        final ids = units.map((u) => u.segmentId).toList();
+        final target = group.targetConversationId;
+        // Keep the released standalone conversation identity during mixed-version
+        // drains. Local frozen bodies always use the complete ordered membership.
+        final digest = 'held-${sha256.convert(utf8.encode(jsonEncode([target, ids])))}';
+        final legacy = 'held-sync-${first.segmentId}-n${ids.length}';
+        final session = target == null && legacy.length <= 128 ? legacy : digest;
+        final origin = group.isLiveLaneRejoin ? group.firstCaptureAt : first.captureAt;
+        final capture = (origin * 1000).round();
+        final body = HeldLocalReplayApi.encodeCommit(
+          segmentIds: ids,
+          segments: segments,
+          clientSessionId: session,
+          targetConversationId: target,
+          startedAt: origin > 0 ? DateTime.fromMillisecondsSinceEpoch(capture, isUtc: true) : null,
+          finishedAt: last.captureAt > 0
+              ? DateTime.fromMillisecondsSinceEpoch(((last.captureAt + last.durationSeconds) * 1000).round(),
+                  isUtc: true)
+              : null,
+          language: first.language.isNotEmpty ? first.language : defaultLanguage,
+        );
+        final key = 'b-$digest';
+        final sealed = await queue.seal(key, {
+          'body': body,
+          'ids': ids,
+          'target': target,
+          'jobs': [for (final u in units) u.jobId],
+        });
+        if (!active()) return;
+        if (hasLocalClaim != null && await hasLocalClaim(units.map((u) => u.jobId).whereType<String>().toSet())) {
+          units.clear();
+          segments.clear();
+          return;
         }
+        if (!active()) return;
+        final claim = await queue.freeze(key, ids.map(heldKey).toList(), capture, sealed, clock());
+        units.clear();
+        segments.clear();
+        if (claim != null) await send(claim, body, ids, target);
       }
-      final reindexed = [
-        for (var i = 0; i < unitSegments.length; i++)
-          TranscriptSegment(
-            id: '${batchSegments.length + i}',
-            text: unitSegments[i].text,
-            speaker: unitSegments[i].speaker,
-            isUser: unitSegments[i].isUser,
-            personId: unitSegments[i].personId,
-            start: unitSegments[i].start,
-            end: unitSegments[i].end,
-            translations: unitSegments[i].translations,
-            sttProvider: unitSegments[i].sttProvider,
-          ),
-      ];
-      if (reindexed.length > _heldMaxSegmentsPerCommit) {
-        batchSegments.addAll(reindexed.take(_heldMaxSegmentsPerCommit));
-      } else {
-        batchSegments.addAll(reindexed);
-      }
-      batchUnitIds.add(unit.segmentId);
-      batchUnits.add(unit);
-    }
 
-    if (!shouldContinue()) {
-      return ServerHeldReplayOutcome(committedConversations: committedConversations, committedUnits: committedUnits);
+      for (final unit in group.units) {
+        final prepared = due[unit.segmentId];
+        if (prepared == null) continue;
+        if (!await ready()) break groupsLoop;
+        if (!prepared && !recognizerReady) {
+          if (prepareTranscription != null && !await prepareTranscription()) break groupsLoop;
+          if (!active()) break groupsLoop;
+          recognizerReady = true;
+        }
+        final key = heldKey(unit.segmentId);
+        final claim = await queue.claim(key, (unit.captureAt * 1000).round(), clock(), rollback: rollback);
+        if (!active()) break groupsLoop;
+        if (claim == null) continue;
+        final lang = unit.language.isNotEmpty ? unit.language : (defaultLanguage.isEmpty ? 'en' : defaultLanguage);
+        late final List<TranscriptSegment> decoded;
+        if (claim.reason == 'prepared') {
+          final saved = await queue.read(claim);
+          if (saved['job'] != unit.jobId || saved['target'] != group.targetConversationId) continue;
+          decoded = (saved['segments'] as List).cast<Map<String, dynamic>>().map(TranscriptSegment.fromJson).toList();
+        } else {
+          final audio = await api.downloadHeldAudio(unit.segmentId);
+          if (!active()) break groupsLoop;
+          if (audio is ApiFailure<Uint8List>) {
+            final problem = audio.problem;
+            if (throttled(problem)) {
+              await queue.throttle(clock() + (problem.retryAfter ?? const Duration(minutes: 5)).inMilliseconds);
+            }
+            await fail(claim, 'download_failed',
+                error: problem.kind == ApiProblemKind.notFound ? null : 'held_audio_${problem.kind.name}');
+            if (throttled(problem)) throw OnDeviceUploadRateLimited(problem.retryAfter);
+            continue;
+          }
+          try {
+            final result = await transcribeWav((audio as ApiSuccess<Uint8List>).data, lang);
+            if (!active()) break groupsLoop;
+            decoded = _buildSegments(result: result, durationFallback: unit.durationSeconds);
+          } on SherpaDecodeQuarantined catch (error) {
+            await fail(claim, 'quarantined', error: 'held_audio_quarantined');
+            if (error.scope == SherpaQuarantineScope.model) rethrow;
+            continue;
+          } on FormatException {
+            await fail(claim, 'invalid', error: 'held_audio_invalid_pcm');
+            continue;
+          } on Exception {
+            await fail(claim, 'decode_failed', error: 'held_audio_decode');
+            continue;
+          }
+          if (decoded.isEmpty || decoded.length > _heldMaxSegmentsPerCommit) {
+            await fail(claim, decoded.isEmpty ? 'empty' : 'oversized');
+            continue;
+          }
+          final sealed = await queue.seal(key, {
+            'job': unit.jobId,
+            'target': group.targetConversationId,
+            'segments': decoded.map((s) => s.toJson()).toList()
+          });
+          if (!active()) break groupsLoop;
+          if (!await queue.finish(claim, 'prepared', clock(), prepared: sealed)) continue;
+          count('prepared');
+        }
+        if (segments.length + decoded.length > _heldMaxSegmentsPerCommit) await flush();
+        // Rejoins share a timeline even when an earlier sibling fails or a
+        // segment limit flushes the batch. New conversations start at zero.
+        final origin = group.isLiveLaneRejoin ? group.firstCaptureAt : (units.isEmpty ? unit : units.first).captureAt;
+        final offset = unit.captureAt - origin;
+        for (final segment in decoded) {
+          segments.add(TranscriptSegment(
+            id: '${segments.length}',
+            text: segment.text,
+            speaker: segment.speaker,
+            isUser: segment.isUser,
+            personId: segment.personId,
+            start: offset + segment.start,
+            end: offset + segment.end,
+            translations: segment.translations,
+            sttProvider: segment.sttProvider,
+          ));
+        }
+        units.add(unit);
+      }
+      await flush();
     }
-    final finalErr = await flushBatch();
+    if (outcomes.isNotEmpty) await DebugLogManager.logEvent('held_replay', outcomes);
     return ServerHeldReplayOutcome(
-      committedConversations: committedConversations,
-      committedUnits: committedUnits,
-      error: finalErr ?? decodeError,
-    );
+        committedConversations: committedConversations,
+        committedUnits: committedUnits,
+        stoppedForHeat: stoppedForHeat,
+        error: lastError);
   }
 
   static List<TranscriptSegment> _buildSegments({
     required OnDeviceBatchResult result,
-    required double offset,
     required double durationFallback,
-    required int startIndex,
   }) {
     final words = result.words.isNotEmpty
         ? result.words
@@ -351,11 +417,11 @@ class ServerHeldLocalReplay {
     for (var i = 0; i < words.length; i += 30) {
       final chunk = words.skip(i).take(30).where((w) => w.text.trim().isNotEmpty).toList();
       if (chunk.isEmpty) continue;
-      final segStart = offset + chunk.first.start;
-      final segEnd = (offset + chunk.last.end) < segStart ? segStart : offset + chunk.last.end;
+      final segStart = chunk.first.start;
+      final segEnd = chunk.last.end < segStart ? segStart : chunk.last.end;
       out.add(
         TranscriptSegment(
-          id: '${startIndex + out.length}',
+          id: '${out.length}',
           text: chunk.map((w) => w.text.trim()).join(' '),
           speaker: 'SPEAKER_00',
           isUser: false,
