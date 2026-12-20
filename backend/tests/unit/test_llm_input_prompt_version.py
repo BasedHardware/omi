@@ -114,7 +114,11 @@ PINNED: dict[str, dict[str, str]] = {
         # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
-        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
+        # SCA-9633 / SCA-4247 re-pins notes-17 in place. agent_window and background_flex scope Flex
+        # transport budgets for notes/action-items/app-results without changing notes prompt inputs,
+        # turn budget, or output schema, so completed notes-17 checkpoints remain reusable.
+        # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
+        'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -122,8 +126,10 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    # Removed unused model classes only. L1 prompt inputs and output schema are unchanged.
-    'l1': {'l1-1': 'cc3e88988a76442de3452de41105bf573c2ac051e7f8124143d85435f7814eca'},
+    # Removed unused model classes, learnings extractor and prompt. L1 prompt inputs and output schema are unchanged.
+    # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
+    # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {'l1-1': '84d962a4d0ab218e59050764774a595d4b4b930125f8a608800e6c2d005c5164'},
 }
 
 

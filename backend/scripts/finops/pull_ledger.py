@@ -8,10 +8,10 @@ Usage:
   python3 pull_ledger.py --out DIR --dates 2026-09-06 [2026-09-05 ...]
 Optional: --page-size 5000 --project based-hardware --collection llm_gateway_attempts
 
-Rows written from TTL_STAMP_START on expire 30 days after they are written
+Ledger rows including back-stamped history expire 30 days after they are written
 (``ledger_expires_at``, backend/docs/llm-gateway-attempts-ttl.md). A date that
 old would read back partial or empty, so it is refused instead; read
-``llm_gateway_user_days`` for it. Earlier dates carry no stamp and stay readable.
+``llm_gateway_user_days`` for it.
 """
 
 import argparse, collections, csv, datetime as dt, json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -25,7 +25,6 @@ from finops_uid import uid_hash  # noqa: E402
 
 PROJECT_DEFAULT = "based-hardware"
 COLLECTION_DEFAULT = "llm_gateway_attempts"
-TTL_STAMP_START = dt.date(2026, 12, 16)
 # Rows expire 30 days after they are written; a day stays whole until day + 29.
 READABLE_DAYS = 29
 ENV_SCRIPT = os.path.expanduser("~/.hermes/scripts/omi-prod-gcp-read-only-env.sh")
@@ -429,7 +428,7 @@ def run_day(api, date, out, page_size):
 def expired_dates(dates, today):
     """Dates whose stamped ledger rows may already have been deleted by the TTL policy."""
     oldest = today - dt.timedelta(days=READABLE_DAYS)
-    return [d for d in dates if TTL_STAMP_START <= dt.date.fromisoformat(d) < oldest]
+    return [d for d in dates if dt.date.fromisoformat(d) < oldest]
 
 
 def main():

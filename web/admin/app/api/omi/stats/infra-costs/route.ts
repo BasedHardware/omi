@@ -617,7 +617,7 @@ export async function computeBillingInfraCosts(
     .map((d) => ledgerByDay.get(d.date))
     .filter(Boolean) as GatewayLedgerDay[];
   const ledgerSummary =
-    windowLedgerDays.length > 0
+    windowLedgerDays.length > 0 && windowLedgerDays.length === daily.length
       ? {
           windowUsd: round(
             windowLedgerDays.reduce((s, d) => s + d.totalUsd, 0)

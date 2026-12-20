@@ -70,6 +70,14 @@ export async function teardownUserData(): Promise<void> {
   } catch (e) {
     console.warn('[auth-teardown] gmailSessionDisconnect failed:', (e as Error).message)
   }
+  // 2d. Claude coding-agent OAuth: CLAUDE_CONFIG_DIR is {userData}/claude-agent for
+  //     every uid, so the prior user's Claude login would carry to the next account
+  //     on this install. Same cross-account-leak class as the clears above.
+  try {
+    await window.omi?.codingAgentSignOut?.()
+  } catch (e) {
+    console.warn('[auth-teardown] codingAgentSignOut failed:', (e as Error).message)
+  }
   // 3. In-memory module caches so the current window reflects the wipe without a
   //    relaunch (the Conversations list, pending placeholders, the chat-grounding
   //    memory cache, and the Memories page's module-singleton cache).

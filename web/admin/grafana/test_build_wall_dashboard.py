@@ -324,6 +324,10 @@ class WallV2Contract(unittest.TestCase):
             self.assertEqual(result[idle]["frames"], [{}], mode)  # no fields: no legend entries
             self.assertEqual(len(next(iter(result[active]["frames"][0].values()))), len(golden["input"][mode]))
         ledger = golden["panel"]["ledger"]["B"]["frames"][0]
+        self.assertEqual(ledger["Replicate (memo)"], [78.19, None, None, 78.19, 78.19, 78.19, 78.19])
+        self.assertEqual(ledger["xAI (memo)"], [0, 0, None, 12, 0, 0, 0])
+        self.assertEqual(ledger["Anthropic seats (memo)"], [0, 0, None, 23, 0, 0, 0])
+        self.assertEqual(ledger["Coding plans (memo)"][0], 1.92)
         self.assertEqual(ledger["GCP"][2], None)  # the old-method day stays a gap, not $0
         self.assertEqual(ledger["GCP"][0], 2200)  # usage 900 + fixed 1300
         self.assertEqual(ledger["Product SaaS & PostHog"][0], 80)
@@ -398,9 +402,12 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(styled["Cash revenue"]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         for name in ("Vertex/Gemini pay-go", "Soniox", "Modulate", "Stripe fees (subs)", "Pinecone",
                      "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)",
+                     "Replicate (memo)", "xAI (memo)", "Anthropic seats (memo)",
                      "Coding plans (memo)", "Engineering tooling (memo)", "One-time GCP (memo)"):
             self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
             self.assertEqual(styled[name]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        for name in ("Replicate (memo)", "xAI (memo)", "Anthropic seats (memo)", "Coding plans (memo)"):
+            self.assertEqual(styled[name]["decimals"], 2)
         from build_wall_dashboard import help_texts
         ledger_text = help_texts()["costHelp"][0]
         for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS,
@@ -485,6 +492,22 @@ class WallV2Contract(unittest.TestCase):
             self.assertEqual(props["custom.hideFrom"], {"legend": False, "tooltip": True, "viz": False})
             self.assertIn("band", panel["description"])
             self.assertNotIn("Oct 24", panel["description"])  # cohorts roll daily: no release date
+
+    def test_mrr_by_plan_names_a_carried_book_day_in_the_tooltip_only(self):
+        panel = next(p for p in load("omi-tv-v2")["panels"] if p["title"] == "MRR by plan")
+        columns = {c["selector"]: c["type"] for c in panel["targets"][0]["columns"]}
+        self.assertEqual(columns["carriedFrom"], "number")
+        props = next({x["id"]: x["value"] for x in o["properties"]} for o in panel["fieldConfig"]["overrides"]
+                     if o["matcher"]["options"] == "Carried from")
+        # a date on its own hidden scale, never stacked onto the plans or drawn
+        self.assertEqual(props["unit"], "time:YYYY-MM-DD")
+        self.assertEqual(props["custom.axisPlacement"], "hidden")
+        self.assertEqual(props["custom.stacking"]["mode"], "none")
+        self.assertEqual(props["custom.lineWidth"], 0)
+        self.assertEqual(props["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        # a long hole still breaks the line
+        self.assertFalse(panel["fieldConfig"]["defaults"]["custom"]["spanNulls"])
+        self.assertIn("up to 3 missing days", panel["description"])
 
     def test_uptime_by_journey_replaces_unit_economics(self):
         from build_wall_dashboard import PLATFORM, UPTIME_URL
@@ -647,17 +670,21 @@ class WallV2Contract(unittest.TestCase):
         # The definition is on the wall, not in a separate doc.
         for phrase in ("Software profit", "omi_finops.margin_daily", "omi_finops.spend_daily",
                        "provisioned throughput", "organic trial credit plus recognized prepaid terms",
-                       "Margin 50", "profit basis 2026-12-18.1", "old basis 2026-11-28.1", "Real Prod COGS",
+                       "Margin 50", "profit basis 2026-12-18.1", "shows — (unavailable)", "Real Prod COGS",
                        "saas_product_runtime", "saas_posthog", "Profit / mo", "Gross margin",
                        "always the latest usable ledger day's 7-day figure", "reconciles with margin_daily within $0.01",
                        "7d settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",
                        "margin_daily returns no rows", "The hourly margin meter is not used", "60 days",
                        "Two 7-day numbers sit side by side", "paid-user cash-MRR",
-                       "profitMedianPerMonth", "grossMarginMedianPct", "Green when the 7-day figure is positive"):
+                       "Green when the 7-day figure is positive"):
             self.assertIn(phrase, ledger_text)
         for gone in ("under 3 hours old", "Hourly meter ·", "meter stale", "No complete ledger week",
-                     "no SaaS line is in either margin"):
+                     "no SaaS line is in either margin", "old basis", "profitMedianPerMonth"):
             self.assertNotIn(gone, ledger_text)
+        # David Zhang 2026-12-20: no help text on the board shows the old profit basis.
+        for text in help_texts().values():
+            for variant in text:
+                self.assertNotIn("old basis", variant)
         # Cost vs revenue on Health covers the run-rate view; the duplicate
         # chart and the tiny status lines are gone (David 2026-11-06).
         titles = {p["title"] for p in board["panels"]}
@@ -681,7 +708,9 @@ class WallV2Contract(unittest.TestCase):
     def test_cost_descriptions_lead_with_the_ledger(self):
         from build_wall_dashboard import LEDGER_BASIS, help_texts
         for name, (ledger_text, legacy_text) in help_texts().items():
-            self.assertIn(LEDGER_BASIS, ledger_text, name)
+            # The profit tile names its profit basis only, never the ledger's version string
+            # beside it (David Zhang 2026-12-20: no old-basis reading on the board).
+            self.assertIn(LEDGER_BASIS if name != "marginHelp" else "omi_finops.spend_daily", ledger_text, name)
             self.assertNotIn("OMI_TV_COST_SOURCE", legacy_text, name)  # the pre-ledger text, nothing added
             for gone in ("estimate as of", "configured, dated estimates", "Soniox-console", "$5.3K", "$4.8K"):
                 self.assertNotIn(gone, ledger_text)

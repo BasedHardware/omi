@@ -1,7 +1,7 @@
 """Which Stripe past_due renewals keep the paid plan while Stripe is still retrying (STRIPE_DUNNING_GRACE_ENABLED).
 
-Owns the payable predicate only; ``routers/payment.py`` wires it into the subscription webhook. Off (the default,
-and any value but ``true``) keeps past_due -> Basic. On, a consumer subscription in ``past_due`` whose latest
+Owns the payable predicate only; ``routers/payment.py`` wires it into the subscription webhook. Outside the rollout,
+past_due still projects Basic. Inside it, a consumer subscription in ``past_due`` whose latest
 renewal invoice Stripe is still collecting keeps its plan until Stripe gives up (``unpaid``, ``canceled``, a void
 or an uncollectible invoice) or ``current_period_end`` passes. The predicate fails closed: anything it cannot
 prove payable projects Basic as before. The event's status is never trusted alone: Stripe delivers late and out of
@@ -15,14 +15,13 @@ import stripe
 
 from config import prepaid_code_redeem, prepaid_year
 from utils.billing_flags import stripe_dunning_grace_enabled
-from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
 
-def local_candidate(stripe_sub: Mapping, now: int) -> bool:
+def local_candidate(stripe_sub: Mapping, now: int, uid: str) -> bool:
     """Every check that needs no Stripe read. False whenever the flag is off, so flag off adds no IO."""
-    if not stripe_dunning_grace_enabled() or stripe_sub.get('status') != 'past_due':
+    if stripe_sub.get('status') != 'past_due' or not stripe_dunning_grace_enabled(uid):
         return False
     if prepaid_code_redeem.is_prepaid_subscription(stripe_sub) or prepaid_year.year_end(stripe_sub) is not None:
         return False
@@ -76,32 +75,26 @@ def _renewal_shape(stripe_sub: Mapping) -> tuple:
     return latest_id, stripe_sub.get('current_period_end'), price_id
 
 
-def live_renewal_payable(stripe_sub: Mapping, now: int) -> bool:
+def live_renewal_payable(stripe_sub: Mapping, now: int, uid: str) -> bool:
     """Whether Stripe's live subscription is still this event's payable past_due renewal (Stripe IO).
 
     A late or re-delivered past_due event must not undo a newer cancel, unpaid or paid renewal, so the live object
-    has to pass ``local_candidate`` and match the event's latest invoice, period end and price. A failed live read
-    grants no grace (past_due -> Basic, as with the flag off). Call off the event loop.
+    has to pass ``local_candidate`` and match the event's latest invoice, period end and price. A deleted
+    subscription (resource_missing) is not payable; every other Stripe read error raises so the webhook is retried
+    rather than storing Basic on a guess. Call off the event loop.
     """
     subscription_id = stripe_sub.get('id')
     if not isinstance(subscription_id, str):
         return False
     try:
         live = stripe.Subscription.retrieve(subscription_id)
-    except Exception as e:
-        logger.warning('Dunning grace skipped for %s: live read failed (%s)', subscription_id, type(e).__name__)
-        record_fallback(
-            component='webhook',
-            from_mode='stripe_dunning_grace_live_read',
-            to_mode='no_grace',
-            reason='unavailable',
-            outcome='degraded',
-            log=logger,
-        )
-        return False
+    except stripe.InvalidRequestError as e:
+        if e.code == 'resource_missing':
+            return False
+        raise
     if (
         live.get('id') != subscription_id
-        or not local_candidate(live, now)
+        or not local_candidate(live, now, uid)
         or _renewal_shape(live) != _renewal_shape(stripe_sub)
     ):
         return False

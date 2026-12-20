@@ -27,9 +27,8 @@ from pydantic import BaseModel, Field
 from utils.task_intelligence import reminder_policy
 from models.app import App
 from models.calendar_context import CalendarMeetingContext
-from models.conversation import Conversation
 from models.conversation_photo import ConversationPhoto
-from models.structured import ActionItem, Event, Structured
+from models.structured import Structured
 from models.structured_extraction import (
     AgentNotesSubmission,
     OpenLoopAgentNotesSubmission,
@@ -897,6 +896,10 @@ def get_app_result(
         # Each SDK retry gets a fresh request_timeout. Under an absolute request
         # deadline that can spend the same remaining budget twice (notably on
         # direct BYOK routes), so keep this call to one provider attempt.
+        from utils.llm import background_flex
+
+        if background_flex.budget_ms('conv_app_result'):
+            return 0
         return 0 if request_deadline_absolute() is not None else None
 
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
@@ -956,88 +959,6 @@ Task: {app.memory_prompt}'''
     )
     response = app_result_llm.invoke(marked_messages or prompt)
     return _app_result_content(response)
-
-
-class BestAppSelection(BaseModel):
-    app_id: str = Field(
-        description='The ID of the best app for processing this conversation, or an empty string if none are suitable.'
-    )
-
-
-def select_best_app_for_conversation(conversation: Conversation, apps: List[App]) -> Optional[App]:
-    """
-    Select the best app for the given conversation based on its structured content
-    and the specific task/outcome each app provides.
-    """
-    if not apps:
-        return None
-
-    if not conversation.structured:
-        return None
-
-    structured_data = conversation.structured
-    conversation_details = f"""
-    Title: {structured_data.title or 'N/A'}
-    Category: {structured_data.category.value if structured_data.category else 'N/A'}
-    Overview: {structured_data.overview or 'N/A'}
-    Action Items: {ActionItem.actions_to_string(structured_data.action_items) if structured_data.action_items else 'None'}
-    Events Mentioned: {Event.events_to_string(structured_data.events) if structured_data.events else 'None'}
-    """
-
-    apps_xml = "<apps>\n"
-    for app in apps:
-        apps_xml += f"""  <app>
-    <id>{app.id}</id>
-    <category>{app.category}</category>
-    <description>{app.description}</description>
-  </app>\n"""
-    apps_xml += "</apps>"
-
-    prompt = f"""
-    You are an expert app selector. Your goal is to determine the single best app for processing the given conversation based on the conversation's structured content and each app's specific capabilities.
-
-    <conversation_details>
-    {conversation_details.strip()}
-    </conversation_details>
-
-    <available_apps>
-    {apps_xml.strip()}
-    </available_apps>
-
-    Task:
-    1. Analyze the conversation's structured content: title, category, overview, action items, and events.
-    2. For each app, evaluate how well its description and category align with the conversation's content.
-    3. Determine which single app would provide the most meaningful, relevant, and valuable analysis for this specific conversation.
-    4. Select the app whose capabilities best match the conversation's themes and content.
-
-    Critical Instructions:
-    - Only select an app if its specific capabilities are highly relevant to the conversation's content and themes
-    - Consider the potential value and actionability of the app's output for this conversation
-    - If no app is genuinely suitable for this conversation, return an empty app_id
-    - Do not force a match - it's better to return empty than select an inappropriate app
-    - Focus on quality and relevance over generic applicability
-
-    Provide ONLY the app_id of the best matching app, or an empty string if no app is suitable.
-    """
-
-    try:
-        with_parser = get_llm('conv_app_select').with_structured_output(BestAppSelection)
-        response: BestAppSelection = cast(BestAppSelection, with_parser.invoke(prompt))
-        selected_app_id = response.app_id
-
-        if not selected_app_id or selected_app_id.strip() == "":
-            return None
-
-        # Find the app object with the matching ID
-        selected_app = next((app for app in apps if app.id == selected_app_id), None)
-        if selected_app:
-            return selected_app
-        else:
-            return None
-
-    except Exception as e:
-        logger.error(f"Error selecting best app: {e}")
-        return None
 
 
 # POST /v1/conversations/{id}/test-prompt runs this inline while the user waits, so it must not

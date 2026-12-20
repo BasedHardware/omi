@@ -17,7 +17,7 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
-@pytest.mark.parametrize('name, percent', [('dev', '0'), ('prod', '1')])
+@pytest.mark.parametrize('name, percent', [('dev', '0'), ('prod', '0')])
 def test_live_stt_background_pause_on_listen(name, percent):
     key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
     environment = COMPOSER['compose_manifest']()['environments'][name]

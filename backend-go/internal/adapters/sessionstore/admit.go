@@ -52,22 +52,28 @@ func (s *Store) Lookup(ctx context.Context, a queue.Admitting, key session.Idemp
 	return lookup(ctx, s.pool, a.Tenant(), key)
 }
 
-func validChunk(a queue.Admitting, c session.Chunk) bool {
+func validateChunk(a queue.Admitting, c session.Chunk) error {
 	if c.UID != a.Tenant() || !ValidKey(c.Key) || !(c.CaptureEnd >= c.CaptureStart &&
 		c.CaptureEnd-c.CaptureStart <= 7200) || math.IsInf(c.CaptureEnd, 0) || math.IsInf(c.CaptureStart, 0) ||
 		(c.Metadata != nil && !json.Valid(c.Metadata)) {
-		return false
+		return session.ErrStoreChunk
 	}
 	switch c.State {
 	case session.Silent:
-		return c.Object == (session.ObjectRef{}) && c.Route == ""
+		if c.Object != (session.ObjectRef{}) || c.Route != "" {
+			return session.ErrChunkSilent
+		}
+		return nil
 	case session.Pending, session.Reserved, session.Complete, session.Failed:
 		hasObject := c.Object.Generation > 0 && c.Object.URI != ""
 		purgedReceipt := c.State == session.Failed && c.Object == (session.ObjectRef{})
-		return c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
-			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)
+		if !(c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
+			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)) {
+			return session.ErrChunkObject
+		}
+		return nil
 	}
-	return false
+	return session.ErrChunkUnknownState
 }
 
 // Admit admits a single chunk with default upload details.
@@ -91,6 +97,26 @@ func requiresPlan(chunks []session.Chunk) bool {
 		}
 	}
 	return false
+}
+
+func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
+	kind, known := details.Kind.Normalize()
+	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
+		return "", session.ErrStoreEnvelope
+	}
+	if !details.ValidManifest() {
+		return "", session.ErrStoreManifest
+	}
+	if err := validateRecord(kind, details, chunks); err != nil {
+		return "", err
+	}
+	for _, c := range chunks {
+		if err := validateChunk(a, c); err != nil {
+			return "", err
+		}
+	}
+	return kind, nil
 }
 
 // admissionPlan is the owner's plan for a billed admission, or nil when none
@@ -117,17 +143,11 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
-	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !details.ValidManifest() || !validRecord(kind, details, chunks) {
-		return nil, false, session.ErrInvalid
+	kind, validationErr := validateUpload(a, handle, chunks, details)
+	if validationErr != nil {
+		return nil, false, validationErr
 	}
 	details.Kind = kind
-	for _, c := range chunks {
-		if !validChunk(a, c) {
-			return nil, false, session.ErrInvalid
-		}
-	}
 	var out admittedUpload
 	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
 	if planErr != nil {
@@ -181,26 +201,29 @@ func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	return nil
 }
 
-// validRecord checks the record evidence of an admission. An external upload
+// validateRecord checks the record evidence of an admission. An external upload
 // carries none. A record kind's chunks must each lie inside one sealed range,
 // and a Finish must name the seal of one of them.
-func validRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) bool {
+func validateRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) error {
 	if kind == session.ExternalUpload {
-		return len(details.RecordRanges) == 0 && details.Finish == nil
+		if len(details.RecordRanges) != 0 || details.Finish != nil {
+			return session.ErrRecordExternal
+		}
+		return nil
 	}
 	if _, ok := rules.MergeRanges(nil, details.RecordRanges); !ok || len(details.RecordRanges) == 0 {
-		return false
+		return session.ErrRecordRanges
 	}
 	if f := details.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
 		!slices.ContainsFunc(details.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
-		return false
+		return session.ErrRecordFinish
 	}
 	for _, c := range chunks {
 		if len(details.RecordRanges) > 0 && !rules.Covered(details.RecordRanges, c.CaptureStart, c.CaptureEnd) {
-			return false
+			return session.ErrRecordCoverage
 		}
 	}
-	return true
+	return nil
 }
 
 type admittedUpload struct {
@@ -230,6 +253,14 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	if unfundedBackfill(plan, details.Lane, chunks) {
+		return out, queue.ErrState
+	}
+	return insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+}
+
+func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
@@ -272,7 +303,7 @@ func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []sess
 		}
 	}
 	if len(applied) == 0 {
-		return session.ErrInvalid
+		return session.ErrRecordUnbound
 	}
 	return nil
 }
@@ -290,11 +321,11 @@ func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session
 	var ranges []session.RecordRange
 	var current *session.Finish
 	if json.Unmarshal(rawRanges, &ranges) != nil || (rawFinish != nil && json.Unmarshal(rawFinish, &current) != nil) {
-		return session.ErrInvalid
+		return session.ErrRecordDecode
 	}
 	merged, ok := rules.MergeRanges(ranges, details.RecordRanges)
 	if !ok {
-		return session.ErrInvalid
+		return session.ErrRangeMerge
 	}
 	rangesChanged := !slices.Equal(merged, ranges)
 	next, replace := current, false
@@ -303,7 +334,7 @@ func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session
 		case session.FinishReplace:
 			next, replace = details.Finish, true
 		case session.FinishConflict:
-			return session.ErrInvalid
+			return session.ErrFinishConflict
 		case session.FinishKeep:
 		}
 	}
@@ -372,7 +403,7 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
 	case err == nil && out.Kind != details.Kind:
-		return session.Chunk{}, false, session.ErrInvalid
+		return session.Chunk{}, false, session.ErrChunkKind
 	case err == nil:
 		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
  upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
@@ -382,7 +413,7 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 		return session.Chunk{}, false, err
 	}
 	if c.State != session.Pending && c.State != session.Silent {
-		return session.Chunk{}, false, session.ErrInvalid
+		return session.Chunk{}, false, session.ErrChunkState
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
@@ -392,9 +423,11 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
+        CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
+             ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 
@@ -409,22 +442,22 @@ type sessionCandidate struct {
 func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-		return session.ErrInvalid
+		return session.ErrBindMetadata
 	}
 	target := meta.ConversationID
 	if meta.UntrustedCapture {
 		target = ""
 	}
 	if kind == session.NativeRecord && target == "" {
-		return session.ErrInvalid
+		return session.ErrBindTarget
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND
+		WHERE uid=$1 AND empty_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
          OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind)
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
 	if err != nil {
 		return err
 	}
@@ -442,7 +475,7 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	id := rules.SelectSession(c.CaptureStart, c.CaptureEnd, gap, candidates)
 	if target != "" && len(found) > 0 {
 		if found[0].Kind != kind {
-			return session.ErrInvalid
+			return session.ErrBindKind
 		}
 		id = found[0].ID
 	}
@@ -453,13 +486,13 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind)
-		VALUES ($1,$2,$3,$4,$5,$6)
+	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

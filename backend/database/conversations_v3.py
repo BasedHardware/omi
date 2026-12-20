@@ -30,7 +30,7 @@ from database.conversations_v3_projection_budget import (
 from database import conversations_v3_outline_cache as outline_cache_storage
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from database import transcript_multipart, transcript_part_retirement, transcript_pointer
+from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
@@ -2743,6 +2743,7 @@ def commit_projection(
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
                     )
+                conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
@@ -2798,6 +2799,7 @@ def commit_projection(
                 update = {'claims': claims}
             if not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
+            conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
@@ -2974,11 +2976,8 @@ def commit_projection(
                 if recordings[rid].get('_v3_derive'):
                     # Our own committed conversion, not an external change.
                     owned |= {'recording', home_visibility_index.FIELD, 'v3_backfill_run', 'v3_backfill_prior'}
-                changed = sorted(
-                    k
-                    for k in set(current) | set(observed[rid])
-                    if k not in owned
-                    and ((k in current) != (k in observed[rid]) or current.get(k) != observed[rid].get(k))
+                changed = conversation_headroom.unexpected_changes(
+                    observed[rid], current, owned, staged['recordings'].get(rid, ({}, {}))[1]
                 )
                 if changed:
                     # Claims are ours between batches; any other protected change still conflicts.

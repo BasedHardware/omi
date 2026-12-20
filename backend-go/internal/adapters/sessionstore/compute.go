@@ -226,13 +226,23 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, authorizeSQL, a.Tenant(), key, token)
+	// Do not burn the one-shot grant on an unavailable Firestore read.
+	// Ordinary sessions retain the single-statement path.
+	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
+	if err != nil || tag.RowsAffected() == 1 {
+		return tag.RowsAffected() == 1, err
+	}
+	const probe = `SELECT s.journal_generation FROM session_chunks c,sessions s WHERE
+        c.authorized_at IS NULL AND s.journal_generation IS NOT NULL AND ` + activeComputeReservation
+	if open, checkErr := s.checkedGrant(ctx, a, probe, key, token); !open || checkErr != nil {
+		return false, checkErr
+	}
+	tag, err = s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NOT NULL", a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
 }
 
-const recheckGPUSQL = `SELECT EXISTS (
-        SELECT FROM session_chunks c, sessions s
-        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation + `)`
+const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
 // RecheckGPU validates a previously granted reservation without granting,
 // renewing or settling it. Unpaid reservations cannot dispatch.
@@ -240,9 +250,22 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	var valid bool
-	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&valid)
-	return valid, err
+	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)
+}
+
+func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query string, key session.IdempotencyKey, token string) (bool, error) {
+	var generation *int64
+	err := s.pool.QueryRow(ctx, query, a.Tenant(), key, token).Scan(&generation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = s.JournalOpen(ctx, a, generation); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 const expireAuthorizedSQL = `WITH expired AS (

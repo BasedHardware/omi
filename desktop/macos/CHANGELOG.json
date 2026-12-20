@@ -2,6 +2,38 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.589",
+      "date": "2026-12-20",
+      "changes": [
+        "Fixed missing notes when opening a recording from chat or a daily recap"
+      ]
+    },
+    {
+      "version": "0.12.588",
+      "date": "2026-12-19",
+      "changes": [
+        "Fixed conversation summaries staying blank after you open a completed recording"
+      ]
+    },
+    {
+      "version": "0.12.587",
+      "date": "2026-12-19",
+      "changes": [
+        "Fixed Only Meetings mode missing Google Meet calls in Chrome that are named after a calendar event",
+        "Removed the retired Refer a Friend free-month offer from Settings, onboarding and the rating prompt",
+        "Fixed lost transcript audio when the connection briefly drops during a recording",
+        "Recording now recovers when the microphone disappears or system audio stops after a sleep or audio route change, instead of silently capturing nothing for the rest of the meeting",
+        "Fixed the first second of your speech being dropped when system audio capture stops delivering sound",
+        "Fixed battery drain and high CPU when the Omi pendant flaps at the edge of Bluetooth range or a Rewind screenshot cannot be decoded",
+        "Fixed Rewind getting stuck loading while scrubbing during live capture, task chat Stop being ignored while a turn was starting, and Gmail, Calendar and Apple Notes imports reporting success when no memories could be saved",
+        "Fixed lost opening words and stuck recordings with on-device transcription, a push-to-talk reply that could hang after a slow reconnect, and Save Diagnostics failing silently",
+        "Screen capture now stays off when you have turned it off: clicking a screen-capture notification or unlocking your Mac no longer restarts it behind your back",
+        "Tell supported Omi pendants apart by their four-character IDs when pairing",
+        "Fixed Private Cloud Sync showing or saving an old setting when you open Privacy settings",
+        "Fixed audio backup retries so recordings keep a limited backlog during storage failures"
+      ]
+    },
+    {
       "version": "0.12.586",
       "date": "2026-11-30",
       "changes": [

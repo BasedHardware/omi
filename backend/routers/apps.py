@@ -7,6 +7,7 @@ rather than in the stored documents.
 """
 
 from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
+import hashlib
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from datetime import datetime, timezone
 
 import httpx
 import jwt
-from typing import Annotated, List, Literal, Mapping, Optional
+from typing import Annotated, Any, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -85,6 +86,7 @@ from database.apps import (
     delete_app_from_db,
     update_app_visibility_in_db,
     get_personas_by_username_db,
+    claim_username,
     get_persona_by_id_db,
     delete_persona_db,
     get_persona_by_twitter_handle_db,
@@ -104,21 +106,20 @@ from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
-    get_specific_user_review,
     increase_app_installs_count,
     decrease_app_installs_count,
     enable_app,
     disable_app,
     delete_app_cache_by_id,
-    save_username,
     get_enabled_apps,
     get_conversation_summary_app_ids,
     add_conversation_summary_app_id,
     remove_conversation_summary_app_id,
     get_apps_installs_count,
-    get_apps_reviews,
 )
 from utils.apps import (
+    get_apps_reviews,
+    get_specific_user_review,
     active_app_creator_records,
     get_available_apps,
     get_available_app_by_id,
@@ -1059,6 +1060,15 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     return {'status': 'ok', 'app_id': app.id}
 
 
+async def _claim_username(username: str, uid: str) -> None:
+    try:
+        await run_blocking(db_executor, claim_username, username, uid)
+    except ValueError as error:
+        if str(error) != 'username_taken':
+            raise
+        raise HTTPException(status_code=409, detail='Username is already taken') from error
+
+
 @router.post('/v1/personas', tags=['v1'], response_model=PersonaMutationResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 async def create_persona(
@@ -1081,7 +1091,7 @@ async def create_persona(
     if 'username' not in data or data['username'] == '' or data['username'] is None:
         data['username'] = data['name'].replace(' ', '').lower()
         data['username'] = await run_blocking(db_executor, increment_username, data['username'])
-    await run_blocking(db_executor, save_username, data['username'], uid)
+    await _claim_username(data['username'], uid)
 
     if 'connected_accounts' not in data or data['connected_accounts'] is None:
         data['connected_accounts'] = ['omi']
@@ -1139,7 +1149,7 @@ async def update_persona(
     # `username` claims the handle, and `name` drives an LLM description rewrite —
     # both are destructive to do on a field the caller never mentioned.
     if 'username' in data and data['username'] and data['username'] != persona.get('username'):
-        await run_blocking(db_executor, save_username, data['username'], uid)
+        await _claim_username(data['username'], uid)
 
     if 'name' in data and data['name'] and data['name'] != persona.get('name'):
         # The name changed, so the generated description no longer matches it,
@@ -1168,7 +1178,7 @@ async def update_persona(
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
-        if 'approved' in update_dict and persona.get('is_popular') and has_mcp_integration(persona):
+        if 'approved' in update_dict and persona.get('is_popular'):
             await run_blocking(db_executor, invalidate_popular_apps_cache)
     await run_blocking(db_executor, delete_app_cache_by_id, persona_id)
     username = data.get('username', persona.get('username'))
@@ -1244,7 +1254,7 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
     # Save username
-    await run_blocking(db_executor, save_username, persona_data['username'], uid)
+    await _claim_username(persona_data['username'], uid)
 
     # Add persona to database
     await run_blocking(db_executor, add_app_to_db, persona_create.model_dump(exclude_unset=True))
@@ -1369,6 +1379,8 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     delete_app_from_db(app_id)
     if app['approved']:
         invalidate_approved_apps_cache()
+    if app.get('is_popular'):
+        invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
@@ -1379,10 +1391,46 @@ _OWNER_ONLY_APP_FIELDS = (
     'email',
     'memory_prompt',
     'money_made',
+    'usage_count',
     'payment_product_id',
     'payment_price_id',
     'payment_link_id',
 )
+
+
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _project_review_for_viewer(
+    review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def _project_reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _project_review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
 
 
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
@@ -1398,6 +1446,8 @@ def get_app_details(
     if app.uid != uid:
         for field in _OWNER_ONLY_APP_FIELDS:
             setattr(app, field, None)
+        if app.reviews:
+            app.reviews = _project_reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1620,14 +1670,30 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
     return {'status': 'ok'}
 
 
+def _resolve_optional_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
+    if http_request is None:
+        return None
+    authorization = http_request.headers.get('authorization')
+    if not authorization:
+        return None
+    return auth.get_current_user_uid_readonly(authorization=authorization, request=http_request)
+
+
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
-def app_reviews(app_id: str):
+def app_reviews(
+    app_id: str,
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
+    viewer_uid = _resolve_optional_viewer_uid(http_request)
     app = get_app_by_id_db(app_id)
-    if not app or app.get('private'):
+    if not app:
+        return []
+    is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
+    if not is_owner and (app.get('private') or not app.get('approved')):
         return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return reviews
+    return _project_reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
@@ -2022,7 +2088,12 @@ async def verify_twitter_ownership_tweet(
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
         if not uses_existing_persona:
-            persona = await upsert_persona_from_twitter_profile(username, handle, uid)
+            try:
+                persona = await upsert_persona_from_twitter_profile(username, handle, uid)
+            except ValueError as error:
+                if str(error) != 'username_taken':
+                    raise
+                raise HTTPException(status_code=409, detail='Username is already taken') from error
             if persona is None:
                 raise HTTPException(status_code=404, detail='Persona not found')
             res['persona_id'] = persona['id']

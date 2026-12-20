@@ -9,8 +9,7 @@
   deadline keeps its own task as before; one due no later than the earliest ordinary wake carries the pass.
 * C3: a paged pass's continuation is named by owner and due time (unvisited: minute; backoff: expiry second), not
   by the pass's lease token.
-* C4: the ``instant_live_text`` follow-up is skipped only while the refused task is undispatched and due no later
-  than the follow-up.
+* A refused write keeps its slot wake even if the original task is later acknowledged busy.
 * Unset or off (the default) keeps every wake as before. Phase 0's counters count the skipped and coalesced wakes
   and classify the new names.
 """
@@ -20,14 +19,12 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from google.api_core.exceptions import NotFound, PermissionDenied
 
-from config import reliability_experiments
-from config.conversations_v3 import WAKE_COALESCE_ENV, wake_coalesce_enabled
+from config import conversations_v3, reliability_experiments
+from config.conversations_v3 import WAKE_COALESCE_ENV, pass_wakes_coalesced, wake_coalesce_enabled
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
-from utils import cloud_tasks
-from utils.conversations.v3 import outline, service, triggers, wake_attribution
+from utils.conversations.v3 import outline, service, triggers, wake_attribution, wake_coalesce
 
 UID = 'synthetic'
 NOW = datetime(2026, 12, 9, 12, 0, 20, tzinfo=timezone.utc)
@@ -60,15 +57,6 @@ class Clock(datetime):
         return cls.at
 
 
-def as_read(value):
-    """A probe answer as ``triggers`` sees it: its ``datetime`` is the test ``Clock``, so times are rebuilt as one."""
-    if isinstance(value, tuple):
-        return tuple(as_read(part) for part in value)
-    if isinstance(value, datetime):
-        return Clock(*value.timetuple()[:6], value.microsecond, tzinfo=value.tzinfo)
-    return value
-
-
 @pytest.fixture
 def tasks(monkeypatch):
     fake = Queue()
@@ -76,7 +64,6 @@ def tasks(monkeypatch):
     monkeypatch.setattr(triggers, 'task_base', lambda: 'https://tasks.test')
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     monkeypatch.setenv(WAKE_COALESCE_ENV, 'on')
-    monkeypatch.setattr(triggers, '_late_probe_denied', False)
     Clock.at = NOW
     monkeypatch.setattr(triggers, 'datetime', Clock)
     return fake
@@ -117,10 +104,10 @@ def test_the_switch_is_off_unless_set_on(monkeypatch):
     assert not wake_coalesce_enabled()
     for value in ('off', 'false', '0', 'OFF', 'maybe'):
         monkeypatch.setenv(WAKE_COALESCE_ENV, value)
-        assert not wake_coalesce_enabled()
+        assert not wake_coalesce_enabled() and not pass_wakes_coalesced()
     for value in ('on', 'true', '1', 'ON'):
         monkeypatch.setenv(WAKE_COALESCE_ENV, value)
-        assert wake_coalesce_enabled()
+        assert wake_coalesce_enabled() and pass_wakes_coalesced()
 
 
 def test_unset_every_minute_of_writes_wakes_as_on_main(tasks, marks, monkeypatch):
@@ -216,29 +203,7 @@ def test_a_held_finish_landing_still_takes_its_own_wake(tasks, marks, monkeypatc
     assert landed == [NOW] and tasks.created == []
 
 
-def probe_answers(monkeypatch, value):
-    """``cloud_tasks.named_task_schedule`` as Cloud Tasks would answer for the refused name."""
-    probes = []
-
-    def probe(queue, task_id, **_):
-        probes.append(task_id)
-        if isinstance(value, Exception):
-            raise value
-        return as_read(value)
-
-    monkeypatch.setattr(triggers, 'named_task_schedule', probe)
-    return probes
-
-
-@pytest.mark.parametrize(
-    'ran',
-    [
-        None,  # the owed task finished: Cloud Tasks holds only its name
-        (1, NOW + timedelta(seconds=10)),  # dispatched and answered busy: retrying, dispatch_count > 0
-        PermissionDenied('no tasks.get'),
-    ],
-)
-def test_a_write_after_the_owed_task_ran_keeps_a_fast_follow_up(tasks, marks, monkeypatch, ran):
+def test_a_write_after_the_owed_task_ran_keeps_a_fast_follow_up(tasks, marks, monkeypatch):
     """Goal Owner C1: the viewer is active (instant_live_text), the slot's owed task already ran, and no later write
     comes. The refused owed write still gets a follow-up within one 15 s follow-up slot."""
     monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
@@ -246,10 +211,8 @@ def test_a_write_after_the_owed_task_ran_keeps_a_fast_follow_up(tasks, marks, mo
     marks.owed_since = since
     triggers.changed(UID, 'r', source='batch_commit')  # the slot's owed task; it runs and the marker stays
     Clock.at = NOW + timedelta(minutes=2, seconds=3)  # same five-minute slot
-    probes = probe_answers(monkeypatch, ran)
     coalesced = wakes('batch_commit', 'coalesced')
     triggers.changed(UID, 'r', source='batch_commit')
-    assert probes == [owed_name(since)]
     assert wakes('batch_commit', 'coalesced') == coalesced + 1
     assert tasks.created[0] == owed_name(since) and len(tasks.created) == 2
     follow_up = tasks.created[1]
@@ -258,17 +221,34 @@ def test_a_write_after_the_owed_task_ran_keeps_a_fast_follow_up(tasks, marks, mo
     assert 0 < tasks.due[follow_up] - Clock.at.timestamp() <= triggers.FOLLOW_UP_SLOT_SECONDS
 
 
-def test_a_write_that_joins_a_waiting_owed_task_needs_no_follow_up(tasks, marks, monkeypatch):
+@pytest.mark.asyncio
+@pytest.mark.parametrize('owed', [False, True])
+async def test_busy_after_refusal_keeps_slot_end_wake(tasks, marks, monkeypatch, owed):
+    from routers import conversations_v3_tasks as route
+
     monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
-    since = NOW - timedelta(minutes=3)
-    marks.owed_since = since
+    marks.owed_since = NOW - timedelta(minutes=3) if owed else None
     triggers.changed(UID, 'r', source='speech_write')
-    probe_answers(monkeypatch, (0, NOW))  # not dispatched yet and due now: it will read this write
-    coalesced, skipped = wakes('speech_write', 'coalesced'), wakes('late_follow_up', 'skipped')
+    original = tasks.created[0]
+    # At refusal the original is still undispatched and due now. The lease changes before delivery.
+    monkeypatch.setattr(
+        triggers,
+        'named_task_schedule',
+        lambda *_: (0, Clock.fromtimestamp(NOW.timestamp(), timezone.utc)),
+        raising=False,
+    )
     triggers.changed(UID, 'r', source='speech_write')
-    assert tasks.created == [owed_name(since)]
-    assert wakes('speech_write', 'coalesced') == coalesced + 1
-    assert wakes('late_follow_up', 'skipped') == skipped + 1
+
+    async def busy(uid, *, background):
+        assert uid == UID and background
+        return 'busy'
+
+    monkeypatch.setattr(route.service, 'reconcile', busy)
+    assert await route._builder_task(route.ReconcileRequest(uid=UID)) == {'outcome': 'busy'}
+    # No queue retry and no further write. A separate wake must already cover this slot.
+    due = int(NOW.replace(second=30).timestamp())
+    assert tasks.created == [original, f'{original}-late-{due}']
+    assert tasks.due[tasks.created[1]] == due
 
 
 def test_a_refused_minute_name_is_still_counted_deduped(tasks, marks):
@@ -547,96 +527,28 @@ def test_an_unknown_continuation_is_refused(tasks):
         triggers.enqueue(UID, source='self_unvisited', continuation='other')
 
 
-# ---- C4: the instant_live_text follow-up --------------------------------------------------------------------
-
-
-@pytest.fixture
-def late(monkeypatch, tasks):
+def test_scheduled_wakes_never_chain_follow_ups(tasks, monkeypatch):
     monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
-    probes = []
-
-    def answer(value):
-        def probe(queue, task_id, **_):
-            probes.append(task_id)
-            if isinstance(value, Exception):
-                raise value
-            return as_read(value)
-
-        monkeypatch.setattr(triggers, 'named_task_schedule', probe)
-
-    triggers.enqueue(UID, source='speech_write')  # takes this minute's name
-    return SimpleNamespace(answer=answer, probes=probes)
-
-
-# The follow-up of a write at NOW (12:00:20) is due at the end of its 15 s slot, 12:00:30.
-FOLLOW_UP_DUE = NOW.replace(second=30)
-
-
-def follow_ups(tasks):
-    return [name for name in tasks.created if wake_attribution.name_class(name) == 'late']
-
-
-@pytest.mark.parametrize('due', [NOW - timedelta(seconds=20), NOW, FOLLOW_UP_DUE])
-def test_no_follow_up_while_the_refused_task_waits_undispatched_and_due_in_time(tasks, late, due):
-    late.answer((0, due))
-    skipped = wakes('late_follow_up', 'skipped')
     triggers.enqueue(UID, source='speech_write')
-    assert late.probes == [f'{PREFIX}-{MINUTE}']
-    assert follow_ups(tasks) == []
-    assert wakes('late_follow_up', 'skipped') == skipped + 1
-
-
-@pytest.mark.parametrize(
-    'answer',
-    [
-        (0, FOLLOW_UP_DUE + timedelta(seconds=1)),  # undispatched but due after the follow-up (a later at= wake)
-        (0, NOW + timedelta(seconds=40)),
-        (1, NOW),  # dispatched: running, or retrying after a busy answer
-        (3, FOLLOW_UP_DUE),
-        None,  # no task holds the name: it finished
-        (0, None),  # no due time in the answer
-        (0, datetime(1970, 1, 1, tzinfo=timezone.utc)),  # an unset time read back as the epoch
-        (0, NOW.replace(tzinfo=None)),  # a naive time is not a due time
-        (None, NOW),
-        (False, NOW),
-        'unexpected',
-        RuntimeError('unavailable'),
-        TimeoutError(),
-    ],
-)
-def test_a_dispatched_late_finished_or_ambiguous_task_keeps_the_follow_up(tasks, late, answer):
-    late.answer(answer)
-    skipped = wakes('late_follow_up', 'skipped')
-    triggers.enqueue(UID, source='speech_write')
-    assert len(late.probes) == 1
-    assert len(follow_ups(tasks)) == 1
-    assert tasks.due[follow_ups(tasks)[0]] == FOLLOW_UP_DUE.timestamp()
-    assert wakes('late_follow_up', 'skipped') == skipped
-
-
-def test_a_denied_probe_stops_probing_and_keeps_the_follow_up(tasks, late, monkeypatch):
-    fallbacks = []
-    monkeypatch.setattr(triggers, 'record_fallback', lambda **kw: fallbacks.append(kw))
-    late.answer(PermissionDenied('no tasks.get'))
-    triggers.enqueue(UID, source='speech_write')
-    Clock.at = NOW + timedelta(seconds=15)  # the next slot: a second follow-up name
-    triggers.enqueue(UID, source='speech_write')
-    assert len(late.probes) == 1
-    assert len(follow_ups(tasks)) == 2
-    assert [fallback['reason'] for fallback in fallbacks] == ['auth']
-
-
-def test_off_never_probes(tasks, late, off):
-    late.answer((0, NOW))
-    triggers.enqueue(UID, source='speech_write')
-    assert late.probes == []
-    assert len(follow_ups(tasks)) == 1
-
-
-def test_the_builders_own_wakes_never_probe(tasks, late):
-    late.answer((0, NOW))
     triggers.enqueue(UID, source='self_tail', at=NOW + timedelta(seconds=5))
-    assert late.probes == [] and follow_ups(tasks) == []
+    assert tasks.created == [f'{PREFIX}-{MINUTE}']
+
+
+def test_passes_coalesces_only_the_builders_own_wakes(tasks, marks, monkeypatch):
+    """``passes`` (the reconcile runtime's first stage): C2 and C3 on; C1 stays with the writers' own ``on``."""
+    monkeypatch.setenv(WAKE_COALESCE_ENV, 'passes')
+    evaluations = []
+    monkeypatch.setattr(conversations_v3, 'record_evaluation', lambda name, on: evaluations.append((name, on)))
+    assert pass_wakes_coalesced() and not wake_coalesce_enabled()
+    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2  # the canary is visible in omi_flag_evaluations_total
+    assert wake_coalesce.OrdinaryWakes(derive=False).coalesce  # C2
+    assert wake_coalesce.continuation_name('unvisited', 'token') == {'continuation': 'unvisited'}  # C3
+    marks.owed_since = NOW - timedelta(minutes=5)
+    monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
+    triggers.enqueue(UID, source='speech_write')
+    triggers.changed(UID, 'cid', source='speech_write')  # C1 off: no owed epoch asked; the minute name is refused
+    assert marks.calls == [('plain', False)]
+    assert [wake_attribution.name_class(name) for name in tasks.created] == ['minute', 'late']
 
 
 # ---- the wakes reach the attribution counters ---------------------------------------------------------------
@@ -648,46 +560,6 @@ def test_skipped_and_coalesced_are_wake_results(result):
     before = wakes('self_group', result)
     wake_attribution.wake('self_group', result)
     assert wakes('self_group', result) == before + 1
-
-
-class TasksClient:
-    def __init__(self, answer):
-        self.answer, self.requests = answer, []
-
-    def task_path(self, project, location, queue, task_id):
-        return f'projects/{project}/locations/{location}/queues/{queue}/tasks/{task_id}'
-
-    def get_task(self, *, request, retry, timeout):
-        self.requests.append(request)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
-
-
-@pytest.mark.parametrize(
-    'task, expected',
-    [
-        (cloud_tasks.tasks_v2.Task(dispatch_count=0, schedule_time=NOW), (0, NOW)),
-        (cloud_tasks.tasks_v2.Task(dispatch_count=2, schedule_time=NOW), (2, NOW)),
-        (cloud_tasks.tasks_v2.Task(dispatch_count=0), (0, None)),
-        (NotFound('gone'), None),
-    ],
-)
-def test_the_probe_reads_dispatch_count_and_schedule_time_in_the_basic_view(monkeypatch, task, expected):
-    client = TasksClient(task)
-    monkeypatch.setenv('SYNC_TASKS_PROJECT', 'p')
-    monkeypatch.setenv('SYNC_TASKS_LOCATION', 'l')
-    monkeypatch.setattr(cloud_tasks, '_get_tasks_client', lambda: client)
-    assert cloud_tasks.named_task_schedule('q', 't') == expected
-    assert client.requests[0].response_view == cloud_tasks.tasks_v2.Task.View.BASIC
-
-
-def test_the_probe_raises_any_other_error(monkeypatch):
-    monkeypatch.setenv('SYNC_TASKS_PROJECT', 'p')
-    monkeypatch.setenv('SYNC_TASKS_LOCATION', 'l')
-    monkeypatch.setattr(cloud_tasks, '_get_tasks_client', lambda: TasksClient(PermissionDenied('no tasks.get')))
-    with pytest.raises(PermissionDenied):
-        cloud_tasks.named_task_schedule('q', 't')
 
 
 @pytest.mark.parametrize(

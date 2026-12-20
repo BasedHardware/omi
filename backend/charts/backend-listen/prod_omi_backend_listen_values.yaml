@@ -119,6 +119,10 @@ env:
     value: "1"
   - name: LISTEN_EDGE_TRUSTED_CIDRS
     value: "10.28.0.0/14"
+  # SCA-8046 listend promotion gate: compare edge VAD with local Silero on LEP1
+  # sessions only. No edge sessions (edgePercent=0) means no extra VAD work.
+  - name: LISTEN_EDGE_SHADOW_VAD
+    value: "1"
   # Keep pushd shadow traffic off until the endpoint and cohort are configured.
   - name: LISTEN_PUSHD_ROUTE_MODE
     value: "shadow"
@@ -585,10 +589,11 @@ env:
   # folded 2026-11-18 so a chart roll keeps it.
   - name: NOTES_SHORT_CLIP_FLOOR
     value: "true"
-  # Staged sync-lineage rollout (omi#19947); keep identical to the Cloud Run services in
-  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user.
+  # Sync-lineage rollout (omi#19947) widened to every user (SCA-10037, DEC-SYN-003); keep identical to
+  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user; kept declared (not removed) so the
+  # roll does not drop a key the image still reads. Kill switch: SYNC_LINEAGE_RESOLVE_ENABLED=false.
   - name: SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: WAKE_WORD_ADJUDICATION_ENABLED
     value: "true"
   - name: OMI_LLM_CHAT_AGENT_ROUTE
@@ -776,15 +781,12 @@ env:
     value: "parakeet,modulate-velma-2"
   - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
-  # SCA-3656 kill: K-043 seam eval failed; send full audio to batch and pre-recorded vendors. Rollback: remove.
-  - name: BATCH_VENDOR_VAD_SLICING_ENABLED
-    value: "0"
   - name: STT_LIVE_DEMAND_ENABLED
     value: "true"
   - name: STT_LIVE_DEMAND_PERCENT
     value: "0"
   - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
-    value: "1"
+    value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
@@ -1149,6 +1151,13 @@ affinity:
               operator: In
               values:
                 - high-cpu
+            # SCA-5987: us-central1-f has no pusher, workerd or batch nodes, so every hop
+            # from it crosses zones. Required, unlike the n4 preference below, because the
+            # autoscaler ignores soft affinity. Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f
     # Soft preference only: the required labels above still admit the N2
     # fallback/rescue pools, so peak capacity and availability cannot
     # regress. Without this term the scheduler spreads evenly across every

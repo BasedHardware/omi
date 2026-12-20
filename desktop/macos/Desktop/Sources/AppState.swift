@@ -926,7 +926,11 @@ class AppState: ObservableObject {
         if self.isTranscribing {
           log("App terminating - stopping transcription (backend handles conversation)")
           let sessionId = self.currentSessionId
-          self.stopAudioCapture()
+          // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
+          let unsent = self.stopAudioCapture()
+          if !unsent.isEmpty {
+            log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+          }
           if let sessionId {
             try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
           }
@@ -954,7 +958,11 @@ class AppState: ObservableObject {
           log("Computer sleeping - stopping transcription (backend handles conversation)")
           self.conversationRoleBeforeSleep = self.currentConversationRole
           let sessionId = self.currentSessionId
-          self.stopAudioCapture()
+          // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
+          let unsent = self.stopAudioCapture()
+          if !unsent.isEmpty {
+            log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+          }
           if let sessionId {
             try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .systemSleep)
           }

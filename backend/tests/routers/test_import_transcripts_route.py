@@ -1,4 +1,4 @@
-"""POST /v1/import/transcripts: queue a transcript-file import job.
+"""POST /v1/import/transcripts and /v1/import/limitless upload guards.
 
 The route only validates and stages the upload; parsing and conversation creation
 run in the background worker (tests/unit/test_transcript_file_import.py).
@@ -291,6 +291,30 @@ def _client(monkeypatch, enforce) -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.parametrize('name', ['../../tmp/pwn.zip', r'..\..\tmp\pwn.zip'])
+def test_limitless_stages_by_job_id_and_checks_upload_limit(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(imports_mod, 'TEMP_DIR', str(tmp_path))
+    enforce = MagicMock()
+    job = ImportJob(id='job-9', uid=UID, status=ImportJobStatus.pending, source_type=ImportSourceType.limitless)
+    monkeypatch.setattr(imports_mod, 'create_import_job', MagicMock(return_value=job))
+    monkeypatch.setattr(imports_mod.storage, 'upload_import_archive', lambda *_: None)
+    monkeypatch.setattr(imports_mod, 'run_limitless_import_background', _Worker())
+    response = _client(monkeypatch, enforce).post('/v1/import/limitless', files={'file': (name, b'zip')})
+
+    assert response.status_code == 200
+    enforce.assert_called_once_with(UID, 'import:upload', fail_closed=True)
+    assert (tmp_path / 'job-9.zip').read_bytes() == b'zip'
+
+
+@pytest.mark.parametrize('name', ['', '.', '..', 'folder/', 'folder/..', 'bad\x00name.zip'])
+def test_limitless_rejects_invalid_basename_before_creating_job(name):
+    upload = _upload(name)
+    with upload.file, patch.object(imports_mod, 'create_import_job') as create, pytest.raises(HTTPException) as error:
+        asyncio.run(imports_mod.import_limitless_data(file=upload, uid=UID))
+    assert error.value.status_code == 400
+    create.assert_not_called()
+
+
 def _post(client: TestClient):
     return client.post(
         '/v1/import/transcripts',
@@ -424,13 +448,14 @@ def _unauthenticated_client() -> TestClient:
     return TestClient(app, headers={'Authorization': 'Bearer not-a-valid-token'})
 
 
-def test_extra_file_parts_are_refused_while_parsing_before_they_are_spooled(staged, spooled):
+@pytest.mark.parametrize('route', ['/v1/import/transcripts', '/v1/import/limitless'])
+def test_extra_file_parts_are_refused_while_parsing_before_they_are_spooled(staged, spooled, route):
     """The route takes one file; extra parts are refused before auth and before their bytes are kept."""
     create, worker, _ = staged
     part = b'x' * 900
 
     response = _unauthenticated_client().post(
-        '/v1/import/transcripts',
+        route,
         files={'file': ('a.srt', part), 'unused1': ('b.srt', part), 'unused2': ('c.srt', part)},
     )
 
@@ -498,10 +523,11 @@ def test_a_request_within_the_limits_still_reaches_auth(staged, spooled):
     create.assert_not_called()
 
 
-def test_the_route_declares_one_file_and_a_whole_request_limit():
+@pytest.mark.parametrize('route', ['/v1/import/transcripts', '/v1/import/limitless'])
+def test_the_route_declares_one_file_and_a_whole_request_limit(route):
     from utils.multipart import IMPORT_MAX_PART_SIZE, MULTIPART_OVERHEAD_BYTES
 
-    limits = _transcripts_route().multipart_limits
+    limits = next(r.multipart_limits for r in imports_mod.router.routes if r.path == route)
 
     assert (limits.max_files, limits.max_fields) == (1, 0)
     assert limits.max_body_size == IMPORT_MAX_PART_SIZE + MULTIPART_OVERHEAD_BYTES

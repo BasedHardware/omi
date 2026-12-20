@@ -1,0 +1,7 @@
+{
+  "version": "0.12.588",
+  "date": "2026-12-19",
+  "changes": [
+    "Fixed conversation summaries staying blank after you open a completed recording"
+  ]
+}
