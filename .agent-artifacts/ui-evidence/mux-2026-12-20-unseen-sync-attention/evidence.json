@@ -28,6 +28,20 @@
       "description": "Quiet during a server pause and when an inspected recording fails again after a relaunch, lit for a new failure, then Try Again in Offline Sync",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-below-the-fold.png",
+      "platform": "mobile-ios",
+      "description": "Recording below the fold of Activity log: opening the page keeps the Home dot, scrolling to the recording clears it",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-home-dot-retaken.png",
+      "platform": "mobile-ios",
+      "description": "The same states retaken after review: failed, Settings, Activity log, seen, server pause, failed again after a relaunch, new failure, Try Again",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
