@@ -168,16 +168,14 @@ func TestCohortReport(t *testing.T) {
 	if err != nil || snapshot.DeletedObligations == nil || *snapshot.DeletedObligations != 0 {
 		t.Fatalf("clean window: deleted=%v err=%v", snapshot.DeletedObligations, err)
 	}
-	// Only the output contract is exercised with synthetic evidence: a nonzero
-	// count, or none at all, withholds every byte.
+	// Check rejected writes separately so we decode the real command output below.
 	deleted := int64(1)
-	snapshot.DeletedObligations = &deleted
-	if err := writeSummaryCohort(&out, snapshot); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
-		t.Fatalf("deleted obligation: %v %s", err, &out)
-	}
-	deleted = 0
-	if err := writeSummaryCohort(&out, snapshot); err != nil {
-		t.Fatal(err)
+	for _, evidence := range []*int64{&deleted, nil} {
+		var rejected bytes.Buffer
+		snapshot.DeletedObligations = evidence
+		if err := writeSummaryCohort(&rejected, snapshot); err == nil || err.Error() != "cohort unknown" || rejected.Len() != 0 {
+			t.Fatalf("unverified obligation: %v %s", err, &rejected)
+		}
 	}
 	var rows []map[string]any
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || strings.Contains(out.String(), "private") {
@@ -339,18 +337,16 @@ type cohortDeleteOnRead struct {
 	err  error
 }
 
-func (d *cohortDeleteOnRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+func (d *cohortDeleteOnRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "FROM session_summary_deletions") {
+		d.once.Do(func() {
+			_, d.err = d.pool.Exec(ctx, "DELETE FROM sessions WHERE uid='snapshot-owner' AND session_id='gone'")
+		})
+	}
 	return ctx
 }
 
-func (d *cohortDeleteOnRead) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if data.Err != nil || !strings.Contains(data.SQL, "FROM sessions s CROSS JOIN bounds b") {
-		return
-	}
-	d.once.Do(func() {
-		_, d.err = d.pool.Exec(ctx, "DELETE FROM sessions WHERE uid='snapshot-owner' AND session_id='gone'")
-	})
-}
+func (*cohortDeleteOnRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // Both reads share one REPEATABLE READ snapshot. A deletion that commits
 // between them is invisible to the counter and to the rows alike; the next
