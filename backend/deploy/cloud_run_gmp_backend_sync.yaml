@@ -3,7 +3,7 @@
 #
 # SCA-6161 backend-sync two-worker trial. Derived from the sync profile so the
 # same sync/resilience, journey, capture, Firestore and batch families keep
-# reaching GMP, with three additions:
+# reaching GMP, with these additions:
 #   * targetLabels gains `revision`, so every series is attributable to the
 #     Cloud Run revision that emitted it (the trial compares aligned
 #     one-worker and two-worker revisions).
@@ -11,8 +11,10 @@
 #     kept. #26902's worker endpoint already sums live workers per instance;
 #     without this name the collector drops it and the memory guard is blind.
 #   * the unlabelled live pending-age histogram is kept for the trial.
-# Sample budget: 12 samples above the sync profile (one RSS gauge, nine pending-age
-# buckets including +Inf, count, and sum). Revision is a target label. The
+#   * C1 adds 144 samples (two conversation counters, two 23-sample wake
+#     histograms and four 24-sample finish histograms). Other sync services omit them.
+# RSS and pending age add 12 samples (one gauge, nine buckets including +Inf,
+# count, and sum). Revision is a target label. The
 # 15000-sample ceiling covers one- and two-worker shapes. The sync profile includes the
 # builder pass stage histogram (up to 600 series per instance; backend-sync
 # peaked at 5,357 samples per scrape in the 7 days before it shipped). Descriptions stay in the sync profile;

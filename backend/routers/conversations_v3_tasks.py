@@ -124,7 +124,8 @@ async def _continue_now(
     """Re-create this task after a short unwind delay on the delivering queue, or hand background back to
     ``conversations-v3`` (without ``lane='user'``) when a user-queue delivery yielded after its manual Ends."""
     queue_name = request.headers.get('x-cloudtasks-queuename')
-    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_cohort', 'c1_wake_ms'})
+    # Charge the extra delivery to the original cohort. Only the write wake supplies latency.
+    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_wake_ms'})
     if hand_back_to_builder and queue_name == triggers.queue(handoff.USER):
         queue_name = triggers.queue()
         payload.pop('lane', None)

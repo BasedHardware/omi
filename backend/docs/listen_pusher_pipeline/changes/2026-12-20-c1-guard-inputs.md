@@ -3,6 +3,8 @@
 The [v3 task contract](../conversations-v3.md#recording-derived-conversations-v3) carries the write
 producer's assignment into backend-sync. For a shared task name the first accepted payload wins.
 `omi_conversations_v3_deliveries_total` retains every delivery, including busy and retry attempts.
+Budget continuations retain the original cohort and drop the wake timestamp so each extra delivery
+counts toward that cohort without another latency observation.
 `c1_cohort="unknown"` covers legacy and owner-only tasks and stays out of the C1 comparison.
 `omi_conversations_v3_c1_wake_seconds` runs from the triggering write wake to handler entry, including
 the wait for a late slot. A busy response counts as a delivery even if the builder cannot take the lease.

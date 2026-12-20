@@ -260,7 +260,7 @@ Ends, native ready, held Finish landings and keyed wakes keep their names. C2 ke
 wake per committed pass and every settlement deadline. An earlier settlement replaces the ordinary wake.
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
 Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
-for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Continuations omit them.
+for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
 
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
