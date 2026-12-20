@@ -343,7 +343,7 @@ and an explicit empty literal renders as `''`.
 | `SPEAKER_LABEL_RERUN_PERCENT` | Default 0. Uid cohort 0-100 (salted bucket speaker-label-rerun) admitted to the labels-only rerun while SPEAKER_LABEL_RERUN_ENABLED is on, after the owner-tag pilot. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-10 | speaker-labels (mux) |
 | `SPEAKER_RECURRING_PERCENT` | Default 100; recurring voice UID cohort using the final-pass hash | backend | env | closed | — | — | — | — | graduate | on | 2026-11-17 | speaker rollout lead |
 | `STOREFRONT_LADDER_V1_ENABLED` | Default-off versioned unified plans presentation; exact true admits v2 only; installed-client endpoints unchanged | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | subscription lead |
-| `STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT` | Default 0. Stable per-uid percentage from 0 to 100. Invalid values serve zero percent. | backend | env | closed | — | — | — | — | pending | undecided | 2026-12-27 | Goal: Churn |
+| `STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT` | Default 0. Stable per-uid percentage from 0 to 100. Invalid values serve zero percent. | backend | env | closed | — | — | {value: '5', category: rollout} | — | pending | undecided | 2026-12-27 | Goal: Churn |
 | `STRIPE_DUNNING_GRACE_ENABLED_SERVE_UID_SHA256S` | Default empty. Comma-separated SHA256 digests of additional uids eligible for grace. | backend | env | closed | — | — | — | — | pending | undecided | 2026-12-27 | Goal: Churn |
 | `STT_FAILOVER_RECOVERY_ENABLED` | Enable live-STT failover recovery on prod listen | backend | env | closed | declared | false (backend-listen (chart), gke/backend-listen) | true (backend-listen (chart), gke/backend-listen) | — | graduate | on | 2026-11-18 | auditfix |
 | `STT_LEARNED_LANGUAGE_PROFILE` | Use a bounded per-user spoken-language history for live STT routing and Soniox hints | backend | env | closed | true | true (backend-listen (chart), gke/backend-listen) | true (backend-listen (chart), gke/backend-listen) | — | graduate | on | 2026-11-18 | auditfix |
@@ -2001,7 +2001,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `SPEAKER_ROLE_PROJECTION_ENABLED` — Shared evidence-backed prompt roles for notes, memory quote sources and tasks; on unless explicitly false (fail: open)
 - `SPEAKER_SYNC_STORE_ENABLED` — Default on; a sync-scoped speaker window refused only because the live store overlaps it is proven and cut on the sync store alone, inside the per-window cohort (fail: closed)
 - `STOREFRONT_LADDER_V1_ENABLED` — Default-off versioned unified plans presentation; exact true admits v2 only; installed-client endpoints unchanged (fail: closed)
-- `STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT` — Default 0. Stable per-uid percentage from 0 to 100. Invalid values serve zero percent. (fail: closed)
 - `STRIPE_DUNNING_GRACE_ENABLED_SERVE_UID_SHA256S` — Default empty. Comma-separated SHA256 digests of additional uids eligible for grace. (fail: closed)
 - `STT_CAP_FINALIZE_FORWARD_ENABLED` — Default on; preserve provider-specific finalize arguments through the funded STT cap proxy (fail: open)
 - `STT_CAP_OFFLINE_ENFORCEMENT` — Default on; enforce existing finite transcription allowance before sync/batch cloud spend independently of legacy live scope (fail: open)
