@@ -218,7 +218,7 @@ const activeComputeReservation = liveComputeReservation + `
           AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+		FROM sessions s WHERE c.authorized_at IS NULL AND c.gpu_first_check_token IS DISTINCT FROM c.reservation AND ` + activeComputeReservation
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -226,38 +226,34 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	// Do not burn the one-shot grant on an unavailable Firestore read.
-	// Ordinary sessions retain the single-statement path.
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	if err != nil || tag.RowsAffected() == 1 {
+	query := authorizeSQL + " AND s.journal_generation IS NULL"
+	if s.NativeDocs != nil {
+		query += " AND s.kind <> 'native_record'"
+	}
+	tag, err := s.pool.Exec(ctx, query, a.Tenant(), key, token)
+	if err != nil || tag.RowsAffected() != 0 {
 		return tag.RowsAffected() == 1, err
 	}
-	const probe = `SELECT s.journal_generation FROM session_chunks c,sessions s WHERE
-        c.authorized_at IS NULL AND s.journal_generation IS NOT NULL AND ` + activeComputeReservation
-	if open, checkErr := s.checkedGrant(ctx, a, probe, key, token); !open || checkErr != nil {
-		return false, checkErr
-	}
-	tag, err = s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NOT NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	return s.authorizeFenced(ctx, a, key, token)
 }
 
-const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
+const recheckGPUSQL = `SELECT s.journal_generation,s.kind,COALESCE(s.target_conversation_id,''),
+        c.gpu_first_check_token IS NOT DISTINCT FROM c.reservation
+        FROM session_chunks c, sessions s
         WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
 // RecheckGPU validates a previously granted reservation without granting,
-// renewing or settling it. Unpaid reservations cannot dispatch.
-func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+// renewing or settling it. A proven first native refusal revokes the grant.
+func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, beforeDispatch bool) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)
-}
-
-func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query string, key session.IdempotencyKey, token string) (bool, error) {
 	var generation *int64
-	err := s.pool.QueryRow(ctx, query, a.Tenant(), key, token).Scan(&generation)
+	var kind, target string
+	var first bool
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&generation, &kind, &target, &first)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, s.recordFundingHold(ctx, a, key, token, beforeDispatch)
 	}
 	if err != nil {
 		return false, err
@@ -265,7 +261,10 @@ func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query strin
 	if err = s.JournalOpen(ctx, a, generation); err != nil {
 		return false, err
 	}
-	return true, nil
+	if kind != "native_record" || s.NativeDocs == nil {
+		return !first, nil
+	}
+	return s.recheckNative(ctx, a, key, token, target, first, beforeDispatch)
 }
 
 const expireAuthorizedSQL = `WITH expired AS (
@@ -309,18 +308,28 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 	return tag.RowsAffected() == 1, err
 }
 
-// DeferAuthorizedGPU parks a held dispatch without charging the attempt.
-// Only GPU work has no external vendor call to reconcile after a grant.
+// DeferAuthorizedGPU parks held audio. A native grant still authorized here
+// may have dispatched, including on an older worker. Meter it in the same
+// statement that retires its token so retries and expiry cannot double count.
+// Proven first refusals already lost authorization and use Release instead.
 func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
-		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
-		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
-		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
-		a.Tenant(), key, token, after.Microseconds())
-	return tag.RowsAffected() == 1, err
+	const park = `WITH deferred AS (
+        UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+            lease_until=NULL,authorized_at=NULL,gpu_first_check_token=NULL,
+            attempts=CASE WHEN s.kind='native_record' THEN c.attempts ELSE c.attempts-1 END,
+            ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+        FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + liveComputeReservation + `
+        RETURNING c.uid,s.kind='native_record' AND NOT ` + byokChunk + ` AS meter
+    ), usage AS (
+        INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM deferred WHERE meter
+        ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+1
+    ) SELECT EXISTS (SELECT FROM deferred)`
+	var changed bool
+	err := s.pool.QueryRow(ctx, park, a.Tenant(), key, token, after.Microseconds()).Scan(&changed)
+	return changed, err
 }
 
 // FailGPU records a definitive failed GPU report. A lease timeout or an

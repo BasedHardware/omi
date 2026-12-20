@@ -88,7 +88,7 @@ func (a *Lease) fail(ctx context.Context, evidence map[string]json.RawMessage) e
 
 // Fail reports an explicit recoverable or fatal inference frame, never a transport ambiguity.
 func (a *Lease) Fail(ctx context.Context) error {
-	if err := a.RecheckGPU(ctx); err != nil {
+	if err := a.recheck(ctx, false); err != nil {
 		return err
 	}
 	return a.fail(ctx, nil)
@@ -100,7 +100,7 @@ func (a *Lease) Publish(ctx context.Context, reply gpufeed.Reply) error {
 	if json.Unmarshal(reply.Result, &r) != nil {
 		return errors.New("malformed worker result")
 	}
-	if err := a.RecheckGPU(ctx); err != nil {
+	if err := a.recheck(ctx, false); err != nil {
 		return err
 	}
 	switch r.Outcome {
@@ -128,7 +128,7 @@ func (a *Lease) Publish(ctx context.Context, reply gpufeed.Reply) error {
 	if obj.Generation <= 0 || !strings.HasPrefix(obj.URI, "gs://") || strings.ContainsAny(obj.URI, "?#") {
 		return errors.New("invalid staged generation")
 	}
-	if err = a.RecheckGPU(ctx); err != nil {
+	if err = a.recheck(ctx, false); err != nil {
 		return err
 	}
 	receipt := map[string]any{"operation": a.Operation, "object": obj, "outcome": r.Outcome, "speech_seconds": *p.Speech}

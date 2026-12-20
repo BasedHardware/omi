@@ -57,6 +57,7 @@ func openRecordFixture(t *testing.T, storedBytes func(string, rules.AssignmentRo
 	}
 	count := func(path, op string, n int) { f.ops[path+"/"+op] += n }
 	writer := batchconv.SessionWriter{Docs: db.Store, Codec: f.codec, Clock: clock.Fixed{T: start.Add(time.Hour)}, Count: count}
+	f.store.NativeDocs = db.Store
 	f.runtime = &sessionRuntime{store: f.store, privacy: f.privacy, writer: writer, nativeRecord: true,
 		gpu:     sessionGPU{queue: f.queue, store: f.store},
 		records: &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer, StoredBytes: storedBytes}}}

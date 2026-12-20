@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,8 @@ type Lease struct {
 	done         chan struct{}
 	used         atomic.Bool
 	authorized   atomic.Bool
+	checkMu      sync.Mutex
+	checked      bool
 	terminal     atomic.Bool
 	returnUnused func()
 }
@@ -79,9 +82,9 @@ type grant struct {
 	Held    map[string]string  `json:"held_reason"`
 }
 
-func (a *Lease) check(ctx context.Context, action string) error {
+func (a *Lease) check(ctx context.Context, action string, first bool) error {
 	var r grant
-	err := a.client.call(ctx, action, map[string]any{"leases": []identity{a.identity}}, &r)
+	err := a.client.callAttempt(ctx, action, map[string]any{"leases": []identity{a.identity}}, &r, first)
 	if err != nil {
 		return err
 	}
@@ -107,7 +110,7 @@ func (a *Lease) Authorize(ctx context.Context) error {
 	if !a.used.CompareAndSwap(false, true) {
 		return errors.New("grant already requested")
 	}
-	if err := a.check(ctx, "authorize"); err != nil {
+	if err := a.check(ctx, "authorize", false); err != nil {
 		a.stop()
 		return err
 	}
@@ -117,10 +120,20 @@ func (a *Lease) Authorize(ctx context.Context) error {
 
 // RecheckGPU revalidates a granted attempt without spending another grant.
 func (a *Lease) RecheckGPU(ctx context.Context) error {
+	return a.recheck(ctx, true)
+}
+
+func (a *Lease) recheck(ctx context.Context, beforeDispatch bool) error {
+	// Serialize attempts even across worker revisions. Spend first-check
+	// evidence before sending, including when a reply is lost.
+	a.checkMu.Lock()
+	defer a.checkMu.Unlock()
+	first := beforeDispatch && !a.checked
+	a.checked = true
 	if !a.authorized.Load() || a.terminal.Load() {
 		return ErrLost
 	}
-	if err := a.check(ctx, "recheck"); err != nil {
+	if err := a.check(ctx, "recheck", first); err != nil {
 		a.stop()
 		return err
 	}

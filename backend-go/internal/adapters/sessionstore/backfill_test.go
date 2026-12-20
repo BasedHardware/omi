@@ -3,11 +3,13 @@ package sessionstore
 import (
 	"crypto/sha256"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -106,20 +108,45 @@ func TestJournalClaimAndGrantRecheckGenerationZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A closed emulator client makes the journal transaction fail before any grant.
+	offline, err := docstore.Open(ctx, docstore.Config{Project: "demo-journal-offline", Emulator: os.Getenv(docstoretest.HostEnv)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = offline.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for _, lease := range leases {
 		if lease.Chunk.Key != key {
 			continue
 		}
 		err = q.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			a := sc.Admitting()
+			plans := s.Plans
+			s.Plans = &PlanReader{Docs: offline}
+			if ok, e := s.Authorize(ctx, a, key, lease.Reservation()); ok || e == nil || errors.Is(e, session.ErrDeleted) {
+				t.Errorf("unavailable journal grant %t: %v", ok, e)
+			}
+			s.Plans = plans
 			granted, grantErr := s.Authorize(ctx, a, key, lease.Reservation())
 			if grantErr != nil || !granted {
 				t.Errorf("grant %t: %v", granted, grantErr)
 			}
+			s.Plans = &PlanReader{Docs: offline}
+			if ok, e := s.Authorize(ctx, a, key, lease.Reservation()); ok || e != nil {
+				t.Errorf("grant replay %t: %v", ok, e)
+			}
+			if ok, e := s.RecheckGPU(ctx, a, key, lease.Reservation(), true); ok || e == nil || errors.Is(e, session.ErrDeleted) {
+				t.Errorf("unavailable journal recheck %t: %v", ok, e)
+			}
+			s.Plans = plans
+			if ok, e := s.RecheckGPU(ctx, a, key, lease.Reservation(), true); !ok || e != nil {
+				t.Errorf("open recheck %t: %v", ok, e)
+			}
 			if _, setErr := root.Set(ctx, map[string]any{"generation": 1, "state": "open"}); setErr != nil {
 				return setErr
 			}
-			if ok, checkErr := s.RecheckGPU(ctx, a, key, lease.Reservation()); ok || !errors.Is(checkErr, session.ErrDeleted) {
+			if ok, checkErr := s.RecheckGPU(ctx, a, key, lease.Reservation(), false); ok || !errors.Is(checkErr, session.ErrDeleted) {
 				t.Errorf("stale recheck %t: %v", ok, checkErr)
 			}
 			return nil
