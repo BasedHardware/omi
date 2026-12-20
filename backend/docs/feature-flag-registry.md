@@ -917,6 +917,7 @@ and an explicit empty literal renders as `''`.
 | `screen_task_jev_gate` | Default-on screen OCR text dedupe gate using Jev; explicit false is the kill switch; flag read failures keep it on | macos | posthog | open | — | — | — | expected (enable) | keep | keep | — | auditfix |
 | `task_presence_identity_key` | Default off; true restores Home's task-badge re-read on every list read (object identities and loading flags as the invalidation key) instead of only when a row's badge inputs change or the 5-minute revalidation is due | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `wal_sqlite_store_off` | True keeps the iOS and Android recording index in wals.json and the pendant custody checkpoints in their JSON files; false or absent keeps them in wal_index.sqlite; unreadable uses the last resolved value | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
+| `wal_worker_mutations_off` | True restores legacy recording retention and account purge. False or absent runs file reference counts and bounded unlinks on the SQLite worker. | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Mobile |
 
 ### config_switch
 

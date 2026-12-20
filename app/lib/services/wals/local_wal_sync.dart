@@ -45,6 +45,7 @@ import 'wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/hot_path.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:disk_space_2/disk_space_2.dart';
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
@@ -116,6 +117,7 @@ part 'wal_job_reconciliation.dart';
 part 'wal_index_persistence.dart';
 part 'device_chunk_persistence.dart';
 part 'wal_account_purge.dart';
+part 'wal_cleanup.dart';
 part 'wal_discard.dart';
 part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
@@ -736,6 +738,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   final Future<Object?> Function()? _retentionPayloadOverride;
   final bool Function()? _playbackCopyEnabledOverride;
   final bool Function()? _retentionV2OffOverride;
+  final bool Function()? _workerMutationsOff;
   final Future<bool?> Function()? _existingRetentionOff;
   final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
   final Future<void> Function(String path, List<int> bytes)? _playbackCopyWriteOverride;
@@ -931,6 +934,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Future<Object?> Function()? retentionPayload,
     bool Function()? playbackCopyEnabled,
     bool Function()? retentionV2Off,
+    bool Function()? workerMutationsOff,
     Future<bool?> Function()? existingRetentionOff,
     Future<String?> Function(String? filePath)? playbackCopyPath,
     Future<void> Function(String path, List<int> bytes)? playbackCopyWrite,
@@ -967,6 +971,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _retentionPayloadOverride = retentionPayload,
         _playbackCopyEnabledOverride = playbackCopyEnabled,
         _retentionV2OffOverride = retentionV2Off,
+        _workerMutationsOff = workerMutationsOff,
         _existingRetentionOff = existingRetentionOff,
         _playbackCopyPathOverride = playbackCopyPath,
         _playbackCopyWriteOverride = playbackCopyWrite,
@@ -2759,12 +2764,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final sizes = HashMap<Wal, int>.identity();
     if (estimatedKept > policy.capBytes * 0.8 || lowDisk) {
       // Use real sizes for recent and speech-protected audio when approaching a storage limit.
-      for (var i = 0; i < keptByAge.length; i++) {
-        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-        final wal = keptByAge[i];
-        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+      if (_workerCleanup && _walFileLengthOverride == null) {
+        sizes.addAll(await _probeCopies(keptByAge, generation));
         if (!_isCurrent(generation)) return 0;
-        if (length != null) sizes[wal] = length;
+      } else {
+        for (var i = 0; i < keptByAge.length; i++) {
+          if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+          final wal = keptByAge[i];
+          final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+          if (!_isCurrent(generation)) return 0;
+          if (length != null) sizes[wal] = length;
+        }
       }
     }
     int sizeOf(Wal wal) => sizes[wal] ?? LocalAudioRetention.estimatedBytes(wal);
@@ -2828,6 +2838,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    if (_workerCleanup) {
+      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
+      if (removed.isEmpty) return (removed: 0, bytes: 0);
+      if (onRemoved != null) removed.forEach(onRemoved);
+      final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
+      if (_isCurrent(generation)) {
+        await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+      }
+      return (removed: removed.length, bytes: bytes);
+    }
     final names = doomed.map(nameOf).toSet();
     final gone = HashSet<Wal>.identity();
     var bytes = 0;
@@ -2966,40 +2987,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return (removed: gone.length, bytes: bytes);
   }
 
-  /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
-  /// under every policy, including "Always" and the legacy sweep: a policy change never strands one.
-  Future<int> _prunePlaybackCopies() async {
-    final generation = _sessionGeneration;
-    final copies = [..._retiredWals, ..._foreignWals, ..._wals]
-        .where(
-          (wal) => wal.playbackCopy && !_playbackLeases.containsKey(wal.id) && !identical(wal, _playbackCopyWal),
-        )
-        .toList();
-    if (copies.isEmpty) return 0;
-    final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - LocalAudioRetention.defaultDays * Duration.secondsPerDay;
-    final doomed = <Wal>[];
-    for (var i = 0; i < copies.length; i++) {
-      if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-      final wal = copies[i];
-      if (wal.timerStart + wal.seconds <= cutoff) {
-        doomed.add(wal);
-        continue;
-      }
-      final path = await (_playbackCopyPathOverride ?? Wal.getFilePath)(
-        wal.filePath,
-      );
-      if (!_isCurrent(generation)) return 0;
-      if (path == null || !await File(path).exists()) doomed.add(wal);
-    }
-    if (doomed.isEmpty) return 0;
-    final result = await _deleteRetainedBatch(
-      doomed,
-      generation,
-      stillDeletable: (wal) => wal.playbackCopy && !_playbackLeases.containsKey(wal.id),
-    );
-    return result.removed;
-  }
-
   /// Kill switch for the 7-day policy: only an explicit `true` restores the 30-day sweep.
   bool get _retentionV2Off {
     final override = _retentionV2OffOverride;
@@ -3094,6 +3081,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;
     final sqlite = WalFileManager.sqliteIndexActive;
+    final worker = _workerCleanup;
     final selection = sqlite
         ? await WalFileManager.retainedCopies(now - LocalAudioRetention.defaultDays * Duration.secondsPerDay)
         : null;
@@ -3152,56 +3140,45 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (var start = 0; start < candidates.length; start += orphanReclaimBatchSize) {
         if (start != 0) await Future<void>.delayed(const Duration(milliseconds: 16));
         if (!allowed() || !await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff)) break;
+        final batch = candidates.skip(start).take(orphanReclaimBatchSize).toList();
+        void acknowledge(int i) {
+          final (wal, original) = batch[i];
+          wal.markAudioReclaimed();
+          revision = _retentionRevision;
+          if (original != null) {
+            originals[removed] = original;
+            cold[removed] = {...original, 'file_path': null, 'audio_reclaimed': true};
+          }
+          removed++;
+        }
+
+        String fullPath(Wal wal) => '$documents/${_walBasename(wal.filePath!)}';
         void unlink() {
-          for (final (wal, original) in candidates.skip(start).take(orphanReclaimBatchSize)) {
+          for (final (i, (wal, _)) in batch.indexed) {
             if (!allowed() || revision != _retentionRevision) return;
-            if (!eligible(wal)) continue;
-            final name = _walBasename(wal.filePath!);
-            final file = File('$documents/$name');
-            try {
-              // A managed file with a live receipt still belongs to replay.
-              // Once retired, the durable index alone owns its confirmed copy.
-              if (LiveWalReceipt.managedId(name) != wal.liveFileWriteId) continue;
-              if (wal.liveFileWriteId != null) {
-                final receipt = '${LiveWalReceipt.directory(file.parent).path}/$name.json';
-                // omi-perf-allow: sync-file-io -- Direct receipt lookup only, no traversal or await before unlink.
-                if (FileSystemEntity.typeSync(receipt, followLinks: false) != FileSystemEntityType.notFound) continue;
-              }
-              // omi-perf-allow: sync-file-io -- No await between lease check and unlink, at most 25 copies per turn.
-              final type = FileSystemEntity.typeSync(file.path, followLinks: false);
-              if (type == FileSystemEntityType.file) {
-                if (name.startsWith('audio_omibatch')) {
-                  final sidecar = File(nativeBatchGeolocationSidecarPath(file.path));
-                  // omi-perf-allow: sync-file-io -- Direct geolocation companion, never traverse links.
-                  final sidecarType = FileSystemEntity.typeSync(sidecar.path, followLinks: false);
-                  if (sidecarType == FileSystemEntityType.file) {
-                    // omi-perf-allow: sync-file-io -- Delete location first so it cannot outlive the recording.
-                    sidecar.deleteSync();
-                  } else if (sidecarType != FileSystemEntityType.notFound) {
-                    continue;
-                  }
-                }
-                // omi-perf-allow: sync-file-io -- One confirmed recording, under the same playback and export fence.
-                file.deleteSync();
-              } else if (type != FileSystemEntityType.notFound) {
-                continue;
-              }
-            } on FileSystemException {
-              continue;
-            }
-            // An interrupted prior pass can leave only the path to clear.
-            wal.markAudioReclaimed();
-            revision = _retentionRevision;
-            if (original != null) {
-              originals[removed] = original;
-              cold[removed] = {...original, 'file_path': null, 'audio_reclaimed': true};
-            }
-            removed++;
+            if (eligible(wal) && reclaimConfirmedCopy(fullPath(wal), wal.liveFileWriteId)) acknowledge(i);
           }
         }
 
         if (selection == null) {
           unlink();
+        } else if (worker) {
+          if (!allowed() || revision != _retentionRevision) break;
+          final indexes = [
+            for (final (i, (wal, _)) in batch.indexed)
+              if (eligible(wal) && !_liveWalWrites.contains(wal.fileBasename)) i
+          ];
+          final requests = <List<Object?>>[
+            for (final i in indexes) [fullPath(batch[i].$1), batch[i].$1.filePath, batch[i].$1.liveFileWriteId],
+          ];
+          final result = await WalFileManager.cleanupBatch(selection.generation, requests, {}, reclaim: true);
+          if (result == null || !_isCurrent(generation)) break;
+          final changed = revision != _retentionRevision;
+          for (final i in result.removed) {
+            final wal = batch[indexes[i]].$1;
+            if (wal.filePath == requests[i][1] && wal.liveFileWriteId == requests[i][2]) acknowledge(indexes[i]);
+          }
+          if (changed) break;
         } else if (!await WalFileManager.withRetentionFence(selection.generation, unlink)) {
           break;
         }
