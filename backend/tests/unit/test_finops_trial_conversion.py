@@ -692,11 +692,9 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     )
     assert 'AS prepaid_basis_monthly_software_profit_usd_7d' in ddl
     assert 'AS prepaid_basis_gross_margin_pct_7d' in ddl
-    # The headline switches only on rows whose new-basis 7-day figures exist.
-    assert (
-        "IF(CURRENT_DATE() >= DATE '2026-12-19' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
-    )
-    # The 2026-11-28.1 headline columns are unchanged.
+    # Only rows whose new-basis 7-day figures exist have a headline; the rest are NULL, never the old basis.
+    assert "IF(CURRENT_DATE() >= DATE '2026-12-19' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', NULL)" in ddl
+    # The 2026-11-28.1 profit columns stay in the view as data.
     assert 'AS monthly_software_profit_usd_7d' in ddl
     # The cohort delta applies to the published credit and never drives it below zero.
     assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl
