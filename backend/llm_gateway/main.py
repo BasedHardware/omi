@@ -91,6 +91,7 @@ async def request_correlation(
             NOTES_V2_ROUTE,
             '/v1/messages',
             '/v1/embeddings',
+            '/v1/systemone',
         }
     ):
         return JSONResponse(status_code=400, content={'detail': 'unmetered pilot route'})

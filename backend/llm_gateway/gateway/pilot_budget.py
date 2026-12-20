@@ -9,6 +9,7 @@ from config.selfheal_pilot import PILOT_ID_HEADER
 from llm_gateway.gateway.accounting import AccountingContext, AttemptTrace, rate_card_for, selfheal_pilot_fields
 from llm_gateway.gateway.accounting_sink import accounting_enabled
 from llm_gateway.gateway.errors import GatewayInvalidRequestError
+from llm_gateway.gateway.validator import MAX_SYSTEMONE_QUESTIONS, MAX_SYSTEMONE_STATE_CHARS
 from utils.executors import db_executor, run_blocking
 from utils.selfheal_pilot_accounting import hold_gateway_attempt
 
@@ -21,7 +22,7 @@ def pilot_fields(request: Any, caller: Any) -> dict[str, str]:
 
 
 def dispatch_bound(provider: str, model: str, payload: Mapping[str, Any]) -> int:
-    """Apply the gateway's UTF-8 text bound and the most expensive applicable rate."""
+    """Bound priced text, embedding, and typed SystemOne requests before dispatch."""
     card = rate_card_for(provider, model)
     if card is None or payload.get('service_tier') not in (None, 'auto', 'default', 'flex'):
         raise GatewayInvalidRequestError('unpriced pilot request')
@@ -30,6 +31,21 @@ def dispatch_bound(provider: str, model: str, payload: Mapping[str, Any]) -> int
         if not isinstance(inputs, list) or not inputs or not all(isinstance(item, str) for item in inputs):
             raise GatewayInvalidRequestError('pilot requires text embeddings')
         framing = 4096 * len(inputs)
+        output = 0
+    elif 'state' in payload or 'questions' in payload:
+        state = payload.get('state')
+        questions = payload.get('questions')
+        if (
+            set(payload) != {'state', 'questions'}
+            or not isinstance(state, str)
+            or not state.strip()
+            or len(state) > MAX_SYSTEMONE_STATE_CHARS
+            or not isinstance(questions, Mapping)
+            or not questions
+            or len(questions) > MAX_SYSTEMONE_QUESTIONS
+        ):
+            raise GatewayInvalidRequestError('pilot requires bounded SystemOne input')
+        framing = 4096
         output = 0
     else:
         messages = payload.get('messages')
@@ -51,7 +67,14 @@ def dispatch_bound(provider: str, model: str, payload: Mapping[str, Any]) -> int
         output = payload.get('max_completion_tokens', payload.get('max_tokens'))
         if type(output) is not int or output <= 0:
             raise GatewayInvalidRequestError('pilot output limit missing')
-    inputs_bound = len(json.dumps(dict(payload), ensure_ascii=False).encode('utf-8')) + framing
+    try:
+        inputs_bound = len(json.dumps(dict(payload), ensure_ascii=False).encode('utf-8')) + framing
+    except (TypeError, ValueError) as exc:
+        raise GatewayInvalidRequestError('pilot request is not bounded JSON') from exc
+    if ('state' in payload or 'questions' in payload) and any(
+        card.effective_rates(size).output_micro_usd_per_million != 0 for size in (0, inputs_bound)
+    ):
+        raise GatewayInvalidRequestError('unbounded pilot SystemOne output')
     bounds = []
     for rates in (card.effective_rates(0), card.effective_rates(inputs_bound)):
         rate = max(

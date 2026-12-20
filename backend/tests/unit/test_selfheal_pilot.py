@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
+import pytest
+
 from services import conversation_selfheal, selfheal_pilot
 from utils.selfheal_pilot_accounting import reservation_exceeded, reservation_remaining_usd
 
@@ -290,6 +292,32 @@ def _pilot_ledger(monkeypatch):
     return client, state, data
 
 
+@pytest.mark.parametrize(
+    ('status', 'reserved_usd'),
+    [('halted', 0.04), ('prepared', 0.0)],
+    ids=['halted-meter', 'exhausted-global-reservation'],
+)
+def test_gateway_attempt_hold_rejects_halt_or_exhausted_reservation(monkeypatch, status, reserved_usd):
+    from utils.selfheal_pilot_accounting import hold_gateway_attempt
+
+    client, state, row = _pilot_ledger(monkeypatch)
+    state['status'] = status
+    state['reserved_usd'] = reserved_usd
+
+    with pytest.raises(RuntimeError, match='pilot gateway attempt denied'):
+        hold_gateway_attempt(
+            selfheal_pilot.PILOT_ID,
+            'u',
+            'c',
+            'jev_conversation_relevance',
+            'attempt-1',
+            1_000,
+            firestore_client=client,
+        )
+
+    assert row.get('pending_gateway', {}) == {}
+
+
 def test_incomplete_spend_meter_never_reserves(monkeypatch):
     client, state, row = _pilot_ledger(monkeypatch)
     row['status'] = 'selected'
@@ -334,7 +362,7 @@ def test_terminal_row_retains_hold_and_books_late_gateway_attempt_once(monkeypat
     from utils.selfheal_pilot_accounting import hold_gateway_attempt
 
     client, state, row = _pilot_ledger(monkeypatch)
-    args = (selfheal_pilot.PILOT_ID, 'u', 'c', 'conv_structure')
+    args = (selfheal_pilot.PILOT_ID, 'u', 'c', 'jev_conversation_relevance')
     hold_gateway_attempt(*args, 'attempt', 8000, firestore_client=client)
     with pytest.raises(RuntimeError, match='denied'):
         hold_gateway_attempt(*args, 'retry', 3000, firestore_client=client)
@@ -351,7 +379,7 @@ def test_terminal_row_retains_hold_and_books_late_gateway_attempt_once(monkeypat
         selfheal_pilot_conversation_id='c',
         user_uid='u',
         attempt_id='attempt',
-        feature='conv_structure',
+        feature='jev_conversation_relevance',
         estimated_cost_micro_usd=7000,
         cost_status='estimated',
     )
@@ -359,6 +387,6 @@ def test_terminal_row_retains_hold_and_books_late_gateway_attempt_once(monkeypat
     record_selfheal_pilot_cost(client, event)
     assert state['reserved_usd'] == pytest.approx(0)
     assert state['spent_usd'] == 0.007
-    assert row['cost_usd_by_type']['notes'] == 0.007
+    assert row['cost_usd_by_type']['downstream'] == 0.007
     assert row['pending_gateway'] == {}
     assert row['status'] == 'healed'

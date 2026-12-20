@@ -367,6 +367,7 @@ async def execute_systemone(
             attempt_trace=attempt_trace,
         )
         return dict(response.response)
+    await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, request)
     try:
         # The provider timeout bounds per-phase httpx inactivity, not total
         # elapsed time: a trickled response body can hold the lane's worker
