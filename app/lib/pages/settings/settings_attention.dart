@@ -13,6 +13,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/recording_blocks.dart' show failedRecordings;
@@ -69,30 +70,35 @@ class SettingsAttentionBuilder extends StatelessWidget {
             if (needsRetryInActivity(c)) c.id,
         ].join(','));
     FailedRecordings failedOnPhone(SyncProvider? p) =>
-        p == null ? FailedRecordings.none : failedRecordings(p.derivedWals, pending.owner);
+        p == null ? FailedRecordings.none : failedRecordings(p.derivedWals, pending.session?.ownerUid);
     context.select<SyncProvider?, FailedRecordings>(failedOnPhone);
     final sync = Provider.of<SyncProvider?>(context, listen: false);
     final onlyOnPhone = context
         .select<LocalRecordingsProvider?, bool>((provider) => provider?.recordings.any((r) => !r.isBusy) == true);
     final firmware = context.select<DeviceProvider?, bool>((d) => d?.havingNewFirmware == true);
-    return ListenableBuilder(
-      listenable: Listenable.merge([pending, pending.failedConversationsSeen, update]),
-      builder: (context, _) {
-        // Recordings are read here too: an account switch resets the store without a sync change.
-        // A failure Activity lists under its attention row, or not at all once dismissed, does not
-        // keep the dot lit.
-        final hidden = failedIds.isEmpty ? const <String>{} : pending.attentionConversationIds;
-        final failedUnseen = pending.hasUnseenFailedRecording(failedOnPhone(sync)) ||
-            (failedIds.isNotEmpty &&
-                pending.hasUnseenFailedConversation(failedIds.split(',').where((id) => !hidden.contains(id))));
-        final attention = settingsAttention(
-          failedUnseen: failedUnseen,
-          onlyOnPhone: onlyOnPhone,
-          appUpdate: update.available,
-          firmwareUpdate: firmware,
+    Widget attentionNow() => ListenableBuilder(
+          listenable: Listenable.merge([pending, pending.failedConversationsSeen, update]),
+          builder: (context, _) {
+            // Recordings are read here too: a session change resets the store without a sync change.
+            // A failure Activity lists under its attention row, or not at all once dismissed, does not
+            // keep the dot lit.
+            final hidden = failedIds.isEmpty ? const <String>{} : pending.attentionConversationIds;
+            final failedUnseen = pending.hasUnseenFailedRecording(failedOnPhone(sync)) ||
+                (failedIds.isNotEmpty &&
+                    pending.hasUnseenFailedConversation(failedIds.split(',').where((id) => !hidden.contains(id))));
+            final attention = settingsAttention(
+              failedUnseen: failedUnseen,
+              onlyOnPhone: onlyOnPhone,
+              appUpdate: update.available,
+              firmwareUpdate: firmware,
+            );
+            return builder(context, attention, (failedUnseen: failedUnseen, onlyOnPhone: onlyOnPhone));
+          },
         );
-        return builder(context, attention, (failedUnseen: failedUnseen, onlyOnPhone: onlyOnPhone));
-      },
+    // The cached uid can be written after the session change that reset the store.
+    return StreamBuilder<void>(
+      stream: SharedPreferencesUtil().accountBtDeviceChanges,
+      builder: (context, _) => attentionNow(),
     );
   }
 }

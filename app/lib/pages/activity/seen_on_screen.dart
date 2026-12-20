@@ -4,7 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Calls [onSeen] once at least half of [child] is drawn inside its scroll view, on a page nothing
-/// covers. While [onSeen] is null it watches nothing.
+/// covers, and again after a scroll until the owner passes null. While it is null nothing is watched.
 class SeenOnScreen extends StatefulWidget {
   const SeenOnScreen({super.key, required this.onSeen, required this.child});
 
@@ -71,9 +71,7 @@ class _SeenOnScreenState extends State<SeenOnScreen> {
     _checkQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkQueued = false;
-      if (!mounted || !_watching || !_onScreen()) return;
-      _unwatch();
-      widget.onSeen?.call();
+      if (mounted && _watching && _onScreen()) widget.onSeen?.call();
     });
   }
 

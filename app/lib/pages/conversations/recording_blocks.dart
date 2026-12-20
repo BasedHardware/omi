@@ -188,10 +188,10 @@ String _failedFileId(Wal w) {
   return id;
 }
 
-/// The failed recordings [uid] can retry: what the Settings dot points to and Activity log marks
+/// The failed recordings [uid], the live session's owner, can retry: what the Settings dot points to and Activity log marks
 /// seen. Reads only the failures, and only after a recording changed.
-FailedRecordings failedRecordings(WalDerivedViews views, String uid) {
-  if (uid.isEmpty) return FailedRecordings.none;
+FailedRecordings failedRecordings(WalDerivedViews views, String? uid) {
+  if (uid == null) return FailedRecordings.none;
   final last = _failedRecordings[views];
   final sameOwner = last != null && last.$2.owner == uid;
   if (sameOwner && last.$1 == views.recordingRevision) return last.$2;

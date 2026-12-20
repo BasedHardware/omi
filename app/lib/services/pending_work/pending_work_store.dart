@@ -6,6 +6,8 @@ import 'package:omi/backend/http/api/pending_work.dart' as api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/pending_work.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 
 /// The failed recordings on this phone that [owner] can retry. The same instance comes back until
 /// the list changes, so what was read from it can be kept.
@@ -155,12 +157,6 @@ class PendingWorkStore extends ChangeNotifier {
   final Map<String, String?> _acceptedOperations = {};
   final Set<String> _retrying = {};
   int _session = 0;
-
-  /// The signed-in account, empty when signed out.
-  String get owner => _currentUid();
-
-  /// Changes on every sign-out or account switch, also back to the same account.
-  int get session => _session;
   int _attentionRevision = 0;
 
   /// Lights the Activity row next to new recaps. Server read state, so the phone and the Mac agree.
@@ -190,12 +186,13 @@ class PendingWorkStore extends ChangeNotifier {
   static const _maxSeenRecordings = 500;
   static const _seenRecordingsKey = 'seenFailedRecordings';
 
-  Set<String> get _seenRecordings {
-    final owner = _currentUid();
+  /// Whose failed recordings may show and be marked seen: the cached uid alone outlives a sign-out.
+  AuthSessionSnapshot? get session => AuthService.instance.cachedAccountSession;
+
+  Set<String> _seenRecordings(String owner) {
     if (owner != _seenRecordingsOwner) {
       _seenRecordingsOwner = owner;
-      _seenRecordingsSet =
-          owner.isEmpty ? {} : {...SharedPreferencesUtil().getStringList('$_seenRecordingsKey.$owner')};
+      _seenRecordingsSet = {...SharedPreferencesUtil().getStringList('$_seenRecordingsKey.$owner')};
     }
     return _seenRecordingsSet;
   }
@@ -208,8 +205,8 @@ class PendingWorkStore extends ChangeNotifier {
   static int recordingIdsCheckedForTesting = 0;
 
   bool hasUnseenFailedRecording(FailedRecordings failed) {
-    if (failed.ids.isEmpty || failed.owner.isEmpty || failed.owner != owner) return false;
-    final seen = _seenRecordings;
+    if (failed.ids.isEmpty || session?.ownerUid != failed.owner) return false;
+    final seen = _seenRecordings(failed.owner);
     final last = _unseenRecordings;
     if (last != null && identical(last.$1, failed) && identical(last.$2, seen)) return last.$3;
     final unseen = failed.ids.any((id) {
@@ -223,9 +220,10 @@ class PendingWorkStore extends ChangeNotifier {
   /// [listed] is every failed recording Activity shows now: all of them are kept, and older ids
   /// only up to the cap, so a long list cannot light the dot again after a relaunch. Shown in an
   /// earlier [session], or to another account, it is dropped.
-  void markFailedRecordingsSeen(FailedRecordings listed, {required int session}) {
-    if (session != _session || !hasUnseenFailedRecording(listed)) return;
-    final older = _seenRecordings.difference(listed.ids.toSet()).toList();
+  void markFailedRecordingsSeen(FailedRecordings listed, {required AuthSessionSnapshot? session}) {
+    if (session == null || session.generation != this.session?.generation) return;
+    if (!hasUnseenFailedRecording(listed)) return;
+    final older = _seenRecordings(listed.owner).difference(listed.ids.toSet()).toList();
     final dropped = older.length - _maxSeenRecordings;
     _seenRecordingsSet = {...older.skip(dropped > 0 ? dropped : 0), ...listed.ids};
     SharedPreferencesUtil().saveStringList('$_seenRecordingsKey.${listed.owner}', _seenRecordingsSet.toList());

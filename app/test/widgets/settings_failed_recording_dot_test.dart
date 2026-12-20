@@ -20,6 +20,8 @@ import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/settings/settings_attention.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
@@ -45,6 +47,25 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Auth implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? currentUser;
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+  @override
+  Future<void> signOut() async => currentUser = null;
+}
+
+final _auth = _Auth();
+
+/// What AuthenticationProvider does with a Firebase auth event: the real session change, which resets
+/// [PendingWorkStore.instance], then the cached uid, which a null user leaves alone.
+void _authEvent(String? uid, {bool anonymous = false, bool hydrate = true}) {
+  _auth.currentUser = uid == null ? null : AuthUserSnapshot(uid: uid, isAnonymous: anonymous);
+  AuthService.instance.handleAuthUserChanged(uid);
+  if (uid != null && hydrate) SharedPreferencesUtil().uid = uid;
 }
 
 int _start = 1766000000;
@@ -77,7 +98,7 @@ Wal _wal({
     );
 
 /// [above] server rows sit over the recordings row in Activity log, which pushes it off screen.
-PendingWorkStore _store({int above = 0, Future<void>? loaded}) => PendingWorkStore(
+PendingWorkStore _store({int above = 0, Future<void>? loaded}) => PendingWorkStore.instance = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async {
         await loaded;
@@ -96,11 +117,16 @@ PendingWorkStore _store({int above = 0, Future<void>? loaded}) => PendingWorkSto
     );
 
 void main() {
-  setUpAll(() => Env.init(HomeFixtureEnv()));
+  setUpAll(() {
+    Env.init(HomeFixtureEnv());
+    AuthService.installLocalHarnessTokenGateway(_auth);
+  });
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
     await SharedPreferencesUtil.init();
     AppUpdateNotice.instance.clear();
+    _auth.currentUser = const AuthUserSnapshot(uid: 'owner-a');
+    AuthService.instance.markAuthenticatedUser('owner-a');
   });
   tearDown(AppUpdateNotice.instance.clear);
 
@@ -255,14 +281,12 @@ void main() {
     await inspect(tester);
     expectLit(tester, lit: false);
 
-    SharedPreferencesUtil().uid = 'owner-b';
-    store.reset();
+    _authEvent('owner-b');
     sync.tick();
     await tester.pump();
     expectLit(tester, lit: true);
 
-    SharedPreferencesUtil().uid = 'owner-a';
-    store.reset();
+    _authEvent('owner-a');
     sync.tick();
     await tester.pump();
     expectLit(tester, lit: false);
@@ -270,45 +294,139 @@ void main() {
 
   List<String>? saved(String uid) => SharedPreferencesUtil().getStringList('seenFailedRecordings.$uid');
 
-  testWidgets('another account or signing out drops the dot at once, with no sync tick', (tester) async {
-    for (final next in ['owner-b', '']) {
-      SharedPreferencesUtil().uid = 'owner-a';
-      final store = _store();
-      await tester.pumpWidget(const SizedBox());
-      await pump(tester, _Sync([_wal()]), store);
-      expectLit(tester, lit: true);
-      SharedPreferencesUtil().uid = next;
-      store.reset();
-      await tester.pump();
-      expectLit(tester, lit: false, reason: 'now "$next"');
+  final row = find.byKey(const Key('activity_attention_recordings'), skipOffstage: false);
+
+  testWidgets('only a live session of the cached account lights the dot, with no sync tick', (tester) async {
+    final dark = <String, void Function()>{
+      'signed out, the cached uid stays': () => _authEvent(null),
+      'sign-out sent, Firebase still answers': () => AuthService.instance.handleAuthUserChanged(null),
+      'signed out and cleared': () {
+        _authEvent(null);
+        SharedPreferencesUtil().uid = '';
+      },
+      'another account': () => _authEvent('owner-b'),
+      'another account, the cached uid not written yet': () => _authEvent('owner-b', hydrate: false),
+      'anonymous': () => _authEvent('anon', anonymous: true),
+      'anonymous with the cached uid': () {
+        _authEvent(null);
+        _authEvent('owner-a', anonymous: true);
+      },
+      'expired, the uid written back': () {
+        unawaited(AuthService.instance.expireSession(
+          const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken),
+        ));
+        SharedPreferencesUtil().uid = 'owner-a';
+        _auth.currentUser = const AuthUserSnapshot(uid: 'owner-a');
+      },
+    };
+    await pump(tester, _Sync([_wal()]), _store());
+    for (final MapEntry(key: name, value: leave) in dark.entries) {
+      expectLit(tester, lit: true, reason: 'before: $name');
+      leave();
+      await tester.pumpAndSettle();
+      expectLit(tester, lit: false, reason: name);
+      _authEvent(null);
+      _authEvent('owner-a');
+      AuthService.instance.markAuthenticatedUser('owner-a');
+      await tester.pumpAndSettle();
     }
+    expectLit(tester, lit: true, reason: 'signed in again');
+  });
+
+  testWidgets('the dot comes back when the cached uid is written after the session, with no sync tick', (tester) async {
+    await pump(tester, _Sync([_wal(owner: 'owner-b')]), _store());
+    expectLit(tester, lit: false);
+    _authEvent('owner-b', hydrate: false);
+    await tester.pump();
+    expectLit(tester, lit: false);
+    SharedPreferencesUtil().uid = 'owner-b';
+    await tester.pump();
+    await tester.pump();
+    expectLit(tester, lit: true);
   });
 
   testWidgets('signed out, a file without an owner is nobody\'s failure', (tester) async {
-    SharedPreferencesUtil().uid = '';
+    _authEvent(null);
     await pump(tester, _Sync([_wal(owner: null), _wal(owner: 'legacy')]), _store());
     expectLit(tester, lit: false);
   });
 
-  testWidgets('an account switch between the frame and the acknowledgment writes to neither account', (tester) async {
-    final loaded = Completer<void>();
-    final store = _store(loaded: loaded.future);
-    final sync = _Sync([_wal(), _wal(owner: null)]);
-    await pump(tester, sync, store);
-    await tester.tap(find.byType(SettingsGearButton));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(saved('owner-a'), isEmpty, reason: 'still loading');
-    // Runs in the frame that first draws the row, ahead of the acknowledgment that frame queues.
-    loaded.complete();
-    await tester.idle();
-    WidgetsBinding.instance.addPostFrameCallback((_) => SharedPreferencesUtil().uid = 'owner-b');
-    await tester.pump();
-    expect(find.byKey(const Key('activity_attention_recordings')), findsOneWidget);
-    expect(saved('owner-a'), isEmpty);
-    expect(saved('owner-b'), isEmpty);
-    await tester.pumpAndSettle();
-    expect(saved('owner-b'), isEmpty);
+  testWidgets('Activity log left open by a sign-out marks nothing seen until the owner is back', (tester) async {
+    for (final back in <Future<void> Function()>[
+      () async => _authEvent('owner-a'),
+      () async {
+        _authEvent('owner-a', hydrate: false);
+        await tester.pumpAndSettle();
+      },
+      () async {
+        SharedPreferencesUtil().uid = '';
+        _authEvent('owner-a', hydrate: false);
+        await tester.pumpAndSettle();
+        expect(saved('owner-a'), isEmpty, reason: 'the cached uid is not written yet');
+        SharedPreferencesUtil().uid = 'owner-a';
+      },
+    ]) {
+      await SharedPreferencesUtil().remove('seenFailedRecordings.owner-a');
+      await tester.pumpWidget(const SizedBox());
+      final store = _store(above: 25);
+      await pump(tester, _Sync([_wal(), _wal(owner: null)]), store);
+      await tester.tap(find.byType(SettingsGearButton));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row).dy, greaterThan(600));
+
+      // The reset clears the server rows: the recording moves up into view of a signed-out reader.
+      _authEvent(null);
+      await tester.pumpAndSettle();
+      expect(store.attention, isEmpty);
+      expect(tester.getBottomLeft(row).dy, lessThan(600));
+      await tester.drag(find.byType(ListView), const Offset(0, -50));
+      await tester.pumpAndSettle();
+      expect(saved('owner-a'), isEmpty);
+
+      await back();
+      await tester.pumpAndSettle();
+      expect(saved('owner-a'), hasLength(2), reason: 'the owner sees the row');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expectLit(tester, lit: false);
+    }
+  });
+
+  testWidgets('a session change between the frame and the acknowledgment drops it', (tester) async {
+    for (final (name, change, seenAfter) in <(String, void Function(), int)>[
+      ('cached uid replaced', () => SharedPreferencesUtil().uid = 'owner-b', 0),
+      ('signed out', () => _authEvent(null), 0),
+      ('another account', () => _authEvent('owner-b'), 0),
+      ('Firebase signed out, no event yet', () => _auth.currentUser = null, 0),
+      (
+        'signed out and in again',
+        () {
+          _authEvent(null);
+          _authEvent('owner-a');
+        },
+        1
+      ),
+    ]) {
+      _authEvent(null);
+      _authEvent('owner-a');
+      final loaded = Completer<void>();
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, _Sync([_wal()]), _store(loaded: loaded.future));
+      await tester.tap(find.byType(SettingsGearButton));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(saved('owner-a'), isEmpty, reason: 'still loading');
+      // Runs in the frame that first draws the row, ahead of the acknowledgment that frame queues.
+      loaded.complete();
+      await tester.idle();
+      WidgetsBinding.instance.addPostFrameCallback((_) => change());
+      await tester.pump();
+      expect(row, findsOneWidget);
+      expect([...?saved('owner-a'), ...?saved('owner-b')], isEmpty, reason: name);
+      await tester.pumpAndSettle();
+      expect(saved('owner-a'), hasLength(seenAfter), reason: name);
+      expect(saved('owner-b'), isEmpty, reason: name);
+    }
   });
 
   testWidgets('a second file of the same device and second is its own failure, also after a relaunch', (tester) async {
@@ -339,8 +457,6 @@ void main() {
       expect(saved('owner-a'), everyElement(isNot(anyOf(contains('audio'), contains('1767000000')))));
     }
   });
-
-  final row = find.byKey(const Key('activity_attention_recordings'), skipOffstage: false);
 
   testWidgets('a recording below the fold stays unseen until it is scrolled into view', (tester) async {
     await pump(tester, _Sync([_wal()]), _store(above: 25));
@@ -449,13 +565,15 @@ void main() {
     final store = _store();
     const shown = FailedRecordings('owner-a', ['a']);
     final session = store.session;
-    store.reset();
+    _authEvent(null);
+    store.markFailedRecordingsSeen(shown, session: session);
+    _authEvent('owner-a');
     store.markFailedRecordingsSeen(shown, session: session);
     expect(store.hasUnseenFailedRecording(shown), isTrue, reason: 'signed out and in again since');
-    SharedPreferencesUtil().uid = 'owner-b';
+    _authEvent('owner-b');
     store.markFailedRecordingsSeen(shown, session: store.session);
     expect([...?saved('owner-a'), ...?saved('owner-b')], isEmpty);
-    SharedPreferencesUtil().uid = 'owner-a';
+    _authEvent('owner-a');
     store.markFailedRecordingsSeen(shown, session: store.session);
     expect(saved('owner-a'), ['a']);
   });
