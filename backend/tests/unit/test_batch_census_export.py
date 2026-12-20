@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +40,15 @@ class FakeSnapshot:
 
     def to_dict(self):
         return dict(self._values)
+
+
+class FakeAggregationResults(list):
+    def __init__(self, rows, explain_metrics):
+        super().__init__(rows)
+        self._explain_metrics = explain_metrics
+
+    def get_explain_metrics(self):
+        return self._explain_metrics
 
 
 class FakeQuery:
@@ -83,13 +93,22 @@ class FakeQuery:
         query = self
 
         class _Aggregation:
-            def get(self, transaction=None, retry='default', timeout=None):
+            def get(self, transaction=None, retry='default', timeout=None, explain_options=None):
                 call = ('count', query.name, query.scope, query.filters, timeout)
                 if transaction is not None:
                     call += (transaction, retry)
                 elif retry != 'default':
                     call += (retry,)
+                if explain_options is not None:
+                    call += (explain_options,)
                 query.store.calls.append(call)
+
+                def result(value):
+                    rows = [[SimpleNamespace(value=value)]]
+                    if explain_options is None:
+                        return rows
+                    return FakeAggregationResults(rows, query.store.explain_metrics)
+
                 error = query.store.count_errors.get(query.name)
                 if error is not None:
                     raise error
@@ -97,14 +116,14 @@ class FakeQuery:
                     value = query.store.partition_counts[query.name].pop(0)
                     if isinstance(value, Exception):
                         raise value
-                    return [[SimpleNamespace(value=value)]]
+                    return result(value)
                 if any(field == '__name__' for field, _op, _value in query.filters):
                     # Ordinary census assertions get the full fake total from
                     # the first range; dedicated tests script every partition.
                     if not any(field == '__name__' and op == '>=' for field, op, _value in query.filters):
-                        return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
-                    return [[SimpleNamespace(value=0)]]
-                return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
+                        return result(query.store.counts.get(query.name, 0))
+                    return result(0)
+                return result(query.store.counts.get(query.name, 0))
 
         return _Aggregation()
 
@@ -131,6 +150,7 @@ class FakeClient:
         clock_errors=None,
         partition_counts=None,
         commit_error=None,
+        explain_metrics=None,
     ):
         self.counts = counts or {}
         self.oldest = oldest or {}
@@ -138,6 +158,14 @@ class FakeClient:
         self.clock_errors = clock_errors or {}
         self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
         self.commit_error = commit_error
+        self.explain_metrics = explain_metrics or SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[{'properties': '(state ASC, __name__ ASC)'}]),
+            execution_stats=SimpleNamespace(
+                debug_stats={'index_entries_scanned': '31415', 'documents_scanned': '27182'},
+                read_operations=32,
+                execution_duration=timedelta(milliseconds=789),
+            ),
+        )
         self.calls = []
         self.transaction_events = []
         self.transaction_rpc_calls = []
@@ -275,6 +303,10 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
     assert all(
         call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
     )
+    if key in batch_census_export.COUNT_EXPLAIN_STOCKS:
+        assert all(len(call) == 8 and call[7].analyze is True for call in counts)
+    else:
+        assert all(len(call) == 7 for call in counts)
     assert {call[5] for call in counts} == {counts[0][5]}
     assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
     name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
@@ -302,6 +334,52 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
         'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
     )
     assert all('elapsed_ms=' in message for message in range_messages)
+    explain_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
+    ]
+    if key in batch_census_export.COUNT_EXPLAIN_STOCKS:
+        assert len(explain_messages) == len(ranges)
+        assert all('outcome=ok' in message and 'indexes_used=1' in message for message in explain_messages)
+        assert all('index_entries_scanned=31415' in message for message in explain_messages)
+        assert all('documents_scanned=27182' in message for message in explain_messages)
+        assert all('read_operations=32' in message and 'execution_ms=789' in message for message in explain_messages)
+    else:
+        assert not explain_messages
+
+
+@pytest.mark.parametrize('key', sorted(batch_census_export.COUNT_EXPLAIN_STOCKS))
+def test_query_explain_logs_only_allowlisted_counts_and_does_not_change_request_budget(key, caplog):
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    client = FakeClient(
+        partition_counts={name: [1] * len(ranges)},
+        explain_metrics=SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[{'properties': 'private index label'}]),
+            execution_stats=SimpleNamespace(
+                debug_stats={
+                    'index_entries_scanned': '1234',
+                    'documents_scanned': '5',
+                    'private_debug_field': 'private query payload',
+                },
+                read_operations=6,
+                execution_duration=timedelta(milliseconds=321),
+            ),
+        ),
+    )
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == len(ranges)
+    assert len([call for call in client.calls if call[0] == 'count']) == len(ranges)
+    messages = [record.getMessage() for record in caplog.records]
+    explain_messages = [message for message in messages if 'event=batch_census_query_explain ' in message]
+    assert len(explain_messages) == len(ranges)
+    assert all('index_entries_scanned=1234' in message for message in explain_messages)
+    assert all('documents_scanned=5' in message for message in explain_messages)
+    assert all('read_operations=6' in message and 'execution_ms=321' in message for message in explain_messages)
+    assert all('private' not in message for message in explain_messages)
 
 
 def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagnostics(caplog):
