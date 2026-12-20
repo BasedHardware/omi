@@ -27,6 +27,7 @@ from typing import Any
 
 from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
+from google.cloud.firestore_v1.query_profile import ExplainOptions
 
 from config.batch_census import (
     AGE_THRESHOLDS_DAYS,
@@ -53,6 +54,11 @@ COUNT_PARTITION_RANGES_BY_KEY = {
     'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
 }
 COUNT_PARTITION_CAP = max(map(len, COUNT_PARTITION_RANGES_BY_KEY.values()))
+# Query Explain is enabled on the existing aggregate RPC for the two remaining
+# failing stocks. Analyze returns the same count together with server execution
+# stats, so this does not add a count request or change the per-stock budget.
+COUNT_EXPLAIN_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
+MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS = 20
 PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
 PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
@@ -208,6 +214,53 @@ def _log_snapshot_transaction(*, key: str, phase: str, outcome: str, started: fl
     )
 
 
+def _safe_explain_count(value: object) -> int:
+    """Accept only bounded nonnegative counters from Firestore's changing debug map."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str):
+        if len(value) <= MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS and value.isascii() and value.isdecimal():
+            return int(value)
+    return -1
+
+
+def _log_query_explain(*, key: str, ordinal: int, result: Any) -> None:
+    """Log a small allowlist of content-free execution counters from Query Explain."""
+    try:
+        explain = result.get_explain_metrics()
+        indexes_used = explain.plan_summary.indexes_used
+        stats = explain.execution_stats
+        debug_stats = stats.debug_stats
+        if not isinstance(debug_stats, dict):
+            debug_stats = {}
+        index_entries_scanned = debug_stats.get('index_entries_scanned', debug_stats.get('indexes_entries_scanned'))
+        duration = stats.execution_duration
+        execution_ms = max(0, int(duration.total_seconds() * 1000))
+        index_count = len(indexes_used) if isinstance(indexes_used, (list, tuple)) else -1
+        read_operations = _safe_explain_count(stats.read_operations)
+    except Exception as error:
+        # Explain is supplemental. A missing or changed metrics shape must not
+        # discard an otherwise successful exact count.
+        logger.info(
+            'event=batch_census_query_explain outcome=unavailable key=%s range_ordinal=%d exception_type=%s',
+            key,
+            ordinal,
+            type(error).__name__,
+        )
+        return
+    logger.info(
+        'event=batch_census_query_explain outcome=ok key=%s range_ordinal=%d indexes_used=%d '
+        'index_entries_scanned=%d documents_scanned=%d read_operations=%d execution_ms=%d',
+        key,
+        ordinal,
+        index_count,
+        _safe_explain_count(index_entries_scanned),
+        _safe_explain_count(debug_stats.get('documents_scanned')),
+        read_operations,
+        execution_ms,
+    )
+
+
 def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, timeout: float) -> int:
     """Count the approved large stocks in fixed, exhaustive ID ranges.
 
@@ -258,11 +311,17 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                 partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
             range_started = time.monotonic()
             try:
-                result = partition.count().get(
-                    transaction=transaction,
-                    retry=_NO_COUNT_RETRY,
-                    timeout=partition_timeout,
-                )
+                aggregation = partition.count()
+                count_options = {
+                    'transaction': transaction,
+                    'retry': _NO_COUNT_RETRY,
+                    'timeout': partition_timeout,
+                }
+                if key in COUNT_EXPLAIN_STOCKS:
+                    count_options['explain_options'] = ExplainOptions(analyze=True)
+                result = aggregation.get(**count_options)
+                if key in COUNT_EXPLAIN_STOCKS:
+                    _log_query_explain(key=key, ordinal=ordinal, result=result)
                 units += int(result[0][0].value)
             except BaseException as error:
                 _log_partition(

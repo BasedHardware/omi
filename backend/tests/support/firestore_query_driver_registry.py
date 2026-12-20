@@ -4812,7 +4812,8 @@ _add(
     CoveredByEntry(
         'database.batch_census_export._partitioned_count',
         covered_by=('database.batch_census_export.sample_entry',),
-        reason='The exporter driver exercises the four snapshot count ranges through this helper; '
+        reason='The exporter driver exercises the stock-specific snapshot count ranges and optional '
+        'execution explain through this helper; '
         'each aggregation shape is observed inside the helper.',
     )
 )

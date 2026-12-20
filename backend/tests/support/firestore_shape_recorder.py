@@ -581,13 +581,36 @@ class RecordingAggregationQuery:
             ]
         ]
 
-    def get(self, transaction: Any = None, retry: Any = None, timeout: Any = None) -> list:
+    def get(
+        self,
+        transaction: Any = None,
+        retry: Any = None,
+        timeout: Any = None,
+        explain_options: Any = None,
+    ) -> list:
         self._query._record()
-        return self._neutral_results()
+        results = self._neutral_results()
+        if explain_options is None:
+            return results
+        return RecordingAggregationResults(results)
 
     def stream(self, transaction: Any = None, retry: Any = None, timeout: Any = None) -> Iterator:
         self._query._record()
         return iter(self._neutral_results())
+
+
+class RecordingAggregationResults(list):
+    """Aggregation rows with content-free metrics for Query Explain callers."""
+
+    def get_explain_metrics(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[]),
+            execution_stats=SimpleNamespace(
+                debug_stats={},
+                read_operations=0,
+                execution_duration=datetime.timedelta(),
+            ),
+        )
 
 
 class RecordingBatch:
