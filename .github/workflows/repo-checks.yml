@@ -254,6 +254,30 @@ jobs:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
         run: *recover_blobless_checkout
 
+      - name: Re-merge a stale PR merge ref onto current main
+        # GitHub's refs/pull/N/merge can lag main by hours: #29304 ran against
+        # a52b0cc while main already had #29301's stricter flag rule, so its
+        # deterministic checks passed here and failed only in the merge queue.
+        # Test what the queue will test: the PR head merged onto fetched main.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git merge-base --is-ancestor "$BASE_REF" HEAD; then
+            echo "merge ref already contains $BASE_REF"
+            exit 0
+          fi
+          stale=$(git rev-parse HEAD)
+          git checkout -q --detach "$BASE_REF"
+          if git -c user.name=ci -c user.email=ci@users.noreply.github.com merge -q --no-ff --no-edit "$PR_HEAD"; then
+            echo "::notice::GitHub merge ref $stale lagged $BASE_REF; checks run on a fresh merge"
+          else
+            git merge --abort
+            git checkout -q --detach "$stale"
+            echo "::warning::PR conflicts with $BASE_REF; checks run on the stale merge ref $stale. Merge main into the branch."
+          fi
+
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
         shell: bash
