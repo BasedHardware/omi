@@ -634,8 +634,6 @@ class SharedPreferencesUtil {
     final account = _preferences?.get('uid');
     final saved = _preferences?.get('btDevice');
     if (account is! String || account.isEmpty || saved is! String || saved.isEmpty) return null;
-    final paired = _preferences?.get('pairedDeviceIds:$account');
-    if (paired is! List || !_isStoredStringList(paired)) return null;
     try {
       // omi-perf-allow: history-json-on-ui -- one saved device record, never history
       final json = jsonDecode(saved);
@@ -647,12 +645,18 @@ class SharedPreferencesUtil {
           DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi &&
           locator?.kind == TransportKind.bluetooth &&
           locator?.bluetoothId == device.id;
-      final id = device.id.toUpperCase();
-      if (!reachable || !paired.any((entry) => (entry as String).toUpperCase() == id)) return null;
+      if (!reachable || !accountHasPaired(device.id)) return null;
       return (owner: account, device: device);
     } catch (_) {
       return null;
     }
+  }
+
+  /// Whether the signed-in account has connected [id] on this phone. Reads the store as it is, like [accountBtDevice].
+  bool accountHasPaired(String id) {
+    final paired = _preferences?.get('pairedDeviceIds:${_preferences?.get('uid')}');
+    if (id.isEmpty || paired is! List || !_isStoredStringList(paired)) return false;
+    return paired.any((entry) => (entry as String).toUpperCase() == id.toUpperCase());
   }
 
   List<BtDevice> get btDevices {

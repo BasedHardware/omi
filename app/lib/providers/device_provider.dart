@@ -89,6 +89,19 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   BtDevice? connectedDevice;
   BtDevice? pairedDevice;
 
+  /// Who was signed in when [pairedDevice] was connected, or first read from storage. The saved device is the
+  /// phone's and outlives Sign Out, so reading it again for a later account does not make it theirs.
+  ({String id, String uid})? _pairedFor;
+
+  /// [pairedDevice], only when it is the signed-in account's: that account connected it on this phone, or it was
+  /// loaded while they were signed in. The second keeps owners whose phone has no pairing history.
+  BtDevice? get accountPairedDevice {
+    final id = pairedDevice?.id ?? '';
+    final prefs = SharedPreferencesUtil();
+    if (id.isEmpty || prefs.uid.isEmpty) return null;
+    return _pairedFor == (id: id, uid: prefs.uid) || prefs.accountHasPaired(id) ? pairedDevice : null;
+  }
+
   /// Whether the app remembers any device, including before [getDeviceInfo] hydrates
   /// [pairedDevice] on the connect path. A cold start with a pendant that never reconnects
   /// still has the persisted pairing in `SharedPreferencesUtil().btDevice`.
@@ -492,6 +505,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     connectedDevice = device;
     pairedDevice = device;
+    if (device != null) _pairedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
     _beginFirstChargeCheck();
     if (isNewConnection) {
       if (_firmwareUpdateDeviceId != null && _firmwareUpdateDeviceId != device.id) {
@@ -663,7 +677,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       if (SharedPreferencesUtil().btDevice.id.isEmpty) {
         pairedDevice = BtDevice.empty();
       } else {
-        pairedDevice = SharedPreferencesUtil().btDevice;
+        final saved = pairedDevice = SharedPreferencesUtil().btDevice;
+        if (_pairedFor?.id != saved.id) _pairedFor = (id: saved.id, uid: SharedPreferencesUtil().uid);
       }
     }
     if (!_isCurrent(generation)) return;

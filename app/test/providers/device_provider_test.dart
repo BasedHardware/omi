@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/devices.dart';
@@ -167,6 +168,95 @@ void main() {
     await relaunched.getDeviceInfo();
     expect(relaunched.pairedDevice?.id, isEmpty);
     expect(SharedPreferencesUtil().accountBtDevice, isNull);
+  });
+
+  group('the paired device Home may offer', () {
+    final pendant = BtDevice(
+        id: 'switch-pendant',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        locator: DeviceLocator.bluetooth(deviceId: 'switch-pendant'));
+    final prefs = SharedPreferencesUtil();
+
+    Future<DeviceProvider> start(Map<String, Object> stored) async {
+      SharedPreferences.setMockInitialValues(stored);
+      await SharedPreferencesUtil.init();
+      addTearDown(() async {
+        SharedPreferences.setMockInitialValues({});
+        await SharedPreferencesUtil.init();
+      });
+      final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+      addTearDown(provider.dispose);
+      return provider;
+    }
+
+    Future<void> signOut(DeviceProvider provider) async {
+      provider.clearUserData();
+      await clearPreferencesForSignOut();
+    }
+
+    for (final settings in [false, true]) {
+      test('the next account is not offered it${settings ? ', Device Settings opened by both' : ''}', () async {
+        final provider = await start({'uid': 'a'});
+        await provider.setConnectedDevice(pendant);
+        await provider.setConnectedDevice(null);
+        if (settings) await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice?.id, pendant.id);
+
+        await signOut(provider);
+        expect(provider.accountPairedDevice, isNull, reason: 'signed out');
+        await prefs.saveString('uid', 'b');
+        if (settings) await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull);
+        expect(prefs.accountBtDevice, isNull, reason: 'the same answer a relaunch gives');
+        expect(provider.pairedDevice?.id, pendant.id, reason: 'the hardware selection itself stays');
+        expect(prefs.btDevice.id, pendant.id);
+        expect(prefs.btDevices.single.id, pendant.id);
+
+        await provider.setConnectedDevice(pendant);
+        await provider.setConnectedDevice(null);
+        expect(provider.accountPairedDevice?.id, pendant.id, reason: 'b connected it');
+      });
+    }
+
+    test('a link that outlives the switch stays connected, and is not the next account\'s when it drops', () async {
+      final provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      expect(provider.connectedDevice?.id, pendant.id);
+      await provider.setConnectedDevice(null);
+      expect(provider.pairedDevice?.id, pendant.id);
+      expect(provider.accountPairedDevice, isNull);
+    });
+
+    test('the same account keeps it when it signs back in', () async {
+      final provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await provider.setConnectedDevice(null);
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    test('an account with its own history keeps it whoever loaded it', () async {
+      final provider = await start({
+        'uid': 'a',
+        'btDevice': jsonEncode(pendant.toJson()),
+        'pairedDeviceIds:b': ['SWITCH-PENDANT'],
+      });
+      await provider.getDeviceInfo();
+      await prefs.saveString('uid', 'b');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    test('an owner with no pairing history still gets it once Device Settings loads it', () async {
+      final provider = await start({'uid': 'a', 'btDevice': jsonEncode(pendant.toJson())});
+      await provider.getDeviceInfo();
+      expect(prefs.accountBtDevice, isNull);
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
   });
 
   test('missing transport cannot publish persisted metadata as a fresh DIS observation', () async {
