@@ -265,8 +265,10 @@ jobs:
           # The pull request's own change set against a live base ref, read from
           # Git: this job runs on every pull request, so it spends no API quota,
           # and a pull request into an integration branch scopes against that
-          # branch. A failed read fails the job, and the gate with it.
-          git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          # branch. The fetch-depth 0 checkout already fetched every branch
+          # head, so origin/$BASE_REF is local; re-fetching it put a network
+          # call that routine github.com outages turned into a step timeout on
+          # this hot path. A failed read fails the job, and the gate with it.
           scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-paths.nul"
           jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' \
             < "$RUNNER_TEMP/pr-paths.nul" > "$RUNNER_TEMP/pr-files.json"

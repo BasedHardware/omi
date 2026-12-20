@@ -185,13 +185,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -uo pipefail
-          # Resolve the pull request's merge base against a live base ref. A
-          # failed lookup leaves an empty list, and the scope step then runs
-          # the proofs rather than skipping them.
+          # The pull_request checkout already fetched every branch head at
+          # fetch-depth 0, so origin/$BASE_REF is the live base ref. Read it
+          # locally instead of re-fetching it: a transient github.com outage
+          # made that redundant fetch hang until the 5-minute step ceiling and
+          # redded a clean commit (run 50423874951 attempt 1). A base branch
+          # that advances after checkout only widens the three-dot merge-base
+          # set, which fails closed by running the proofs. A failed lookup
+          # leaves an empty list, and the scope step then runs the proofs
+          # rather than skipping them.
           changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
           : > "$changed_files"
-          if git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" \
-            && scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
+          if scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
             mv "$RUNNER_TEMP/pr-files.raw" "$changed_files"
           fi
           printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
