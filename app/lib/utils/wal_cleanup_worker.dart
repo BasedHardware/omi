@@ -37,6 +37,8 @@ WalCleanupPlan planWalCleanup(
 /// A generation change means a peer may now own one of the files. Never
 /// interpret a stale or missing count as permission to unlink. BEGIN IMMEDIATE
 /// keeps SQLite writers out between this check and the last unlink.
+/// Each row carries the resolved path, name key, live write ID and (for
+/// removals) authorization. The ledger keeps the identity for acknowledgement.
 WalCleanupResult? runWalCleanup(
         String path, int generation, List<List<Object?>> rows, Map<String, int> counts, bool reclaim) =>
     withWalSqliteStore(
@@ -46,18 +48,20 @@ WalCleanupResult? runWalCleanup(
               final removed = <int>[], receipts = <int>[];
               for (final (i, row) in rows.indexed) {
                 final fullPath = row[0] as String?;
-                if (fullPath == null) {
-                  removed.add(i);
-                  continue;
-                }
                 final writeId = row[2] as String?;
                 if (reclaim) {
-                  if (reclaimConfirmedCopy(fullPath, writeId)) removed.add(i);
+                  if (reclaimConfirmedCopy(fullPath!, writeId)) removed.add(i);
                   continue;
                 }
                 final key = row[1] as String;
                 final refs = counts[key];
                 if (refs == null || refs <= 0) continue;
+                if (fullPath == null) {
+                  // A row without a path still reserved its generated basename.
+                  counts[key] = refs - 1;
+                  removed.add(i);
+                  continue;
+                }
                 try {
                   final type = FileSystemEntity.typeSync(fullPath, followLinks: false);
                   if (type != FileSystemEntityType.file && type != FileSystemEntityType.notFound) continue;
@@ -69,15 +73,18 @@ WalCleanupResult? runWalCleanup(
                     final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
                     final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
                     if (companion == FileSystemEntityType.file) {
+                      // omi-perf-allow: sync-file-io -- SQLite writer only, remove the companion before the audio.
                       File(sidecar).deleteSync();
                     } else if (companion != FileSystemEntityType.notFound) {
                       continue;
                     }
+                    // omi-perf-allow: sync-file-io -- SQLite writer only, under the generation check.
                     if (type == FileSystemEntityType.file) file.deleteSync();
-                    if (writeId != null &&
-                        File('${LiveWalReceipt.directory(file.parent).path}/${file.uri.pathSegments.last}.json')
-                            .existsSync()) {
-                      receipts.add(i);
+                    if (writeId != null) {
+                      final receipt =
+                          File('${LiveWalReceipt.directory(file.parent).path}/${file.uri.pathSegments.last}.json');
+                      // omi-perf-allow: sync-file-io -- SQLite writer checks for a pending receipt before retirement.
+                      if (receipt.existsSync()) receipts.add(i);
                     }
                   }
                   counts[key] = refs - 1;
@@ -107,11 +114,13 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId) {
       final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
       final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
       if (companion == FileSystemEntityType.file) {
+        // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
         File(sidecar).deleteSync();
       } else if (companion != FileSystemEntityType.notFound) {
         return false;
       }
     }
+    // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
     file.deleteSync();
     return true;
   } on FileSystemException {
@@ -126,7 +135,9 @@ List<int?> walCleanupLengths(List<String?> paths, bool existenceOnly) => [
 int? _length(String? path, bool existenceOnly) {
   if (path == null) return null;
   try {
+    // omi-perf-allow: sync-file-io -- SQLite worker checks up to 100 cache paths.
     if (existenceOnly) return File(path).existsSync() ? 1 : null;
+    // omi-perf-allow: sync-file-io -- SQLite worker probes up to 100 pressure candidates.
     return File(path).lengthSync();
   } on FileSystemException {
     return null;
@@ -136,6 +147,7 @@ int? _length(String? path, bool existenceOnly) {
 /// Enumeration can be long on old phones. It runs on the SQLite reader so
 /// live commits do not queue behind it. Only journal candidates cross back.
 List<String> walBatchJournals(String documents) => [
+      // omi-perf-allow: sync-file-io -- SQLite reader only, never block the writer on a directory walk.
       for (final entry in Directory(documents).listSync(followLinks: false))
         if (entry is File && entry.path.endsWith('.batch-journal')) entry.path,
     ];

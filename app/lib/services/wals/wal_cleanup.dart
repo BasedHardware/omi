@@ -3,11 +3,12 @@ part of 'local_wal_sync.dart';
 /// Same switch for all SQLite mutation paths. The JSON store keeps its own
 /// deletion protocol. Never switch implementations partway through a pass.
 extension _WalCleanup on LocalWalSyncImpl {
+  static const killSwitchFlag = 'wal_worker_mutations_off';
+
   bool get _workerCleanup {
     if (!WalFileManager.sqliteIndexActive) return false;
     try {
-      return !(_workerMutationsOff?.call() ??
-          AnalyticsManager().isBooleanFeatureEnabledCached('wal_worker_mutations_off'));
+      return !(_workerMutationsOff?.call() ?? AnalyticsManager().isBooleanFeatureEnabledCached(killSwitchFlag));
     } catch (_) {
       return true;
     }
@@ -129,6 +130,7 @@ extension _WalCleanup on LocalWalSyncImpl {
           if (start != 0) await Future<void>.delayed(Duration.zero);
           if (!current() || revision != _referenceRevision) break;
           final batch = <Wal>[];
+          final keys = <String>[];
           final rows = <List<Object?>>[];
           final counts = <String, int>{};
           for (final wal in doomed.skip(start).take(orphanReclaimBatchSize)) {
@@ -164,6 +166,7 @@ extension _WalCleanup on LocalWalSyncImpl {
               }
             }
             batch.add(wal);
+            keys.add(walRowKey(wal));
             rows.add([fullPath, fileKey, wal.liveFileWriteId, authorized]);
             counts[fileKey] = refs;
           }
@@ -177,7 +180,7 @@ extension _WalCleanup on LocalWalSyncImpl {
           plan.counts.addAll(result.remaining);
           for (final i in result.removed) {
             final wal = batch[i];
-            if (!_isTrackedWal(wal) || key(wal) != rows[i][1] || !eligible(wal)) continue;
+            if (!_isTrackedWal(wal) || walRowKey(wal) != keys[i] || key(wal) != rows[i][1] || !eligible(wal)) continue;
             gone.add(wal);
             if (pending(wal) != null) _receiptlessDirectorySyncPending.remove(wal.id);
           }

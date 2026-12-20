@@ -3160,17 +3160,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             for (final (i, (wal, _)) in batch.indexed)
               if (eligible(wal) && !_liveWalWrites.contains(wal.fileBasename)) i
           ];
-          final result = await WalFileManager.cleanupBatch(
-              selection.generation,
-              [
-                for (final i in indexes) [fullPath(batch[i].$1), null, batch[i].$1.liveFileWriteId],
-              ],
-              {},
-              reclaim: true);
+          final requests = <List<Object?>>[
+            for (final i in indexes) [fullPath(batch[i].$1), batch[i].$1.filePath, batch[i].$1.liveFileWriteId],
+          ];
+          final result = await WalFileManager.cleanupBatch(selection.generation, requests, {}, reclaim: true);
           if (result == null || !_isCurrent(generation)) break;
           final changed = revision != _retentionRevision;
           for (final i in result.removed) {
-            acknowledge(indexes[i]);
+            final wal = batch[indexes[i]].$1;
+            if (wal.filePath == requests[i][1] && wal.liveFileWriteId == requests[i][2]) acknowledge(indexes[i]);
           }
           if (changed) break;
         } else if (!await WalFileManager.withRetentionFence(selection.generation, unlink)) {
