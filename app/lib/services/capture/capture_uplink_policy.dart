@@ -271,7 +271,19 @@ extension _CaptureUplinkPolicy on CaptureController {
   // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
 
   LockedUplinkPark _newLockedUplinkPark() {
-    PendantRingCustody.shared.addProgressListener(_ringCustodyListener);
+    final custody = PendantRingCustody.shared;
+    final onProgress = _queueRingCustodyCheck;
+    void onLiveChanged(String deviceId) {
+      // A silent reconnect can restore custody without a mark. Only proof progress can retry native handoff.
+      if (!_lockedPark.parked && LockedParkV2.enabled) onProgress(deviceId);
+    }
+
+    custody.addProgressListener(onProgress);
+    custody.addLiveListener(onLiveChanged);
+    _removeRingCustodyListeners = () {
+      custody.removeProgressListener(onProgress);
+      custody.removeLiveListener(onLiveChanged);
+    };
     return LockedUplinkPark(
       scheduling: _scheduling,
       now: _now,
@@ -294,9 +306,8 @@ extension _CaptureUplinkPolicy on CaptureController {
     );
   }
 
-  /// A live mark or durable frontier moved for some pendant. Coalesced to one park check per microtask
-  /// burst; never per packet.
-  void _onRingCustodyProgress(String deviceId) {
+  /// Coalesce live persistence changes, marks and durable writes into one park check per microtask burst.
+  void _queueRingCustodyCheck(String deviceId) {
     if (_captureControllerDisposed || _ringCustodyCheckQueued || !_lockedPark.awaitsCustody) return;
     if (deviceId != _recordingDevice?.id) return;
     _ringCustodyCheckQueued = true;

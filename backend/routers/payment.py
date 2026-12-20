@@ -23,7 +23,7 @@ import functools
 import os
 from datetime import datetime, timezone
 
-from fastapi import BackgroundTasks, Request, Header, HTTPException, APIRouter, Depends, Query
+from fastapi import BackgroundTasks, Request, Response, Header, HTTPException, APIRouter, Depends, Query
 from google.api_core.exceptions import NotFound as FirestoreNotFound
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -538,7 +538,7 @@ def _confirm_checkout_replacement(
     protected = {
         sid
         for sid, sub in live.items()
-        if prepaid_code_config.is_prepaid_subscription(sub) or (prepaid_year.year_end(sub) or 0) > time.time()
+        if prepaid_code_config.is_prepaid_subscription(sub) or stripe_utils.has_prepaid_year(sub, int(time.time()))
     }
     eligible = {
         sid for sid, sub in live.items() if sid not in canceling and sub.get('status') in ('active', 'trialing')
@@ -576,13 +576,14 @@ def _confirm_checkout_replacement(
         and not prepaid_code_config.is_prepaid_subscription(live[winner])
         and 0 < (live[winner].get('created') or 0) < incoming_created
     )
+    scheduled_end = None
     if winner and stop_year_renewal:
         year = live[winner]
         keep_until = prepaid_year.cancel_end(year, int(time.time()))
-        updated = _stop_plan_renewal(
+        updated, _, scheduled_end = _stop_plan_renewal(
             winner, year, before_write=lambda: stripe_checkout.renew(uid, token, set(live), losers)
         )
-        if keep_until is not None and prepaid_year.kept_end(updated) != keep_until:
+        if scheduled_end is None and keep_until is not None and prepaid_year.kept_end(updated) != keep_until:
             raise stripe_utils.CancellationUnconfirmed
         live[winner] = updated
 
@@ -592,6 +593,10 @@ def _confirm_checkout_replacement(
         plan = _build_subscription_from_stripe_object(snapshot)
         if plan is None:
             raise stripe_utils.CancellationUnconfirmed
+        if scheduled_end is not None:
+            # Stripe sets cancel_at only in the final phase. The schedule already confirmed this end.
+            plan.current_period_end = scheduled_end
+            plan.cancel_at_period_end = True
         users_db.update_user_subscription(
             uid,
             _subscription_write_data(plan, snapshot),
@@ -1656,21 +1661,14 @@ def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callab
         if stripe_status == 'unknown':
             raise ValueError('Missing Stripe subscription status')
 
-        schedule = stripe_sub.get('schedule')
-        if schedule:
-            # Stripe identifies the schedule attached to this exact subscription.
-            if before_write:
-                before_write()
-            stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
-
+        if stripe_sub.get('schedule'):
+            return stripe_utils.cancel_scheduled_subscription(
+                subscription_id, stripe_sub, keep_until, int(time.time()), before_write=before_write
+            )
         if before_write:
             before_write()
         stripe_sub = stripe_utils.cancel_subscription(subscription_id, keep_until=keep_until)
-    return stripe_sub
-
-
-def _cancel_plan_target(subscription_id: str, stripe_sub) -> str:
-    return _stop_plan_renewal(subscription_id, stripe_sub).get('status') or 'unknown'
+    return stripe_sub, None, None
 
 
 def _plan_target_owned(uid: str, sub, customers: set[str]) -> bool:
@@ -1686,6 +1684,7 @@ def _plan_target_owned(uid: str, sub, customers: set[str]) -> bool:
 @fresh_reader
 def cancel_subscription_endpoint(
     request: CancelSubscriptionRequest = CancelSubscriptionRequest(),
+    response: Response = None,
     uid: str = Depends(auth.get_current_user_uid),
 ):
     subscription = users_db.get_user_subscription(uid, read_only=True)
@@ -1693,6 +1692,8 @@ def cancel_subscription_endpoint(
         raise HTTPException(status_code=409, detail=play_stripe_guard.PLAY_MANAGED_DETAIL)
     stored_id = subscription.stripe_subscription_id
     stripe_status = 'unknown'
+    forfeited_discount_schedule: Optional[str] = None
+    kept_prepaid = False
     try:
         renewal_state = users_db.stripe_renewal_state(uid) if stored_id else {}
         renewal_revision = renewal_state.get('revision')
@@ -1726,19 +1727,22 @@ def cancel_subscription_endpoint(
         targets, discovery_complete = stripe_utils.plan_cancellation_ids(uid, customers)
         # Keep the stored subscription actionable until all extra renewals are confirmed.
         confirmed = False
-        for target in sorted(targets):
-            if target == stored_id:
-                continue
-            live = stripe.Subscription.retrieve(target)
-            if not _plan_target_owned(uid, live, customers) or prepaid_code_config.is_prepaid_subscription(live):
+        ordered = sorted(targets - {stored_id})
+        if stored_id and stripe_sub is not None:
+            ordered.append(stored_id)
+        for target in ordered:
+            live = stripe_sub if target == stored_id else stripe.Subscription.retrieve(target)
+            if target != stored_id and (
+                not _plan_target_owned(uid, live, customers) or prepaid_code_config.is_prepaid_subscription(live)
+            ):
                 continue
             stripe_status = live.get('status') or 'unknown'
-            stripe_status = _cancel_plan_target(target, live)
+            updated, forfeited, prepaid_end = _stop_plan_renewal(target, live)
+            stripe_status = updated.get('status') or 'unknown'
+            forfeited_discount_schedule = forfeited or forfeited_discount_schedule
+            kept_prepaid = kept_prepaid or prepaid_end is not None
             confirmed = True
         if stored_id and stripe_sub is not None:
-            stripe_status = stripe_sub.get('status') or 'unknown'
-            stripe_status = _cancel_plan_target(stored_id, stripe_sub)
-
             if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
                 users_db.clear_stripe_renewal_state(uid, stored_id)
             elif not users_db.set_stripe_renewal_state(
@@ -1750,7 +1754,6 @@ def cancel_subscription_endpoint(
                 raise HTTPException(
                     status_code=409, detail="Your subscription changed. Refresh your plan and try again."
                 )
-            confirmed = True
         if not discovery_complete:
             logger.warning('Subscription cancellation unconfirmed: plan discovery incomplete')
             raise HTTPException(status_code=503, detail="Could not check all subscriptions. Please try again.")
@@ -1762,11 +1765,19 @@ def cancel_subscription_endpoint(
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
         logger.info('Subscription cancellation recorded: stripe_status=%s', stripe_status)
-        message = (
-            "Subscription already canceled."
-            if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
-            else "Subscription scheduled for cancellation."
-        )
+        if forfeited_discount_schedule:
+            logger.info('Cancellation forfeited a discount on schedule_id=%s', forfeited_discount_schedule)
+            if response is not None:
+                response.headers['X-Omi-Cancel-Warning'] = 'upcoming_discount_forfeited'
+            message = "Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited."
+            if kept_prepaid:
+                message = "Your upcoming promotion was forfeited. Your subscription will end after your prepaid year."
+        elif kept_prepaid:
+            message = "Your subscription will end after your prepaid year. You will not be charged for renewal."
+        elif stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            message = "Subscription already canceled."
+        else:
+            message = "Subscription scheduled for cancellation."
         return {"status": "ok", "message": message}
     except HTTPException:
         raise
@@ -2500,9 +2511,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
-            # A period-end cancel from the portal, Support or the Dashboard would end a prepaid year at trial end.
-            if event['type'] == 'customer.subscription.updated' and prepaid_year.cut_short(
-                subscription_obj, int(time.time())
+            # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
+            if event['type'] == 'customer.subscription.updated' and (
+                prepaid_year.scheduled_cancel(subscription_obj)
+                or prepaid_year.cut_short(subscription_obj, int(time.time()))
             ):
                 kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
                 subscription_obj = kept or subscription_obj

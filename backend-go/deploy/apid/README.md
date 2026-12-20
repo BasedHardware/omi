@@ -668,8 +668,9 @@ marker, a get.
 ### Sync upload
 
 David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
-`#28956`). `values-prod.yaml` loads `wave_plan.py values --wave sync-upload` at weight zero,
-and `backend/deploy/runtime_env/prod.overlay.yaml` sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
+`#28956`). `values-prod.yaml` stays on D1 with upload unloaded after apid-install failed
+the staging lifecycle check even at weight zero (run 50601961211). Keep upload traffic at zero.
+`backend/deploy/runtime_env/prod.overlay.yaml` still sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
 on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
 leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
 on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
@@ -682,8 +683,9 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
 1. Verify `SERVING: prod-omi-workerd` already includes `#28956` (`POST /internal/batch/session-receipt` live) before merging/deploying `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`.
 2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so existing Secret Manager key `go-batch-session-uid-allowlist` is mapped to `GO_BATCH_SESSION_UID_ALLOWLIST` in `prod-omi-backend-secrets` before `apid-install`.
 3. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
-4. Verify direct origin reachability, SQL admission rights, staging bucket lifecycle/permissions,
-   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
+4. Verify direct origin reachability, SQL admission rights, staging bucket lifecycle and object access as `apid-runtime`,
+   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then restore
+   the `wave_plan.py values --wave sync-upload` overlay in a reviewed PR before running
    `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
 5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep

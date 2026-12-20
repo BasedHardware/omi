@@ -10,17 +10,18 @@ import (
 
 // UploadStatus describes the current processing state of an upload.
 type UploadStatus struct {
-	JobID      string        `json:"job_id"`
-	Status     string        `json:"status"`
-	Files      int           `json:"total_files"`
-	Total      int           `json:"total_segments"`
-	Processed  int           `json:"processed_segments"`
-	Successful int           `json:"successful_segments"`
-	Failed     int           `json:"failed_segments"`
-	Lane       string        `json:"lane"`
-	PollAfter  int           `json:"poll_after_ms"`
-	Reason     string        `json:"reason_code,omitempty"`
-	Result     *UploadResult `json:"result,omitempty"`
+	JobID         string        `json:"job_id"`
+	Status        string        `json:"status"`
+	Files         int           `json:"total_files"`
+	Total         int           `json:"total_segments"`
+	Processed     int           `json:"processed_segments"`
+	Successful    int           `json:"successful_segments"`
+	Failed        int           `json:"failed_segments"`
+	SpeechSeconds *float64      `json:"speech_seconds,omitempty"`
+	Lane          string        `json:"lane"`
+	PollAfter     int           `json:"poll_after_ms"`
+	Reason        string        `json:"reason_code,omitempty"`
+	Result        *UploadResult `json:"result,omitempty"`
 }
 
 // UploadResult lists the conversations and failure counts for a finished upload.
@@ -39,13 +40,13 @@ type UploadResult struct {
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,
-			upload_details,ready_at,allowance_deadline FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+			upload_details,ready_at,allowance_deadline,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		` + heldChunk + `
+		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
 
@@ -62,11 +63,13 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
 	parked := 0
+	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held bool
+		var deleted, dirty, hasResult, noText, creates, held, byok bool
 		var cid string
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
+		var chunkSpeech float64
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
@@ -74,6 +77,9 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		}
 		if held && !deleted {
 			parked++
+		}
+		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
+			speechSeconds += chunkSpeech
 		}
 		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
 	}
@@ -83,6 +89,11 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	if status.Total == 0 {
 		return UploadStatus{}, session.ErrAbsent
 	}
+	status.finalize(result, speechSeconds, parked)
+	return status, nil
+}
+
+func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked int) {
 	if status.Processed == status.Total {
 		status.Status = "completed"
 		if status.Failed == status.Total {
@@ -90,6 +101,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		} else if status.Failed > 0 {
 			status.Status = "partial_failure"
 		}
+		status.SpeechSeconds = &speechSeconds
 		status.PollAfter = 0
 		slices.Sort(result.New)
 		slices.Sort(result.Updated)
@@ -108,7 +120,6 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Reason = "allowance_held"
 		status.PollAfter = 300000
 	}
-	return status, nil
 }
 
 func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates bool) {

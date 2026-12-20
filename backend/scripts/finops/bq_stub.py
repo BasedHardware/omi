@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 
@@ -24,7 +25,9 @@ def parse_args(argv: list[str]) -> dict:
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a.startswith("--"):
+        if a in ("-f", "-t"):
+            flags[a[1:]] = True
+        elif a.startswith("--"):
             if "=" in a:
                 k, v = a[2:].split("=", 1)
                 flags[k] = v
@@ -171,18 +174,14 @@ def cmd_mk(flags: dict) -> None:
 
 
 def cmd_rm(flags: dict) -> None:
-    from google.cloud import bigquery
-
     pos = flags["positional"]
-    if flags.get("t") and pos:
-        ref = pos[-1].replace(":", ".", 1)
-        try:
-            client().delete_table(ref, not_found_ok=True)
-            sys.stderr.write("deleted %s\n" % ref)
-        except Exception as e:  # noqa: BLE001
-            sys.stderr.write("rm %s ignored: %s\n" % (ref, e))
-        return
-    die("unsupported rm form")
+    if not (flags.get("f") and flags.get("t") and len(pos) == 1):
+        die("unsupported rm form")
+    ref = pos[0].replace(":", ".", 1)
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT")
+    if not project or not re.fullmatch(re.escape(project) + r"\.omi_finops\._stage_[a-z0-9_]+_[0-9a-f]{12}", ref):
+        die("rm requires a FinOps staging table in the current project")
+    client().delete_table(ref, not_found_ok=True)
 
 
 def main() -> None:

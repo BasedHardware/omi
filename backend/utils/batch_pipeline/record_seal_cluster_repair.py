@@ -77,6 +77,8 @@ DISPOSITIONS = frozenset(
         'missing_cancel_eligible',
         'missing_cancelled',
         'missing_cancelled_fenced',
+        'deleted_cancel_eligible',
+        'deleted_cancelled',
     }
 )
 
@@ -138,6 +140,13 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
 
         record_seal_profile.enter('apply')
         return cancel_missing(store, uid, cid, now=time.time(), preview=mode == 'plan')
+    if job.get('state') == 'record_pending' and row.get('deleted') and config.jobs_enabled():
+        # Seal repair can only refuse a soft-deleted row, and a deletion is never
+        # undone, so the pending job would be rediscovered on every pass.
+        from database.record_pending_repair import cancel_deleted
+
+        record_seal_profile.enter('apply')
+        return cancel_deleted(store, uid, cid, preview=mode == 'plan')
     partial = bool(job.get('partial_coordinator') or config.jobs_enabled() and row.get('record_audio_partial'))
     if partial:
         # Aged pending/retired barriers retry only with the rollback switch on
@@ -256,7 +265,10 @@ def settled(data):
     crawled while recent stuck captures waited. Any change to the mark, upload
     revision or privacy fields makes the row eligible again on the next pass.
     """
-    if data.get('deleted') or data.get('discarded') or data.get('private_cloud_sync_enabled') is False:
+    from utils.batch_pipeline.record_seal_repair import privacy_refused_row
+
+    # Same predicate as repair's refusal, so a row without the sync flag is skipped too.
+    if privacy_refused_row(data):
         return True
     return (
         bool(data.get('record_audio_partial'))

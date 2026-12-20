@@ -80,6 +80,7 @@ class Upload:
         self.uid = uid
         self._owner = uid.encode()
         self._file = TemporaryFile()
+        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
 
     def add(self, audio, capture_at, route, metadata):
@@ -101,11 +102,16 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def _keys(self):
+    def keys(self):
         return sorted({key for key, _ in self._chunks})
 
+    _keys = keys
+
     def handle(self):
-        return upload_handle(self._keys())
+        return upload_handle(self.keys())
+
+    def bind_journal(self, bucket, claim):
+        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
@@ -123,11 +129,12 @@ class Upload:
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
         """
-        keys = self._keys()
+        keys = self.keys()
         handle = self.handle()
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
+        wire.update(self._journal)
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
@@ -337,14 +344,18 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
-def native_record_ready(uid: str) -> bool:
+def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
     except GoAdmissionUnavailable:
         return False
     return bool(
-        reply and type(reply.get('version')) is int and reply['version'] == 1 and reply.get('native_record') is True
+        reply
+        and type(reply.get('version')) is int
+        and reply['version'] == 1
+        and reply.get('native_record') is True
+        and (not declared_server_batch or reply.get('declared_server_batch') is True)
     )
 
 
@@ -377,6 +388,10 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def backfill_receipt(uid, content_id):
+    return _call('GET', '/internal/batch/session-backfill/' + content_id, uid)
 
 
 def committed_receipt(uid, epoch, content_id):

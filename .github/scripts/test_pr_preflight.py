@@ -777,6 +777,7 @@ class SelectionTests(unittest.TestCase):
                 "failure-class-guard-artifact-ratchet",
                 "prose-hold-guard",
                 "pr-head-repo",
+                "pr-file-overlap-guard",
                 "desktop-changelog-data",
                 "mobile-changelog-data",
                 "deferred-work-markers",
