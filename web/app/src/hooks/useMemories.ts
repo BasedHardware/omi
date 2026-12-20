@@ -707,11 +707,13 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         return true;
       } catch (err) {
         suppressedIdsRef.current.delete(id);
+        // A page that landed while the id was suppressed hid a row that still exists.
+        void refresh();
         setError(err instanceof Error ? err.message : 'Failed to delete memory');
         return false;
       }
     },
-    [activeCategories],
+    [activeCategories, refresh],
   );
 
   // Remove multiple memories via the batch API. IDs are sent in chunks of 100 (the
@@ -737,6 +739,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
             await deleteMemoriesBatch(chunk);
           } catch (err) {
             chunk.forEach((id) => suppressedIdsRef.current.delete(id));
+            void refresh();
             throw err;
           }
           if (!isCurrentRequest()) return { success: false, deletedIds };
@@ -752,7 +755,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         return { success: false, deletedIds };
       }
     },
-    [activeCategories],
+    [activeCategories, refresh],
   );
 
   // Toggle visibility

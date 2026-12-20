@@ -222,9 +222,9 @@ export class TranscriptionSocket {
 
       socket.binaryType = 'arraybuffer';
 
-      // Set connection timeout
+      // The timeout covers the open AND the auth_response: connect() waits for both.
       this.connectionTimeout = setTimeout(() => {
-        if (this.ws === socket && this.state === 'connecting') {
+        if (this.ws === socket && !this.isAuthenticated) {
           console.error('TranscriptionSocket: Connection timeout');
           this.ws = null;
           socket.close();
@@ -235,7 +235,6 @@ export class TranscriptionSocket {
 
       socket.onopen = () => {
         if (this.ws !== socket) return;
-        this.clearConnectionTimeout();
         this.state = 'connected';
 
         // Send first-message authentication
@@ -362,6 +361,7 @@ export class TranscriptionSocket {
         else if (data.type === 'auth_response') {
           if (data.success) {
             if (this.sendBlocked) return;
+            this.clearConnectionTimeout();
             this.isAuthenticated = true;
             this.pendingToken = null;
             this.reconnectAttempts = 0;

@@ -170,6 +170,24 @@ describe('recording failure', () => {
     await expect(pending).rejects.toThrow('Transcription disconnected');
   });
 
+  it('fails connect() when the socket opens but auth_response never arrives', async () => {
+    const onError = vi.fn();
+    client = new TranscriptionSocket({
+      onSegment: vi.fn(),
+      onConnected: vi.fn(),
+      onDisconnected: vi.fn(),
+      onError,
+    });
+    const { pending, socket } = await beginConnect(client);
+    const settled = expect(pending).rejects.toThrow(
+      'Connection timeout - server unreachable',
+    );
+    socket.onopen?.();
+    await vi.advanceTimersByTimeAsync(15000);
+    await settled;
+    expect(onError).toHaveBeenCalledWith('Connection timeout - server unreachable');
+  });
+
   it('surfaces token-refresh failure and a later ring overflow', async () => {
     vi.mocked(getIdToken).mockReset();
     vi.mocked(getIdToken)
