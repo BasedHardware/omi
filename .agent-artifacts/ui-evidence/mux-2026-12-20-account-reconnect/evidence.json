@@ -28,6 +28,27 @@
       "description": "This change when the first account had opened Device Settings: the second account's first tap, the same after a relaunch, and Connect after that account connected the Omi itself.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-first-reader-owner-return.png",
+      "platform": "mobile-ios",
+      "description": "First tap on Home after Device Settings, on main, the round 1 code and this change: the second account, the same after a relaunch, then the first account signed back in. Only this change gives the phone first to the second account and the Omi to its owner.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-first-reader-dark-ax5.png",
+      "platform": "mobile-ios",
+      "description": "The second account's Home and first tap after opening Device Settings, main and this change, in dark mode and at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-saved-omi-replaced-removed.png",
+      "platform": "mobile-ios",
+      "description": "An open card when the saved Omi is replaced by another and when it is removed, main and this change, then the next tap, which offers the new Omi or the phone.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
