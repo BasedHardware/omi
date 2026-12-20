@@ -11,7 +11,10 @@ from pathlib import Path
 
 TOKEN = re.compile(r"([0-9]{10})\.([A-Za-z0-9+/]{86}==)")
 WORKFLOW = "BasedHardware/omi/.github/workflows/gcp_admin.yml@refs/heads/main"
-MAX_AGE_SECONDS = 600
+# 30 minutes covers the hosted-runner queue wait measured on 2026-12-19
+# (21m50s) without changing the token's SHA, workflow-ref, environment or
+# attempt pinning. Keep in sync with omi-workspace's signer.
+MAX_AGE_SECONDS = 1800
 
 
 def admitted(env):
