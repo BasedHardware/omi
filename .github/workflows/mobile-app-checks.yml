@@ -359,9 +359,17 @@ jobs:
     # reported the healthy suite as failed until a rerun finished under the cap.
     # 50 matches ios-compile-check: above the measured path with wedge
     # headroom, while the CI budget check counts p50 (17), not the ceiling.
-    # Keep 50 in sync with ANALYZE_AND_TEST_TIMEOUT_MINUTES in
-    # .github/scripts/test_mobile_ci_infra_guards.py.
-    timeout-minutes: 50
+    # By 2026-12-19 the healthy path measured 34:39-49:39 whole-job on main
+    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
+    # and PR #29292 attempt 1 (job 155849966031) was cancelled at 50:14 with
+    # 14666 of 14679 tests run and none hung; attempt 2 (job 155875660609)
+    # finished in 35:43. 50 therefore sat at the observed maximum again, so the
+    # cap moved to 65: above the measured path with wedge headroom, while the
+    # CI budget check still counts p50 (17), not the ceiling.
+    # Keep 65 in sync with ANALYZE_AND_TEST_TIMEOUT_MINUTES in
+    # .github/scripts/test_mobile_ci_infra_guards.py and the timeout of
+    # analyze-and-test-merge-group.
+    timeout-minutes: 65
     steps: &merge_group_analyze_and_test_steps
       - name: Checkout code
         uses: actions/checkout@v7
@@ -1600,7 +1608,8 @@ jobs:
   analyze-and-test-merge-group:
     name: Dart Analyze & Tests (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    # Keep in sync with analyze-and-test (see its ceiling history).
+    timeout-minutes: 65
     needs: merge-group-scope
     if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_dart != 'false' }}
     outputs:

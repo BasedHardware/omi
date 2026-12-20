@@ -226,18 +226,18 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	query := authorizeSQL
+	query := authorizeSQL + " AND s.journal_generation IS NULL"
 	if s.NativeDocs != nil {
 		query += " AND s.kind <> 'native_record'"
 	}
 	tag, err := s.pool.Exec(ctx, query, a.Tenant(), key, token)
-	if err != nil || tag.RowsAffected() != 0 || s.NativeDocs == nil {
+	if err != nil || tag.RowsAffected() != 0 {
 		return tag.RowsAffected() == 1, err
 	}
-	return s.authorizeNative(ctx, a, key, token)
+	return s.authorizeFenced(ctx, a, key, token)
 }
 
-const recheckGPUSQL = `SELECT s.kind,COALESCE(s.target_conversation_id,''),
+const recheckGPUSQL = `SELECT s.journal_generation,s.kind,COALESCE(s.target_conversation_id,''),
         c.gpu_first_check_token IS NOT DISTINCT FROM c.reservation
         FROM session_chunks c, sessions s
         WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
@@ -248,14 +248,21 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err := a.Err(); err != nil {
 		return false, err
 	}
+	var generation *int64
 	var kind, target string
 	var first bool
-	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&kind, &target, &first)
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&generation, &kind, &target, &first)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, s.recordFundingHold(ctx, a, key, token, beforeDispatch)
 	}
-	if err != nil || kind != "native_record" || s.NativeDocs == nil {
-		return err == nil && !first, err
+	if err != nil {
+		return false, err
+	}
+	if err = s.JournalOpen(ctx, a, generation); err != nil {
+		return false, err
+	}
+	if kind != "native_record" || s.NativeDocs == nil {
+		return !first, nil
 	}
 	return s.recheckNative(ctx, a, key, token, target, first, beforeDispatch)
 }

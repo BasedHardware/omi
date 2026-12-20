@@ -102,7 +102,7 @@ logger = logging.getLogger(__name__)
 # loses these races routinely. They answer the task and wake the owner again at the next minute
 # (one coalesced named task per owner-minute) instead of burning Cloud Tasks attempts on a 500.
 OUTLINE_BACKGROUND_BUDGET_SECONDS = 110
-OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
+OUTLINE_MIN_FLEX_BUDGET_SECONDS = 58  # 45s Standard + 12s Flex + 1s dispatch
 OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
@@ -210,6 +210,8 @@ def recording_short_path(fn):
         if kwargs.get('derived_effects_disposition_observer'):
             kwargs['derived_effects_disposition_observer'](DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
 
+        if kwargs.get('before_persist'):
+            kwargs['before_persist'](conversation)
         persisted = lifecycle.complete(uid, conversation.id)
         current = conversations_db.get_conversation(uid, conversation.id)
         if current is not None and not python_owns_finalization(current):

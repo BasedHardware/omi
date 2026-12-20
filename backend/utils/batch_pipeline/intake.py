@@ -99,6 +99,7 @@ from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import (
     fresh_class,
     go_engine,
+    go_backfill,
     go_session_intake,
     gpu_overflow,
     live_receipt_overlap,
@@ -804,6 +805,40 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+async def _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target) -> JSONResponse | None:
+    if backfill is not None and go_session_intake.step0_session_cohort_contains(uid):
+        # Protected Step 0 sends no content manifest, so it cannot own this acknowledgement.
+        return sync_unavailable_response('go_intake_ineligible')
+    if (backfill is not None or not byok_sync_route_contains(uid)) and await run_blocking(
+        db_executor, requires_python_byok, user
+    ):
+        return sync_unavailable_response('go_byok')
+    if (intake_context or {}).get('origin') == 'cap_hold' and conversation_id and (not target or target.get('deleted')):
+        # Go's SessionWriter.Initialize treats a missing or merged-donor target row as
+        # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
+        # Keep the hold intact instead of handing it to Go.
+        return sync_unavailable_response('go_missing_target')
+    return None
+
+
+async def _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane):
+    # Replay before coverage can change the decoded manifest. An old worker
+    # without generation and receipt support cannot take the first pin.
+    if await run_blocking(db_executor, requires_python_byok, user):
+        return pin, None
+    prior = await run_blocking(sync_executor, go_backfill.receipt, uid, content_id)
+    if prior['found']:
+        return pin, go_session_intake.queued_response(prior['job_id'], lane, 1, prior['segments'])
+    from utils import backfill_hours_cap
+
+    if await run_blocking(db_executor, partial(backfill_hours_cap.refuses, uid, plane='batch')):
+        return pin, sync_unavailable_response('backfill_capacity')
+    pin, _ = await go_session_intake.enroll_external_owner(
+        uid, store, content_id, pin, previous, mode, policy, exclusions=()
+    )
+    return pin, None
+
+
 async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay, policy):
     if (
         not previous
@@ -853,6 +888,7 @@ async def accept_upload(
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
     admission_store: FirestoreStore | None = None,
+    backfill: go_backfill.Backfill | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -933,9 +969,24 @@ async def accept_upload(
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
-        if pin.admits_go and (byok_on_python or not session_log_configured() or admission_store is not None):
-            # A journal claim completes only on its own fenced batch receipt, which Go
-            # cannot issue: keep the original in journal custody and retry later.
+        if backfill and pin.admits_go and admission_store is None:
+            backfill = replace(backfill, pinned_hold=True)
+        routed = go_backfill.eligible(
+            backfill,
+            uid,
+            content_id,
+            lane,
+            decode,
+            admission_store,
+            previous,
+            byok_enabled,
+            repair_job_id,
+            _coalescing_group,
+            session_log_configured,
+        )
+        if pin.admits_go and (
+            byok_on_python or not session_log_configured() or (admission_store is not None and not routed)
+        ):
             return sync_unavailable_response('go_intake_ineligible')
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
@@ -1004,37 +1055,39 @@ async def accept_upload(
             lane,
             mode,
         )
-        refusal_cause = None  # A journal claim never starts a Go handoff.
-        if admission_store is None:
-            pin, refusal_cause = await go_session_intake.enroll_external_owner(
-                uid,
-                store,
-                content_id,
-                pin,
-                previous,
-                mode,
-                policy,
-                exclusions=(
-                    byok_on_python,
-                    repair_job_id,
-                    decode,
-                    release,
-                    _coalescing_group,
-                    record_owner,
-                ),
-            )
+
+        async def enroll_owner(pin):
+            if routed and go_backfill.supports_target(conversation_id, target):
+                pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
+                return pin, response, None
+            refusal_cause = None
+            if admission_store is None:
+                pin, refusal_cause = await go_session_intake.enroll_external_owner(
+                    uid,
+                    store,
+                    content_id,
+                    pin,
+                    previous,
+                    mode,
+                    policy,
+                    exclusions=(
+                        byok_on_python,
+                        repair_job_id,
+                        decode,
+                        release,
+                        _coalescing_group,
+                        record_owner,
+                    ),
+                )
+            return pin, None, refusal_cause
+
+        pin, response, refusal_cause = await enroll_owner(pin)
+        if response is not None:
+            return response
         if pin.admits_go and not previous:
-            if not byok_sync_route_contains(uid) and await run_blocking(db_executor, requires_python_byok, user):
-                return sync_unavailable_response('go_byok')
-            if (
-                (intake_context or {}).get('origin') == 'cap_hold'
-                and conversation_id
-                and (not target or target.get('deleted'))
-            ):
-                # Go's SessionWriter.Initialize treats a missing or merged-donor target row as
-                # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
-                # Keep the hold intact instead of handing it to Go.
-                return sync_unavailable_response('go_missing_target')
+            refusal = await _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target)
+            if refusal is not None:
+                return refusal
             if record_owner:
                 if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
                     return await replay_record(pin, target)
@@ -1062,6 +1115,7 @@ async def accept_upload(
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
+                **({'backfill': backfill} if routed else {}),
                 byok=byok_enabled,
             )
         # Privacy authorization already loaded this row. Rollback may drain a

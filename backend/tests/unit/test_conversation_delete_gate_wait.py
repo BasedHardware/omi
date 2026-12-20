@@ -12,6 +12,7 @@ import asyncio
 import threading
 import time
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -35,6 +36,8 @@ UID = 'uid1'
 
 
 class _Snapshot:
+    update_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
     def __init__(self, payload, reference=None):
         self._payload = payload
         self.exists = payload is not None
@@ -884,9 +887,11 @@ def test_wiped_account_completes_without_a_tombstone(monkeypatch, tombstone_db, 
     assert _obligation(tombstone_db, 'c1') is None
 
 
-def test_transaction_bodies_read_before_they_write():
+def test_transaction_bodies_read_before_they_write(monkeypatch):
     """Real ``@transactional`` bodies over the strict fixture (reads after a write fail)."""
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', _Snapshot.update_time, raising=False)
 
     job = purge_jobs.job_id(UID, 'c1')
     store = StrictFirestore({(purge_jobs.COLLECTION, job): purge_jobs.arm_fields(UID, 'c1')})

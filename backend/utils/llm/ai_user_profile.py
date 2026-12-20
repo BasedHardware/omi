@@ -299,15 +299,18 @@ def synthesize_ai_user_profile(
     # The daily refresh supplies a single previous profile. When today's
     # entire short profile reproduces it exactly there is no history to add.
     # Never infer equality from a truncated profile or skip an edit merge.
-    if (
-        past == [profile_text]
-        and not latest_past_user_edited
-        and len(profile_text) < 2000
-        and all(line.startswith('- ') for line in profile_text.splitlines())
-        and memory_model_call_reuse_enabled()
-    ):
-        memory_call_reuse.SKIPPED.labels('memories', 'identical_profile').inc()
-    elif past:
+    if not past:
+        outcome = 'no_history'
+    elif latest_past_user_edited or len(past) != 1:
+        outcome = 'edited_or_multiple'
+    elif past[0] != profile_text:
+        outcome = 'different_profile'
+    elif len(profile_text) >= 2000 or not all(line.startswith('- ') for line in profile_text.splitlines()):
+        outcome = 'ineligible_format'
+    else:
+        outcome = 'reused' if memory_model_call_reuse_enabled() else 'disabled'
+    memory_call_reuse.record('memories', outcome)
+    if past and outcome != 'reused':
         try:
             consolidated = _invoke(
                 uid,

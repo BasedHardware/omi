@@ -466,7 +466,25 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
 
 
 # incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
-CANCELABLE_APP_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+CANCELABLE_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+
+
+def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> tuple[set[str], bool]:
+    """Keep IDs from successful pages even when another page or source fails."""
+    ids: set[str] = set()
+    complete = True
+    for customer in [None, *sorted(customer_ids)]:
+        try:
+            if customer is None:
+                page = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'", limit=100)
+            else:
+                page = stripe.Subscription.list(customer=customer, status='all', limit=100)
+            for sub in page.auto_paging_iter():
+                if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES:
+                    ids.add(sub['id'])
+        except stripe.StripeError:
+            complete = False
+    return ids, complete
 
 
 def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
@@ -477,7 +495,7 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
     return [
         subscription.id
         for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
-        if subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+        if subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
     ]
 
 
@@ -489,7 +507,7 @@ def app_subscription_is_cancelable(subscription_id: str) -> bool:
         if error.code == 'resource_missing' or error.http_status == 404:
             return False
         raise
-    return subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+    return subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
 
 
 def _search_escape(value: str) -> str:

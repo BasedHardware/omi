@@ -50,33 +50,47 @@ func (s *Store) checkTargets(ctx context.Context, a queue.Admitting, targets []s
 // Wait for the reservation lock before taking the Firestore snapshot. The
 // final update checks the lease, policy and same target again after that I/O.
 // A marker after the snapshot can still race SQL commit, so dispatch rechecks.
-func (s *Store) authorizeNative(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (granted bool, err error) {
+func (s *Store) authorizeFenced(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (granted bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer rollbackSession(ctx, tx, &err)
-	const lock = `SELECT s.target_conversation_id FROM session_chunks c, sessions s
-		WHERE s.kind='native_record' AND c.authorized_at IS NULL AND ` + activeComputeReservation + ` FOR UPDATE OF c`
-	var target string
-	err = tx.QueryRow(ctx, lock, a.Tenant(), key, token).Scan(&target)
+	const lock = `SELECT s.kind,s.target_conversation_id,s.journal_generation FROM session_chunks c, sessions s
+        WHERE (s.kind='native_record' OR s.journal_generation IS NOT NULL)
+        AND c.authorized_at IS NULL AND c.gpu_first_check_token IS DISTINCT FROM c.reservation
+        AND ` + activeComputeReservation + ` FOR UPDATE OF c`
+	var kind string
+	var target *string
+	var generation *int64
+	err = tx.QueryRow(ctx, lock, a.Tenant(), key, token).Scan(&kind, &target, &generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err = s.checkTargets(ctx, a, []string{target}); errors.Is(err, session.ErrRetained) {
-		return false, nil
-	}
-	if err != nil {
+	if err = s.JournalOpen(ctx, a, generation); err != nil {
 		return false, err
 	}
+	native := kind == "native_record" && s.NativeDocs != nil
+	if native {
+		if target == nil {
+			return false, session.ErrInvalid
+		}
+		if err = s.checkTargets(ctx, a, []string{*target}); errors.Is(err, session.ErrRetained) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
 	const grant = `UPDATE session_chunks c SET authorized_at=statement_timestamp(),
-        gpu_first_check_token=CASE WHEN c.route='gpu' THEN c.reservation END
+        gpu_first_check_token=CASE WHEN $7 AND c.route='gpu' THEN c.reservation END
         FROM sessions s WHERE c.authorized_at IS NULL AND c.gpu_first_check_token IS DISTINCT FROM c.reservation
-        AND ` + activeComputeReservation + ` AND s.kind='native_record' AND s.target_conversation_id=$4`
-	tag, err := tx.Exec(ctx, grant, a.Tenant(), key, token, target)
+        AND ` + activeComputeReservation + ` AND s.kind=$4 AND s.target_conversation_id IS NOT DISTINCT FROM $5
+        AND s.journal_generation IS NOT DISTINCT FROM $6`
+	tag, err := tx.Exec(ctx, grant, a.Tenant(), key, token, kind, target, generation, native)
 	if err != nil || tag.RowsAffected() != 1 {
 		return false, err
 	}

@@ -153,23 +153,3 @@ func (s *sessionRuntime) observeHandoff() {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
 }
-
-func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int, string) {
-	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
-		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
-		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
-	if !details.ValidManifest() {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_evidence"
-	}
-	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_content"
-	}
-	for _, key := range wire.Keys {
-		if !sessionstore.ValidKey(key) {
-			return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_key"
-		}
-	}
-	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
-	details.Kind = kind
-	return details, refusal, detail
-}

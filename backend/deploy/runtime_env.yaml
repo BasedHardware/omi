@@ -3019,9 +3019,11 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE: {value: 'off', category: rollout}
         LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
         LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
-        LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
+        LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items',
+          category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -3665,7 +3667,7 @@ environments:
               name: prod-omi-backend-secrets
               key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
+          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: '', category: rollout}
           CONVERSATIONS_V3_STAGE:
             config_map:
               name: prod-omi-backend-config
@@ -4684,8 +4686,10 @@ environments:
             IMPORT_JOBS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run
               category: reliability
-            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25',
               category: rollout}
+            GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
@@ -4790,6 +4794,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
+            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
@@ -5427,8 +5432,11 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
+            CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25',
               category: rollout}
+            GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
@@ -5438,7 +5446,7 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
-            GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'off', category: rollout}
+            GO_BATCH_SESSION_RECEIPT_LOOKUP: {value: 'on', category: rollout}
             GO_QUEUE_ERASE_URL:
               value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
               category: service_discovery
@@ -5747,7 +5755,7 @@ environments:
             BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
               value: 'true'
               category: ops_kill
-            SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
+            SYNC_BACKFILL_ROUTING_ENABLED: {value: 'false', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
               default: https://backend-sync-backfill-208440318997.us-central1.run.app/v2/sync-jobs/run
@@ -6146,8 +6154,10 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25',
               category: rollout}
+            GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}
@@ -6843,11 +6853,13 @@ environments:
             IMPORT_JOBS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run
               category: reliability
-            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f',
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:25',
               category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
+            GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
+            GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE: {value: 'on', category: rollout}
             GO_BATCH_BYOK_SYNC_PERCENT: {value: '100', category: rollout}

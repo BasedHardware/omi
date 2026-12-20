@@ -1,3 +1,0 @@
-{
-  "change": "Fixed lost opening words and stuck recordings with on-device transcription, a push-to-talk reply that could hang after a slow reconnect, and Save Diagnostics failing silently"
-}

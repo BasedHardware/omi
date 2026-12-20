@@ -118,7 +118,7 @@ checks:
     reason: "SCA-9559: a probe handler left on the live Deployment outside the release makes every listen upgrade invalid (redeploy stuck 2026-12-17); prove the pre-upgrade reconcile reads the deploy argv, matches the container by name, and patches only a drifted probe in one atomic patch"
   - id: listend-live-edge-tests
     command: ["python3", ".github/scripts/test_listend_edge.py"]
-    triggers: [".github/workflows/repo-checks.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/listend_edge.py", ".github/scripts/test_listend_edge.py", "backend-go/deploy/listend/**", "backend/scripts/listen_canary_routes.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/repo-checks.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/listend_edge.py", ".github/scripts/listend_edge_guard.py", ".github/scripts/test_listend_edge.py", "backend/scripts/listen_canary_preflight.py", "backend-go/deploy/listend/**", "backend/scripts/listen_canary_routes.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Reject unrelated live listend Helm changes, stale revisions and unsafe LEP1 admission offline."
   - id: listend-dark-release-tests
@@ -244,6 +244,18 @@ checks:
     triggers: [".github/scripts/check_issue_pr_duplicates.py", ".github/scripts/test_check_issue_pr_duplicates.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, a replacement passing only once the old PR is closed, ISSUE_PR_SPLIT and the cutoff"
+  - id: pr-file-overlap-guard
+    command: ["python3", ".github/scripts/check_pr_file_overlap.py", "--changed-files", "{changed_files}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Advisory Hygiene warning when another open non-draft PR touches >=3 identical non-generated files or shares an SCA-NNNN ticket ID (fails open on API errors)"
+  - id: pr-file-overlap-guard-tests
+    command: ["python3", ".github/scripts/test_check_pr_file_overlap.py"]
+    triggers: [".github/scripts/check_pr_file_overlap.py", ".github/scripts/test_check_pr_file_overlap.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify PR file-overlap threshold, generated-file exclusion, draft skipping, SCA ticket collision, and API fail-open behavior"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -1469,6 +1481,16 @@ checks:
     triggers: [".github/scripts/check_firestore_collection_budget.py", ".github/scripts/test_check_firestore_collection_budget.py", ".github/firestore-collection-budgets.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "offline fixtures pin both directions on both surfaces: an unbudgeted new queue/job/lease collection fails, a budgeted one passes, an existing collection is grandfathered, and a computed name fails until its family budget is declared"
+  - id: storage-retention-registry
+    command: ["python3", ".github/scripts/check_storage_retention_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["backend/database/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Require every new Firestore collection literal in backend/database/ and every new GCS prefix in backend/deploy/storage-lifecycle/ to declare a retention_class (user_data | internal_ttl:<Nd> | coldline:<Nd>) in backend/config/storage_retention_registry.yaml"
+  - id: storage-retention-registry-tests
+    command: ["python3", ".github/scripts/test_check_storage_retention_registry.py"]
+    triggers: [".github/scripts/check_storage_retention_registry.py", ".github/scripts/test_check_storage_retention_registry.py", "backend/config/storage_retention_registry.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify diff-scoped storage retention registry guard for new Firestore collections, GCS prefixes, and retention_class validation"
   - id: lifecycle-header-checker-tests
     command: ["python3", ".github/scripts/test_check_lifecycle_headers.py"]
     triggers: [".github/scripts/check_lifecycle_headers.py", ".github/scripts/test_check_lifecycle_headers.py", ".github/checks-manifest.yaml"]
@@ -1495,7 +1517,9 @@ checks:
     command: ["python3", ".github/scripts/check_pipeline_docs.py"]
     triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+    local: fast
+    ci_p90_s: 2.8
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
@@ -2484,6 +2508,43 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: prose-hold-guard
+    command: ["python3", ".github/scripts/check_prose_hold.py", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    requires_pr_body: true
+    reason: "Reject PRs carrying active DO NOT MERGE, HOLD FOR DAVID, or ## Release hold markers without a HOLD_LIFTED: trailer"
+  - id: prose-hold-guard-tests
+    command: ["python3", ".github/scripts/test_check_prose_hold.py"]
+    triggers: [".github/scripts/check_prose_hold.py", ".github/scripts/test_check_prose_hold.py", ".github/scripts/pr_metadata.py", ".github/scripts/pr_preflight.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify prose-hold detection, HOLD_LIFTED: clearance, and code-block exemptions"
+  - id: unbounded-firestore-scan-lint
+    command: ["python3", ".github/scripts/check_unbounded_firestore_scans.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["backend/utils/**/*.py", ".github/scripts/check_unbounded_firestore_scans.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Block new unbounded .collection('users'|'conversations')...stream() scans in backend/utils/ without .where()/.limit() or # allow-full-scan: <budget-ref>"
+  - id: unbounded-firestore-scan-lint-tests
+    command: ["python3", ".github/scripts/test_check_unbounded_firestore_scans.py"]
+    triggers: [".github/scripts/check_unbounded_firestore_scans.py", ".github/scripts/test_check_unbounded_firestore_scans.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify unbounded Firestore collection scan AST lint and allow-full-scan exemptions"
+  - id: red-line-path-notice
+    command: ["python3", ".github/scripts/check_red_line_paths.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend/routers/payment.py", "backend/**/dsar_export*.py", "backend/utils/notifications.py", "backend/utils/other/notifications.py", "backend/utils/notification_text.py", "backend/utils/llm/notifications.py", "backend/utils/llm/proactive_notification.py", ".github/scripts/check_red_line_paths.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    reason: "Emit a clear Hygiene red-line notice on edits to payments, DSAR exports, or bulk notification copy"
+  - id: red-line-path-notice-tests
+    command: ["python3", ".github/scripts/test_check_red_line_paths.py"]
+    triggers: [".github/scripts/check_red_line_paths.py", ".github/scripts/test_check_red_line_paths.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify red-line path notice matches payment, DSAR export, and bulk notification copy paths"
 
 exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"

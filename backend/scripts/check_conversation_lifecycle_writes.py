@@ -58,6 +58,20 @@ LIFECYCLE_FIELDS = {
     'finalization_revision',
     'finalization_status',
 }
+PILOT_RUN_TRANSACTION_WRITES = {
+    ('backend/services/selfheal_pilot.py', 'acquire_scan', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'write_prepared_cohort', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'try_reserve_admission', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'refuse_candidate', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'settle_admission_refusal', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'record_result', 'state_ref'),
+    ('backend/services/selfheal_pilot.py', 'write_prepared_cohort', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'confirm_admission', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'try_reserve_admission', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'refuse_candidate', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'settle_admission_refusal', 'row_ref'),
+    ('backend/services/selfheal_pilot.py', 'record_result', 'row_ref'),
+}
 
 
 def _dict_keys(node: ast.AST) -> set[str]:
@@ -130,6 +144,17 @@ class _LifecycleWriteVisitor(ast.NodeVisitor):
         self.relative_path = relative_path
         self.errors: list[str] = []
         self.conversation_refs: set[str] = set()
+        self.function_stack: list[str] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:  # noqa: N802 - AST visitor name
+        self.function_stack.append(node.name)
+        self.generic_visit(node)
+        self.function_stack.pop()
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:  # noqa: N802 - AST visitor name
+        self.function_stack.append(node.name)
+        self.generic_visit(node)
+        self.function_stack.pop()
 
     def visit_Assign(self, node: ast.Assign) -> None:  # noqa: N802 - AST visitor name
         if _is_conversation_reference_expression(node.value):
@@ -184,6 +209,15 @@ class _LifecycleWriteVisitor(ast.NodeVisitor):
             writes_conversation_ref = (
                 receiver_name in self.conversation_refs or first_argument_name in self.conversation_refs
             )
+            pilot_run_transaction_write = (
+                len(self.function_stack) >= 2
+                and (
+                    self.relative_path,
+                    self.function_stack[0],
+                    first_argument_name,
+                )
+                in PILOT_RUN_TRANSACTION_WRITES
+            )
             # Storage allowlisting must not bypass the completed-row contract.
             # Only the explicitly named finalization job reference is a job-only
             # completion; an unknown/renamed ref fails closed for review.
@@ -219,7 +253,7 @@ class _LifecycleWriteVisitor(ast.NodeVisitor):
             if (
                 fields
                 and self.relative_path not in RAW_STORAGE_ALLOWLIST
-                and (is_transaction_write or writes_conversation_ref)
+                and ((is_transaction_write and not pilot_run_transaction_write) or writes_conversation_ref)
                 and not _is_sync_donor_tombstone_discard(self.relative_path, node)
             ):
                 self.errors.append(

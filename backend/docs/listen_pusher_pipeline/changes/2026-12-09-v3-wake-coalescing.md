@@ -39,6 +39,9 @@ and settlement deadline.
   a free name, a later or missing `schedule_time` and any error keep the follow-up. HTTP 403 stops probing for
   the process.
 
+`passes` (the ramp's first stage, set only on the runtime serving reconcile) turns on C2 and C3 alone. C1 runs
+where writes land, and that runtime's own C4 probe stays off until the busy-dispatch pre-canary check passes.
+
 ## Readback
 
 - `omi_conversations_v3_wakes_total{result="skipped"}`: wakes coalescing never attempted (C2 ordinary wakes under
@@ -61,6 +64,11 @@ and settlement deadline.
 - C4 needs `cloudtasks.tasks.get` on the waking runtimes; without it the probe answers 403 once and the
   follow-up is created as before. Confirming BASIC-view `dispatch_count`/`schedule_time` in a non-prod queue,
   the grant and the probe's latency on the canary runtime is a pre-canary gate.
+
+## Ramp
+
+`passes` (the reconcile runtime's first ramp stage) enables only C2 and C3: one ordinary wake per committed pass
+and named continuations. C1 owed-write names and the C4 follow-up probe stay off until a later stage. `on` enables all four.
 
 ## Rollback
 

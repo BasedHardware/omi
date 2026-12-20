@@ -150,7 +150,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 				dirty_since=COALESCE(dirty_since,clock_timestamp()),last_result_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision
 		)
-		UPDATE session_chunks SET result_revision=advanced.revision FROM advanced
+		UPDATE session_chunks SET result_revision=(SELECT revision FROM advanced),
+			backfill_revision=CASE WHEN metadata ? 'journal_content' OR metadata ? 'hold_content'
+				THEN COALESCE((SELECT revision FROM advanced),0) ELSE backfill_revision END
 		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key)
 	}
 	return true, err
