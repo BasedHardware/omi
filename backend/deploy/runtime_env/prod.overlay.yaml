@@ -1673,6 +1673,14 @@ overlay:
           DREAM_AGENT_TOKENS_PER_MINUTE:
             value: '2000000'
             category: rollout
+          # SCA-3654: Dream evidence-reuse shadow on a stable percent of Dream-eligible owners (David 2026-12-20).
+          # Measurement only: live results stay authoritative and the stored state is fingerprints plus vote booleans.
+          # Rollback: MODE 'off' stops the comparison; PERCENT '0' selects no owner.
+          # Production runs about 17 qualifying scheduled passes a day (Dec 14-20 telemetry), so N starts at 100.
+          DREAM_EVIDENCE_REUSE_MODE: {value: 'shadow', category: rollout}
+          DREAM_EVIDENCE_REUSE_PERCENT:
+            value: '100'
+            category: rollout
           DREAM_AGENT_CANARY_UID:
             value: dream-canary-prod-01
             category: rollout

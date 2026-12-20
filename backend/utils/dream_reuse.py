@@ -10,11 +10,15 @@ import time
 from prometheus_client import Counter, Histogram
 
 from config import refactor_modes
+from config.policy.batch import cohort_bucket
 from database.review_store import fingerprint
 from utils import dream_harness_transport as transport
 from utils.agent_capabilities import verifiers
 
 MODE = 'DREAM_EVIDENCE_REUSE_MODE'
+PERCENT = 'DREAM_EVIDENCE_REUSE_PERCENT'
+# A percentage cohort keeps its own salt; sharing one would move other cohorts' owners.
+COHORT = 'dream-evidence-reuse'
 logger = logging.getLogger(__name__)
 PASSES = Counter('omi_dream_reuse_shadow_total', 'Paired owner runs by evidence coverage', ['result'])
 COST = Counter('omi_dream_reuse_shadow_micro_usd_total', 'Live priced replacement value', ['lane', 'result'])
@@ -22,13 +26,24 @@ QUALITY = Counter('omi_dream_reuse_shadow_items_total', 'Paired supported propos
 OVERHEAD = Histogram('omi_dream_reuse_shadow_seconds', 'Local comparison work per pass')
 
 
+def percent():
+    """Share of Dream-eligible owners in the shadow; unset admits every owner, malformed admits none."""
+    raw = os.getenv(PERCENT, '100').strip()
+    if not raw.isascii() or not raw.isdigit() or int(raw) > 100:
+        return 0
+    return int(raw)
+
+
+def sampled(uid):
+    """Stable per-owner bucket, so widening the percent only ever adds owners."""
+    return cohort_bucket(uid, COHORT, formula='modulo') < percent()
+
+
 def start(uid):
     try:
-        if not uid or refactor_modes.mode(MODE, 'off') != 'shadow':
+        if not uid or refactor_modes.mode(MODE, 'shadow') != 'shadow' or not sampled(uid):
             return None
-        owners = os.getenv('DREAM_EVIDENCE_REUSE_OWNER_SHA256S', '').split(',')
-        if refactor_modes.uid_digest(uid) in {owner.strip().lower() for owner in owners}:
-            return Shadow(uid)
+        return Shadow(uid)
     except Exception as exc:
         logger.warning('Dream shadow disabled exc=%s', type(exc).__name__)
     return None

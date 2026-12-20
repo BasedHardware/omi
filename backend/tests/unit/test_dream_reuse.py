@@ -9,34 +9,54 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from config.refactor_modes import uid_digest
-from config.shadow_expiry import SHADOW_EXPIRES
+from config.policy.batch import cohort_bucket
 from database import review_store
 from models.agent_tools import Search
 from tests.unit.test_dream_harness_runtime import UID, runtime, scripted, store  # pyright: ignore[reportUnusedImport]
 from utils import dream_agent, dream_reuse, dream_seed, dream_harness_transport as transport
 from utils.dream_harness_transport import MAIN_LANE, VERIFY_LANE
-from utils.dream_reuse import MODE, Shadow
+from utils.dream_reuse import MODE, PERCENT, Shadow
 
 
-@pytest.fixture(autouse=True)
-def before_shadow_expiry(monkeypatch):
-    monkeypatch.setitem(SHADOW_EXPIRES, MODE, '2099-01-01')
+def test_unset_settings_sample_every_owner(monkeypatch):
+    # Production default: no cohort list and no secret, only the stable bucket.
+    monkeypatch.delenv(MODE, raising=False)
+    monkeypatch.delenv(PERCENT, raising=False)
+    assert isinstance(dream_reuse.start(UID), Shadow)
+    assert isinstance(dream_reuse.start('another-owner'), Shadow)
 
 
-def test_explicit_shadow_cohort_only(monkeypatch):
-    monkeypatch.setenv('DREAM_EVIDENCE_REUSE_OWNER_SHA256S', uid_digest(UID))
-    for value in ('', 'off', 'serve', 'unknown'):
+def test_stable_bucket_widens_by_percent_only(monkeypatch):
+    monkeypatch.delenv(MODE, raising=False)
+    bucket = cohort_bucket(UID, dream_reuse.COHORT, formula='modulo')
+    monkeypatch.setenv(PERCENT, str(bucket))
+    assert dream_reuse.start(UID) is None
+    monkeypatch.setenv(PERCENT, str(bucket + 1))
+    assert dream_reuse.start(UID) is not None
+    monkeypatch.setenv(PERCENT, '100')
+    assert dream_reuse.start(UID) is not None
+
+
+@pytest.mark.parametrize('raw', ['', '0', '-1', '101', '2.5', 'abc'])
+def test_zero_or_malformed_percent_selects_nobody(monkeypatch, raw):
+    monkeypatch.delenv(MODE, raising=False)
+    monkeypatch.setenv(PERCENT, raw)
+    assert dream_reuse.start(UID) is None
+
+
+def test_off_is_the_kill_and_unknown_values_stay_on(monkeypatch):
+    monkeypatch.delenv(PERCENT, raising=False)
+    for value in ('off', 'serve'):
         monkeypatch.setenv(MODE, value)
         assert dream_reuse.start(UID) is None
-    monkeypatch.setenv(MODE, 'shadow')
-    assert dream_reuse.start(UID) is not None
-    assert dream_reuse.start('another-owner') is None
+    for value in ('shadow', 'unknown', ''):
+        monkeypatch.setenv(MODE, value)
+        assert dream_reuse.start(UID) is not None
 
 
 def test_live_disagreement_wins_and_snapshot_is_private(runtime, monkeypatch):
     monkeypatch.setenv(MODE, 'shadow')
-    monkeypatch.setenv('DREAM_EVIDENCE_REUSE_OWNER_SHA256S', uid_digest(UID))
+    monkeypatch.setenv(PERCENT, '100')
     load = dream_seed.load
     live = scripted([False, False])
     observed = []

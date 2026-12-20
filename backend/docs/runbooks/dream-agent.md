@@ -455,27 +455,38 @@ backfill bounds and post-deployment verification.
 
 ## Evidence reuse shadow (SCA-3654)
 
-Leave the shadow off until Release approves the owner list. Live results
-remain authoritative throughout the experiment.
+Measurement only. Live reasoning, validation, votes and effect fences remain
+authoritative and nothing user-visible changes. No model call is skipped and
+no savings are claimed.
 
-1. Release sets both variables in the scheduled Dream worker environment
-   in one rollout. Set `DREAM_EVIDENCE_REUSE_MODE=shadow` and supply
-   `DREAM_EVIDENCE_REUSE_OWNER_SHA256S` as comma-separated lowercase SHA256
-   hex digests of approved UTF-8 UIDs. An empty list selects nobody.
-   Unset, invalid and `serve` modes disable comparison.
+1. Scheduled Dream passes compare live evidence and votes with the prior run
+   of the same owner for a stable share of Dream-eligible owners. An owner is
+   sampled when the first four bytes of `sha256("dream-evidence-reuse:" + uid)`
+   read as an integer, mod 100, are below `DREAM_EVIDENCE_REUSE_PERCENT`:
+   unset admits every owner, `0` or a malformed value admits none, and
+   widening the percent only adds owners.
+   Production `backend-sync` declares `DREAM_EVIDENCE_REUSE_MODE=shadow` and
+   `DREAM_EVIDENCE_REUSE_PERCENT=100` in `deploy/runtime_env/prod.overlay.yaml`.
+   Production ran about 17 qualifying scheduled passes a day from Dec 14 to
+   Dec 20, so a smaller share only slows the readout. Change the percent with a
+   manifest PR, which serves about 1.5 h after merge. There is no owner list
+   and no secret.
 2. After at least two successful scheduled passes for the same owner, check
    for a positive increase in
    `omi_dream_reuse_shadow_total{result=~"exact|window_shift|history_changed"}`.
    Misses and incomplete passes do not establish pairing. Check both item
-   denominators below before reporting rates. Review by 2027-01-02.
-3. To roll back, set `DREAM_EVIDENCE_REUSE_MODE=off`, clear the digest list
-   and roll out again. Verify the counter stops increasing on subsequent
-   scheduled passes. The shadow expires on 2027-01-09.
+   denominators below before reporting rates. Review by 2027-01-09.
+3. To roll back, set `DREAM_EVIDENCE_REUSE_MODE` to `off` to stop the
+   comparison, or `DREAM_EVIDENCE_REUSE_PERCENT` to `0` to select no owner,
+   then roll out. Verify the counter stops increasing on subsequent scheduled
+   passes.
 
 The next pass reads the previous unexpired successful run alongside previous
-notes. The lease transaction stores up to 25 proposal digests with both ordered
-votes and input fingerprints in the existing encrypted source (30-day expiry,
-owner deletion). No extra query, prompt injection or effect path. Searches
+notes. The lease transaction stores one `reuse_v1` object in the existing
+encrypted source (30-day expiry, owner deletion): four fingerprints (evidence,
+inputs, window, verification) and up to 25 proposal digests, each with its two
+ordered vote booleans. It stores no proposal text, record content, tool result
+or model output. No extra query, prompt injection or effect path. Searches
 and reads always run fresh. Both verifiers always use live responses.
 
 Group increases in `omi_dream_reuse_shadow_total` by result. Compare
@@ -497,7 +508,7 @@ replacement value on successful calls. Reconcile failed and unknown attempts
 with gateway accounting. Measure local work with
 `omi_dream_reuse_shadow_seconds` and include storage overhead separately.
 
-Before serving, require Release approval and a separate serving change.
+Serving a stored result needs a separate change and its own approval.
 Match 24 hours against the Nov 23 baseline ($121.19/day), aligning minute
 demand and measuring fallback and p95 by caller. Replay 4 vs 5 GSU with PAYG
 overflow using the minute trace. Keep 5 GSU and book $0 cash until settlement
