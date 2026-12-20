@@ -365,8 +365,9 @@ overlay:
         NOTES_TIER_ESCALATION_ENABLED:
           value: 'true'
           category: rollout
+        # SCA-10037 / DEC-SYN-003: empty admits every user (SYNC_LINEAGE_RESOLVE_ENABLED stays the kill switch).
         SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST:
-          value: vi7SA9ckQCe4ccobWNxlbdcNdC23
+          value: ''
           category: rollout
     pusher:
       env:

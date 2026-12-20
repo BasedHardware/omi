@@ -42,10 +42,6 @@
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
     {
-      "key": "no-uid-literals|prod|gke/backend-listen/SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST|uids=1",
-      "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
-    },
-    {
       "key": "no-uid-literals|prod|gke/pusher/DREAM_AGENT_UID_ALLOWLIST|uids=1",
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
