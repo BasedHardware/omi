@@ -20,9 +20,8 @@ for a Firestore TTL policy on ``llm_gateway_attempts.ledger_expires_at``. The
 field is not ``expires_at``: notes v2 claim documents in the same collection
 already use ``expires_at`` as their claim deadline and must not be expired.
 The ledger is an internal finance record: attributed spend survives in ``llm_gateway_user_days``
-and the finops pulls read recent settled days. Rows written before this field
-existed have no ``ledger_expires_at`` and are never expired by the policy
-(forward only). ``LLM_GATEWAY_ATTEMPTS_TTL=off`` is the kill switch
+and the finops pulls read recent settled days. Release can back-stamp older attempts.
+``LLM_GATEWAY_ATTEMPTS_TTL=off`` is the kill switch
 that stops stamping new rows.
 """
 
