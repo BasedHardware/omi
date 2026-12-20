@@ -20,6 +20,7 @@ from .apps_catalog_cache import (
 from .redis_db import (
     POPULAR_APPS_CACHE_KEY as POPULAR_APPS_CACHE_KEY,
     PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
+    claim_username_latch,
     delete_generic_cache,
 )
 from ._client import db, get_firestore_client
@@ -771,6 +772,26 @@ def get_personas_by_username_db(persona_id: str) -> Optional[List[Dict[str, Any]
     if not docs:
         return None
     return [{**_typed_doc(doc), 'doc_id': doc.id} for doc in docs]
+
+
+def username_owner_db(username: str) -> Optional[str]:
+    """The uid of a persona doc that holds this username, if any."""
+    for persona in get_personas_by_username_db(username) or []:
+        if persona.get('uid'):
+            return persona['uid']
+    return None
+
+
+def claim_username(username: str, uid: str) -> None:
+    """Claim a persona username for uid. Raises ValueError('username_taken') when another
+    account's persona holds it, or another account's claim is in flight; writes nothing then.
+
+    The persona docs are the record. The Redis latch can be missing (expired, evicted, a cold
+    Valkey), so it is never the only check.
+    """
+    owners = {persona.get('uid') for persona in get_personas_by_username_db(username) or []}
+    if owners - {uid} or not claim_username_latch(username, uid):
+        raise ValueError('username_taken')
 
 
 def get_persona_by_username_db(username: str) -> Optional[Dict[str, Any]]:

@@ -61,6 +61,7 @@ func (m memTx) Update(r record, path ...string) error {
 func (m memTx) Delete(path ...string) error { delete(m, strings.Join(path, "/")); return nil }
 
 func reviewStore(t *testing.T, uid string, docs memTx) Store {
+	t.Helper()
 	client := redistest.Open(t, os.Getenv)
 	return Store{UID: uid, Run: func(fn func(Tx) error) error { return fn(docs) },
 		Command: func(args ...string) (string, int64, error) {
@@ -114,5 +115,51 @@ func TestReviewsOnAMissingKeyReadFirestore(t *testing.T) {
 	}
 	if raw, _, err := s.Command("GET", reviewKey(empty)); err != nil || raw != "{}" {
 		t.Fatal(raw, err)
+	}
+}
+
+func usernameStore(t *testing.T, uid string, owners map[string]string) Store {
+	t.Helper()
+	s := reviewStore(t, uid, memTx{})
+	s.FindUsernameOwner = func(name string) (string, error) { return owners[name], nil }
+	return s
+}
+
+// A persona of another account holds its name even when its Redis latch is missing.
+func TestUsernameSkipsANameAnotherPersonaHolds(t *testing.T) {
+	base := redistest.Unique(t, "alice")
+	s := usernameStore(t, redistest.Unique(t, "uid"), map[string]string{base: "someone-else"})
+
+	name, err := s.Username(base, true)
+	if err != nil || name != base+"1" {
+		t.Fatal(name, err)
+	}
+	if raw, _, err := s.Command("GET", "username:"+base+":uid"); err != nil || raw != "" {
+		t.Fatal("the other account's name was latched to this uid", raw, err)
+	}
+	if name, err := s.Username(base, false); err != nil || name != "" {
+		t.Fatal("an explicit taken name must claim nothing", name, err)
+	}
+}
+
+func TestUsernameNeverOverwritesAnotherAccountsLatch(t *testing.T) {
+	base := redistest.Unique(t, "bob")
+	s := usernameStore(t, redistest.Unique(t, "uid"), nil)
+	if _, _, err := s.Command("SET", "username:"+base+":uid", "other-uid"); err != nil {
+		t.Fatal(err)
+	}
+
+	if name, err := s.Username(base, false); err != nil || name != "" {
+		t.Fatal(name, err)
+	}
+	if raw, _, err := s.Command("GET", "username:"+base+":uid"); err != nil || raw != "other-uid" {
+		t.Fatal(raw, err)
+	}
+	name, err := s.Username(base, true)
+	if err != nil || name != base+"1" {
+		t.Fatal(name, err)
+	}
+	if _, ttl, err := s.Command("TTL", "username:"+name+":uid"); err != nil || ttl <= 0 || ttl > 86400 {
+		t.Fatal(ttl, err)
 	}
 }

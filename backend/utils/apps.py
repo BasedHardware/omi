@@ -15,6 +15,7 @@ from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
     get_app_reviews_from_db,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
@@ -73,6 +74,7 @@ from database.redis_db import (
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
@@ -1176,10 +1178,21 @@ Use these facts, conversations and tweets to shape your personality. Responses s
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
 
 
-def increment_username(username: str) -> str:
+def _username_taken(username: str) -> bool:
     if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
+
+
+def increment_username(username: str) -> str:
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:

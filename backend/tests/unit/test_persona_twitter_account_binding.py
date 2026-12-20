@@ -101,7 +101,7 @@ def test_create_or_update_checks_the_owner_before_publication(flow, monkeypatch,
     )
     flow.timeline.return_value = SimpleNamespace(timeline=[SimpleNamespace(text='fixture', created_at='today')])
     cached_username = Mock()
-    monkeypatch.setattr(social, 'save_username', cached_username)
+    monkeypatch.setattr(social, 'claim_username', cached_username)
 
     def prompt(*_):
         if state == 'transferred':
@@ -148,7 +148,7 @@ def test_mixed_case_handle_resolves_canonical_owner_check(flow, monkeypatch):
     )
     flow.timeline.return_value = SimpleNamespace(timeline=[SimpleNamespace(text='fixture', created_at='today')])
     cached_username = Mock()
-    monkeypatch.setattr(social, 'save_username', cached_username)
+    monkeypatch.setattr(social, 'claim_username', cached_username)
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(apps.verify_twitter_ownership_tweet('name', 'HANDLE', uid='other', persona_id=None))

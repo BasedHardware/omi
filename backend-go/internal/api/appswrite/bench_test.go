@@ -135,6 +135,14 @@ func withPorts(t *testing.T, p Ports) bench {
 					all[row.Ref.ID] = row.Data()
 				}
 				return all, nil
+			}, FindUsernameOwner: func(name string) (string, error) {
+				rows, e := db.Raw.Collection("plugins_data").Where("username", "==", name).Documents(ctx).GetAll()
+				for _, row := range rows {
+					if uid, isText := row.Data()["uid"].(string); isText && uid != "" {
+						return uid, nil
+					}
+				}
+				return "", e
 			}}
 	}
 	kit := apitest.Open(t, Unit(p), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})

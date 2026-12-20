@@ -120,26 +120,42 @@ func (s Store) SaveReview(id, uid string, old, data record) error {
 	return err
 }
 
+// usernameScript claims the 24h latch in front of the persona docs: it never overwrites
+// another account's claim. Python's claim_username_latch is the same script.
 const usernameScript = `
-if ARGV[3]=='1' and redis.call('EXISTS',KEYS[1])==1 then return 0 end
-redis.call('SET',KEYS[1],ARGV[1])
+local current = redis.call('GET',KEYS[1])
+if current and current ~= ARGV[1] then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[3])
 redis.call('SADD',KEYS[2],ARGV[2])
 return 1`
 
-// Username atomically reserves the next suffix for generated handles.
+// UsernameTTL matches Python's USERNAME_LATCH_TTL_SECONDS.
+const UsernameTTL = "86400"
+
+// Username claims base, or with generate the first free numbered suffix of it. A name a
+// persona of another account holds is taken even when its latch is missing; an explicit
+// name that is taken returns "" and claims nothing.
 func (s Store) Username(base string, generate bool) (string, error) {
-	flag := "0"
-	if generate {
-		flag = "1"
-	}
 	for i := 0; ; i++ {
 		name := base
 		if i > 0 {
 			name += strconv.Itoa(i)
 		}
-		_, n, err := s.Command("EVAL", usernameScript, "2", "username:"+name+":uid", "uid:"+s.UID+":usernames", s.UID, name, flag)
-		if err != nil || n == 1 {
-			return name, err
+		owner, err := s.FindUsernameOwner(name)
+		if err != nil {
+			return "", err
+		}
+		claimed := int64(0)
+		if owner == "" || owner == s.UID {
+			if _, claimed, err = s.Command("EVAL", usernameScript, "2", "username:"+name+":uid", "uid:"+s.UID+":usernames", s.UID, name, UsernameTTL); err != nil {
+				return "", err
+			}
+		}
+		if claimed == 1 {
+			return name, nil
+		}
+		if !generate {
+			return "", nil
 		}
 	}
 }

@@ -124,8 +124,12 @@ func (p Ports) twitter(ctx context.Context, c apix.Call, r request) (apix.Output
 		return apix.Output{}, err
 	}
 	if !federated {
-		if err = p.Store.Username(ctx, c, r.username); err != nil {
+		claimed, err := p.Store.Username(ctx, c, r.username)
+		if err != nil {
 			return apix.Output{}, err
+		}
+		if !claimed {
+			return apix.Output{}, fail(409, "Username is already taken")
 		}
 	}
 	result["persona_id"] = ch.ID

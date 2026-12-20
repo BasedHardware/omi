@@ -264,12 +264,29 @@ def get_uid_by_username(username: str) -> Optional[str]:
     return uid.decode() if uid else None
 
 
-def save_username(username: str, uid: str) -> None:
-    """Save username and add to owner's set"""
-    # Save username:uid mapping
-    r.set(f'username:{username}:uid', uid)
-    # Add to owner's set of usernames
-    r.sadd(f'uid:{uid}:usernames', username)
+# username:{name}:uid is a 24h latch in front of the persona docs that own each name: it
+# serializes two accounts claiming one name, and a missing key never means "free".
+USERNAME_LATCH_TTL_SECONDS = 24 * 60 * 60
+
+_CLAIM_USERNAME_LUA = r.register_script("""
+local current = redis.call('GET', KEYS[1])
+if current and current ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+redis.call('SADD', KEYS[2], ARGV[3])
+return 1
+""")
+
+
+def claim_username_latch(username: str, uid: str) -> bool:
+    """Point the latch at uid unless another uid holds it; record the name in the owner's set."""
+    keys = [f'username:{username}:uid', f'uid:{uid}:usernames']
+    return bool(_CLAIM_USERNAME_LUA(keys=keys, args=[uid, USERNAME_LATCH_TTL_SECONDS, username]))
+
+
+def refill_username_latch(username: str, uid: str) -> None:
+    r.set(f'username:{username}:uid', uid, ex=USERNAME_LATCH_TTL_SECONDS, nx=True)
 
 
 # ******************************************************
