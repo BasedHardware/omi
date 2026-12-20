@@ -453,7 +453,9 @@ def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_ke
     """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
     ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
     owed = (
-        {} if source in OWED_COALESCE_SOURCES and not manual_end and not wake_key and wake_coalesce_enabled() else None
+        {}
+        if source in OWED_COALESCE_SOURCES and not manual_end and not wake_key and wake_coalesce_enabled(cid)
+        else None
     )
     if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
         owed_since = (owed or {}).get('since')
