@@ -38,6 +38,10 @@ type fence struct {
 	commitCheck int
 }
 
+func (*fence) CheckReusable(context.Context, string, pushd.CustodyErase) error    { return nil }
+func (*fence) StageErase(context.Context, string, pushd.CustodyErase, bool) error { return nil }
+func (*fence) ResolveErase(context.Context, string, pushd.CustodyErase) error     { return nil }
+
 type testOwner string
 
 func (o testOwner) Tenant() string { return string(o) }

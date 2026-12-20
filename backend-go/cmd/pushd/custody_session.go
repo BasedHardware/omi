@@ -311,6 +311,9 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 			c.m.custodyTokens.WithLabelValues("late_append", "ok").Inc()
 		}
 		return c.ackCommitted(ctx, w.ConversationID, receipt)
+	case errors.Is(err, pushdcustody.ErrStorage):
+		// A failed erase overrides even a joined deletion or fencing signal.
+		break
 	case errors.Is(err, pushdowner.ErrRetained):
 		c.retained = c.retained[1:]
 		c.blockRetention(w.ConversationID)
@@ -326,15 +329,14 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 		c.discard()
 		c.m.custodyWindows.WithLabelValues("fenced").Inc()
 		return errCustodyFenced
-	default:
-		c.unresolved = true
-		if w.ConversationID != "" {
-			c.hold(w.ConversationID)
-		}
-		c.m.custodyWindows.WithLabelValues("unresolved").Inc()
-		c.log.Warn("pushd custody commit outcome unknown", "error_type", errorType(err))
-		return errCustodyUnresolved
 	}
+	c.unresolved = true
+	if w.ConversationID != "" {
+		c.hold(w.ConversationID)
+	}
+	c.m.custodyWindows.WithLabelValues("unresolved").Inc()
+	c.log.Warn("pushd custody commit outcome unknown", "error_type", errorType(err))
+	return errCustodyUnresolved
 }
 
 // ackCommitted persists linked audio's marker before sending 203. Both the

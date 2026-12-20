@@ -39,8 +39,16 @@ var (
 // callTimeout is the timeout=10 every Python storage call in this path carries.
 const callTimeout = 10 * time.Second
 
+// EraseJournal retains failed conditional deletes across sockets and restarts.
+type EraseJournal interface {
+	CheckReusable(ctx context.Context, uid string, target pushd.CustodyErase) error
+	StageErase(ctx context.Context, uid string, target pushd.CustodyErase, replay bool) error
+	ResolveErase(ctx context.Context, uid string, target pushd.CustodyErase) error
+}
+
 // Fence is the owner's write fence, checked around every object.
 type Fence interface {
+	EraseJournal
 	// WithWriteFence includes the same checks in each route transaction.
 	WithWriteFence(ctx context.Context, uid, conversationID string, write func(*docstore.Tx) error) error
 	// CheckMedia checks retention and the full pre-write fence together.
@@ -148,7 +156,7 @@ func (w Writer) commitMedia(ctx context.Context, cid string, o object) (committe
 	}
 	// A purge may have listed the prefix before storage acknowledged this
 	// generation. Resolve that race before doing any manifest preparation.
-	return media, w.checkCommitted(ctx, o.uid, cid, media)
+	return media, w.checkCommitted(ctx, o.uid, cid, media.path, media)
 }
 
 func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.Window, encode encodeManifest, o object) (committed, error) {
@@ -164,7 +172,7 @@ func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.W
 	// manifest, including cleanup on an encoding failure. Pinned replays
 	// only verify existing generations and never own their cleanup.
 	if o.pinned == "" {
-		if fenceErr := w.checkCommitted(ctx, o.uid, win.ConversationID, media); fenceErr != nil {
+		if fenceErr := w.checkCommitted(ctx, o.uid, win.ConversationID, media.path, media); fenceErr != nil {
 			return committed{}, errors.Join(fenceErr, err)
 		}
 	}
@@ -175,7 +183,7 @@ func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.W
 	if err != nil || o.pinned != "" {
 		return stored, err
 	}
-	return stored, w.checkCommitted(ctx, o.uid, win.ConversationID, stored)
+	return stored, w.checkCommitted(ctx, o.uid, win.ConversationID, media.path, stored)
 }
 
 // object is one archive_capture_bytes call.
@@ -224,7 +232,7 @@ func (w Writer) prepare(o object) (upload, error) {
 		return nil, ErrCollision
 	}
 	return func(ctx context.Context) (committed, error) {
-		generation, err := w.create(ctx, path, payload, metadata, digest, manifest)
+		generation, err := w.create(ctx, o.uid, path, payload, metadata, digest, manifest)
 		if err != nil {
 			return committed{}, err
 		}
@@ -232,7 +240,7 @@ func (w Writer) prepare(o object) (upload, error) {
 	}, nil
 }
 
-func (w Writer) checkCommitted(ctx context.Context, uid, cid string, stored committed) error {
+func (w Writer) checkCommitted(ctx context.Context, uid, cid, mediaPath string, stored committed) error {
 	// Cancellation must not strand a known generation after a purge. Only
 	// the check and exact-generation erase may outlive the writer context.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
@@ -242,9 +250,38 @@ func (w Writer) checkCommitted(ctx context.Context, uid, cid string, stored comm
 		return err
 	}
 	if deleted {
-		return errors.Join(ErrDeleted, w.erase(cleanup, stored.path, stored.generation))
+		target := pushd.CustodyErase{ConversationID: cid, Bucket: w.Bucket, MediaPath: mediaPath, Path: stored.path, Generation: stored.generation}
+		if err := w.erasePending(cleanup, uid, target, false); err != nil {
+			return err
+		}
+		return ErrDeleted
 	}
 	return ctx.Err()
+}
+
+// RetryErase accepts a persisted obligation, never an object listing.
+// Authorization and the exact row are revalidated even after a restart.
+func (w Writer) RetryErase(ctx context.Context, uid string, target pushd.CustodyErase) error {
+	if target.Bucket == "" || target.Bucket != w.Bucket && target.Bucket != w.RegionalBucket ||
+		target.Generation <= 0 || !strings.HasPrefix(target.MediaPath, pushd.CustodyMediaPrefix+"/"+uid+"/") ||
+		target.Path != target.MediaPath && !strings.HasPrefix(target.Path, pushd.CustodyManifestPrefix+"/"+uid+"/") {
+		return ErrCollision
+	}
+	w.Bucket = target.Bucket
+	return w.erasePending(ctx, uid, target, true)
+}
+
+func (w Writer) erasePending(ctx context.Context, uid string, target pushd.CustodyErase, replay bool) error {
+	if err := w.Fence.StageErase(ctx, uid, target, replay); err != nil {
+		return errors.Join(ErrStorage, err)
+	}
+	if err := w.erase(ctx, target.Path, target.Generation); err != nil {
+		return err
+	}
+	if err := w.Fence.ResolveErase(ctx, uid, target); err != nil {
+		return errors.Join(ErrStorage, err)
+	}
+	return nil
 }
 
 const maxManifestBytes = 4 << 20
@@ -269,7 +306,7 @@ func (w Writer) verifyPinned(ctx context.Context, path, digest, pinned string, m
 
 // create uploads with ifGenerationMatch=0. An object already at the path is reused only
 // when its recorded digest matches: a retry never rotates ciphertext or adds a generation.
-func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (int64, error) {
+func (w Writer) create(ctx context.Context, uid, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (int64, error) {
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	const contentType = "application/octet-stream"
@@ -279,6 +316,10 @@ func (w Writer) create(ctx context.Context, path string, payload []byte, metadat
 		existing, getErr := w.Objects.Get(w.Bucket, path).Context(call).Do()
 		if getErr != nil {
 			return 0, storageError(getErr)
+		}
+		target := pushd.CustodyErase{Bucket: w.Bucket, Path: path, Generation: existing.Generation}
+		if pendingErr := w.Fence.CheckReusable(ctx, uid, target); pendingErr != nil {
+			return 0, errors.Join(ErrStorage, pendingErr)
 		}
 		created, err = existing, nil
 	}
@@ -299,7 +340,7 @@ func (w Writer) create(ctx context.Context, path string, payload []byte, metadat
 func (w Writer) erase(ctx context.Context, path string, generation int64) error {
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	err := w.Objects.Delete(w.Bucket, path).IfGenerationMatch(generation).Context(call).Do()
+	err := w.Objects.Delete(w.Bucket, path).Generation(generation).IfGenerationMatch(generation).Context(call).Do()
 	if err == nil || status(err) == http.StatusNotFound {
 		return nil
 	}

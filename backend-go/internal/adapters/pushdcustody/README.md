@@ -22,6 +22,51 @@ compaction, and the live-privacy lease. Each is optional in Python; this writer 
 Python produces with them off. The window buffering, record barrier and projection queue that
 call this writer belong to the session engine and are not here.
 
+## Failed erasure and restart
+
+After a tombstone or destructive gate intervenes, pushd records the exact
+bucket, path, generation, media route and conversation under
+`users/{uid}/pending_custody_erases/{hash}` before sending DELETE. The hash
+covers bucket, path and generation. No audio or credentials go into this row.
+The detached ten-second budget covers the check, journal and conditional erase.
+Only a successful deletion or confirmed absence of that generation permits
+settlement. A timeout or precondition failure holds the window, prevents its
+seal and ACK and leaves the row for recovery. A create collision must check for
+pending cleanup before reusing the generation.
+
+A fresh writer can call `RetryErase` with the stored row. It checks the
+configured bucket, owner scope, exact record, current deletion authority,
+legal hold and publication route again. No matching record means no DELETE.
+An expired gate without a tombstone, a hold, an unreadable authority or
+a published route requires review by the deletion owner. Storage and
+Firestore cannot commit atomically. A hold or publication can race the
+last check. A process lost before staging can also leave an untracked object.
+There is no automated consumer or new scheduler in this change.
+
+## Late completions still require a deletion owner
+
+The proposed durable owner is the privacy deletion executor for the
+account or conversation, alongside `backend/services/users/account_deletion.py`
+and `backend/utils/other/storage.py`. A socket cannot settle an upload for
+which it never received a generation. The account recheck can detect residue
+but does not remove it. This follow-up requires coordination with storage
+and privacy owners before enabling traffic.
+
+1. Persist an erasure task with the deletion epoch before the first listing.
+   Keep it outside the subtree being purged. Transfer outstanding pushd rows
+   before deleting user metadata. Preserve the narrow scope for a conversation
+   deletion, including merge destinations and shared references.
+2. Fence new writes and track in-flight uploads across all writers. Reconcile
+   object-finalize events and rescan both private and regional buckets for
+   all versions of `raw-live` and `audio-outbox`. Keep the task pending until
+   all writers have drained and a verified final scan is empty. Without a
+   proven upload lifetime or drain, two empty listings cannot close the task.
+3. Reacquire the destructive-operation gate and recheck holds and published
+   receipts before every attempt. Park held or pinned objects for authorized
+   disposition. Record each eligible generation before deleting it and retry
+   lost replies conditionally. Retain failures for reconciliation and alert
+   on overdue tasks. Never issue a replacement upload or a custody ACK.
+
 | Rule | Test |
 | --- | --- |
 | Python cohort boundaries and bucket selection, including pre-reservation and unlinked private media. | `TestPythonRegionalCohort`, `TestRegionalRolloutKeepsPreReservationMediaPrivate` |
