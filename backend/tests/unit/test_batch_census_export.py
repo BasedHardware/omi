@@ -382,6 +382,51 @@ def test_query_explain_logs_only_allowlisted_counts_and_does_not_change_request_
     assert all('private' not in message for message in explain_messages)
 
 
+@pytest.mark.parametrize(
+    ('debug_field', 'invalid_value'),
+    [
+        ('index_entries_scanned', '²'),
+        ('index_entries_scanned', '9' * 5_000),
+        ('documents_scanned', '²'),
+        ('documents_scanned', '9' * 5_000),
+    ],
+)
+def test_invalid_query_explain_counter_preserves_exact_total_and_rpc_budget(debug_field, invalid_value, caplog):
+    key = 'batch:committed'
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_totals = [2, 3, 5, 7, 11, 13]
+    debug_stats = {'index_entries_scanned': '123', 'documents_scanned': '456'}
+    debug_stats[debug_field] = invalid_value
+    client = FakeClient(
+        partition_counts={name: partition_totals},
+        explain_metrics=SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[]),
+            execution_stats=SimpleNamespace(
+                debug_stats=debug_stats,
+                read_operations=6,
+                execution_duration=timedelta(milliseconds=321),
+            ),
+        ),
+    )
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == sum(partition_totals)
+    count_calls = [call for call in client.calls if call[0] == 'count']
+    assert len(count_calls) == len(ranges)
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
+    assert all(call[7].analyze is True for call in count_calls)
+    assert client.transaction_events == ['begin', 'commit']
+    explain_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
+    ]
+    assert len(explain_messages) == len(ranges)
+    assert all(f'{debug_field}=-1' in message for message in explain_messages)
+
+
 def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagnostics(caplog):
     from database.batch_census_export import CensusOperationError
 

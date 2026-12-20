@@ -58,6 +58,7 @@ COUNT_PARTITION_CAP = max(map(len, COUNT_PARTITION_RANGES_BY_KEY.values()))
 # failing stocks. Analyze returns the same count together with server execution
 # stats, so this does not add a count request or change the per-stock budget.
 COUNT_EXPLAIN_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
+MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS = 20
 PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
 PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
@@ -214,11 +215,12 @@ def _log_snapshot_transaction(*, key: str, phase: str, outcome: str, started: fl
 
 
 def _safe_explain_count(value: object) -> int:
-    """Accept only nonnegative counters from Firestore's changing debug map."""
+    """Accept only bounded nonnegative counters from Firestore's changing debug map."""
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
-    if isinstance(value, str) and value.isdecimal():
-        return int(value)
+    if isinstance(value, str):
+        if len(value) <= MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS and value.isascii() and value.isdecimal():
+            return int(value)
     return -1
 
 
