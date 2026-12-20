@@ -339,6 +339,17 @@ class TestSearchConversationsKeepsHits(unittest.TestCase):
         self.assertNotIn("Found vector search results", result)
         self.assertIn("Summary-vector search did not run", result)
 
+    def test_transcript_failure_after_vector_hit_keeps_hits_without_vector_note(self):
+        hydrate = MagicMock(return_value=[{"id": "c2", "transcript_segments": []}])
+        patches, _, _ = self._patches(keyword_ids=[], query_vectors=lambda **kw: ["c2"], hydrate=hydrate)
+        patches.append(
+            patch.object(conv_tools, "search_chat_transcript_chunks", side_effect=RuntimeError("transcript down"))
+        )
+        result = self._run(patches)
+        self.assertEqual(["c2"], hydrate.call_args.args[1])
+        self.assertIn("rendered 1", result)
+        self.assertNotIn("Summary-vector search did not run", result)
+
     def test_hydrate_failure_returns_lookup_failed(self):
         patches, _, _ = self._patches(
             keyword_ids=["c1"], query_vectors=lambda **kw: ["c2"], hydrate=RuntimeError("firestore down")

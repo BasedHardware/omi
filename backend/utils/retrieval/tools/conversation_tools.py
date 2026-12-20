@@ -817,7 +817,7 @@ def search_conversations_tool(
             except Exception as e:
                 if not keyword_ids and not vector_ids:
                     raise
-                vector_skipped = True
+                vector_skipped = vector_skipped or active_path == 'vector'
                 record_path(active_path, 0, degraded=True)
                 logger.warning("search_conversations_tool %s search failed (%s)", active_path, type(e).__name__)
             conversation_ids = merge_chat_conversation_ids(
