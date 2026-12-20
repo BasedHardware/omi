@@ -51,7 +51,5 @@ def pause(api, path, original, definition, comparable):
             raise ValueError(f'{uid}: census rule changed after backup')
         if current['isPaused']:
             continue
-        api.request(
-            f'{path}/{uid}', {**definition(current), 'isPaused': True}, 'PUT', editable=not current.get('provenance')
-        )
+        api.request(f'{path}/{uid}', {**definition(current), 'isPaused': True}, 'PUT', editable=True)
         print(f'PAUSED {uid}')

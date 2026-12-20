@@ -1024,7 +1024,7 @@ def census_cutover(provisioner, monkeypatch):
     retirement = provisioner.census_age_retirement
     uid = 'omi-census-age-b-result_ready'
     assert len(retirement.reviewed()) == 27 and uid in retirement.reviewed()
-    old = {**rule(uid), 'provenance': ''}
+    old = {**rule(uid), 'provenance': '', 'ruleGroup': 'retired'}
     replacement = rule('replacement')
     frozen = json.dumps(provisioner.comparable(old), sort_keys=True, separators=(',', ':')).encode()
     monkeypatch.setattr(retirement, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
@@ -1090,8 +1090,59 @@ def test_census_cutover_fences_edits_after_backup_and_checks_pause_readback(prov
     with pytest.raises(ValueError, match='changed after backup'):
         provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'race')
     assert api.live[uid]['isPaused'] is False
-    api = FakeGrafana({uid: old, **desired})
+    api = FakeGrafana({uid: {**old, 'provenance': 'api'}, **desired})
     api.ignore_writes = True
     assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'blocked') == [
         f'{uid}: retired census age rule still active'
     ]
+    assert api.live[uid]['isPaused'] is False
+    assert [(method, path, editable) for method, path, _, editable in api.writes] == [
+        ('PUT', f'{provisioner.API}/{uid}', True)
+    ]
+
+
+def test_census_retirement_api_provenance_put_sends_disable_provenance_header(provisioner, census_cutover, monkeypatch):
+    old, _ = census_cutover
+    old = {**old, 'provenance': 'api'}
+    uid = old['uid']
+    live = copy.deepcopy(old)
+    requests = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return json.dumps(self.payload).encode()
+
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request)
+            if request.get_method() == 'GET':
+                return Response(copy.deepcopy(live))
+            assert request.get_method() == 'PUT'
+            headers = {key.lower(): value for key, value in request.header_items()}
+            body = json.loads(request.data)
+            if headers.get('x-disable-provenance') == 'true':
+                live.update(body)
+            return Response(copy.deepcopy(live))
+
+    monkeypatch.setattr(provisioner.urllib.request, 'build_opener', lambda *_args: Opener())
+    api = provisioner.Grafana('https://monitor.omi.me', 'test-token')
+    provisioner.census_age_retirement.pause(
+        api, provisioner.API, {uid: old}, provisioner.definition, provisioner.comparable
+    )
+
+    assert len(requests) == 2
+    pause_request = requests[1]
+    assert pause_request.get_method() == 'PUT'
+    assert pause_request.full_url.endswith(f'{provisioner.API}/{uid}')
+    assert json.loads(pause_request.data) == {**provisioner.definition(old), 'isPaused': True}
+    assert {key.lower(): value for key, value in pause_request.header_items()}['x-disable-provenance'] == 'true'
+    assert live['isPaused'] is True
