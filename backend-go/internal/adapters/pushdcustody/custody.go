@@ -49,7 +49,7 @@ type Fence interface {
 	// destructive operation, or a tombstoned conversation. An unreadable authority refuses.
 	CheckWrite(ctx context.Context, uid, conversationID string) error
 	// CheckCommitted runs CheckWrite after an upload, distinguishing erasure
-	// from unavailable authority. Success also fences the next immediate write.
+	// from unavailable authority. A later manifest needs a fresh check.
 	CheckCommitted(ctx context.Context, uid, conversationID string) (bool, error)
 }
 
@@ -68,6 +68,12 @@ type Writer struct {
 // A window that is not the one pushd.Seal checked, or an invalid owner id, is refused
 // before the fence or any storage call.
 func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow) (pushd.Receipt, error) {
+	return w.commit(ctx, uid, encrypted, sealed, pushd.Manifest)
+}
+
+type encodeManifest func(pushd.MediaRef, []pushd.JSONMember, []pushd.CustodyFrame) ([]byte, error)
+
+func (w Writer) commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow, encode encodeManifest) (pushd.Receipt, error) {
 	if err := sealed.Verify(); err != nil {
 		return pushd.Receipt{}, err
 	}
@@ -101,7 +107,7 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 	if err != nil {
 		return pushd.Receipt{}, err
 	}
-	stored, err := w.commitManifest(ctx, media, win, object{
+	stored, err := w.commitManifest(ctx, media, win, encode, object{
 		uid: uid, prefix: pushd.CustodyManifestPrefix, name: name, identity: manifestIdentity,
 		pinned: r.manifestGeneration, supplied: pushd.ManifestSupplied(win.ConversationID), encrypted: encrypted,
 	})
@@ -136,11 +142,17 @@ func (w Writer) commitMedia(ctx context.Context, cid string, o object) (committe
 			return committed{}, err
 		}
 	}
-	return write(ctx)
+	media, err := write(ctx)
+	if err != nil || o.pinned != "" {
+		return media, err
+	}
+	// A purge may have listed the prefix before storage acknowledged this
+	// generation. Resolve that race before doing any manifest preparation.
+	return media, w.checkCommitted(ctx, o.uid, cid, media)
 }
 
-func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.Window, o object) (committed, error) {
-	manifest, err := pushd.Manifest(pushd.MediaRef{
+func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.Window, encode encodeManifest, o object) (committed, error) {
+	manifest, err := encode(pushd.MediaRef{
 		Bucket: w.Bucket, Path: media.path, Generation: media.version(), SHA256: media.digest,
 	}, win.Capture(), win.Frames)
 	var writeManifest upload
@@ -148,9 +160,9 @@ func (w Writer) commitManifest(ctx context.Context, media committed, win pushd.W
 		o.raw = manifest
 		writeManifest, err = w.prepare(o)
 	}
-	// Only local encoding separates media creation from this check. Run it
-	// even on encoding failure so a concurrent purge can erase the generation.
-	// Published routes pin both generations and only verify existing objects.
+	// Authority can change during encoding. Recheck immediately before the
+	// manifest, including cleanup on an encoding failure. Pinned replays
+	// only verify existing generations and never own their cleanup.
 	if o.pinned == "" {
 		if fenceErr := w.checkCommitted(ctx, o.uid, win.ConversationID, media); fenceErr != nil {
 			return committed{}, errors.Join(fenceErr, err)
@@ -221,11 +233,18 @@ func (w Writer) prepare(o object) (upload, error) {
 }
 
 func (w Writer) checkCommitted(ctx context.Context, uid, cid string, stored committed) error {
-	deleted, err := w.Fence.CheckCommitted(ctx, uid, cid)
-	if err != nil || !deleted {
+	// Cancellation must not strand a known generation after a purge. Only
+	// the check and exact-generation erase may outlive the writer context.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
+	deleted, err := w.Fence.CheckCommitted(cleanup, uid, cid)
+	if err != nil {
 		return err
 	}
-	return errors.Join(ErrDeleted, w.erase(ctx, stored.path, stored.generation))
+	if deleted {
+		return errors.Join(ErrDeleted, w.erase(cleanup, stored.path, stored.generation))
+	}
+	return ctx.Err()
 }
 
 const maxManifestBytes = 4 << 20

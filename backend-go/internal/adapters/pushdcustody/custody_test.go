@@ -155,21 +155,21 @@ func checkStored(t *testing.T, store *fakeGCS, path, generation string, plain []
 	return obj
 }
 
-func TestSharedMediaManifestFence(t *testing.T) {
+func TestMediaAndManifestFences(t *testing.T) {
 	for _, encrypted := range []bool{false, true} {
-		for _, deletedAt := range []int{0, 1, 2} {
+		for deletedAt, checks := range []int{3, 1, 2, 3} {
 			f := &fence{deleteAt: deletedAt}
 			store, w := writer(t, f)
 			receipt, err := w.Commit(t.Context(), "uid-1", encrypted, window(t, "conv-1"))
 			inserts, deletes, objects := store.counts()
-			if f.writes != 1 || f.commitCheck != inserts {
+			if f.writes != 1 || f.commitCheck != checks {
 				t.Fatalf("pre=%d post=%d creates=%d", f.writes, f.commitCheck, inserts)
 			}
 			if deletedAt == 0 {
 				if err != nil || inserts != 2 || objects != 2 || receipt.ManifestGeneration == "" {
 					t.Fatalf("unmarked commit: %v, inserts=%d objects=%d", err, inserts, objects)
 				}
-			} else if !errors.Is(err, ErrDeleted) || receipt.Path != "" || inserts != deletedAt || deletes != 1 || objects != deletedAt-1 {
+			} else if !errors.Is(err, ErrDeleted) || receipt.Path != "" || inserts != max(1, deletedAt-1) || deletes != 1 || objects != inserts-1 {
 				t.Fatalf("deletion at %d: %v, inserts=%d deletes=%d objects=%d", deletedAt, err, inserts, deletes, objects)
 			}
 		}
