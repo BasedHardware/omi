@@ -388,7 +388,7 @@ def test_lost_cancel_response_never_detaches_schedule(cancel_world, outcome):
 def test_discovered_schedule_is_protected_before_stored_cancellation(cancel_world, prepaid):
     stored = _base_sub()
     extra = _base_sub(id='sub_extra', schedule='sub_sched_1')
-    cancel_world.discovery.return_value = ({stored['id'], extra['id']}, True)
+    cancel_world.discovery.return_value = ({'sub_active_1', 'sub_extra'}, True)
     cancel_world.retrieve.side_effect = [stored, extra]
     coupon = PREPAID_YEAR_COUPON if prepaid else 'SAVE20'
     schedule = _future_schedule([{'discount': {'id': 'di_extra', 'coupon': coupon}}])
