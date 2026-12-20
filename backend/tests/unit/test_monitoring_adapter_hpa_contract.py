@@ -152,6 +152,11 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
         command.extend(['--show-only', template])
     if service == 'batch-pipeline-worker':
         command.extend(['--set-string', 'image.digest=sha256:' + 'b' * 64])
+    if service == 'diarizer':
+        # SCA-5987 step 2 stops the live T4 with no HPA; its rollback re-renders this HPA, so check that.
+        prod = yaml.safe_load(values.read_text())
+        assert prod['replicaCount'] == 0 and prod['autoscaling']['enabled'] is False
+        command.extend(['--set', 'replicaCount=1,autoscaling.enabled=true'])
     rendered = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     hpas = [obj for obj in yaml.safe_load_all(rendered) if obj and obj['kind'] == 'HorizontalPodAutoscaler']
     if service == 'parakeet':
