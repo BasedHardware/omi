@@ -142,12 +142,12 @@ import XCTest
         try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
-    private static func hex(_ string: String) -> Data {
+    private static func hex(_ string: String) throws -> Data {
       var data = Data(capacity: string.count / 2)
       var index = string.startIndex
       while index < string.endIndex {
         let next = string.index(index, offsetBy: 2)
-        data.append(UInt8(string[index..<next], radix: 16)!)
+        data.append(try XCTUnwrap(UInt8(string[index..<next], radix: 16)))
         index = next
       }
       return data
