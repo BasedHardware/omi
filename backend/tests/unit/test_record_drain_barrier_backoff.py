@@ -144,7 +144,7 @@ def test_deterministic_and_transient_refusals_partition_the_backoff_reasons():
     assert DETERMINISTIC_RECORD_ADMISSION_REFUSALS | TRANSIENT_RECORD_ADMISSION_BACKOFF == FAILURE_BACKOFF_REASONS
 
 
-def _drain_once(monkeypatch, error, enqueued_at=100000.0 - 30):
+def _drain_once(monkeypatch, error, enqueued_at=100000.0 - 30, wake=False):
     from utils.batch_pipeline import live
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
@@ -164,6 +164,9 @@ def _drain_once(monkeypatch, error, enqueued_at=100000.0 - 30):
 
     async def admission(store, pending):
         calls.append(pending['segment_id'])
+        if wake:
+            # A seal wake committed a due-now available_at during this attempt.
+            store.rows['jobs', 's']['available_at'] = 100000.0 - 1
         raise error
 
     monkeypatch.setattr(live, 'admit_recording', admission)
@@ -177,8 +180,26 @@ def test_checksum_refusal_is_dead_and_not_reclaimed(monkeypatch):
     assert job['state'] == 'dead'
     assert job['merge_pending'] is False
     assert job['dead_letter_reason'] == 'record_admission_refused'
+    assert job['record_dead_letter_at'] == 100000.0
     asyncio.run(live.drain_recordings(store))
     assert calls == ['s']
+
+
+def test_checksum_refusal_after_a_newer_wake_is_not_dead_lettered(monkeypatch):
+    store, _, _ = _drain_once(monkeypatch, ValueError('retained capture checksum mismatch'), wake=True)
+    job = store.rows['jobs', 's']
+    assert job['state'] == 'record_pending'
+    assert 'dead_letter_reason' not in job
+
+
+@pytest.mark.parametrize('message', ['raw capture has no unique custody manifest', 'uncovered raw capture is invalid'])
+@pytest.mark.parametrize('age,delay', [(30, 60), (7200, 900)])
+def test_strict_raw_refusal_backs_off_by_age_and_stays_pending(monkeypatch, message, age, delay):
+    store, _, _ = _drain_once(monkeypatch, ValueError(message), enqueued_at=100000.0 - age)
+    job = store.rows['jobs', 's']
+    assert job['state'] == 'record_pending'
+    assert job['available_at'] == 100000.0 + delay
+    assert 'dead_letter_reason' not in job
 
 
 def test_not_durable_yet_stays_pending_under_the_dead_letter_switch(monkeypatch):

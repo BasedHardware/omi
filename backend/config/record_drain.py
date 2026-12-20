@@ -107,9 +107,15 @@ def barrier_retry_delay(age_seconds: float) -> int:
 # Serving off (SCA-7495): the drain only resumes or routes to Go; a row Go cannot
 # take stays record_pending until serving returns, so it backs off like a refusal.
 PYTHON_SERVING_OFF = 'python batch serving off'
+# Strict admission listing (raw_audio_read): an uncovered raw pack is unreadable.
+# A custody manifest can still land after the media, so both back off by age.
+RAW_CAPTURE_NO_MANIFEST = 'raw capture has no unique custody manifest'
+UNCOVERED_RAW_INVALID = 'uncovered raw capture is invalid'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
         PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
@@ -131,6 +137,8 @@ FAILURE_BACKOFF_REASONS = frozenset(
 TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
     {
         PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',

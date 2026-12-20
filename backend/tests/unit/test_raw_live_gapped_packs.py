@@ -973,3 +973,37 @@ async def test_partial_listing_passes_strict_raw(monkeypatch):
     assert calls[0]['strict_raw'] is True
     assert calls[0]['require_archive'] is True
     assert calls[0]['source_metadata'] is True
+
+
+def _refused_listing(start, end, reason='raw capture has no unique custody manifest'):
+    def list_raw(*args, refusals=None, **kwargs):
+        assert 'strict' not in kwargs
+        refusals.append(raw_audio_read._refusal(start, end, reason))
+        return []
+
+    return list_raw
+
+
+def _encoded(start, seconds):
+    return {'timestamp': start, 'span': {'start': start, 'samples': seconds * 16000, 'sample_rate': 16000}}
+
+
+def _strict_listing(list_raw, chunks):
+    return raw_audio_read.raw_chunks_for_listing(
+        None, UID, CID, chunks, enabled=True, require_archive=True, list_raw=list_raw, strict_raw=True
+    )
+
+
+def test_strict_listing_tolerates_a_refused_pack_that_encoded_chunks_cover():
+    # F2: a malformed or manifest-less raw pack fully covered by encoded audio is not needed.
+    assert _strict_listing(_refused_listing(2000.0, 2010.0), [_encoded(1990.0, 30)]) == []
+
+
+def test_strict_listing_raises_when_a_refused_pack_is_partly_uncovered():
+    with pytest.raises(ValueError, match='raw capture has no unique custody manifest'):
+        _strict_listing(_refused_listing(2000.0, 2010.0), [_encoded(2000.0, 5)])
+
+
+def test_strict_listing_raises_for_an_unpositioned_invalid_pack():
+    with pytest.raises(ValueError, match='uncovered raw capture is invalid'):
+        _strict_listing(_refused_listing(None, None, 'uncovered raw capture is invalid'), [_encoded(1990.0, 30)])
