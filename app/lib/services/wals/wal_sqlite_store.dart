@@ -5,12 +5,20 @@
 // because `Wal.id` is `device_timerStart` and can collide.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:uuid/uuid.dart';
+import 'package:omi/utils/persistent_isolate.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
+
+part 'held_replay_worker.dart';
 
 /// Tests set this to model one kind of storage; null reads the platform.
 bool? walStorageFoldsCaseOverride;

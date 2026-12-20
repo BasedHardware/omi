@@ -12,6 +12,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/server_held_local_replay.dart';
@@ -376,7 +377,18 @@ class OnDeviceRunner with WidgetsBindingObserver {
   }) async {
     final baseUrl = cloudBaseUrl ?? Env.apiBaseUrl;
     if (baseUrl == null || baseUrl.isEmpty) return const ServerHeldReplayOutcome();
-    bool stillActive() => !_cancelled && generation == sync.sessionGeneration;
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    // Injected transports own their own synthetic principal in hermetic tests.
+    final session = send == null ? AuthService.instance.captureSessionSnapshot(expectedUid: owner) : null;
+    bool stillActive() =>
+        !_cancelled &&
+        generation == sync.sessionGeneration &&
+        owner.isNotEmpty &&
+        (send != null || (session != null && AuthService.instance.isSessionSnapshotCurrent(session))) &&
+        prefs.uid == owner &&
+        !controller.settings.keepEverythingOnDevice &&
+        (PhoneTranscriptionChoice.isPinned(prefs) || prefs.onDeviceSttSelected);
     final defaultLanguage = SharedPreferencesUtil().userPrimaryLanguage;
     final activeLocalJobIds = <String>{
       for (final wal in allWals)
@@ -389,6 +401,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
     if (needsSherpa && model is! SherpaOnDeviceModel) return const ServerHeldReplayOutcome();
     try {
       final replay = ServerHeldLocalReplay(
+        now: now,
+        rollback: await HeldReplayGate.disabled(),
         api: HeldLocalReplayApi(baseUrl: baseUrl, send: send, canSend: stillActive, now: now),
         conversations: ConversationApi(baseUrl: baseUrl, send: send),
       );
@@ -411,6 +425,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
         shouldContinue: stillActive,
         defaultLanguage: defaultLanguage,
         activeLocalJobIds: activeLocalJobIds,
+        hasLocalClaim: (jobs) async =>
+            jobs.isNotEmpty &&
+            (await sync.getAllWals()).any((w) => w.onDeviceConversation == null && jobs.contains(w.jobId)),
         transcribeNow: transcribeNow,
       );
     } finally {
