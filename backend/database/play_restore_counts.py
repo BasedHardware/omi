@@ -1,6 +1,7 @@
 """Aggregate-only Android Play recovery counters. No case, device, account or token keys."""
 
 from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 from google.cloud.firestore import Increment
 
@@ -16,16 +17,16 @@ def _bucket(day: date):
 def increment(event: str) -> None:
     if event not in EVENTS:
         raise ValueError('Unknown restore event')
-    _bucket(datetime.now(timezone.utc).date()).set({event: Increment(1)}, merge=True)
+    now = datetime.now(timezone.utc)
+    _bucket(now.date()).set({event: Increment(1), 'expires_at': now + timedelta(days=90)}, merge=True)
 
 
-def fortnight(start: date) -> dict:
+def fortnight(start: date) -> dict[str, int | float | None]:
     totals = dict.fromkeys(EVENTS, 0)
     for offset in range(14):
-        row = _bucket(start + timedelta(days=offset)).get().to_dict() or {}
+        row: dict[str, Any] = _bucket(start + timedelta(days=offset)).get().to_dict() or {}
         for event in EVENTS:
             totals[event] += row.get(event, 0)
     result = {event: count if count >= 10 else None for event, count in totals.items()}
     shown, restored = result['hint_shown'], result['restore_succeeded']
-    result['restore_per_hint'] = restored / shown if shown and restored else None
-    return result
+    return {**result, 'restore_per_hint': restored / shown if shown and restored else None}

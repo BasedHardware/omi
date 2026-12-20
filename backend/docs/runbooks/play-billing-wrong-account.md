@@ -14,6 +14,8 @@ Never manually edit Firestore, reassign Play ownership, merge accounts, grant ac
 
 ## Aggregate readback
 
+Before rollout, verify that Firestore TTL is active for the `expires_at` field on the `play_restore_totals` collection group. Each increment sets expiry 90 days ahead. The registry declaration alone does not enable deletion.
+
 An authorized billing operator runs `python -m scripts.play_restore_report --assisted` once per confirmed assisted resolution from the backend environment. Never pass case details. Record completion only in the private case to avoid double counting.
 
 Release the compatible Android client only after review. The backend defaults on. Set `ANDROID_PLAY_RESTORE_HINT=0` to stop new hints and counter writes. Record activation in UTC. After 14 full UTC days, run `python -m scripts.play_restore_report --first-full-day YYYY-MM-DD` with the first full day of exposure. The command sums the preceding and following 14 days separately. None means suppressed or unavailable. A missing baseline is unknown. Ratios use event counts, not unique customers. A recovery can cross the window boundary. Telemetry is best effort and never authorizes access.

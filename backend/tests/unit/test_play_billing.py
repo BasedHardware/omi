@@ -896,6 +896,24 @@ def test_restore_hint_requires_current_unambiguous_access(env, monkeypatch, play
     assert not env.publisher.acks and not env.users.writes
 
 
+def test_restore_counter_has_bounded_retention(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from database import play_restore_counts as counts
+
+    bucket = Mock()
+    monkeypatch.setattr(counts, '_bucket', bucket)
+    before = datetime.now(timezone.utc)
+    counts.increment('hint_shown')
+    write = bucket.return_value.set.call_args
+    assert write.kwargs == {'merge': True}
+    assert set(write.args[0]) == {'hint_shown', 'expires_at'}
+    recorded = write.args[0]['expires_at'] - timedelta(days=90)
+    assert before <= recorded <= datetime.now(timezone.utc)
+    bucket.assert_called_once_with(recorded.date())
+
+
 def test_restore_counts_suppress_before_division(monkeypatch):
     from datetime import date
     from database import play_restore_counts as counts
