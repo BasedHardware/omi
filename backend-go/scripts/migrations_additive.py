@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """migrations_additive.py BASE: refuse a new Go migration that is not provably additive unless deploy-approved.
 
-Ruling (David, 2026-12-20, ANX ev_e278407d08dca124e343212db88251e8): a migration that this classifier proves
-additive merges and deploys with no per-change approval. Additive means only:
+Ruling (David, 2026-12-20, ANX ev_e278407d08dca124e343212db88251e8, amends R-20261202-01): a migration that
+this classifier proves additive merges and deploys with no per-change approval. The file must also sort after
+every migration in its directory at BASE: a new 015 below an applied 016 is not additive.
 
-- ``CREATE TABLE`` of a new table (no ``REFERENCES``, ``AS``, ``PARTITION`` or ``INHERITS``);
-- ``ALTER TABLE ... ADD [COLUMN]`` of a nullable column with no ``DEFAULT`` and no constraint;
-- ``CREATE [UNIQUE] INDEX CONCURRENTLY``, or a plain ``CREATE INDEX`` on a table created earlier in the same file.
+Additive here is the part of the ruling the Go installer can apply on its own (cmd/workerd/install_schema.go
+additiveSQL, one transaction per file): only ``ALTER TABLE <table> ADD [COLUMN] [IF NOT EXISTS] <column>
+<type>`` with one of its built-in types, so the column is nullable with no default. A new table is not
+applied by the installer, and CREATE INDEX CONCURRENTLY cannot run in a transaction, so both still need
+deploy-approved. The tokenizer follows additiveSQL: double quotes, dollar quoting, backslashes, NUL and block
+comments are refused, and a -- comment ends at \\n or \\r as in PostgreSQL.
 
-Every other statement, and anything this reader cannot tokenize (block comments, dollar quoting), is not
-additive. The file must also sort after every migration in its directory at BASE: a new 015 below an applied
-016 is not additive. Anything else needs the ``deploy-approved`` label, which approves the file's content hash
-(sha256 of its bytes); the deployer holds the same rule (omi-workspace infra/deployer/migration_classifier.py,
-keep the two in step).
-
-On a pull request the label is read live from the API, so re-running the check after the label is added
-passes. Before a pull request exists (local pre-push) it only warns, so the branch can still be pushed to ask
-for approval. Push and merge-queue runs skip: the deployer holds the same rule after merge.
+Anything else needs the ``deploy-approved`` label, which approves the file's content hash; the deployer holds
+the same rule after merge (omi-workspace infra/deployer/migration_classifier.py, keep the two in step). The
+label is read live from the pull request; adding or removing it re-runs this check (requires_pr_body, so
+pr-metadata.yml runs it on labeled/unlabeled). Before a pull request exists (local pre-push) it only warns,
+so the branch can still be pushed to ask for approval. Push and merge-queue runs skip.
 """
 from __future__ import annotations
 
@@ -27,131 +27,34 @@ import re
 import subprocess
 import sys
 
-IDENT = r'(?:[a-z_][a-z0-9_]*|"[^"]+")'
-QUAL = rf"{IDENT}(?:\.{IDENT})?"
-CREATE_TABLE = re.compile(rf"^create table (?:if not exists )?(?P<table>{QUAL}) ?\((?P<body>.*)\)$")
-CREATE_INDEX = re.compile(rf"^create (?:unique )?index (?P<conc>concurrently )?(?:if not exists )?(?:{IDENT} )?"
-                          rf"on (?:only )?(?P<table>{QUAL})(?: using [a-z]+)? ?\(.*\)(?: where .*)?$")
-ALTER_ADD = re.compile(rf"^alter table (?:if exists )?(?:only )?(?P<table>{QUAL}) (?P<clauses>add .*)$")
-ADD_COLUMN = re.compile(rf"^add (?:column )?(?:if not exists )?(?P<col>{IDENT}) (?P<type>.+)$")
-TYPE_TOKEN = re.compile(r"^(?:[a-z_][a-z0-9_]*|\(\d+(?: ?, ?\d+)?\)|\[\])$")
-NOT_A_TYPE = {"not", "default", "references", "check", "unique", "primary", "key", "generated", "constraint",
-              "collate", "using", "identity", "as", "always", "stored", "on", "foreign"}
-TABLE_BODY_FORBIDDEN = re.compile(r"\b(?:references|foreign|inherits|partition)\b")
+LITERAL_OR_COMMENT = re.compile(r"'[^'\r\n]*'|--[^\r\n]*")
+BANNED = re.compile(r"\b(drop|type|update|delete|truncate|rename|insert|merge|concurrently|commit|rollback|call|"
+                    r"do|copy|execute|select)\b", re.I | re.A)
+ADD_COLUMN = re.compile(r"^alter\s+table\s+\w+\s+add\s+(column\s+)?(if\s+not\s+exists\s+)?\w+\s+"
+                        r"(text|boolean|bigint|integer|int|uuid|jsonb|bytea|timestamptz|date|double\s+precision)$",
+                        re.I | re.A)
 
 
 def content_hash(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def statements(sql: str) -> list[str] | None:
-    """Statements with comments removed, string literal contents masked to ``''`` and whitespace collapsed,
-    lower-cased. None when the text uses anything this reader does not handle."""
-    out, cur, i, n = [], [], 0, len(sql)
-    while i < n:
-        c = sql[i]
-        if c == "'":
-            j = i + 1
-            while j < n:
-                if sql[j] == "'" and j + 1 < n and sql[j + 1] == "'":
-                    j += 2
-                elif sql[j] == "'":
-                    break
-                else:
-                    j += 1
-            if j >= n:
-                return None
-            cur.append("''")
-            i = j + 1
-        elif c == '"':
-            j = sql.find('"', i + 1)
-            if j < 0:
-                return None
-            cur.append(sql[i:j + 1])
-            i = j + 1
-        elif sql.startswith("--", i):
-            j = sql.find("\n", i)
-            i = n if j < 0 else j
-        elif sql.startswith("/*", i) or c in "$\\":
-            return None
-        elif c == ";":
-            out.append("".join(cur))
-            cur = []
-            i += 1
-        else:
-            cur.append(c.lower())
-            i += 1
-    out.append("".join(cur))
-    norm = []
-    for s in out:
-        s = re.sub(r"\s+", " ", s).strip()
-        s = re.sub(r"\(\s+", "(", s)
-        s = re.sub(r"\s+\)", ")", s)
-        s = re.sub(r"\s*,\s*", ", ", s)
-        if s:
-            norm.append(s)
-    return norm
-
-
-def _split_top(text: str) -> list[str]:
-    """Split on commas outside parentheses."""
-    parts, depth, cur = [], 0, []
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if ch == "," and depth == 0:
-            parts.append("".join(cur).strip())
-            cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur).strip())
-    return parts
-
-
-def _nullable_type(spec: str) -> bool:
-    tokens = re.findall(r"\(\d+(?: ?, ?\d+)?\)|\[\]|[^\s()\[\]]+|[()\[\]]", spec.replace(" (", "("))
-    tokens = [t.replace(" ", "") if t.startswith("(") else t for t in tokens]
-    if not tokens or not all(TYPE_TOKEN.match(t) for t in tokens):
-        return False
-    words = [t for t in tokens if t[0] not in "(["]
-    if any(w in NOT_A_TYPE for w in words):
-        return False
-    # A trailing bare NULL is an explicit nullable marker; it must not be the type itself.
-    return words[0] != "null"
-
-
 def classify(sql: str) -> tuple[bool, str]:
-    """(additive, why). Fails closed: the first statement outside the allow-list makes it not additive."""
-    stmts = statements(sql)
-    if stmts is None:
-        return False, "uses block comments, dollar quoting or an unterminated literal"
-    if not stmts:
-        return False, "has no statements"
-    created: set[str] = set()
-    for s in stmts:
-        m = CREATE_TABLE.match(s)
-        if m:
-            if TABLE_BODY_FORBIDDEN.search(m.group("body")):
-                return False, f"creates a table with a foreign key: {s[:80]}"
-            created.add(m.group("table"))
+    """(additive, why). Fails closed: anything outside the allow-list makes the file not additive."""
+    if any(c in sql for c in "$\\\"\x00") or "/*" in sql:
+        return False, "uses double quotes, dollar quoting, backslashes, NUL or block comments"
+    masked = LITERAL_OR_COMMENT.sub(lambda m: " " if m.group().startswith("--") else "''", sql)
+    if "'" in masked.replace("''", ""):
+        return False, "has an unterminated or multi-line string literal"
+    found = False
+    for statement in masked.split(";"):
+        statement = statement.strip()
+        if not statement:
             continue
-        m = CREATE_INDEX.match(s)
-        if m:
-            if m.group("conc") or m.group("table") in created:
-                continue
-            return False, f"builds an index on an existing table without CONCURRENTLY: {s[:80]}"
-        m = ALTER_ADD.match(s)
-        if m:
-            for clause in _split_top(m.group("clauses")):
-                c = ADD_COLUMN.match(clause)
-                if not c or c.group("col") in ("constraint", "primary", "unique", "foreign", "check") \
-                        or not _nullable_type(c.group("type")):
-                    return False, f"adds something other than a nullable column with no default: {clause[:80]}"
-            continue
-        return False, f"is not on the additive allow-list: {s[:80]}"
-    return True, "additive"
+        if not ADD_COLUMN.match(statement) or BANNED.search(statement):
+            return False, f"is not a nullable built-in ADD COLUMN: {' '.join(statement.split())[:80]}"
+        found = True
+    return (True, "additive") if found else (False, "has no statements")
 
 
 def sorts_after_applied(name: str, applied: list[str]) -> tuple[bool, str]:
@@ -173,11 +76,11 @@ def pr_labels() -> set[str] | None:
         env["GH_TOKEN"] = env["GITHUB_TOKEN"]
     if env.get("GITHUB_EVENT_NAME") == "pull_request":
         with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-            pr = json.load(f)["pull_request"]
-        live = subprocess.run(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/issues/{pr['number']}/labels"],
-                              capture_output=True, text=True, env=env)
-        labels = json.loads(live.stdout) if live.returncode == 0 else pr.get("labels", [])
-        return {lab["name"] for lab in labels}
+            number = json.load(f)["pull_request"]["number"]
+        # pulls/N needs only pull-requests: read; a failed read refuses rather than trusting event-time labels.
+        live = subprocess.run(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/pulls/{number}", "--jq",
+                               "[.labels[].name]"], capture_output=True, text=True, env=env, check=True)
+        return set(json.loads(live.stdout))
     local = subprocess.run(["gh", "pr", "view", "--json", "labels"], capture_output=True, text=True, env=env)
     if local.returncode != 0:
         return None

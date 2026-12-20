@@ -2066,7 +2066,8 @@ checks:
     command: ["python3", "backend-go/scripts/migrations_additive.py", "{base}"]
     triggers: ["backend-go/**/migrations/*.sql", "backend-go/scripts/migrations_additive.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "David's ruling ANX ev_e278407d08dca124e343212db88251e8 (2026-12-20, amends R-20261202-01): a Go migration merges with no per-change approval only when a fail-closed classifier proves it additive and its name sorts after every applied migration in its directory (a new 015 below applied 016/017, as in #29332, is not); anything else needs deploy-approved, which approves its content hash"
+    requires_pr_body: true
+    reason: "David's ruling ANX ev_e278407d08dca124e343212db88251e8 (2026-12-20, amends R-20261202-01): a Go migration merges with no per-change approval only when a fail-closed classifier proves it additive (a nullable built-in ADD COLUMN the workerd installer applies on its own) and its name sorts after every applied migration in its directory (a new 015 below applied 016/017, as in #29332, is not); anything else needs deploy-approved, which approves its content hash"
   - id: backend-go-migrations-additive-tests
     command: ["python3", "backend-go/scripts/test_migrations_additive.py"]
     triggers: ["backend-go/scripts/migrations_additive.py", "backend-go/scripts/test_migrations_additive.py", ".github/checks-manifest.yaml"]

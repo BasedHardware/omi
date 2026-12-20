@@ -21,22 +21,20 @@ class ClassifyTests(unittest.TestCase):
     def test_additive_statements(self):
         for sql in (
             "ALTER TABLE sessions ADD COLUMN journal_generation bigint;",
-            "-- note; with a semicolon\nALTER TABLE session_chunks ADD COLUMN x double precision NULL;",
-            "ALTER TABLE t ADD COLUMN a numeric(10, 2), ADD COLUMN IF NOT EXISTS b text[];",
-            "ALTER TABLE t ADD COLUMN at timestamp with time zone;",
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON sessions (uid, last_chunk_at) WHERE deleted_at IS NULL;",
-            "CREATE UNIQUE INDEX CONCURRENTLY i ON sessions USING btree (uid);",
-            # 014: a new table, an index on it and a nullable column.
-            "CREATE TABLE soniox_staging (\n path text COLLATE \"C\" PRIMARY KEY\n"
-            "  CHECK (path ~ '^/(files|transcriptions)/x;y--z$'),\n retry_at timestamptz NOT NULL\n);\n"
-            "CREATE INDEX soniox_staging_due ON soniox_staging(retry_at);\n"
-            "ALTER TABLE session_chunks ADD COLUMN result_revision bigint;",
+            "-- note; with a semicolon\nALTER TABLE session_chunks ADD COLUMN x double precision;",
+            "ALTER TABLE t ADD COLUMN IF NOT EXISTS b text;\nALTER TABLE t ADD c timestamptz;",
+            # 017 as it is on main.
+            "ALTER TABLE session_external_receipts ADD COLUMN purged_count integer;\n"
+            "ALTER TABLE session_external_receipts ADD COLUMN purged_hold_seconds double precision;\n"
+            "-- Zero indicates a result that arrived after the deletion fence.\n"
+            "ALTER TABLE session_chunks ADD COLUMN backfill_revision bigint;",
         ):
             self.assertEqual(m.classify(sql), (True, "additive"), sql)
 
     def test_everything_else_is_not_additive(self):
         for sql in (
             "",
+            "-- only a comment",
             "DROP TABLE sessions;",
             "ALTER TABLE sessions DROP COLUMN kind;",
             "ALTER TABLE sessions ALTER COLUMN kind TYPE bigint;",
@@ -45,24 +43,26 @@ class ClassifyTests(unittest.TestCase):
             "ALTER TABLE sessions ADD COLUMN kind text DEFAULT 'x';",
             "ALTER TABLE sessions ADD COLUMN kind text CHECK (kind <> '');",
             "ALTER TABLE sessions ADD COLUMN owner text REFERENCES users(uid);",
-            "ALTER TABLE sessions ADD COLUMN n bigint GENERATED ALWAYS AS IDENTITY;",
-            "ALTER TABLE sessions ADD COLUMN a bigint, DROP COLUMN b;",
+            "ALTER TABLE sessions ADD COLUMN id serial;",                       # NOT NULL DEFAULT nextval
+            "ALTER TABLE sessions ADD COLUMN id bigserial;",
+            "ALTER TABLE sessions ADD COLUMN a numeric(10, 2);",                # not on the installer's type list
+            "ALTER TABLE sessions ADD COLUMN a text[];",
+            "ALTER TABLE sessions ADD COLUMN a bigint, ADD COLUMN b bigint;",
             "ALTER TABLE sessions ADD CONSTRAINT c CHECK (a > 0);",
-            "ALTER TABLE sessions ADD PRIMARY KEY (uid);",
-            "CREATE INDEX i ON sessions (uid);",                       # locks writes on an existing table
-            "CREATE TABLE t (uid text REFERENCES sessions(uid));",
-            "CREATE TABLE t AS SELECT * FROM sessions;",
-            "CREATE TABLE t (a int) INHERITS (sessions);",
+            "ALTER TABLE sessions ADD COLUMN a text COLLATE \"C\";",
+            "CREATE INDEX i ON sessions (uid);",                               # locks writes
+            "CREATE INDEX CONCURRENTLY i ON sessions (uid);",                  # cannot run in a transaction
+            "CREATE TABLE t (a bigint);",                                      # the installer does not apply it
             "UPDATE sessions SET kind = 'wal';",
             "DELETE FROM sessions;",
             "INSERT INTO t VALUES (1);",
             "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
             "/* hidden */ ALTER TABLE t ADD COLUMN a int;",
             "ALTER TABLE t ADD COLUMN a int; TRUNCATE t;",
-            "ALTER TABLE t ADD COLUMN a text; COMMENT ON COLUMN t.a IS 'x';",
-            "ALTER TABLE t ADD COLUMN a text COLLATE \"C\";",
-            "CREATE SEQUENCE s;",
+            "ALTER TABLE t ADD COLUMN a bigint;\r-- note\rDROP TABLE t;",     # PostgreSQL ends -- at \r
+            "ALTER TABLE t ADD COLUMN a bigint; -- x\rDELETE FROM t",
             "ALTER TABLE t ADD COLUMN a 'unterminated;",
+            "COMMIT;",
         ):
             self.assertFalse(self.additive(sql), sql)
 
