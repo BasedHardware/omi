@@ -15,6 +15,7 @@ import unittest.mock
 from itertools import cycle
 
 from config.rollout_cohorts import legacy_membership
+from config.selfheal_pilot import PILOT_ID
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
@@ -130,6 +131,19 @@ def _queue_conversation_scan_page(client, combo, trial):
         {'id': 'conv-1', 'created_at': T0, 'discarded': False, 'data_protection_level': 'standard'},
     )
     client.queue_results([snapshot])
+
+
+def _seed_selfheal_pilot_candidates(client, combo, trial):
+    """Seed the one-time pilot state and one synthetic manifest row."""
+    pilot_path = f'selfheal_pilot_runs/{PILOT_ID}'
+    client.documents[pilot_path] = {'status': 'prepared', 'active_generation': 1}
+    client.documents[f'{pilot_path}/rows/row-1'] = {
+        'generation': 1,
+        'path': f'users/{UID}/conversations/conv-1',
+        'uid': UID,
+        'conversation_id': 'conv-1',
+        'sort_clock': T0,
+    }
 
 
 def _redis_noop(dotted: str):
@@ -297,9 +311,10 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': '56e079e58968a88affb07d1bd439f51170bce2289b581f97d0ed7a6bd43b1306',
+    # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs.
+    'database.user_data_deletion.purge_user_subtree': 'f33b8df24355844af56553fb0180493d54f19b532f4d5155144dfa66f8f92a43',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'b33ce45e243c19c714fe841922d68b681afe67a2d4d2d5e40bd78a1cd6ac46cf',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -718,6 +733,13 @@ _add(
 
 _add(
     DriverEntry(
+        'database.user_data_deletion.purge_selfheal_pilot_rows',
+        base={'uid': UID},
+    )
+)
+
+_add(
+    DriverEntry(
         'database.user_data_deletion.purge_finalization_jobs',
         base={'uid': UID},
     )
@@ -742,11 +764,12 @@ _add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
+            'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
             'database.user_data_deletion.purge_keyed_notes_attempts',
         ),
-        reason='delegates the finalization jobs, enrichment outbox, and keyed notes queries to the account sweep functions',
+        reason='delegates pilot rows, finalization jobs, enrichment outbox and keyed notes to account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -1389,7 +1412,8 @@ _add(
         covered_by=('database.conversation_finalization_jobs._conversation_has_finalization_content',),
         reason='orchestrator whose only collection query is the directly driven content probe; '
         'silent-backfill row/session/owner/privacy/job fences add transaction-bound direct document reads only; '
-        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field',
+        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field. '
+        'pilot replay reads a bound job by document ID before eligibility checks, with no new collection query',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_finalization_jobs._create_or_get_finalization_intent_txn'],
     )
@@ -5253,6 +5277,14 @@ _add(
         'database.pipeline_ledger_census.census',
         base={'start': 0, 'end': 10**12},
         domains={'limit': [1, 5000], 'now': [None, 10**12]},
+    )
+)
+
+_add(
+    DriverEntry(
+        'services.selfheal_pilot.get_candidates',
+        setup=_seed_selfheal_pilot_candidates,
+        profiles=(CallerProfile('scheduled-pilot-job', {}, serving=False),),
     )
 )
 

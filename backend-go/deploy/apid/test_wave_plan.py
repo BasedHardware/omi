@@ -162,10 +162,11 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
-    expected = wave_plan.values("D1")
-    assert "synchttp-upload" not in expected["allowlist"]
-    assert wave_plan.values("sync-upload")["allowlist"] == [*expected["allowlist"], "synchttp-upload"]
+def test_prod_values_load_sync_upload_wave_at_weight_zero():
+    before = wave_plan.values("D1")
+    expected = wave_plan.values("sync-upload")
+    assert "synchttp-upload" not in before["allowlist"]
+    assert expected["allowlist"] == [*before["allowlist"], "synchttp-upload"]
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -175,12 +176,19 @@ def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
     pod = objects["Deployment"]["spec"]["template"]["spec"]
     c = container(objects)
     assert c["args"][0] == "--mode=routes"
-    assert "--routes=/etc/apid/user-migration.txt" in c["args"]
-    assert c["volumeMounts"] == [{"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True}]
-    assert pod["volumes"] == [{"name": "migration-routes", "configMap": {
-        "name": objects["ConfigMap"]["metadata"]["name"],
-        "items": [{"key": "user-migration.txt", "path": "user-migration.txt"}]}}]
-    assert objects["ConfigMap"]["data"]["user-migration.txt"].splitlines() == ["POST /v1/users/migration/batch-requests"]
+    assert "--routes=/etc/apid/sync-upload.txt" in c["args"]
+    assert c["volumeMounts"] == [
+        {"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True},
+        {"name": "upload-scratch", "mountPath": "/tmp"},
+    ]
+    assert pod["volumes"] == [
+        {"name": "migration-routes", "configMap": {
+            "name": objects["ConfigMap"]["metadata"]["name"],
+            "items": [{"key": "sync-upload.txt", "path": "sync-upload.txt"}]}},
+        {"name": "upload-scratch", "emptyDir": {"sizeLimit": "256Mi"}},
+    ]
+    assert objects["ConfigMap"]["data"]["sync-upload.txt"].splitlines() == [
+        "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):

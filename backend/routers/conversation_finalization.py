@@ -336,6 +336,7 @@ async def run_listen_finalization_job(
                     dispatch_generation=dispatch_generation,
                     lease_epoch=claimed_lease_epoch,
                     trigger=trigger,
+                    selfheal_pilot_id=job.get('selfheal_pilot_id'),
                     background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
                     final_attempt=_integration_delivery_is_final(task_retry_count, failed_attempts),
                 )

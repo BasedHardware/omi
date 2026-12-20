@@ -57,16 +57,24 @@ class FakeSystemOneProvider:
         )
 
 
-def _post(body: dict[str, Any], provider: FakeSystemOneProvider | None = None):
+def _post(
+    body: dict[str, Any],
+    provider: FakeSystemOneProvider | None = None,
+    *,
+    headers: Mapping[str, str] | None = None,
+):
     if provider is not None:
         app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry(
             {'openrouter': provider}
         )
+    request_headers = {'x-omi-service-caller': 'backend', 'authorization': 'Bearer shared-secret'}
+    if headers:
+        request_headers.update(headers)
     try:
         return TestClient(app).post(
             '/v1/systemone',
             json=body,
-            headers={'x-omi-service-caller': 'backend', 'authorization': 'Bearer shared-secret'},
+            headers=request_headers,
         )
     finally:
         app.dependency_overrides.clear()
@@ -124,6 +132,85 @@ def test_success_passes_typed_answers_through_and_records_accounting():
     ((context, trace),) = recorded
     assert context.api_surface == 'openrouter_systemone'
     assert trace.attempts[0].usage.prompt_tokens == 21
+
+
+def test_pilot_systemone_request_reserves_before_mock_provider_dispatch(monkeypatch):
+    from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
+    from llm_gateway.gateway import pilot_budget
+
+    reservations: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(pilot_budget, 'accounting_enabled', lambda: True)
+
+    async def reserve(_executor, function, *args, **_kwargs):
+        assert function is pilot_budget.hold_gateway_attempt
+        reservations.append(args)
+
+    monkeypatch.setattr(pilot_budget, 'run_blocking', reserve)
+    monkeypatch.setattr(systemone_router, 'schedule_attempt_trace', lambda *_args: None)
+    provider = FakeSystemOneProvider()
+    headers = {
+        'x-omi-user-uid': 'user-123',
+        'x-omi-llm-feature': 'jev_conversation_relevance',
+        PILOT_ID_HEADER: PILOT_ID,
+        PILOT_CONVERSATION_HEADER: 'conversation-123',
+    }
+    body = {'model': JEV_AUTO_LANE_ID, 'state': 'synthetic', 'questions': QUESTIONS}
+    for _ in range(2):  # worker replay must reserve again before the second dispatch
+        response = _post(body, provider, headers=headers)
+        assert response.status_code == 200
+
+    assert len(reservations) == 2
+    assert all(args[:3] == (PILOT_ID, 'user-123', 'conversation-123') for args in reservations)
+    assert all(args[3] == 'jev_conversation_relevance' for args in reservations)
+    assert len({args[4] for args in reservations}) == 2
+    assert all(args[4].endswith(':1') and args[5] > 0 for args in reservations)
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize('ledger_failure', ['halted pilot', 'insufficient reservation'])
+def test_pilot_systemone_fails_closed_when_hold_is_denied(monkeypatch, ledger_failure):
+    from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
+    from llm_gateway.gateway import pilot_budget
+
+    attempts: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(pilot_budget, 'accounting_enabled', lambda: True)
+
+    async def deny_hold(_executor, function, *args, **_kwargs):
+        assert function is pilot_budget.hold_gateway_attempt
+        attempts.append(args)
+        raise RuntimeError(ledger_failure)
+
+    monkeypatch.setattr(pilot_budget, 'run_blocking', deny_hold)
+    monkeypatch.setattr(systemone_router, 'schedule_attempt_trace', lambda *_args: None)
+    provider = FakeSystemOneProvider()
+    response = _post(
+        {'model': JEV_AUTO_LANE_ID, 'state': 'synthetic', 'questions': QUESTIONS},
+        provider,
+        headers={
+            'x-omi-user-uid': 'user-123',
+            'x-omi-llm-feature': 'jev_conversation_relevance',
+            PILOT_ID_HEADER: PILOT_ID,
+            PILOT_CONVERSATION_HEADER: 'conversation-123',
+        },
+    )
+
+    assert response.status_code == 400
+    assert len(attempts) == 1
+    assert provider.calls == []
+
+
+def test_non_pilot_systemone_skips_pilot_reservation(monkeypatch):
+    from llm_gateway.gateway import pilot_budget
+
+    monkeypatch.setattr(pilot_budget, 'accounting_enabled', lambda: pytest.fail('ordinary call queried pilot meter'))
+    monkeypatch.setattr(pilot_budget, 'run_blocking', lambda *_args, **_kwargs: pytest.fail('ordinary call reserved'))
+    monkeypatch.setattr(systemone_router, 'schedule_attempt_trace', lambda *_args: None)
+    provider = FakeSystemOneProvider()
+
+    response = _post({'model': JEV_AUTO_LANE_ID, 'state': 'synthetic', 'questions': QUESTIONS}, provider)
+
+    assert response.status_code == 200
+    assert len(provider.calls) == 1
 
 
 @pytest.mark.parametrize(

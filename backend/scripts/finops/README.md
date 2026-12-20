@@ -277,6 +277,16 @@ settles, one-time rules are applied, or a fresher users snapshot is used; no all
 * **The ledger's `app_platform` header is written only by `desktop_proactivity`**, so request-level
   platform is unavailable; platform comes from the users cohort join.
 * **Stripe is a snapshot**, not history. `plan_revenue_daily.snapshot_date` says so on every row.
+  A date's book is written once, by the first run that reaches it (first snapshot wins, 2026-12-20):
+  a later gap-fill or explicit rerun keeps the earlier rows, and only a same-day rerun replaces
+  them. The scheduled run writes the frontier's book first (`run_unit_cost.py --book-only`), so a
+  run that fails later still leaves that day's `snapshot_date`. Before this, a failed run
+  (2026-12-05, 12-07, 12-16, 12-17) left its snapshot day empty and the next run's gap-fill moved
+  the date under its own `snapshot_date`; Omi TV's MRR by plan drew those days as holes. The board
+  also bridges up to 3 missing days between two books that differ by at most 3%, marked
+  "Carried from".
+  A failed execution (after its retry) alerts through
+  `backend/deploy/monitoring/finops-unit-cost-job-failed.alert.json`; bind the team channel when applying.
 
 ## Measured STT invoices (optional, company totals)
 
@@ -989,9 +999,9 @@ subscriptions out of the cohort and the credited trials, minus this run's `trial
 and `trial_conversion_rate_organic`. `margin_daily` adds them plus
 `prepaid_basis_revenue_day_usd`, `prepaid_basis_monthly_software_profit_usd(_7d)`,
 `prepaid_basis_gross_margin_pct_7d` and `profit_headline_basis_version` (`2026-12-18.1` from
-2026-12-19 on a row whose 7-day new-basis figures exist, else `2026-11-28.1`; David Zhang 2026-12-19:
+2026-12-19 on a row whose 7-day new-basis figures exist, else NULL; David Zhang 2026-12-19:
 Margin 50 is this basis's trial-adjusted gross margin, target ≥ 50% on the trailing 7 settled days); the
-2026-11-28.1 columns are unchanged and stay as the labelled old basis. The view picks up a new
+2026-11-28.1 profit columns stay as data only and are never a headline (David Zhang 2026-12-20). The view picks up a new
 `PROFIT_BASIS_SWITCH` only when `load_bigquery.py` next replaces it (the daily finops job). `update_plan_revenue_trials`
 fills the three on their own NULL test, so a `--spend-only` backfill adds them to settled days without
 touching their credit or MRR. The reference and the Dec 10–16 before/after are omi-workspace
