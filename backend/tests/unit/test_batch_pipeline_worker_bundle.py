@@ -704,6 +704,7 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
     with pytest.raises(ValueError):
         metrics.record('synthetic-dynamic-event')
     allowed = {
+        worker_metrics.MAINTENANCE_READS: {'leaf'},
         worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
         worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
         worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED: {'source_kind'},
@@ -712,6 +713,16 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
         for metric in collector.collect():
             for sample in metric.samples:
                 assert set(sample.labels) <= allowed.get(collector, {'outcome', 'le'}), collector
+
+
+def test_maintenance_reads_counter_exports_only_the_seven_pump_leaves():
+    with pytest.raises(ValueError, match='invalid maintenance leaf'):
+        with worker_metrics.maintenance_reads('synthetic-dynamic-leaf'):
+            pass
+    leaves = {
+        sample.labels['leaf'] for metric in worker_metrics.MAINTENANCE_READS.collect() for sample in metric.samples
+    }
+    assert leaves == {'shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
 
 
 @pytest.mark.asyncio

@@ -29,8 +29,13 @@ def test_prod_gateway_flex_switches_match_between_overlay_and_chart():
     assert _manifest_env() == _chart_env()
 
 
-def test_conv_structure_is_not_a_prod_flex_first_lane():
-    # Margin 2026-12-10 (SCA-3599, #26265): conv-structure Flex timed out on its 57s budget; it stays Standard.
-    lanes = _chart_env().get('LLM_GATEWAY_FLEX_FIRST_LANES')
-    assert lanes is not None
-    assert 'omi:auto:conv-structure' not in {lane.strip() for lane in lanes.split(',')}
+def test_prod_flex_first_lanes_include_consolidated_background_lanes():
+    assert set(_chart_env()['LLM_GATEWAY_FLEX_FIRST_LANES'].split(',')) == {
+        'omi:auto:memory-l1',
+        'omi:auto:conv-structure',
+        'omi:auto:conversation-v3-outline',
+        'omi:auto:conv-app-result',
+        'omi:auto:conv-action-items',
+    }
+    assert _chart_env()['LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'] == 'on'
+    assert _chart_env()['LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'] == 'on'

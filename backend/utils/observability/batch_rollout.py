@@ -56,7 +56,6 @@ BYOK_INTAKE = Counter(
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
 go_intake_ok = INTAKE.labels('go', 'ok', '', _REVISION, '')
-go_intake_error = INTAKE.labels('go', 'error', '', _REVISION, '')
 python_byok_intake = BYOK_INTAKE.labels('python', _REVISION)
 go_byok_intake = BYOK_INTAKE.labels('go', _REVISION)
 # Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
@@ -74,6 +73,11 @@ for _engine in ('go', 'python'):
         CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
     for _outcome in ('ok', 'error'):
         SESSION.labels(_engine, _outcome, _REVISION)
+
+
+def go_intake_error(reason: str):
+    """Go admission failures by closed transport or validation reason."""
+    return INTAKE.labels('go', 'error', reason, _REVISION, '')
 
 
 class RefusalCause(StrEnum):

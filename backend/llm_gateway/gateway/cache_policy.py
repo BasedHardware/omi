@@ -121,13 +121,20 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
     from utils.llm.model_config import uses_explicit_cache_and_chat_sanitizer
 
     policy = lane_cache_policy(lane, provider=provider)
-    if lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled():
+    outline_disabled = lane == OUTLINE_LANE and policy == 'explicit' and not _outline_explicit_cache_enabled()
+    if outline_disabled:
         policy = 'implicit'
     seed = lane in {'omi:auto:dream-reasoning', 'omi:auto:chat-agent'} or 'session' in lane
     messages = request.get('messages', [])
     prefix, _ = split_prefix(messages, seed=seed)
     estimate = estimated_prefix_tokens(prefix, request.get('tools')) if prefix else 0
     request[INTERNAL_POLICY] = {'lane': lane, 'mode': policy, 'prefix_tokens': estimate, 'seed': seed}
+    if outline_disabled and provider == 'openai':
+        # Explicit options without markers disable automatic caching too.
+        request.pop('prompt_cache_options', None)
+        request.pop('prompt_cache_key', None)
+        _strip_breakpoints(messages)
+        return
     if provider != 'openai' or not uses_explicit_cache_and_chat_sanitizer(model):
         return
     # Preserve deliberate caller opt-outs and markings; lane defaults fill only
@@ -135,11 +142,7 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
     if policy == 'off':
         request['prompt_cache_options'] = dict(EXPLICIT_CACHE_OPTIONS)
         request.pop('prompt_cache_key', None)
-        for message in messages:
-            if isinstance(message, dict) and isinstance(message.get('content'), list):
-                for part in message['content']:
-                    if isinstance(part, dict):
-                        part.pop('prompt_cache_breakpoint', None)
+        _strip_breakpoints(messages)
         return
     if request.get('prompt_cache_options') is not None or request.get('prompt_cache_key') is not None:
         return
@@ -160,6 +163,92 @@ def apply_lane_cache_policy(request: dict[str, Any], *, lane: str, provider: str
                 'gateway-'
                 + hashlib.sha256(json.dumps([prefix, request.get('tools')], sort_keys=True).encode()).hexdigest()
             )
+
+
+def _strip_breakpoints(messages: list[Any]) -> None:
+    for message in messages:
+        if isinstance(message, dict) and isinstance(message.get('content'), list):
+            for part in message['content']:
+                if isinstance(part, dict):
+                    part.pop('prompt_cache_breakpoint', None)
+
+
+# Pin reviewed UTF-8 bytes independently of the backend prompt builder. Prompt edits
+# fall back to owner scope until reviewed. Never derive this list from live traffic.
+_PUBLIC_OUTLINE_DIGESTS = {
+    '59b5b5ef4be984d4eb58c73234e9a134c880a04694b04d1607754323f9daaec8',  # OUTLINE_CACHE_PREFIX
+    '4e41edc96b720d0a287c00997781e6cca26e826771ba5da49d991bcf536ffbca',  # OUTLINE_CACHE_PREFIX_COMPACT
+}
+_OUTLINE_FIELDS = {
+    'model',
+    'messages',
+    'stream',
+    'stream_options',
+    'response_format',
+    'reasoning_effort',
+    'max_completion_tokens',
+    'max_tokens',
+    'service_tier',
+    'temperature',
+    'prompt_cache_options',
+    'prompt_cache_key',
+}
+
+
+def shared_outline_request(request: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Check the final owner-scoped OpenAI body before replacing its key."""
+    if os.getenv('LLM_GATEWAY_OUTLINE_SHARED_PREFIX', '').strip().lower() != 'on':
+        return None
+    if (
+        request.keys() - _OUTLINE_FIELDS
+        or request.get('model') != 'gpt-6-luna'
+        or request.get('response_format') != {'type': 'json_object'}
+        or request.get('reasoning_effort') != 'none'
+        or request.get('prompt_cache_options') != EXPLICIT_CACHE_OPTIONS
+        or not isinstance(request.get('prompt_cache_key'), str)
+        or request.get('stream_options', {'include_usage': True}) != {'include_usage': True}
+    ):
+        return None
+    messages = request.get('messages')
+    if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
+        return None
+    first = messages[0]
+    parts = first.get('content')
+    if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+        return None
+    text = parts[0].get('text')
+    if not isinstance(text, str) or first != {
+        'role': 'system',
+        'content': [{'type': 'text', 'text': text, 'prompt_cache_breakpoint': EXPLICIT_CACHE_BREAKPOINT}],
+    }:
+        return None
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    if digest not in _PUBLIC_OUTLINE_DIGESTS:
+        return None
+    # The key applies to every breakpoint on this request. Only the first
+    # instruction block is public, including when compact reuse marked a transcript.
+    suffix = copy.deepcopy(messages[1:])
+    _strip_breakpoints(suffix)
+    for message in suffix:
+        if (
+            not isinstance(message, dict)
+            or message.keys() != {'role', 'content'}
+            or message['role'] not in ('system', 'user')
+        ):
+            return None
+        content = message['content']
+        if isinstance(content, str):
+            continue
+        if not isinstance(content, list) or not all(
+            isinstance(part, dict)
+            and part.keys() == {'type', 'text'}
+            and part['type'] == 'text'
+            and isinstance(part['text'], str)
+            for part in content
+        ):
+            return None
+    key = hashlib.sha256(f'public-v1:openai:gpt-6-luna:{OUTLINE_LANE}:{digest}'.encode()).hexdigest()
+    return {**request, 'messages': [first, *suffix], 'prompt_cache_key': key}
 
 
 def provider_cache_request(request: Mapping[str, Any], *, owner: str | None) -> dict[str, Any]:

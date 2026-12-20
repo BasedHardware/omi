@@ -41,23 +41,29 @@ from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
-from utils.llm.background_flex import background_flex
+from utils.llm.background_flex import MAX_WORKER_SECONDS, MEMORY_FEATURES, background_flex
 
 logger = logging.getLogger(__name__)
 
 RETRY = timedelta(minutes=5)
-_FLEX_FEATURES = frozenset({'memory_l1'})
-# The background Flex budget (57s, utils/llm/background_flex.py) plus gateway transport.
-_FLEX_PASS_SECONDS = 60
+# Gateway lane omi:auto:memory-l1 needs a 24s Standard reserve plus a 12s Flex attempt, and transport.
+_FLEX_PASS_SECONDS = 42
+# Leave the pass this long after the Flex budget ends.
+_PASS_RESERVE_SECONDS = 3
 
 
 def flex_scope(closed_at):
-    """Memory L1 may try Flex first (gateway lane omi:auto:memory-l1, 24s Standard reserve) only while the
-    pass can still wait out the whole 57s background budget; otherwise it stays on Standard, as before."""
+    """Memory extraction may try Flex first only while the pass can still wait out the Flex budget plus the
+    Standard reserve: the budget is capped at what is left of the pass, so it never outlives the pass.
+    With less than ``_FLEX_PASS_SECONDS`` left it stays on Standard, as before."""
+    cap = {}
     deadline = pass_budget.deadline()
-    if deadline is not None and deadline - monotonic() < _FLEX_PASS_SECONDS:
-        closed_at = None
-    return background_flex(closed_at, features=_FLEX_FEATURES, after_deadline=True)
+    if deadline is not None:
+        remaining = deadline - monotonic()
+        if remaining < _FLEX_PASS_SECONDS:
+            closed_at = None
+        cap['max_seconds'] = min(remaining - _PASS_RESERVE_SECONDS, MAX_WORKER_SECONDS)
+    return background_flex(closed_at, features=MEMORY_FEATURES, after_deadline=True, **cap)
 
 
 def _extract(uid, cid, row):

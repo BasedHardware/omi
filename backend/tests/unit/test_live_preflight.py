@@ -1209,6 +1209,36 @@ class LivePreflightTest(unittest.TestCase):
         self.assertTrue(self.check()[0])
         self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics"}')
 
+    def test_reviewed_scope_follows_installed_consumers(self):
+        inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
+
+        def names(*paths, **kwargs):
+            return {r['name'] for r in lp.runtime_roster(list(paths), inventory, **kwargs)}
+
+        self.assertEqual(names('backend/llm_gateway/main.py'), {'llm-gateway'})
+        self.assertEqual(names('backend/pusher/main.py'), {'pusher'})
+        self.assertEqual(names('backend/scripts/record_seal_worker.py'), {'record-seal-worker'})
+        self.assertEqual(names('backend/parakeet/main.py'), set())
+        self.assertEqual(names('backend/nllb_translation/main.py'), set())
+        self.assertNotIn('nllb-translation', names('backend/omi_logging.py'))
+        self.assertEqual(names('backend/scripts/verify_pusher_cohost_env_diff.py'), set())
+        self.assertIn('backend', names('backend/scripts/no_contract.py'))
+        self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), set())
+        self.assertNotIn('listen-edge', names('backend/utils/stt/assets/silero_vad.onnx', image_paths=True))
+        inventory['services']['listen-edge']['installed'] = True
+        self.assertEqual(names('backend/edge/src/main.rs', image_paths=True), {'listen-edge'})
+        self.assertEqual(names('backend/edge/src/main.rs'), set())
+        self.assertNotIn('llm-gateway', names('backend/routers/users.py'))
+        self.assertIn('llm-gateway', names('backend/routers/users.py', legacy=True))
+        shared = names('backend/omi_logging.py')
+        self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, shared)
+        self.assertNotIn('parakeet', shared)
+        for unknown in ('backend/pusher_extra/new.py', 'backend/new.py'):
+            self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, names(unknown))
+        inventory['derived_services']['record-seal-worker']['source_paths'] = []
+        with self.assertRaises(ValueError):
+            names('backend/pusher/main.py')
+
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())
         self.assertNotIn('record-seal-worker', inventory['services'])

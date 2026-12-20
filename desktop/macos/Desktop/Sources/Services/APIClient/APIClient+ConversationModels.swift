@@ -222,6 +222,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       && lhs.startedAt == rhs.startedAt
       && lhs.finishedAt == rhs.finishedAt && lhs.structured == rhs.structured
       && lhs.homeStep == rhs.homeStep
+      && lhs.tileState == rhs.tileState
       && lhs.status == rhs.status && lhs.discarded == rhs.discarded && lhs.deleted == rhs.deleted
       && lhs.isLocked == rhs.isLocked && lhs.visibility == rhs.visibility
       && lhs.starred == rhs.starred && lhs.folderId == rhs.folderId
@@ -269,6 +270,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
 
   let status: ConversationStatus
   /// Optional server Home projection; status remains the pipeline state.
+  var tileState: String?
   var homeStep: String?
   let discarded: Bool
   let deleted: Bool
@@ -298,6 +300,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case source
     case language
     case status
+    case tileState = "tile_state"
     case homeStep = "home_step"
     case discarded
     case deleted
@@ -362,6 +365,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     starred = wire.starred ?? false
     folderId = wire.folderId
     inputDeviceName = wire.clientDeviceId
+    tileState = wire.tileState
     deferred = wire.deferred ?? false
     captureGroup = wire.captureGroup.map(ServerCaptureGroup.init)
   }

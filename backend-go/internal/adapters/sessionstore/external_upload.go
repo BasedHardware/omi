@@ -43,7 +43,7 @@ func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string
 	}
 	for _, c := range chunks {
 		if !slices.Contains(details.Keys, c.Key) {
-			return nil, session.ErrInvalid
+			return nil, session.ErrStagedKey
 		}
 		payload, err := json.Marshal(stagedChunk{
 			UID: uid, Key: c.Key, CaptureStart: c.CaptureStart, CaptureEnd: c.CaptureEnd,
@@ -105,7 +105,7 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 	for _, c := range all {
 		var meta session.Metadata
 		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-			return session.ErrInvalid
+			return session.ErrStagedMetadata
 		}
 		span := pg.SessionCapture{Start: c.CaptureStart, End: c.CaptureEnd}
 		if !meta.UntrustedCapture {

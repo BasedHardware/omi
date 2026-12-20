@@ -880,6 +880,10 @@ def get_app_result(
         # Each SDK retry gets a fresh request_timeout. Under an absolute request
         # deadline that can spend the same remaining budget twice (notably on
         # direct BYOK routes), so keep this call to one provider attempt.
+        from utils.llm import background_flex
+
+        if background_flex.budget_ms('conv_app_result'):
+            return 0
         return 0 if request_deadline_absolute() is not None else None
 
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so

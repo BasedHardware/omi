@@ -6,6 +6,32 @@ afterEach(() => {
 });
 
 describe('authenticated proxy handler', () => {
+  it.each([
+    ['GET', 'conversations/c', '1', '1'],
+    ['GET', 'conversations/c', '', null],
+    ['GET', 'conversations/c', '0', null],
+    ['GET', 'conversations/c?status_poll=1', '1', null],
+    ['GET', 'conversations', '1', null],
+    ['GET', 'conversations/c/messages', '1', null],
+    ['GET', 'memories/c', '1', null],
+    ['POST', 'conversations/c', '1', null],
+  ] as const)(
+    'forwards detail intent on %s %s with marker "%s"',
+    async (method, path, marker, expected) => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const headers = new Headers({ Authorization: 'Bearer test-token' });
+      if (marker) headers.set('X-Omi-Recording-Detail', marker);
+      const request = new Request(`https://app.example.com/api/proxy/v1/${path}`, {
+        method,
+        headers,
+      });
+      await (method === 'GET' ? GET : POST)(request);
+      const forwarded = new Headers(fetchMock.mock.calls[0][1].headers);
+      expect(forwarded.get('X-Omi-Recording-Detail')).toBe(expected);
+    },
+  );
+
   it('forwards the export stream and its download headers before upstream EOF', async () => {
     let upstream!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({

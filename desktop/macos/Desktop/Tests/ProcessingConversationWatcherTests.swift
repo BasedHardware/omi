@@ -122,6 +122,23 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     XCTAssertEqual(pollRequests, [false, true, false])
   }
 
+  func test_completedWritingDetailPollsForNotes() async {
+    var writing = Self.conversation(status: .completed)
+    writing.tileState = "writing"
+    var requests: [Bool] = []
+    await ProcessingConversationWatcher.followDetail(
+      fetch: { polling in
+        requests.append(polling)
+        return polling ? Self.conversation(status: .completed, title: "Notes") : writing
+      },
+      onResponse: { row, pending in
+        if !pending { XCTAssertEqual(row.structured.title, "Notes") }
+      },
+      sleeper: { _ in }
+    )
+    XCTAssertEqual(requests, [false, true])
+  }
+
   func test_failedHomeProjectionIsNotWatched() {
     for status in [ConversationStatus.processing, .merging, .inProgress] {
       var failed = Self.conversation(status: status)
