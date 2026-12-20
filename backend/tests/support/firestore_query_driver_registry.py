@@ -296,7 +296,8 @@ BODY_DIGEST = {
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
+    # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': '56e079e58968a88affb07d1bd439f51170bce2289b581f97d0ed7a6bd43b1306',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': 'b33ce45e243c19c714fe841922d68b681afe67a2d4d2d5e40bd78a1cd6ac46cf',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',

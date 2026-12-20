@@ -11,6 +11,7 @@ backend/docs/checkout-admission.md).
 from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
+from database import stripe_checkout
 from utils import new_owner_offer, play_stripe_guard
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
@@ -26,7 +27,7 @@ from fastapi import BackgroundTasks, Request, Header, HTTPException, APIRouter, 
 from google.api_core.exceptions import NotFound as FirestoreNotFound
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from typing import List, Mapping, Optional
+from typing import Callable, List, Mapping, Optional
 import uuid
 import time
 from urllib.parse import urljoin
@@ -506,13 +507,107 @@ def _subscription_write_data(
     return result
 
 
-def _update_subscription_from_session(uid: str, session: stripe.checkout.Session) -> bool:
+def _confirm_checkout_replacement(
+    uid: str, token: str, incoming: str, old_ids: set[str], canceling: set[str], stored_id: str | None
+) -> str | None:
+    """Validate the whole set before stopping any subscription."""
+    live = {}
+    incoming_created = 0
+    for sid in [incoming, *sorted(old_ids - {incoming})]:
+        try:
+            sub = stripe.Subscription.retrieve(sid)
+        except stripe.InvalidRequestError as error:
+            if sid != incoming and error.code == 'resource_missing' and error.http_status == 404:
+                continue
+            raise
+        if sid == incoming:
+            # A retry may arrive after the immediate cancellation succeeded.
+            incoming_created = sub.get('created') or 0
+        if sub.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            if sid == incoming and incoming not in canceling:
+                return None
+            continue
+        metadata = sub.get('metadata') or {}
+        if metadata.get('app_id') or (metadata.get('uid') and metadata['uid'] != uid):
+            raise stripe_utils.CancellationUnconfirmed
+        live[sid] = sub
+
+    candidate = live.get(incoming)
+    if candidate and candidate.get('status') not in ('active', 'trialing'):
+        raise stripe_utils.CancellationUnconfirmed
+    protected = {
+        sid
+        for sid, sub in live.items()
+        if prepaid_code_config.is_prepaid_subscription(sub) or (prepaid_year.year_end(sub) or 0) > time.time()
+    }
+    eligible = {
+        sid for sid, sub in live.items() if sid not in canceling and sub.get('status') in ('active', 'trialing')
+    }
+
+    # Stripe creation time survives webhook reorder and retries. Prefer an
+    # existing prepaid term to an ordinary replacement, even if created first.
+    def rank(sid: str):
+        created = live[sid].get('created') or 0
+        # On a same-second tie keep the stored survivor.
+        return created, bool(created and sid == stored_id), sid == incoming, sid
+
+    newest = max(eligible, key=rank, default=None)
+    if len(protected) > 1 or (incoming in protected and newest != incoming) or protected & canceling:
+        # Do not shorten prepaid access or cancel a newer survivor on replay.
+        stripe_checkout.renew(uid, token, set(live), set())
+        logger.warning('Checkout reconciliation pending: conflicting prepaid terms or prepaid replay')
+        return None
+    winner = next(iter(protected), newest)
+    if winner is None and live.keys() - canceling:
+        raise stripe_utils.CancellationUnconfirmed
+    losers = {sid for sid in live if sid != winner}
+    for sid in sorted(losers):
+        stripe_checkout.renew(uid, token, set(live), losers)
+        result = stripe.Subscription.cancel(sid)
+        if result.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            raise stripe_utils.CancellationUnconfirmed
+
+    # The ordinary replacement has stopped. End an older Shopify renewal at
+    # the paid boundary, never on a replay against a newer subscription.
+    stop_year_renewal = (
+        winner is not None
+        and winner != incoming
+        and winner in protected
+        and not prepaid_code_config.is_prepaid_subscription(live[winner])
+        and 0 < (live[winner].get('created') or 0) < incoming_created
+    )
+    if winner and stop_year_renewal:
+        year = live[winner]
+        keep_until = prepaid_year.cancel_end(year, int(time.time()))
+        updated = _stop_plan_renewal(
+            winner, year, before_write=lambda: stripe_checkout.renew(uid, token, set(live), losers)
+        )
+        if keep_until is not None and prepaid_year.kept_end(updated) != keep_until:
+            raise stripe_utils.CancellationUnconfirmed
+        live[winner] = updated
+
+    if winner and winner != incoming and (winner != stored_id or stop_year_renewal):
+        # Restore a displaced pointer or project the confirmed paid-through date.
+        snapshot = live[winner].to_dict()
+        plan = _build_subscription_from_stripe_object(snapshot)
+        if plan is None:
+            raise stripe_utils.CancellationUnconfirmed
+        users_db.update_user_subscription(
+            uid,
+            _subscription_write_data(plan, snapshot),
+            checkout_token=token,
+            checkout_customer=snapshot.get('customer'),
+        )
+    return winner
+
+
+def _update_subscription_from_session(uid: str, session: stripe.checkout.Session, token: str | None = None) -> bool:
     with fresh_reads():
         customer_id = session.get('customer')
         subscription_id = session.get('subscription')
 
         try:
-            if customer_id:
+            if customer_id and (not subscription_id or not token):
                 users_db.set_stripe_customer_id(uid, customer_id)
 
             if subscription_id:
@@ -526,6 +621,8 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     users_db.update_user_subscription(
                         uid,
                         _subscription_write_data(new_subscription, stripe_sub.to_dict()),
+                        checkout_token=token,
+                        checkout_customer=customer_id,
                     )
                     go_paid_release.after_paid_save(uid, f'checkout:{session.get("id")}', stored, new_subscription)
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
@@ -1549,6 +1646,42 @@ class CancelSubscriptionRequest(BaseModel):
     reason_details: Optional[str] = None
 
 
+def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callable[[], None] | None = None):
+    stripe_status = stripe_sub.get('status') or 'unknown'
+    keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
+    if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
+        customer_id = stripe_sub.get('customer')
+        if not customer_id:
+            raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
+        if stripe_status == 'unknown':
+            raise ValueError('Missing Stripe subscription status')
+
+        schedule = stripe_sub.get('schedule')
+        if schedule:
+            # Stripe identifies the schedule attached to this exact subscription.
+            if before_write:
+                before_write()
+            stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
+
+        if before_write:
+            before_write()
+        stripe_sub = stripe_utils.cancel_subscription(subscription_id, keep_until=keep_until)
+    return stripe_sub
+
+
+def _cancel_plan_target(subscription_id: str, stripe_sub) -> str:
+    return _stop_plan_renewal(subscription_id, stripe_sub).get('status') or 'unknown'
+
+
+def _plan_target_owned(uid: str, sub, customers: set[str]) -> bool:
+    metadata = sub.get('metadata') or {}
+    if metadata.get('app_id'):
+        return False
+    if metadata.get('uid'):
+        return metadata['uid'] == uid
+    return sub.get('customer') in customers
+
+
 @router.delete('/v1/payments/subscription', response_model=PaymentStatusMessageResponse)
 @fresh_reader
 def cancel_subscription_endpoint(
@@ -1558,50 +1691,73 @@ def cancel_subscription_endpoint(
     subscription = users_db.get_user_subscription(uid, read_only=True)
     if subscription.provider == 'play':
         raise HTTPException(status_code=409, detail=play_stripe_guard.PLAY_MANAGED_DETAIL)
-    if not subscription.stripe_subscription_id:
-        raise HTTPException(status_code=400, detail="No active Stripe subscription found.")
-
+    stored_id = subscription.stripe_subscription_id
     stripe_status = 'unknown'
     try:
-        renewal_state = users_db.stripe_renewal_state(uid)
+        renewal_state = users_db.stripe_renewal_state(uid) if stored_id else {}
         renewal_revision = renewal_state.get('revision')
-        try:
-            stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-        except stripe.InvalidRequestError as e:
-            if e.code == 'resource_missing' or e.http_status == 404:
-                raise HTTPException(status_code=404, detail="Stripe subscription not found.") from e
-            raise
+        stripe_sub = None
+        if stored_id:
+            try:
+                stripe_sub = stripe.Subscription.retrieve(stored_id)
+            except stripe.InvalidRequestError as e:
+                if e.code != 'resource_missing' and e.http_status != 404:
+                    raise
 
-        if prepaid_code_config.is_prepaid_subscription(stripe_sub):
-            # Cancelling would move its end to this month's end and lose the prepaid months.
-            raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
+        if stripe_sub is not None:
+            if prepaid_code_config.is_prepaid_subscription(stripe_sub):
+                # Cancelling would move its end to this month's end and lose the prepaid months.
+                raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
-        stripe_status = stripe_sub.get('status') or 'unknown'
-        keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
-        if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
-            customer_id = stripe_sub.get('customer')
-            if not customer_id:
-                raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
-            if stripe_status == 'unknown':
-                raise ValueError('Missing Stripe subscription status')
+            metadata = stripe_sub.get('metadata') or {}
+            if metadata.get('app_id') or (metadata.get('uid') and metadata['uid'] != uid):
+                raise HTTPException(
+                    status_code=409, detail="Your subscription changed. Refresh your plan and try again."
+                )
 
-            schedule = stripe_sub.get('schedule')
-            if schedule:
-                # Stripe identifies the schedule attached to this exact subscription.
-                stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
-
-            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id, keep_until=keep_until)
             stripe_status = stripe_sub.get('status') or 'unknown'
+            if not stripe_sub.get('customer') and not stripe_utils.cancellation_confirmed(stripe_sub):
+                raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
+        customers = {
+            customer
+            for customer in ((stripe_sub or {}).get('customer'), users_db.get_stripe_customer_id(uid))
+            if customer
+        }
+        targets, discovery_complete = stripe_utils.plan_cancellation_ids(uid, customers)
+        # Keep the stored subscription actionable until all extra renewals are confirmed.
+        confirmed = False
+        for target in sorted(targets):
+            if target == stored_id:
+                continue
+            live = stripe.Subscription.retrieve(target)
+            if not _plan_target_owned(uid, live, customers) or prepaid_code_config.is_prepaid_subscription(live):
+                continue
+            stripe_status = live.get('status') or 'unknown'
+            stripe_status = _cancel_plan_target(target, live)
+            confirmed = True
+        if stored_id and stripe_sub is not None:
+            stripe_status = stripe_sub.get('status') or 'unknown'
+            stripe_status = _cancel_plan_target(stored_id, stripe_sub)
 
-        if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
-            users_db.clear_stripe_renewal_state(uid, subscription.stripe_subscription_id)
-        elif not users_db.set_stripe_renewal_state(
-            uid,
-            subscription.stripe_subscription_id,
-            cancel_at_period_end=True,
-            expected_revision=renewal_revision,
-        ):
-            raise HTTPException(status_code=409, detail="Your subscription changed. Refresh your plan and try again.")
+            if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+                users_db.clear_stripe_renewal_state(uid, stored_id)
+            elif not users_db.set_stripe_renewal_state(
+                uid,
+                stored_id,
+                cancel_at_period_end=True,
+                expected_revision=renewal_revision,
+            ):
+                raise HTTPException(
+                    status_code=409, detail="Your subscription changed. Refresh your plan and try again."
+                )
+            confirmed = True
+        if not discovery_complete:
+            logger.warning('Subscription cancellation unconfirmed: plan discovery incomplete')
+            raise HTTPException(status_code=503, detail="Could not check all subscriptions. Please try again.")
+        if not confirmed and stored_id:
+            raise HTTPException(status_code=404, detail="Stripe subscription not found.")
+        if not confirmed:
+            raise HTTPException(status_code=400, detail="No active Stripe subscription found.")
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
@@ -2197,18 +2353,48 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 )
                 return {"status": "success"}
 
-            # An incomplete Basic row is not a completed paid checkout;
-            # preserve the existing duplicate/replacement decision in pure code.
-            existing_subscription = await run_blocking(db_executor, users_db.get_user_valid_subscription, uid)
-            if play_stripe_guard.live_play_row(existing_subscription) and session.get('subscription'):
-                await play_stripe_guard.refuse_stripe_for_play_subscriber(uid, session['subscription'])
-                return {"status": "success", "message": PLAY_CHECKOUT_REFUSED}
-            checkout_decision = transition(
-                existing_subscription,
-                ResolvedStripeEvent(event['type'], session.get('subscription'), None, int(time.time())),
-            )
-            if checkout_decision.outcome in ('duplicate_checkout', 'replacement_checkout'):
+            incoming = session.get('subscription')
+            token = uuid.uuid4().hex
+            completed = None
+            try:
+                old_ids, canceling = set(), set()
+                if incoming:
+                    old_ids, canceling = await run_blocking(db_executor, stripe_checkout.claim, uid, token, incoming)
+            except stripe_checkout.CheckoutBusy as error:
+                raise HTTPException(status_code=503, detail="Checkout is already processing.") from error
+            try:
+                # An incomplete Basic row is not a completed paid checkout;
+                # preserve the existing duplicate/replacement decision in pure code.
+                existing_subscription = await run_blocking(db_executor, users_db.get_user_valid_subscription, uid)
+                if play_stripe_guard.live_play_row(existing_subscription) and session.get('subscription'):
+                    await play_stripe_guard.refuse_stripe_for_play_subscriber(uid, session['subscription'])
+                    return {"status": "success", "message": PLAY_CHECKOUT_REFUSED}
+                checkout_decision = transition(
+                    existing_subscription,
+                    ResolvedStripeEvent(event['type'], session.get('subscription'), None, int(time.time())),
+                )
+                if 'cancel_old_subscription' in checkout_decision.effects:
+                    old_ids.add(existing_subscription.stripe_subscription_id)
+                if incoming and (old_ids or canceling):
+                    try:
+                        winner = await run_blocking(
+                            stripe_executor,
+                            _confirm_checkout_replacement,
+                            uid,
+                            token,
+                            incoming,
+                            old_ids,
+                            canceling,
+                            existing_subscription.stripe_subscription_id if existing_subscription else None,
+                        )
+                    except Exception as error:
+                        logger.warning('Subscription cancellation unconfirmed: checkout replacement')
+                        raise HTTPException(status_code=503, detail="Checkout reconciliation pending.") from error
+                    if winner != incoming:
+                        completed = winner
+                        return {"status": "success", "message": "Checkout superseded."}
                 if checkout_decision.outcome == 'duplicate_checkout':
+                    completed = incoming
                     logger.warning(f"Duplicate webhook event for existing subscription: {session.get('subscription')}")
                     # Code-bearing replays can converge optional provenance, but legacy
                     # discount-free duplicate Checkouts must not gain a Stripe dependency.
@@ -2227,21 +2413,17 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     await run_blocking(db_executor, _unlock_paid_content, uid)
                     await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
                     return {"status": "success", "message": "Subscription already processed."}
-                elif 'cancel_old_subscription' in checkout_decision.effects:
-                    # Cancel the old subscription to prevent double-charging
-                    old_sub_id = existing_subscription.stripe_subscription_id
-                    logger.info(
-                        f"User {uid} upgrading: canceling old subscription {old_sub_id}, activating new {session.get('subscription')}"
-                    )
+                persisted = await run_blocking(stripe_executor, _update_subscription_from_session, uid, session, token)
+                if persisted:
+                    completed = incoming
+            except stripe_checkout.CheckoutBusy as error:
+                raise HTTPException(status_code=503, detail="Checkout lease expired.") from error
+            finally:
+                if incoming:
                     try:
-                        await run_blocking(stripe_executor, lambda: stripe.Subscription.cancel(old_sub_id))
-                        logger.info(f"Old subscription {old_sub_id} canceled for user {uid}")
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to cancel old subscription {old_sub_id} for user {uid}: {sanitize(str(e))}"
-                        )
-
-            persisted = await run_blocking(stripe_executor, _update_subscription_from_session, uid, session)
+                        await run_blocking(db_executor, stripe_checkout.finish, uid, token, completed)
+                    except stripe_checkout.CheckoutBusy as error:
+                        raise HTTPException(status_code=503, detail="Checkout lease expired.") from error
             await run_blocking(db_executor, set_credits_invalidation_signal, uid)
             # A stored paid label with a missing, zero, or past period is Basic
             # on get_user_valid_subscription. Unlock only an open paid period.
@@ -3142,7 +3324,7 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
                 logger.warning('App subscription status unavailable: %s', type(error).__name__)
                 has_cancellable_subscription = True
                 break
-            if candidate.get('status') in stripe_utils.CANCELABLE_APP_SUBSCRIPTION_STATUSES and not candidate.get(
+            if candidate.get('status') in stripe_utils.CANCELABLE_SUBSCRIPTION_STATUSES and not candidate.get(
                 'cancel_at_period_end'
             ):
                 has_cancellable_subscription = True
@@ -3219,7 +3401,7 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
                 if status in {'incomplete', 'paused'}:
                     continue
                 if not stripe_utils.cancellation_confirmed(current):
-                    if status not in stripe_utils.CANCELABLE_APP_SUBSCRIPTION_STATUSES:
+                    if status not in stripe_utils.CANCELABLE_SUBSCRIPTION_STATUSES:
                         raise stripe_utils.CancellationUnconfirmed
                     current = stripe_utils.cancel_subscription(sub_id)
                 confirmed = True

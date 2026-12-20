@@ -589,10 +589,11 @@ env:
   # folded 2026-11-18 so a chart roll keeps it.
   - name: NOTES_SHORT_CLIP_FLOOR
     value: "true"
-  # Staged sync-lineage rollout (omi#19947); keep identical to the Cloud Run services in
-  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user.
+  # Sync-lineage rollout (omi#19947) widened to every user (SCA-10037, DEC-SYN-003); keep identical to
+  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user; kept declared (not removed) so the
+  # roll does not drop a key the image still reads. Kill switch: SYNC_LINEAGE_RESOLVE_ENABLED=false.
   - name: SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: WAKE_WORD_ADJUDICATION_ENABLED
     value: "true"
   - name: OMI_LLM_CHAT_AGENT_ROUTE

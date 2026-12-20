@@ -365,8 +365,9 @@ overlay:
         NOTES_TIER_ESCALATION_ENABLED:
           value: 'true'
           category: rollout
+        # SCA-10037 / DEC-SYN-003: empty admits every user (SYNC_LINEAGE_RESOLVE_ENABLED stays the kill switch).
         SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST:
-          value: vi7SA9ckQCe4ccobWNxlbdcNdC23
+          value: ''
           category: rollout
     pusher:
       env:
@@ -908,6 +909,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
+          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.

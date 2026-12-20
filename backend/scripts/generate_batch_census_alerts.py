@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 
 from config.queue_flow import HOLDS
-from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
-from scripts.redis_pager_route import CENSUS_INFO_RECEIVER
+from paging.queue_routes import QUEUE_SILENT_UIDS
+from scripts.redis_pager_route import TELEGRAM_RECEIVER
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
@@ -182,7 +182,7 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
                 ),
             )
             rule['notification_settings'].update(
-                receiver=QUEUE_OWNER_RECEIVER,
+                receiver=TELEGRAM_RECEIVER,
                 group_wait='5m',
                 group_interval='1h',
                 repeat_interval='24h',
@@ -192,9 +192,9 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
             rule['labels']['paging_target'] = 'prod-queue-flow'
             rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
     else:
-        rule['notification_settings']['receiver'] = 'Omi - Goal Pipeline (Telegram)'
+        rule['notification_settings']['receiver'] = TELEGRAM_RECEIVER
         rule['notification_settings'].update(
-            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=[]
+            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=['omi-tier-silent']
         )
     return rule
 
@@ -331,11 +331,11 @@ def rules() -> list[dict]:
     snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
     snapshot_blind['annotations'].update(owner='Pipeline')
     snapshot_blind['notification_settings'].update(
-        receiver=CENSUS_INFO_RECEIVER,
+        receiver=TELEGRAM_RECEIVER,
         group_wait='30s',
         group_interval='1h',
         repeat_interval='24h',
-        mute_time_intervals=[],
+        mute_time_intervals=['omi-tier-silent'],
     )
     rendered.append(snapshot_blind)
     rendered.append(

@@ -1,6 +1,44 @@
 """Worker IO telemetry with closed labels and no content or identifiers."""
 
+from contextlib import contextmanager
+
 from prometheus_client import Counter, Histogram
+
+from utils.observability.firestore_request_reads import (
+    RequestReadTrace,
+    bind_request_read_trace,
+    reset_request_read_trace,
+)
+
+# Keep the existing maintenance origin intact for before/after comparisons.
+MAINTENANCE_LEAVES = ('shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held')
+MAINTENANCE_READS = Counter(
+    'omi_batch_pipeline_maintenance_reads_total',
+    'SDK billed-equivalent reads inside each GPU pump maintenance operation, including its drains',
+    ['leaf'],
+)
+for _leaf in MAINTENANCE_LEAVES:
+    MAINTENANCE_READS.labels(_leaf)
+
+
+@contextmanager
+def maintenance_reads(leaf: str):
+    """Executor contexts share the trace. Stop counting detached work at scope exit."""
+    if leaf not in MAINTENANCE_LEAVES:
+        raise ValueError('invalid maintenance leaf')
+    trace = RequestReadTrace()
+    token = bind_request_read_trace(trace)
+    try:
+        yield
+    finally:
+        reset_request_read_trace(token)
+        with trace.lock:
+            trace.closed = True
+        try:
+            MAINTENANCE_READS.labels(leaf).inc(trace.reads)
+        except Exception:
+            pass
+
 
 ADMISSION = Counter('omi_batch_pipeline_admission_receipts_total', 'Client admission receipts', ['outcome'])
 STRICT_VAD = Counter('omi_batch_pipeline_strict_vad_shadow_total', 'CPU-only strict VAD comparison', ['outcome'])
@@ -68,6 +106,7 @@ RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
 for _source_kind in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
     RETAINED_OPUS_DIGEST_ACCEPTED.labels(_source_kind)
 COLLECTORS = (
+    MAINTENANCE_READS,
     ADMISSION,
     STRICT_VAD,
     STRICT_CPU,

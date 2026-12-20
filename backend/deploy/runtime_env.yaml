@@ -3667,7 +3667,7 @@ environments:
               name: prod-omi-backend-secrets
               key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
+          SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: '', category: rollout}
           CONVERSATIONS_V3_STAGE:
             config_map:
               name: prod-omi-backend-config
@@ -4794,6 +4794,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
+            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             LIFECYCLE_V2_MODE: {value: shadow, category: rollout}

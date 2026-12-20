@@ -1254,8 +1254,8 @@ arrived. The rendered prompt, segment identities, timing, owner evidence, reject
 examples and every other input must match. The profile writer can omit a merge with
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
-publication deadlines or service tiers. Track `omi_memory_model_calls_skipped_total{lane,reason}`
-alongside gateway usage.
+publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
+to check coverage and eligibility alongside gateway usage.
 
 ### Fresh enrichment queue capacity
 
