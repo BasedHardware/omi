@@ -383,36 +383,19 @@ def _schedule_id(schedule) -> str:
 
 
 def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
-    source = discount.get('source')
+    reference = discount.get('discount')
+    if reference:
+        # Stripe can return an unexpanded di_* ID. Never discard a phase of unknown value.
+        coupon_id = (
+            subscription_schedule_discounts.discount_coupon_id(reference) if isinstance(reference, Mapping) else None
+        )
+        if not coupon_id:
+            raise CancellationUnconfirmed
+        return coupon_id
     promo = discount.get('promotion_code')
-    for candidate in (
-        discount.get('coupon'),
-        source.get('coupon') if isinstance(source, Mapping) else None,
-        promo.get('coupon') if isinstance(promo, Mapping) else None,
-    ):
-        if isinstance(candidate, Mapping):
-            cid = candidate.get('id')
-            if isinstance(cid, str) and cid:
-                return cid
-        elif isinstance(candidate, str) and candidate:
-            return candidate
-    return None
-
-
-def _phase_has_discount(phase: Mapping) -> bool:
-    if phase.get('coupon'):
-        return True
-    for discount in phase.get('discounts') or []:
-        if isinstance(discount, Mapping) and (
-            discount.get('coupon')
-            or discount.get('promotion_code')
-            or (isinstance(discount.get('source'), Mapping) and discount['source'].get('coupon'))
-        ):
-            return True
-    for item in phase.get('items') or []:
-        if isinstance(item, Mapping) and (item.get('discounts') or []):
-            return True
-    return False
+    return subscription_schedule_discounts.discount_coupon_id(discount) or (
+        subscription_schedule_discounts.discount_coupon_id(promo) if isinstance(promo, Mapping) else None
+    )
 
 
 def _phase_has_prepaid_year_coupon(phase: Mapping) -> bool:
@@ -426,7 +409,7 @@ def _phase_has_prepaid_year_coupon(phase: Mapping) -> bool:
     return False
 
 
-_SCHEDULE_EXPAND = ['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+_SCHEDULE_EXPAND = ['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount']
 
 
 def _read_schedule(schedule_id: str) -> Mapping:
@@ -496,7 +479,9 @@ def _cancel_schedule(
             for p in result
         ):
             raise CancellationUnconfirmed
-    forfeited = schedule_id if any(_phase_has_discount(phase) for phase in removed) else None
+    forfeited = (
+        schedule_id if any(subscription_schedule_discounts.phase_has_discount(phase) for phase in removed) else None
+    )
     return forfeited, len(retained) > 1
 
 

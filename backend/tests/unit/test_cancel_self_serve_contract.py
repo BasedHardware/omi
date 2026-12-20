@@ -118,6 +118,12 @@ def cancel_world(monkeypatch):
             True,
         ),
         (
+            'active_with_discount_reference',
+            _base_sub(schedule='sub_sched_1'),
+            _future_schedule([{'discount': {'id': 'di_promo', 'source': {'coupon': 'SAVE20'}}}]),
+            True,
+        ),
+        (
             'active_with_promo_code_schedule',
             _base_sub(schedule='sub_sched_1'),
             _future_schedule([{'promotion_code': 'promo_annual_switch'}]),
@@ -192,12 +198,30 @@ def test_active_with_schedule_metadata_read_error(cancel_world):
     cancel_world.clear.assert_not_called()
 
 
+@pytest.mark.parametrize('reference', ['di_year', {'id': 'di_year'}])
+def test_unresolved_discount_reference_leaves_schedule_untouched(cancel_world, reference):
+    cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
+    cancel_world.schedule_retrieve.return_value = _future_schedule([{'discount': reference}])
+
+    response = cancel_world.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 503
+    assert 'phases.discounts.discount' in cancel_world.schedule_retrieve.call_args.kwargs['expand']
+    cancel_world.schedule_modify.assert_not_called()
+    cancel_world.schedule_release.assert_not_called()
+    cancel_world.modify.assert_not_called()
+    cancel_world.update.assert_not_called()
+    cancel_world.clear.assert_not_called()
+
+
 @pytest.mark.parametrize('retry', [False, True])
 @pytest.mark.parametrize('status', ['active', 'trialing'])
 @pytest.mark.parametrize(
     'discount',
     [
         {'coupon': {'id': PREPAID_YEAR_COUPON}},
+        {'discount': {'id': 'di_year', 'coupon': {'id': PREPAID_YEAR_COUPON}}},
+        {'discount': {'id': 'di_year', 'source': {'coupon': PREPAID_YEAR_COUPON}}},
         {'promotion_code': {'id': 'promo_year', 'coupon': {'id': PREPAID_YEAR_COUPON}}},
     ],
 )
@@ -218,7 +242,7 @@ def test_self_serve_cancel_keeps_scheduled_prepaid_year(cancel_world, status, di
     cancel_world.schedule_modify.assert_called_once_with(
         'sub_sched_1',
         end_behavior='cancel',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon'],
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
     )
     cancel_world.schedule_release.assert_not_called()
     cancel_world.modify.assert_not_called()
@@ -282,9 +306,16 @@ def test_cancel_moves_prepaid_year_ahead_of_paid_gap(cancel_world, status, promo
 
 
 @pytest.mark.parametrize('outcome', ['confirmed', 'paid_phase_remains', 'coupon_missing', 'still_renewing'])
-def test_cancel_truncates_paid_phase_after_prepaid_year(cancel_world, outcome):
+@pytest.mark.parametrize(
+    ('discount', 'serialized'),
+    [
+        ({'coupon': {'id': PREPAID_YEAR_COUPON}}, {'coupon': PREPAID_YEAR_COUPON}),
+        ({'discount': {'id': 'di_year', 'coupon': PREPAID_YEAR_COUPON}}, {'discount': 'di_year'}),
+    ],
+)
+def test_cancel_truncates_paid_phase_after_prepaid_year(cancel_world, outcome, discount, serialized):
     cancel_world.retrieve.return_value = _base_sub(schedule='sub_sched_1')
-    schedule = _future_schedule([{'coupon': {'id': PREPAID_YEAR_COUPON}}])
+    schedule = _future_schedule([discount])
     schedule['phases'].append(
         {'start_date': YEAR_END, 'end_date': YEAR_END + 365 * DAY, 'items': [{'price': 'price_full'}]}
     )
@@ -306,14 +337,14 @@ def test_cancel_truncates_paid_phase_after_prepaid_year(cancel_world, outcome):
     cancel_world.schedule_modify.assert_called_once_with(
         'sub_sched_1',
         end_behavior='cancel',
-        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon'],
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
         proration_behavior='none',
         phases=[
             schedule['phases'][0],
             {
                 'end_date': YEAR_END,
                 'items': [{'price': 'price_pro_year'}],
-                'discounts': [{'coupon': PREPAID_YEAR_COUPON}],
+                'discounts': [serialized],
             },
         ],
     )

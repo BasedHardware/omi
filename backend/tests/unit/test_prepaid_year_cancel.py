@@ -199,7 +199,8 @@ def test_cancel_removes_future_discounted_phase_with_warning(monkeypatch, cancel
     }
     assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
     schedule.assert_called_once_with(
-        'sched_1', expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+        'sched_1',
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
     )
     payment.stripe.SubscriptionSchedule.release.assert_not_called()
     update.assert_called_once_with('sched_1', end_behavior='cancel', phases=current, proration_behavior='none')
@@ -294,7 +295,11 @@ async def test_portal_cancel_of_a_prepaid_year_is_moved_to_the_year_end(monkeypa
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'discount',
-    [{'coupon': {'id': COUPON}}, {'promotion_code': {'id': 'promo_1', 'coupon': {'id': COUPON}}}],
+    [
+        {'coupon': {'id': COUPON}},
+        {'promotion_code': {'id': 'promo_1', 'coupon': {'id': COUPON}}},
+        {'discount': {'id': 'di_year', 'coupon': {'id': COUPON}}},
+    ],
 )
 async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypatch, discount):
     cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
@@ -309,7 +314,9 @@ async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypat
     await payment._handle_stripe_event(_updated(cancelled, {'cancel_at_period_end': False}))
 
     update.assert_called_once_with(
-        'sched_1', end_behavior='cancel', expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon']
+        'sched_1',
+        end_behavior='cancel',
+        expand=['phases.discounts.coupon', 'phases.discounts.promotion_code.coupon', 'phases.discounts.discount'],
     )
     modify.assert_not_called()
     assert build.call_args.args[0] == kept
