@@ -177,6 +177,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:1100)',
     ),
+    'backend/database/conversation_finalization_jobs.py::_mark_finalization_fenced_txn': _writer(
+        NOT_LIVE,
+        "The privacy terminal requires status=='processing' and the current job ID and revision before updating the row",
+    ),
     'backend/database/conversation_finalization_jobs.py::_mark_finalization_retryable_txn': _writer(
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:1709)',
