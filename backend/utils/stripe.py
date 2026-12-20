@@ -427,6 +427,20 @@ def _read_schedule(schedule_id: str) -> Mapping:
     return stripe.SubscriptionSchedule.retrieve(schedule_id, expand=_SCHEDULE_EXPAND)
 
 
+def has_prepaid_year(subscription: Mapping, now: int) -> bool:
+    """Check for paid time before checkout can immediately cancel a replaced subscription."""
+    if (prepaid_year.year_end(subscription) or 0) > now:
+        return True
+    schedule = subscription.get('schedule')
+    if not schedule:
+        return False
+    attached = _read_schedule(_schedule_id(schedule))
+    phases = subscription_schedule_discounts.active_schedule_phases(attached)
+    if not phases:
+        raise CancellationUnconfirmed
+    return any(phase['end_date'] > now and _prepaid_year_targets(phase) for phase in phases)
+
+
 def _cancel_schedule(
     schedule_id: str,
     schedule: Mapping,

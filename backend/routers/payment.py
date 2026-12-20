@@ -538,7 +538,7 @@ def _confirm_checkout_replacement(
     protected = {
         sid
         for sid, sub in live.items()
-        if prepaid_code_config.is_prepaid_subscription(sub) or (prepaid_year.year_end(sub) or 0) > time.time()
+        if prepaid_code_config.is_prepaid_subscription(sub) or stripe_utils.has_prepaid_year(sub, int(time.time()))
     }
     eligible = {
         sid for sid, sub in live.items() if sid not in canceling and sub.get('status') in ('active', 'trialing')
