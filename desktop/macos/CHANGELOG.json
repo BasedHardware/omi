@@ -2,6 +2,13 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.590",
+      "date": "2026-12-20",
+      "changes": [
+        "Fixed CV1/Plaud Bluetooth audio framing and prevented dropped audio across transcription reconnects"
+      ]
+    },
+    {
       "version": "0.12.589",
       "date": "2026-12-20",
       "changes": [
