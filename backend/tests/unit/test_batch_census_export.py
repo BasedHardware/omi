@@ -468,6 +468,47 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
     assert all('private detail' not in message for message in range_messages)
 
 
+def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(caplog, monkeypatch):
+    from database.batch_census_export import CensusOperationError
+
+    class DeadlineError(RuntimeError):
+        def grpc_status_code(self):
+            return SimpleNamespace(name='DEADLINE_EXCEEDED')
+
+    key = 'batch:committed'
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    client = FakeClient(partition_counts={name: [2, 3, DeadlineError('private query detail')]})
+    moments = iter([0.0, 0.001, 1.0, 1.25, 1.25, 2.0, 2.5, 2.5, 4.0, 5.25, 6.0, 6.001])
+    monkeypatch.setattr(batch_census_export, 'time', SimpleNamespace(monotonic=lambda: next(moments)))
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        with pytest.raises(CensusOperationError) as caught:
+            sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    count_calls = [call for call in client.calls if call[0] == 'count']
+    assert len(count_calls) == 3
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
+    assert all(call[7].analyze is True for call in count_calls)
+    assert client.transaction_events == ['begin', 'rollback']
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    failed_range = next(message for message in range_messages if 'outcome=error' in message)
+    assert 'range_ordinal=3' in failed_range
+    assert 'elapsed_ms=1250' in failed_range
+    assert 'prior_success_elapsed_ms=750' in failed_range
+    assert 'prior_explain_ranges=2' in failed_range
+    assert 'prior_indexes_used=2' in failed_range
+    assert 'prior_index_entries_scanned=62830' in failed_range
+    assert 'prior_documents_scanned=54364' in failed_range
+    assert 'prior_read_operations=64' in failed_range
+    assert 'prior_execution_ms=1578' in failed_range
+    assert 'private query detail' not in failed_range
+    assert all('prior_success_elapsed_ms=' not in message for message in range_messages if message != failed_range)
+
+
 def test_commit_failure_rolls_back_after_all_ready_runnable_ranges():
     from database.batch_census_export import CensusOperationError
 

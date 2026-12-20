@@ -105,6 +105,26 @@ class StockSample:
     oldest_at: float | None
 
 
+@dataclass(frozen=True)
+class ExplainCounters:
+    """Content-free Query Explain counters from one completed range."""
+
+    indexes_used: int
+    index_entries_scanned: int
+    documents_scanned: int
+    read_operations: int
+    execution_ms: int
+
+
+@dataclass(frozen=True)
+class PriorExplainSummary:
+    """Bounded summary of successful ranges preceding a failed range."""
+
+    elapsed_ms: int
+    available_ranges: int
+    counters: ExplainCounters | None
+
+
 def enabled() -> bool:
     return os.getenv('BATCH_CENSUS_EXPORT_ENABLED', 'true').strip().lower() not in {
         '0',
@@ -191,15 +211,37 @@ def _safe_partition_status(error: BaseException) -> str:
     return 'ERROR'
 
 
-def _log_partition(*, key: str, ordinal: int, outcome: str, elapsed_ms: int, attempted: bool, status: str) -> None:
+def _log_partition(
+    *,
+    key: str,
+    ordinal: int,
+    outcome: str,
+    elapsed_ms: int,
+    attempted: bool,
+    status: str,
+    prior_explain_summary: PriorExplainSummary | None = None,
+) -> None:
+    message = 'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s'
+    values: tuple[object, ...] = (outcome, key, ordinal, elapsed_ms, str(attempted).lower(), status)
+    if prior_explain_summary is not None:
+        counters = prior_explain_summary.counters or ExplainCounters(-1, -1, -1, -1, -1)
+        message += (
+            ' prior_success_elapsed_ms=%d prior_explain_ranges=%d prior_indexes_used=%d'
+            ' prior_index_entries_scanned=%d prior_documents_scanned=%d prior_read_operations=%d'
+            ' prior_execution_ms=%d'
+        )
+        values += (
+            prior_explain_summary.elapsed_ms,
+            prior_explain_summary.available_ranges,
+            counters.indexes_used,
+            counters.index_entries_scanned,
+            counters.documents_scanned,
+            counters.read_operations,
+            counters.execution_ms,
+        )
     logger.info(
-        'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s',
-        outcome,
-        key,
-        ordinal,
-        elapsed_ms,
-        str(attempted).lower(),
-        status,
+        message,
+        *values,
     )
 
 
@@ -224,7 +266,7 @@ def _safe_explain_count(value: object) -> int:
     return -1
 
 
-def _log_query_explain(*, key: str, ordinal: int, result: Any) -> None:
+def _log_query_explain(*, key: str, ordinal: int, result: Any) -> ExplainCounters | None:
     """Log a small allowlist of content-free execution counters from Query Explain."""
     try:
         explain = result.get_explain_metrics()
@@ -247,17 +289,41 @@ def _log_query_explain(*, key: str, ordinal: int, result: Any) -> None:
             ordinal,
             type(error).__name__,
         )
-        return
+        return None
+    counters = ExplainCounters(
+        indexes_used=index_count,
+        index_entries_scanned=_safe_explain_count(index_entries_scanned),
+        documents_scanned=_safe_explain_count(debug_stats.get('documents_scanned')),
+        read_operations=read_operations,
+        execution_ms=execution_ms,
+    )
     logger.info(
         'event=batch_census_query_explain outcome=ok key=%s range_ordinal=%d indexes_used=%d '
         'index_entries_scanned=%d documents_scanned=%d read_operations=%d execution_ms=%d',
         key,
         ordinal,
-        index_count,
-        _safe_explain_count(index_entries_scanned),
-        _safe_explain_count(debug_stats.get('documents_scanned')),
-        read_operations,
-        execution_ms,
+        counters.indexes_used,
+        counters.index_entries_scanned,
+        counters.documents_scanned,
+        counters.read_operations,
+        counters.execution_ms,
+    )
+    return counters
+
+
+def _sum_explain_counters(previous: ExplainCounters | None, current: ExplainCounters) -> ExplainCounters:
+    if previous is None:
+        return current
+
+    def add(left: int, right: int) -> int:
+        return left + right if left >= 0 and right >= 0 else -1
+
+    return ExplainCounters(
+        indexes_used=add(previous.indexes_used, current.indexes_used),
+        index_entries_scanned=add(previous.index_entries_scanned, current.index_entries_scanned),
+        documents_scanned=add(previous.documents_scanned, current.documents_scanned),
+        read_operations=add(previous.read_operations, current.read_operations),
+        execution_ms=add(previous.execution_ms, current.execution_ms),
     )
 
 
@@ -302,6 +368,9 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
     transaction._id = response.transaction
     try:
         units = 0
+        prior_success_elapsed_seconds = 0.0
+        prior_explain_ranges = 0
+        prior_explain_counters: ExplainCounters | None = None
         partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
         for ordinal, (lower, upper) in enumerate(ranges, start=1):
             partition = query
@@ -320,10 +389,19 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                 if key in COUNT_EXPLAIN_STOCKS:
                     count_options['explain_options'] = ExplainOptions(analyze=True)
                 result = aggregation.get(**count_options)
+                explain_counters = None
                 if key in COUNT_EXPLAIN_STOCKS:
-                    _log_query_explain(key=key, ordinal=ordinal, result=result)
+                    explain_counters = _log_query_explain(key=key, ordinal=ordinal, result=result)
                 units += int(result[0][0].value)
+                range_elapsed_seconds = time.monotonic() - range_started
             except BaseException as error:
+                prior_explain_summary = None
+                if key in COUNT_EXPLAIN_STOCKS:
+                    prior_explain_summary = PriorExplainSummary(
+                        elapsed_ms=int(prior_success_elapsed_seconds * 1000),
+                        available_ranges=prior_explain_ranges,
+                        counters=prior_explain_counters,
+                    )
                 _log_partition(
                     key=key,
                     ordinal=ordinal,
@@ -331,6 +409,7 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                     elapsed_ms=int((time.monotonic() - range_started) * 1000),
                     attempted=True,
                     status=_safe_partition_status(error),
+                    prior_explain_summary=prior_explain_summary,
                 )
                 for skipped_ordinal in range(ordinal + 1, partition_cap + 1):
                     _log_partition(
@@ -350,6 +429,10 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                 attempted=True,
                 status='OK',
             )
+            prior_success_elapsed_seconds += range_elapsed_seconds
+            if explain_counters is not None:
+                prior_explain_counters = _sum_explain_counters(prior_explain_counters, explain_counters)
+                prior_explain_ranges += 1
         commit_started = time.monotonic()
         try:
             api.commit(
