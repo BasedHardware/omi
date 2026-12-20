@@ -1,12 +1,18 @@
 {
   "census": {
-    "description": "Stuck-state census only: the omi-batch-stuck-census dashboard and the generated durable queue flow, hold, deadline and census health rules. Never selects another dashboard, rule, folder or Business board (SCA-2119).",
+    "description": "Stuck-state census dashboard and generated rules, plus only the three explicitly listed Goal Pipeline warning UIDs for the reviewed shared-muted route cutover (SCA-10020).",
     "dashboard_files": ["batch-stuck-census.json"],
-    "alert_sources": ["alerts/batch-census.json"]
+    "alert_sources": ["alerts/batch-census.json"],
+    "alert_uids": [
+      "omi-enrichment-recovery-failing",
+      "omi-summary-auto-retry-failing",
+      "omi-batch-delivered-share-stale"
+    ]
   },
   "device-signals": {
     "description": "Routing only for the two existing WAL backlog and wedge count Prometheus shadows (SCA-3922). No dashboards or original alerts.",
     "dashboard_files": [],
-    "alert_sources": ["alerts/device-signals-prometheus.json"]
+    "alert_sources": ["alerts/device-signals-prometheus.json"],
+    "alert_uids": []
   }
 }

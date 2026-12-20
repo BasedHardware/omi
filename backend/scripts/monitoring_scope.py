@@ -5,7 +5,7 @@ A production dispatch normally applies the whole dashboard allowlist and the
 whole alert export. The stuck-state census only owns one dashboard and the
 rules its registry renders, so it needs a reviewed subset instead of a second
 copy of the provisioning logic: this module resolves a scope name to the exact
-dashboard files and alert sources it selects.
+dashboard files, alert sources, and individually named alert UIDs it selects.
 
 Fail-closed rules, all enforced offline before any Grafana call:
 
@@ -13,8 +13,9 @@ Fail-closed rules, all enforced offline before any Grafana call:
   except for the alert-only device-signals scope;
 * dashboard files are bare filenames resolved under the dashboards tree, and
   alert sources are paths under ``alerts/``; nothing is globbed or guessed;
-* two scopes may not select the same dashboard file or alert source, so no
-  object is written by two releases;
+* two scopes may not select the same dashboard file or alert UID, so no object
+  is written by two releases; individually selected UIDs remain explicit and
+  are checked against the combined export before an apply;
 * unknown fields are rejected, so a misspelled key cannot silently select
   nothing.
 
@@ -35,7 +36,7 @@ SCOPES = MONITORING / 'provisioning-scopes.json'
 DASHBOARDS = MONITORING / 'dashboards'
 ALERTS = MONITORING / 'alerts'
 NAME = re.compile(r'[a-z][a-z0-9-]*\Z')
-FIELDS = ('description', 'dashboard_files', 'alert_sources')
+FIELDS = ('description', 'dashboard_files', 'alert_sources', 'alert_uids')
 DEVICE_SIGNAL_SHADOWS = ('omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom')
 
 
@@ -45,6 +46,7 @@ class Scope:
     description: str
     dashboards: tuple[Path, ...]
     alert_sources: tuple[Path, ...]
+    alert_uids: tuple[str, ...] = ()
 
 
 def _names(value: object, field: str, name: str) -> list[str]:
@@ -54,6 +56,16 @@ def _names(value: object, field: str, name: str) -> list[str]:
         raise ValueError(f'{name}: {field} entries must be nonempty strings')
     if len(set(value)) != len(value):
         raise ValueError(f'{name}: {field} entries must be unique')
+    return list(value)
+
+
+def _uid_selectors(value: object, name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f'{name}: alert_uids must be a list')
+    if any(not isinstance(item, str) or not item for item in value):
+        raise ValueError(f'{name}: alert_uids entries must be nonempty strings')
+    if len(set(value)) != len(value):
+        raise ValueError(f'{name}: alert_uids entries must be unique')
     return list(value)
 
 
@@ -82,7 +94,7 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
         raise ValueError('scopes must be a nonempty object')
     scopes: dict[str, Scope] = {}
     seen_dashboards: dict[Path, str] = {}
-    seen_sources: dict[Path, str] = {}
+    seen_uids: dict[str, str] = {}
     for name, entry in payload.items():
         if not isinstance(name, str) or not NAME.match(name):
             raise ValueError(f'invalid scope name {name!r}')
@@ -91,7 +103,11 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
         if not isinstance(entry['description'], str) or not entry['description'].strip():
             raise ValueError(f'{name}: description must be a nonempty string')
         if name == 'device-signals':
-            if entry['dashboard_files'] != [] or entry['alert_sources'] != ['alerts/device-signals-prometheus.json']:
+            if (
+                entry['dashboard_files'] != []
+                or entry['alert_sources'] != ['alerts/device-signals-prometheus.json']
+                or entry['alert_uids'] != []
+            ):
                 raise ValueError('device-signals must select only the Prometheus shadow source')
             dashboards_in_scope = ()
         else:
@@ -101,15 +117,19 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
         sources = tuple(
             _alert_source(item, name, paths[2]) for item in _names(entry['alert_sources'], 'alert_sources', name)
         )
+        alert_uids = tuple(_uid_selectors(entry['alert_uids'], name))
         for item in dashboards_in_scope:
             if item in seen_dashboards:
                 raise ValueError(f'{name}: dashboard {item.name} is already selected by {seen_dashboards[item]}')
             seen_dashboards[item] = name
-        for item in sources:
-            if item in seen_sources:
-                raise ValueError(f'{name}: alert source {item.name} is already selected by {seen_sources[item]}')
-            seen_sources[item] = name
-        scopes[name] = Scope(name, entry['description'], dashboards_in_scope, sources)
+        selected_uids = [uid for source in sources for uid in source_rule_uids(source)] + list(alert_uids)
+        if len(set(selected_uids)) != len(selected_uids):
+            raise ValueError(f'{name}: a rule UID is selected more than once')
+        for uid in selected_uids:
+            if uid in seen_uids:
+                raise ValueError(f'{name}: rule {uid} is already selected by {seen_uids[uid]}')
+            seen_uids[uid] = name
+        scopes[name] = Scope(name, entry['description'], dashboards_in_scope, sources, alert_uids)
     return scopes
 
 
@@ -143,6 +163,10 @@ def select_uids(scope: Scope) -> list[str]:
             if uid in uids:
                 raise ValueError(f'{scope.name}: rule {uid} is selected by two sources')
             uids.append(uid)
+    for uid in scope.alert_uids:
+        if uid in uids:
+            raise ValueError(f'{scope.name}: rule {uid} is selected by both a source and alert_uids')
+        uids.append(uid)
     if scope.name == 'device-signals':
         if not set(DEVICE_SIGNAL_SHADOWS).issubset(uids):
             raise ValueError('device-signals source is missing a reviewed shadow')
