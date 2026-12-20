@@ -597,6 +597,49 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
 
+    test('sign-out drops a pending note and its in-flight transcript', () async {
+      final wavFile = await createPendingWav('sign_out_pending.wav');
+      final pending = Completer<String>();
+      final started = Completer<void>();
+      var transcriptCallbackCalled = false;
+      var closeCalled = false;
+      final provider = VoiceRecorderProvider(transcriber: (_) {
+        started.complete();
+        return pending.future;
+      });
+      provider.setCallbacks(
+        onTranscriptReady: (_, __) => transcriptCallbackCalled = true,
+        onClose: () => closeCalled = true,
+      );
+      await provider.checkPendingRecording();
+      expect(provider.state, VoiceRecorderState.pendingRecovery);
+
+      final retry = provider.retry();
+      await started.future;
+      await provider.clearUserData();
+      pending.complete('previous account words');
+      await retry;
+
+      expect(provider.state, VoiceRecorderState.idle);
+      expect(provider.transcript, isEmpty);
+      expect(wavFile.existsSync(), isFalse);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+      expect(transcriptCallbackCalled, isFalse);
+      expect(closeCalled, isFalse, reason: 'the signed-out chat page is not called back');
+    });
+
+    test('a disposed widget clears only its own callbacks', () async {
+      void mine(String _, bool __) {}
+      var newerCalled = false;
+      final provider = VoiceRecorderProvider(transcriber: (_) async => 'words');
+      provider.setCallbacks(onTranscriptReady: (_, __) => newerCalled = true);
+      provider.clearCallbacksOwnedBy(mine);
+      await createPendingWav('owned_by.wav');
+      await provider.checkPendingRecording();
+      await provider.retry();
+      expect(newerCalled, isTrue);
+    });
+
     test('discard during WAV preparation prevents retry transcription from starting', () async {
       final wavFile = await createPendingWav('discard_during_split.wav');
       final splitStarted = Completer<void>();
