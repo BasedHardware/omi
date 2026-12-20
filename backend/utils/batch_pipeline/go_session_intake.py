@@ -251,8 +251,8 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         or mode is not LegacySyncMode.DARK
         or any(exclusions)
         or not session_log_configured()
-        or step0_session_cohort_contains(uid)
-        or not external_session_cohort_contains(uid)
+        # The durable pin also routes future Record retries, even for a backfill.
+        or not external_record_enabled(uid, policy)
     ):
         return pin, None
     try:
