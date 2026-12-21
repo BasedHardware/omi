@@ -440,7 +440,8 @@ jobs:
           # Never stream raw logs or diagnostics into Actions or the summary.
           report="$("${k[@]}" logs "job/$job" -c workerd 2>/dev/null | jq -ecs '
             select(length == 1) | .[0] | select(type == "array" and length > 0 and all(.[];
-              (keys == ["committed_attempts","committed_retries","cutoff","delivery_seconds_p50_p90",
+              (.deletion_check_passed == true) and
+              (keys == ["committed_attempts","committed_retries","cutoff","deletion_check_passed","delivery_seconds_p50_p90",
                 "eligible","kind","late","on_time","pending","revision","terminal","unobserved"]) and
               (.cutoff | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([.][0-9]+)?Z\\z")) and
               (.kind == "external_upload" or .kind == "native_record" or .kind == "wal") and

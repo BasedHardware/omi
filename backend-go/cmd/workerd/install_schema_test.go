@@ -103,6 +103,15 @@ func TestInstallSchema(t *testing.T) {
 	runCommand("migration-plan", "error")
 	runCommand("migrate-additive", "error")
 	exec("UPDATE schema_sessionstore SET name='014_soniox_staging.sql' WHERE name='held'")
+	// A pending manual-only cohort migration never applies automatically.
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='015_summary_cohort.sql'")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='015_summary_cohort.sql' WHERE name='held'")
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='020_summary_cohort_deletions.sql'")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='020_summary_cohort_deletions.sql' WHERE name='held'")
 	// A later checksum failure must roll back the earlier pending column.
 	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")
