@@ -595,9 +595,15 @@ def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(
     ('value_arm', 'value'),
     [('string_value', '0'), ('integer_value', -1)],
 )
-def test_partitioned_count_rejects_noninteger_and_negative_sdk_values(value_arm, value):
+def test_partitioned_count_rejects_noninteger_and_negative_sdk_values(value_arm, value, monkeypatch):
     from database.batch_census_export import CensusOperationError
 
+    recorded_counts = []
+    monkeypatch.setattr(
+        batch_census_export,
+        'record_raw_count_aggregation',
+        lambda _aggregation, count: recorded_counts.append(count),
+    )
     client = FakeClient(response_frames=[[_sdk_count_response(value, value_arm=value_arm)]])
 
     with pytest.raises(CensusOperationError) as caught:
@@ -609,6 +615,26 @@ def test_partitioned_count_rejects_noninteger_and_negative_sdk_values(value_arm,
     assert client.transaction_events == ['begin', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
     assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+    assert len(recorded_counts) == 1
+
+
+def test_partitioned_count_reports_every_raw_rpc_to_the_firestore_probe(monkeypatch):
+    key = 'batch:ready_runnable'
+    name = batch_census_export.collection_names(BY_KEY[key])[0]
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_counts = [2, 3, 5, 7, 11, 13, 17][: len(ranges)]
+    recorded_counts = []
+    monkeypatch.setattr(
+        batch_census_export,
+        'record_raw_count_aggregation',
+        lambda _aggregation, count: recorded_counts.append(count),
+    )
+    client = FakeClient(partition_counts={name: partition_counts})
+
+    sample = sample_entry(client, BY_KEY[key], now=1_000.0, timeout=20.0)
+
+    assert sample.units == sum(partition_counts)
+    assert recorded_counts == partition_counts
 
 
 def test_partitioned_count_accepts_legitimate_zero_sdk_counts():

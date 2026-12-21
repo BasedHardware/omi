@@ -39,6 +39,7 @@ from config.batch_census import (
     AgeCutoff,
     CensusEntry,
 )
+from database.firestore_document_probe import record_raw_count_aggregation
 
 logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
@@ -338,32 +339,35 @@ def _run_count_request(
     stream_read_time = None
     result_read_time = None
     explain_metrics = None
-    for response in api.run_aggregation_query(request=request, metadata=metadata, retry=None, timeout=timeout):
-        has_result = response._pb.HasField('result')
-        frame_read_time = response.read_time if response._pb.HasField('read_time') else None
-        if frame_read_time is not None:
-            if stream_read_time is not None and frame_read_time != stream_read_time:
-                raise ValueError('count aggregation returned conflicting snapshot read times')
-            stream_read_time = frame_read_time
-        if has_result:
-            fields = response.result.aggregate_fields
-            if len(fields) != 1 or count is not None:
-                raise ValueError('count aggregation returned an unexpected result shape')
-            count_value = next(iter(fields.values()))
-            value_pb = getattr(count_value, '_pb', count_value)
-            if not hasattr(value_pb, 'WhichOneof') or value_pb.WhichOneof('value_type') != 'integer_value':
-                raise ValueError('count aggregation returned a noninteger count')
-            count = count_value.integer_value
-            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-                raise ValueError('count aggregation returned an invalid count')
-            if frame_read_time is None:
-                raise ValueError('count aggregation result omitted its snapshot read time')
-            result_read_time = frame_read_time
-        if response._pb.HasField('explain_metrics'):
-            explain_metrics = response.explain_metrics
-    if count is None:
-        raise ValueError('count aggregation returned no result')
-    return count, result_read_time, explain_metrics
+    try:
+        for response in api.run_aggregation_query(request=request, metadata=metadata, retry=None, timeout=timeout):
+            has_result = response._pb.HasField('result')
+            frame_read_time = response.read_time if response._pb.HasField('read_time') else None
+            if frame_read_time is not None:
+                if stream_read_time is not None and frame_read_time != stream_read_time:
+                    raise ValueError('count aggregation returned conflicting snapshot read times')
+                stream_read_time = frame_read_time
+            if has_result:
+                fields = response.result.aggregate_fields
+                if len(fields) != 1 or count is not None:
+                    raise ValueError('count aggregation returned an unexpected result shape')
+                count_value = next(iter(fields.values()))
+                value_pb = getattr(count_value, '_pb', count_value)
+                if not hasattr(value_pb, 'WhichOneof') or value_pb.WhichOneof('value_type') != 'integer_value':
+                    raise ValueError('count aggregation returned a noninteger count')
+                count = count_value.integer_value
+                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                    raise ValueError('count aggregation returned an invalid count')
+                if frame_read_time is None:
+                    raise ValueError('count aggregation result omitted its snapshot read time')
+                result_read_time = frame_read_time
+            if response._pb.HasField('explain_metrics'):
+                explain_metrics = response.explain_metrics
+        if count is None:
+            raise ValueError('count aggregation returned no result')
+        return count, result_read_time, explain_metrics
+    finally:
+        record_raw_count_aggregation(aggregation, count)
 
 
 def _rollback_snapshot_transaction(transaction: Any, api: Any, database: str, metadata: Any, key: str) -> bool:
