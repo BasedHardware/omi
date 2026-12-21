@@ -53,7 +53,9 @@ class Document(StrictFirestoreDocument):
 
 
 class Query:
-    def __init__(self, database, path, *, order=None, descending=False, bound=None, after=None, projection=None):
+    def __init__(
+        self, database, path, *, order=None, descending=False, bound=None, after=None, projection=None, equality=None
+    ):
         self.database = database
         self.path = path
         self.order = order
@@ -62,6 +64,11 @@ class Query:
         self._limit = bound
         self.after = after
         self.projection = projection
+        self.equality = equality
+
+    def where(self, *, filter):
+        assert filter.op_string == '==' and self.equality is None
+        return Query(self.database, self.path, equality=(filter.field_path, filter.value))
 
     def document(self, key):
         return Document(self.database, (*self.path, key))
@@ -74,6 +81,7 @@ class Query:
             descending=direction == 'DESCENDING',
             bound=self.bound,
             after=self.after,
+            equality=self.equality,
             projection=self.projection,
         )
 
@@ -85,6 +93,7 @@ class Query:
             descending=self.descending,
             bound=self.bound,
             after=self.after,
+            equality=self.equality,
             projection=fields,
         )
 
@@ -102,6 +111,7 @@ class Query:
             descending=self.descending,
             bound=self.bound,
             after=after,
+            equality=self.equality,
             projection=self.projection,
         )
 
@@ -114,6 +124,7 @@ class Query:
             descending=self.descending,
             bound=count,
             after=self.after,
+            equality=self.equality,
             projection=self.projection,
         )
 
@@ -149,7 +160,11 @@ class Query:
             assert transaction._database is self.database
             transaction._assert_read_allowed()
 
-        ordered = [(self._order_value(path, row), path, row) for path, row in self._rows()]
+        ordered = [
+            (self._order_value(path, row), path, row)
+            for path, row in self._rows()
+            if self.equality is None or row.get(self.equality[0]) == self.equality[1]
+        ]
         rows = sorted(
             ((value, path, row) for value, path, row in ordered if value is not None),
             key=lambda entry: (entry[0], entry[1]),

@@ -110,11 +110,48 @@ def test_privacy_scrub_skips_empty_index(store, legacy_index, monkeypatch, caplo
     assert 'phase=scrub_done' in caplog.text and 'reason=skipped' in caplog.text
 
 
+@pytest.mark.parametrize('opt_out_first', [True, False])
+def test_legacy_revocation_without_marker_is_scrubbed_once(store, opt_out_first):
+    # Pre-marker revoke_person left this owner shape with links still on disk.
+    owner = store.rows[OWNER]
+    owner[recurring_voices.INDEX] = {}
+    if opt_out_first:
+        toggle(store)
+        assert scrub.SCRUB_FIELD not in owner
+    else:
+        assert scrub.resume_pending_scrubs(firestore_client=store)['visited'] == 0
+        assert owner[recurring_voices.REVOKED_LINKS] is True
+        toggle(store)
+    assert read_segments(store, 'a')[0]['recurring_voice_id'] == 'revoked-id'
+    assert scrub.resume_pending_scrubs(firestore_client=store) == {'visited': 1, 'completed': 1}
+    assert all(read_segments(store, cid) == [{'text': 'synthetic words'}] for cid in CONVERSATIONS)
+    toggle(store)
+    assert scrub.resume_pending_scrubs(firestore_client=store)['visited'] == 0
+
+
+def test_legacy_retirement_pages_past_fenced_owners(store, monkeypatch):
+    monkeypatch.setattr(scrub, 'OWNER_PAGE_SIZE', 1)
+    fenced = ('users', 'fenced')
+    store.rows[fenced] = {recurring_voices.INDEX: {}}
+    store.rows[('account_deletions', 'fenced')] = {'wipe_status': 'pending_deletion'}
+    store.rows[OWNER][recurring_voices.INDEX] = {}
+    toggle(store)
+    assert scrub.resume_pending_scrubs(firestore_client=store)['completed'] == 1
+    assert store.rows[fenced] == {recurring_voices.INDEX: {}}
+    assert 'recurring_voice_id' not in read_segments(store, 'a')[0]
+
+
+def test_legacy_retirement_preserves_new_enrollment(store):
+    before = store.rows[OWNER].copy()
+    scrub._retire_legacy_index(store, store.collection('users').document(UID))
+    assert store.rows[OWNER] == before
+
+
 def test_privacy_scrub_still_runs_after_last_profile_was_revoked(store):
     # Revoking the last profile leaves an empty index while transcripts keep recurring_voice_id links.
     user = store.collection('users').document(UID)
     recurring_voices.write_profiles(store.transaction(), user, store.rows[OWNER], {})
-    assert store.rows[OWNER][recurring_voices.INDEX] == {}
+    assert store.rows[OWNER][recurring_voices.INDEX] is None
     toggle(store)
     assert scrub.resume_pending_scrubs(firestore_client=store) == {'visited': 1, 'completed': 1}
     assert all('recurring_voice_id' not in segment for segment in read_segments(store, 'a'))

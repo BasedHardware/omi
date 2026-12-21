@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 
 from database import _client, recurring_voices, rpc_deadline, transcript_pointer
 from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -247,6 +248,25 @@ def _resume(client, user, job, deadline):
     return done
 
 
+def _retire_legacy_index(client, user):
+    @firestore.transactional
+    def retire(transaction):
+        with external_write_fence(user.id, transaction=transaction, firestore_client=client):
+            owner = user.get(transaction=transaction).to_dict() or {}
+            # Recheck under the fence: enrollment or a competing tick may have won.
+            if owner.get(recurring_voices.INDEX) != {}:
+                return
+            patch: dict[str, object] = {recurring_voices.INDEX: None}
+            if not owner.get(SCRUB_FIELD) and not owner.get(recurring_voices.REVOKED_LINKS):
+                if recurring_voices.pools.retained(owner):
+                    patch[recurring_voices.REVOKED_LINKS] = True
+                else:
+                    patch[SCRUB_FIELD] = new_scrub(owner.get(recurring_voices.PRIVACY_VERSION, 0), '-')
+            transaction.update(user, patch)
+
+    _client.run_transactional(client, retire)
+
+
 def resume_pending_scrubs(*, firestore_client=None) -> dict:
     budget = scrub_budget_seconds()
     if not budget:
@@ -255,6 +275,38 @@ def resume_pending_scrubs(*, firestore_client=None) -> dict:
         firestore_client if firestore_client is not None else _client.get_data_plane_firestore_client()
     )
     deadline = rpc_deadline.now() + SWEEP_SECONDS
+    # Old writers left {} both after revocation and after cleanup. Migrate a
+    # bounded batch independently of toggle writes, reserving time for live jobs.
+    legacy_deadline = rpc_deadline.now() + 5
+    legacy = (
+        client.collection('users')
+        .where(filter=FieldFilter(recurring_voices.INDEX, '==', {}))
+        .order_by('__name__')
+        .select([])
+        .limit(OWNER_PAGE_SIZE)
+    )
+    batch = legacy
+    retired = 0
+    while retired < OWNER_PAGE_SIZE and rpc_deadline.now() < legacy_deadline:
+        try:
+            with rpc_deadline.rpc_deadline(legacy_deadline):
+                rows = list(batch.stream(retry=FIRESTORE_NO_RETRY))
+        except Exception as error:
+            logger.warning('event=recurring_voice_legacy_query_failed error=%s', type(error).__name__)
+            break
+        for row in rows:
+            if retired >= OWNER_PAGE_SIZE or rpc_deadline.now() >= legacy_deadline:
+                break
+            try:
+                with rpc_deadline.rpc_deadline(legacy_deadline):
+                    _retire_legacy_index(client, row.reference)
+                retired += 1
+            except Exception as error:
+                logger.warning('event=recurring_voice_legacy_retry error=%s', type(error).__name__)
+        if len(rows) < OWNER_PAGE_SIZE:
+            break
+        batch = legacy.start_after(rows[-1])
+
     query = client.collection('users').order_by(READY_AT).select([SCRUB_FIELD]).limit(OWNER_PAGE_SIZE)
     page_query = query
     attempted = set()
