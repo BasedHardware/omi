@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -91,7 +92,7 @@ func protected(r row) bool {
 	return !ok || level == "enhanced" || level == "standard"
 }
 
-func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
+func (s *snapshot) privacy(tx *docstore.Tx, b Binding, now time.Time) error {
 	_, user, err := load(tx, true, "users", b.Owner)
 	if err != nil {
 		return err
@@ -127,11 +128,47 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 	if !ok || s.generation < 0 || (b.Generation >= 0 && s.generation != b.Generation) || !clearFields(policy, "blocked", "purging") {
 		return listen.ErrBatchFenced
 	}
-	if _, _, err = load(tx, false, "legal_hold_deletion_gates", b.Owner); err != nil {
+	if err = checkDeletionGate(tx, b.Owner, now); err != nil {
 		return err
 	}
 	_, _, err = load(tx, false, "users", b.Owner, "deleted_conversations", b.Conversation)
 	return err
+}
+
+// The legal-hold collection retains historical operation receipts. Mirror
+// legal_holds._validated_gate and _gate_blocks in the very same transaction.
+func checkDeletionGate(tx *docstore.Tx, uid string, now time.Time) error {
+	ref, err := docstore.Doc("legal_hold_deletion_gates", uid)
+	if err != nil {
+		return err
+	}
+	var g row
+	exists, err := tx.Get(ref, &g)
+	if err != nil || !exists {
+		return err
+	}
+	started, valid := g["started_at"].(time.Time)
+	expires, hasExpiry := g["expires_at"].(time.Time)
+	if !valid || g["schema_version"] != "legal_hold_deletion_gate.v1" || g["uid"] != uid ||
+		strings.TrimSpace(get[string](g, "kind")) == "" || strings.TrimSpace(get[string](g, "token")) == "" ||
+		(g["expires_at"] != nil && !hasExpiry) {
+		return listen.ErrBatchFenced
+	}
+	switch g["state"] {
+	case "completed", "failed":
+		return nil
+	case "running":
+		if g["kind"] == "external_data_write" {
+			return nil
+		}
+		if g["remote_inflight"] != nil && g["remote_inflight"] != false {
+			return listen.ErrBatchFenced
+		}
+		if hasExpiry && !now.Before(expires) || now.Sub(started) >= 6*time.Hour {
+			return nil
+		}
+	}
+	return listen.ErrBatchFenced
 }
 
 func clearFields(r row, fields ...string) bool {
@@ -143,8 +180,8 @@ func clearFields(r row, fields ...string) bool {
 	return true
 }
 
-func (s *snapshot) read(tx *docstore.Tx, b Binding) error {
-	if err := s.privacy(tx, b); err != nil {
+func (s *snapshot) read(tx *docstore.Tx, b Binding, now time.Time) error {
+	if err := s.privacy(tx, b, now); err != nil {
 		return err
 	}
 	var err error
@@ -196,7 +233,7 @@ func (p *Producer) transaction(ctx context.Context, watched bool, apply func(*do
 	commit := func() error {
 		return p.docs.Fenced(ctx, owner(b.Owner), b.Owner, func(tx *docstore.Tx) error {
 			var s snapshot
-			if err := s.read(tx, b); err != nil {
+			if err := s.read(tx, b, p.clock.Now()); err != nil {
 				return err
 			}
 			return apply(tx, &s, p.clock.Now().UTC())
@@ -307,6 +344,21 @@ func (p *Producer) Check(ctx context.Context, _ listen.Session, renew bool) erro
 			return err
 		}
 		return tx.Update(s.recording, row{"lease_expires_at": lease, "updated_at": now})
+	})
+}
+
+// Expire relinquishes only this socket's two lease clocks on failure.
+// Python may retry an expired active producer. Neither an expiry nor a
+// partial upload is proof of drain, so leave phase, wake and WAL untouched.
+func (p *Producer) Expire(ctx context.Context, _ listen.Session) error {
+	return p.transaction(ctx, false, func(tx *docstore.Tx, s *snapshot, now time.Time) error {
+		if !p.owns(s, now) {
+			return listen.ErrBatchFenced
+		}
+		if err := tx.Update(s.conversation, row{field + ".lease_expires_at": now}); err != nil {
+			return err
+		}
+		return tx.Update(s.recording, row{"lease_expires_at": now, "updated_at": now})
 	})
 }
 

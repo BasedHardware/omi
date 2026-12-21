@@ -130,7 +130,7 @@ func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan 
 
 func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry, error) {
 	registry := prometheus.NewRegistry()
-	s := &server{directPercent: cfg.directPercent, upstream: cfg.upstream, percent: cfg.percent, wall: clock.System{}, drain: drain, drainJitter: drainJitter}
+	s := &server{directPercent: cfg.directPercent, upstream: cfg.upstream, percent: cfg.percent, wall: clock.System{}, drain: drain, directDrain: make(chan struct{}), drainJitter: drainJitter}
 	s.active = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_listend_active_sessions", Help: "Active listen relays by admission outcome.",
 	}, []string{"admission"})

@@ -26,6 +26,7 @@ type BatchProducer interface {
 	Claim(context.Context, Session) error
 	Check(context.Context, Session, bool) error
 	Disconnect(context.Context, Session, time.Time, bool) error
+	Expire(context.Context, Session) error
 }
 
 // BatchFrame retains raw bytes and the paired evidence separately from
@@ -77,7 +78,7 @@ type batchRun struct {
 	frames, samples       uint64
 	stop                  chan struct{}
 	wg                    sync.WaitGroup
-	terminal              bool
+	terminal, claimed     bool
 	lastActivity, renewed time.Time
 }
 
@@ -96,6 +97,16 @@ func (b Batch) Run(ctx context.Context, wall clock.Clock, client Socket) {
 	}()
 	defer b.Sink.Abort(r.session)
 	side := r.run(ctx)
+	if r.claimed {
+		// An unsealed exit is never Disconnect. Release only the lease so the
+		// next Python claim need not wait out the crash-orphan timeout.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		err := r.Producer.Expire(cleanup, r.session)
+		cancel()
+		if errors.Is(err, ErrOwnerDeleting) {
+			side = batchFailure(err)
+		}
+	}
 	client.End(r.session, side)
 }
 
@@ -109,6 +120,7 @@ func (r *batchRun) run(ctx context.Context) rules.Side {
 	if err != nil {
 		return batchFailure(err)
 	}
+	r.claimed = true
 	r.lastActivity = r.wall.Now()
 	r.renewed = r.lastActivity
 	for _, data := range [][]byte{r.Opening, []byte(readyBatch), []byte("ping")} {
@@ -190,7 +202,7 @@ func (r *batchRun) fence(ctx context.Context, now time.Time) error {
 func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 	r.lastActivity = msg.at
 	// Drain cancellation must not discard a frame already read.
-	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	if msg.Text {
 		if rules.IsCaptureClaim(msg.Data) {
@@ -245,7 +257,7 @@ func (r *batchRun) publish() bool {
 
 func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	dropped := r.wall.Now()
-	tail, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+	tail, cancel := context.WithTimeout(context.WithoutCancel(ctx), 24*time.Second)
 	defer cancel()
 	if err := r.fence(tail, dropped); err != nil {
 		return batchFailure(err)
@@ -265,6 +277,7 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	if err := r.Producer.Disconnect(tail, r.session, dropped, r.terminal); err != nil {
 		return batchFailure(err)
 	}
+	r.claimed = false
 	return side
 }
 

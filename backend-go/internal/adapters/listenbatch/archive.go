@@ -174,23 +174,27 @@ func (a *archive) flush(ctx context.Context, session listen.Session) error {
 	if len(w.frames) == 0 {
 		return nil
 	}
-	receipt, err := a.commit(ctx, session, w)
+	storage, stopStorage := context.WithTimeout(ctx, 12*time.Second)
+	receipt, err := a.commit(storage, session, w)
+	stopStorage()
 	if err != nil {
 		return err
 	}
 	if len(w.pcm) != 0 {
-		if a.relay.ws == nil {
-			if err = a.relay.connect(ctx, a.svc, a.p.binding); err != nil {
+		projection, stopProjection := context.WithTimeout(ctx, 4*time.Second)
+		defer stopProjection()
+		if !a.relay.connected() {
+			if err = a.relay.connect(projection, a.svc, a.p.binding); err != nil {
 				return err
 			}
-			if err = a.p.Check(ctx, session, false); err != nil {
+			if err = a.p.Check(projection, session, false); err != nil {
 				return err
 			}
-			if err = a.relay.bind(ctx, a.p.binding); err != nil {
+			if err = a.relay.bind(projection, a.p.binding); err != nil {
 				return err
 			}
 		}
-		if err = a.relay.forward(ctx, w.start, w.pcm); err != nil {
+		if err = a.relay.forward(projection, w.start, w.pcm); err != nil {
 			return err
 		}
 	}

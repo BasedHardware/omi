@@ -132,6 +132,10 @@ type mobile struct {
 
 func newMobile(t *testing.T) mobile {
 	t.Helper()
+	return mobileFixture(t, false)
+}
+func mobileFixture(t *testing.T, restart bool) mobile {
+	t.Helper()
 	f := seed(t)
 	c, r, j := f.read(t, f.conv), f.read(t, f.session), f.read(t, f.job)
 	f.conv, f.session = f.user+"/conversations/"+cid, f.user+"/recording_sessions/"+sid
@@ -181,6 +185,10 @@ func newMobile(t *testing.T) mobile {
 				return
 			}
 			frames <- parsed
+			if restart && parsed.Op == pushd.OpAudio {
+				observeClose(ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "restart")))
+				return
+			}
 		}
 	}))
 	t.Cleanup(ps.Close)
@@ -347,6 +355,12 @@ func TestBatchMobileNeverAcknowledgesPartialCustody(t *testing.T) {
 			defer m.bucket.mu.Unlock()
 			if key == "tombstone" && (m.bucket.creates != 1 || len(m.bucket.objects) != 0) {
 				t.Fatal("did not erase exact generation raced by tombstone")
+			}
+			if key == "manifest" || key == "digest" || key == "pusher" {
+				state := get[row](m.read(t, m.conv), field)
+				if state["drained"] != false || state["phase"] != "active" || get[time.Time](state, "lease_expires_at").After(now) || get[time.Time](m.read(t, m.session), "lease_expires_at").After(now) {
+					t.Fatal("failure left active lease or false drain")
+				}
 			}
 			if s.side.Code == 1000 || len(s.sent) > 3 || len(m.projection) != 0 || get[row](m.read(t, m.conv), field)["phase"] == "ended" {
 				t.Fatalf("acknowledged failure %s: %v", key, s.side)

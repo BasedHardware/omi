@@ -20,7 +20,7 @@ and up to nine owner documents. Producer checks read up to nine documents
 per attempt, with two writes for claim or renewal and three for disconnect.
 Each pack uses two route transactions (up to ten reads each), two pre-write
 checks, two post-write deletion checks (three reads each) and a final receipt
-check. The first pusher connection adds one check. At most four writes per
+check. Each pusher connection adds one check. At most four writes per
 pack cover reservation, regional publication, audio bounds and projection debt.
 The 20-second producer check renews every 120 seconds. Retries repeat reads.
 Claim and disconnect bracket the entire transaction with the Python Redis
@@ -39,10 +39,16 @@ after uploads and remove only the generation just created on a confirmed
 destructive gate or tombstone. Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
 
+New direct sessions use a 20-second message deadline, including up to
+12 seconds for storage and 4 for projection. Direct drain jitter starts
+when readiness drops, leaving a separate 24-second seal budget.
 The pusher stream must negotiate timeline v2 before conversation ID (103)
 and timestamped PCM (101). Its ACK cannot release the phone WAL. Only mapped
 original packets produce an audio receipt, after the final producer check.
-An interrupted socket leaves unacknowledged originals on the phone.
+After a peer restart the next pack opens and binds a new timeline.
+An ambiguous send is never replayed. On an unsealed exit, try for three
+seconds to expire only this producer's lease clocks. A failed cleanup
+leaves the 300-second crash lease in force. The phone keeps its WAL.
 
 ## Listen epoch writer inventory
 
@@ -53,6 +59,7 @@ entries map to these Go methods, exercised against real Redis.
 | --- | --- | --- |
 | `Claim` | `claim` / bump | New producer token, phase and boundary |
 | `Check(renew=true)` | `renew` / not_live | Lease clocks only |
+| `Expire` | `renew` / not_live | Shorten only both lease clocks, without asserting drain |
 | `publish` | `note_server_batch_audio` / not_live | Audio bounds and received marker only |
 | `Disconnect` | `disconnect` / bump | Phase, deadline and drained |
 
@@ -81,6 +88,9 @@ reversal of an existing producer token is required.
 | Original Opus, encrypted manifest, projection and Python wire validation agree. | `TestBatchMobileOriginalReceiptAndProjection` |
 | No ACK on incomplete objects, tombstone, privacy revocation, stale producer or pusher failure. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
+| Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |
+| A 1012 restart requires a fresh v2 handshake and rebind before the next PCM. | `TestBatchMobileRebindsAfterPusherRestart` |
+| An upload taking over four seconds can still produce an original receipt. | `TestBatchMobileStorageHasIndependentBudget` |
 
 Run from backend-go with a backend Python 3.11 environment and local emulators.
 

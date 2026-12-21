@@ -48,6 +48,10 @@ func (p *batchProbe) Check(_ context.Context, _ Session, renew bool) error {
 	}
 	return p.checkErr
 }
+func (p *batchProbe) Expire(context.Context, Session) error {
+	p.events = append(p.events, "expire")
+	return nil
+}
 func (p *batchProbe) Disconnect(_ context.Context, _ Session, _ time.Time, terminal bool) error {
 	p.events = append(p.events, "disconnect")
 	p.terminal = terminal
@@ -134,7 +138,7 @@ func TestBatchNeverReleasesAnUncommittedOrFencedTail(t *testing.T) {
 			p.message("abcd", false)
 			p.close()
 			p.batch().Run(t.Context(), clock.System{}, p)
-			if p.side.Code != tc.code || slices.Contains(p.events, "disconnect") || slices.Contains(p.events, "seal") != tc.wantSeal {
+			if p.side.Code != tc.code || !slices.Contains(p.events, "expire") || slices.Contains(p.events, "disconnect") || slices.Contains(p.events, "seal") != tc.wantSeal {
 				t.Fatalf("%v %+v", p.events, p.side)
 			}
 		})

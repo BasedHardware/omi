@@ -84,7 +84,7 @@ func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, boo
 		}
 		b.Generation, b.proof = -1, nil // discovery only, New requires a concrete generation
 		var s snapshot
-		if readErr = s.read(tx, b); readErr != nil {
+		if readErr = s.read(tx, b, svc.Clock.Now()); readErr != nil {
 			return readErr
 		}
 		b.Generation = s.generation

@@ -24,6 +24,21 @@ type pusher struct {
 	done chan struct{}
 }
 
+// A known peer close (including 1012) precedes the next write. Reopen
+// and bind a fresh timeline. Never replay an ambiguous PCM write.
+func (p *pusher) connected() bool {
+	if p.ws == nil {
+		return false
+	}
+	select {
+	case <-p.done:
+		p.close()
+		return false
+	default:
+		return true
+	}
+}
+
 func (p *pusher) connect(ctx context.Context, svc *Service, b Binding) error {
 	endpoint := svc.Pusher
 	endpoint.RawQuery = url.Values{"uid": {b.Owner}, "sample_rate": {"16000"}, "client_kind": {"mobile_" + b.Policy.Platform}, "audio_timeline": {"2"}}.Encode()
@@ -110,6 +125,7 @@ func (p *pusher) close() {
 	observeClose(p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), p.wall.Now().Add(time.Second)))
 	observeClose(p.ws.Close())
 	<-p.done
+	p.ws = nil
 }
 
 func observeClose(err error) {
