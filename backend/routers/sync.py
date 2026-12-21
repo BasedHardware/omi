@@ -265,6 +265,7 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
+    record_wait_expired,
     registered_record_response,
 )
 from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
@@ -904,10 +905,15 @@ async def sync_local_files_v2(
             )
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
     if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
-        # The same conversation-level custody wait answered moments ago: repeat
-        # it before saving, archiving or decoding these bytes (audio retained).
-        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return recent_wait
+        # An old file must reach live authority and coverage checks even
+        # when another file just refreshed the conversation memo.
+        try:
+            latest = max(get_timestamp_from_path(file.filename or '') for file in files)
+        except (IndexError, ValueError):
+            latest = None
+        if not record_wait_expired(latest):
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return recent_wait
     if isinstance(recording_session_id, str):
         recording_session_id = recording_session_id.strip() or None
     else:

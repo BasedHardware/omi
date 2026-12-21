@@ -124,7 +124,7 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
         )
     assert response.status_code == 503
     # Keep the recording-scoped body alongside a bounded header.
-    assert response.headers['retry-after'] == '30'
+    assert response.headers['retry-after'].endswith(' GMT')
     assert json.loads(response.body) == {
         'code': 'record_capture_pending',
         'detail': 'Retain local audio until the registered record is complete',
@@ -162,7 +162,7 @@ async def test_conversation_level_wait_is_memoized_and_repeated_without_upload_w
     assert response.status_code == 503
     repeated = await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation')
     assert repeated is not None and repeated.status_code == 503
-    assert repeated.headers['retry-after'] == '30'
+    assert repeated.headers['retry-after'].endswith(' GMT')
     assert json.loads(bytes(repeated.body))['code'] == 'record_capture_pending'
     # Another conversation of the same owner is never held by this memo.
     assert await live_upload.memoized_record_wait('synthetic-owner', 'other-conversation') is None

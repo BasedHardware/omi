@@ -795,11 +795,12 @@ Eligible server-STT WALs return the native public job only after exact
 PCM interval/byte coverage is proven against its pinned references. A successful
 proof aliases the existing upload-content ledger to that public job, so retries
 survive artifact expiry and producer rollback. Upload 503s carry `Retry-After`.
-A record wait also carries per-recording `retry_after_seconds`. One hour after the
-capture end, an eligible Python owner can take exact originals under the existing
-handoff fences and return 202 with a durable receipt. Unresolved ownership,
-cross-engine replay and missing prior receipts return 409 `record_capture_conflict`
-with local retention. Privacy refusals stay closed. Storage failures remain paced.
+A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
+integer-only clients avoid an account-wide pause. One hour after capture end,
+existing authorized coverage and receipt paths still run. Unproven coverage,
+unresolved ownership and missing prior receipts return 409 `record_capture_conflict`
+with local retention. Age cannot authorize new custody or override rollout pins.
+Privacy refusals stay closed. Storage failures remain paced.
 No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native

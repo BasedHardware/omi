@@ -1218,7 +1218,7 @@ async def test_external_replay_checks_exact_receipt_without_admission(duplicate_
     else:
         assert response.status_code == 503
         assert json.loads(response.body)['code'] == 'record_capture_pending'
-        assert response.headers['retry-after'] == '30'
+        assert response.headers['retry-after'].endswith(' GMT')
     unexpected.assert_not_called()
     assert owner.get().to_dict() == {**pin, 'batch_engine_epoch': 4 if change == 'repin' else 3}
 
@@ -1248,7 +1248,7 @@ async def test_external_replay_requires_every_accepted_original(world, monkeypat
         replay_pin=EnginePin('go', 2),
     )
     if partial:
-        assert response.status_code == 503 and response.headers['retry-after'] == '30'
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
     else:
         assert response.status_code == 202
         assert json.loads(response.body)['job_id'] == committed['job_id']
@@ -1307,7 +1307,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
         assert response.status_code == 202
         assert json.loads(response.body)['job_id'] == (handle if kind == 'go' else case.canonical)
     else:
-        assert response.status_code == 503 and response.headers['retry-after'] == '30'
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
     if kind == 'recovery':
         grant.assert_called_once_with('grant', uid, request.device, cid, 'original')
         assert response.coverage_wait_conversation == cid

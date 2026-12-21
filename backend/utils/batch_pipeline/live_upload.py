@@ -4,18 +4,20 @@ No frame/segment/pusher path calls this. A named WAL reuses the record result
 only after its PCM is proven covered by that record's pinned raw references,
 or, in ``RECORD_WAL_PACKET_DIFF_MODE=enforce``, after every packet is found by
 hash in the live custody manifests (``record_wal_packet_diff``).
-A late tail can transfer exact originals to fenced custody without a second GPU job.
+An unproven/late tail remains client-owned; it never starts a second GPU job.
 """
 
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from enum import Enum, StrEnum
+from email.utils import format_datetime
 from typing import Any
 import io
 import hashlib
 import json
 import logging
 import os
+from time import time
 import wave
 
 from fastapi.responses import JSONResponse
@@ -165,8 +167,9 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
     # bp_<content>), so repeated waits can be grouped per recording without ids.
     # ``path`` names the bounded answer branch and ``memo`` whether a memo
     # answered it, so a memo-hit share is readable without any identifier.
-    # Keep the header short for old clients that apply it account-wide.
-    # The body can extend the wait for just this recording.
+    # Legacy Flutter only parses integer headers and applies them to the
+    # whole account. An HTTP-date paces capable clients without stalling
+    # unrelated recordings on those builds. Keep the scoped body as well.
     OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL.labels(
         reason=reason_label(ReasonFamily.SYNC_DISPATCH, reason, RecordUploadWait)
     ).inc()
@@ -181,7 +184,11 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
     )
     response = _WaitResponse(
         status_code=503,
-        headers={'Retry-After': str(RECORD_WAIT_CACHE_SECONDS)},
+        headers={
+            'Retry-After': format_datetime(
+                datetime.now(timezone.utc) + timedelta(seconds=RECORD_WAIT_CACHE_SECONDS), usegmt=True
+            )
+        },
         content={
             'code': 'record_capture_pending',
             'detail': 'Retain local audio until the registered record is complete',
@@ -655,15 +662,11 @@ async def _python_completed_status(store, uid, cid, content_id, content, paths, 
 
 # A receipt belonging to another owner/engine cannot be replaced by a new
 # batch admission. Age changes the refusal, never the authority to write.
-_BOUNDED_WAITS = frozenset(
-    {
-        RecordUploadWait.OWNER_CONTEXT_MISMATCH,
-        RecordUploadWait.RECEIPT_STATUS_MISSING,
-        RecordUploadWait.AUDIO_COVERAGE_UNPROVEN,
-        RecordUploadWait.CONTENT_RECEIPT_CONFLICT,
-        RecordUploadWait.ALIAS_CONFLICT,
-    }
-)
+_BOUNDED_WAITS = frozenset(RecordUploadWait) - _WAIT_FAILURES
+
+
+def record_wait_expired(audio_end_seconds) -> bool:
+    return type(audio_end_seconds) in (int, float) and 0 < audio_end_seconds <= time() - 3600
 
 
 def _custody_conflict():
@@ -674,10 +677,7 @@ def _custody_conflict():
 
 
 async def registered_record_response(*, audio_end_seconds=None, **kwargs) -> JSONResponse | RecordUploadRoute | None:
-    expired = (
-        type(audio_end_seconds) in (int, float)
-        and 0 < audio_end_seconds <= datetime.now(timezone.utc).timestamp() - 3600
-    )
+    expired = record_wait_expired(audio_end_seconds)
     response = await _registered_record_response(expired=expired, **kwargs)
     if expired and isinstance(response, _WaitResponse) and response.wait_reason in _BOUNDED_WAITS:
         # An unresolved Go replay, immutable prior receipt, or wrong device
@@ -785,6 +785,8 @@ async def _registered_record_response(
             and record_capture_eligible(uid, row, policy=policy)
         )
         if awaiting_reservation or (snapshot is not None and not snapshot.exists and policy.live_record_enabled):
+            if expired:
+                return _custody_conflict()
             return await conversation_pending(RecordUploadWait.RESERVATION_PENDING, uid, conversation_id)
         if snapshot is not None and snapshot.exists and not row.get('record_lane_owner'):
             # Only enabled admission may establish a new dispatcher. BYOK takes the
@@ -1037,21 +1039,21 @@ async def _answer_registered_upload(
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
-    # Decode consumes staged files. Commit exact originals first when the
-    # clock expires, using the same privacy, pin, quota and revision fences
-    # as signed recovery. Never replace a prior content receipt.
-    hold = not prior and (expired or record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
-    ready = row.get('record_audio_closed') and all(job.get('state') == 'committed' for job in jobs)
-    settling = hold and record_wal_settle_enabled() and (not expired or ready)
-    if expired and not prior and not envelope_allowed:
-        return _custody_conflict()
+    hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    settling = hold and record_wal_settle_enabled()
+    if expired and hold and not settling:
+        # A processing-only handoff has no autonomous settlement worker.
+        # Keep existing custody fenced and otherwise try strict coverage.
+        if row.get('record_wal_handoff_present'):
+            return _custody_conflict()
+        hold = False
     if settling and not envelope_allowed:
         # Only the source-position proof may release this copy; it did not.
         record_wal_metrics.settlements.labels('position_proof_required').inc()
         if row.get('record_wal_handoff_present'):
             return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='settle')
         hold = False
-    elif settling and not ready:
+    elif settling and (not row.get('record_audio_closed') or any(job.get('state') != 'committed' for job in jobs)):
         # Phase 2 never settles until the record is closed and every unit has
         # committed: until then a unit can trail or still fail. A held receipt is
         # only polled, never re-checked, so keep phone custody with a retry answer
@@ -1071,7 +1073,6 @@ async def _answer_registered_upload(
                 paths=paths,
                 source=source,
                 device=client_device_id,
-                **({'admit_recovery': True} if expired else {}),
             )
         except Exception as error:
             if expired:
@@ -1103,16 +1104,6 @@ async def _answer_registered_upload(
                     store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
                 ):
                     return covered_response()
-                if expired:
-                    # Recheck after the potentially slow proof. A privacy change
-                    # or lost receipt cannot turn into a polling acceptance.
-                    try:
-                        current = await run_blocking(db_executor, durable_status, store, uid, held['job_id'])
-                    except BatchPrivacyBlocked:
-                        return _privacy_blocked()
-                    except Exception:
-                        return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
-                    return start_response(current) if current else _custody_conflict()
                 if held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON or (
                     outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered'
                 ):
@@ -1175,6 +1166,8 @@ async def _answer_registered_upload(
             )
             if acked:
                 return covered_response()
+        if expired:
+            return _custody_conflict()
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)
     if (
         coverage_key is not None

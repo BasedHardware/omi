@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import wave
 
 import pytest
+from utils.batch_pipeline.intake_support import start_response
 
 
 from config.policy import BatchUnitPolicy
@@ -104,8 +105,9 @@ def world(monkeypatch, tmp_path):
     good.parent.mkdir()
     good.write_bytes(record_pcm)
 
-    async def upload(path=bad):
+    async def upload(path=bad, **kwargs):
         return await live_upload.registered_record_response(
+            **kwargs,
             uid=uid,
             conversation_id=cid,
             content_id=compute_sync_content_id(uid, [path]),
@@ -129,9 +131,29 @@ async def test_same_wal_repeats_503_with_longer_body_hint_before_decode_or_artif
     assert first_body['code'] == 'record_capture_pending'
     assert first_body['retry_after_seconds'] == 30
     assert json.loads(repeat.body) == {**first_body, 'retry_after_seconds': 1800}
-    assert first.headers['retry-after'] == '30' and repeat.headers['retry-after'] == '30'
+    assert first.headers['retry-after'].endswith(' GMT') and repeat.headers['retry-after'].endswith(' GMT')
     assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
     assert world.redis.reads == 2 and world.redis.writes == 1
+
+
+async def test_expired_record_only_returns_202_for_a_proven_durable_alias(world, monkeypatch):
+    monkeypatch.setattr(live_upload, 'start_response', start_response)
+    monkeypatch.setattr(
+        live_upload,
+        'durable_status',
+        lambda store, owner, job: {
+            'job_id': job,
+            'status': 'processing',
+            'total_files': 1,
+            'total_segments': 1,
+            'poll_after_ms': 5000,
+            'lane': 'fresh',
+        },
+    )
+    assert (await world.upload(audio_end_seconds=1700000000)).status_code == 409
+    response = await world.upload(world.good, audio_end_seconds=1700000000)
+    assert response.status_code == 202
+    assert json.loads(response.body)['job_id'].startswith('bp_')
 
 
 async def test_different_wal_same_filename_and_conversation_can_prove_coverage(world):

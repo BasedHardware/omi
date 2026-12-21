@@ -280,15 +280,14 @@ async def test_covered_upload_settles_releases_capacity_and_polls_completed(cove
     assert (await covered.upload()).status_code == 200
 
 
-@pytest.mark.parametrize('outcome, expected', [(settle.COVERED, 200), (settle.OUTSIDE, 202)])
-async def test_expired_record_keeps_proven_settlement_or_polls_its_own_receipt(covered, outcome, expected):
+@pytest.mark.parametrize('outcome, expected', [(settle.COVERED, 200), (settle.OUTSIDE, 409)])
+async def test_expired_record_only_releases_proven_settlement(covered, outcome, expected):
     covered.outcome['value'] = (outcome, 4.0)
     response = await covered.upload(audio_end_seconds=1700000060)
     assert response.status_code == expected
     covered.check.assert_awaited_once()
-    if expected == 202:
-        receipt = durable_status(covered.store, UID, json.loads(response.body)['job_id'])
-        assert receipt['status'] == 'processing'
+    if expected == 409:
+        assert 'job_id' not in json.loads(response.body)
         assert len(covered.rows('wal_obligations')) == 2
 
 
@@ -302,7 +301,7 @@ async def test_uncovered_closed_record_retries_without_releasing_or_rewriting_or
     response = await covered.upload()
     assert response.status_code == 503
     assert json.loads(response.body)['code'] == 'record_capture_pending'
-    assert response.headers['retry-after'] == '30'
+    assert response.headers['retry-after'].endswith(' GMT')
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'coverage', 'miss')
     (bundle,) = covered.rows('wal_handoffs').values()
     assert durable_status(covered.store, UID, bundle['job_id'])['status'] == 'processing'

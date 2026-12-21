@@ -69,7 +69,7 @@ def test_live_manifest_and_probe_recheck_state_independently(poll_client, monkey
     assert manifest.headers['x-omi-wal-retry'] == 'check'
     wait = poll_client.put(URL, json=payload, headers=headers)
     assert wait.status_code == 503 and wait.json()['code'] == 'record_capture_pending'
-    assert wait.headers['retry-after'] == '30' and 'x-omi-wal-retry' not in wait.headers
+    assert wait.headers['retry-after'].endswith(' GMT') and 'x-omi-wal-retry' not in wait.headers
     has_receipts = True
     assert poll_client.put(URL, json=payload, headers=headers).status_code == 204
     has_receipts = False
@@ -215,7 +215,7 @@ def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_cl
     before = [counter._value.get() for counter in counters]
     response = poll_client.post(URL + '?conversation_id=target', headers=headers, files=[('files', (name, audio))])
     assert response.status_code == (202 if case == 'receipt' else 503), response.text
-    assert response.headers.get('retry-after') == (None if case == 'receipt' else '30')
+    assert ('retry-after' in response.headers) == (case != 'receipt')
     assert 'x-omi-wal-retry' not in response.headers
     ticket = response.headers.get('x-omi-wal-coverage')
     archive.assert_called_once()
