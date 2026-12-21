@@ -1,14 +1,19 @@
 # Mobile batch producer for listend
 
-DESIGN: Go can resume a previously bound, English, mono mobile batch recording.
-The server supplies the current policy, verified owner, privacy generation,
-source, device, recording and origin. Only a previously drained disconnect
-inside its grace window can change producer. A fresh recording, uncertain
-policy, calendar extension, migration, unowned capture or live provider
-stays on the Python path. The factory requires independent Silero availability,
-a verified Firebase owner, a supported data plane and privacy policy,
-the shared mobile receipt rule and an explicit framed Opus handshake.
-It never creates a recording or starts streaming STT.
+DESIGN: Go can open a fresh English mono mobile batch recording or
+resume a drained producer within its grace window. Both require a verified
+Firebase owner, independent Silero availability, a supported data plane,
+cloud sync, a known device, shared receipt enrollment and framed Opus.
+Live vendors, unsupported profiles and unresolved admission stay on Python.
+
+Only an absent recording pointer can select creation. Check the mobile
+and pipeline cohorts, runtime ramp, first-run compatibility, V3 capability
+and holdout, subscription, privacy and calendar overlap before upgrade.
+Repeat under the owner fence when claiming. A changed decision closes the
+upgraded socket. Never rebind an orphaned row or overwrite a prior quiet job.
+Store the conversation, root session, active producer, quiet wake and Home
+invalidation together. The app's UUID names all three recording identities.
+The indexed job survives a crash before the first lifecycle event.
 
 ## Implicit state
 
@@ -16,7 +21,10 @@ The conversation and recording session share one random producer token.
 Their Firestore transaction checks the account deletion marker, profile,
 privacy generation, legal-hold gate, tombstone, both rows, the original
 recording pointer and the indexed quiet check. Admission reads one flag
-and up to nine owner documents. Producer checks read up to nine documents
+and up to nine documents for reconnects. Fresh discovery and claim each
+read ten documents and run a one-result meeting query (plus index entries).
+Fresh claim writes five documents. The first packet marks receipt of input
+with eight reads and one write before buffering, even if decode fails. Producer checks read up to nine documents
 per attempt, with two writes for claim or renewal and three for disconnect.
 Each pack uses two route transactions (up to ten reads each), two pre-write
 checks, two post-write deletion checks (three reads each) and a final receipt
@@ -57,16 +65,21 @@ entries map to these Go methods, exercised against real Redis.
 
 | Go method | Python classification | Watched change |
 | --- | --- | --- |
+| `create` | create and `claim` / bump | Initial in-progress row, binding, token, lease and quiet wake |
+| `received` | `note_server_batch_audio_received` / not_live | Input seen, no assertion of durable storage |
 | `Claim` | `claim` / bump | New producer token, phase and boundary |
 | `Check(renew=true)` | `renew` / not_live | Lease clocks only |
 | `Expire` | `renew` / not_live | Shorten only both lease clocks, without asserting drain |
 | `publish` | `note_server_batch_audio` / not_live | Audio bounds and received marker only |
-| `Disconnect` | `disconnect` / bump | Phase, deadline and drained |
+| `Disconnect` | `disconnect` / bump | Phase, deadline, drained, shortened boundary and closed flag on a proven empty fresh exit |
 
 ## Crash and race table
 
 | Event | Result |
 | --- | --- |
+| Competing create, orphan or stale quiet job | The transaction aborts before any opening event. |
+| Clean close without input | Set the watched audio-closed flag and advance the quiet wake. The worker checks storage and lease expiry. |
+| Input received without a verified manifest | No empty proof, drain or receipt. Original bytes remain due. |
 | Competing reconnect, changed owner or revoked consent | No new binding or receipt. |
 | Crash or ambiguous commit | No second writer. The existing quiet check and lease own recovery. |
 | Failed drain or missing original frames | No drained mark. The client keeps its WAL. |
@@ -78,6 +91,10 @@ reversal of an existing producer token is required.
 
 | Rule | Test |
 | --- | --- |
+| Fresh capture, regional receipt, epoch and real Python handoff agree. | `TestBatchFreshMobileAndPythonResume` |
+| Racing creators cannot split the binding, producer, quiet job or Home state. | `TestBatchFreshAtomicClaim` |
+| Only a sealed no-input exit can assert emptiness. | `TestBatchFreshNoInputAndUncertainExit` |
+| Recheck privacy, calendar, policy, profile and absence at commit. | `TestBatchFreshRefusesChangesBeforeClaim`, `TestBatchFreshRampDenialOverridesEnvironment` |
 | Python and Go can resume each other's drained rows. The Python fixture exercises the actual server-batch decision and competing claim. | `TestBatchPythonAndGoResumeOneAnother` |
 | Claim and disconnect bump the epoch before and after each transaction. The quiet check follows the bounded deadline. | `TestBatchProducerClaimDisconnectEpoch` |
 | Missing privacy state matches only generation zero. | `TestBatchMissingPrivacyRequiresZeroGeneration` |

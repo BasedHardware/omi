@@ -19,11 +19,17 @@ from google.cloud import firestore
 from config import server_batch
 from database import listen_batch_reconnect as producer
 
-project, owner = sys.argv[1:]
+project, owner, *fresh = sys.argv[1:]
+if fresh:
+    os.environ.update(SERVER_BATCH_ONLY_ENABLED='true', SERVER_BATCH_ONLY_MOBILE_PERCENT='100')
+    conversation = recording = origin = fresh[0]
+    device = 'ios_abcdef01'
+else:
+    conversation, recording, origin, device = 'c', 'r', 'origin', 'device'
 assert project.startswith('demo-')
 client = firestore.Client(project=project)
 now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
-ref = client.document(f'users/{owner}/conversations/c')
+ref = client.document(f'users/{owner}/conversations/{conversation}')
 row = ref.get().to_dict()
 host = SimpleNamespace(
     request=SimpleNamespace(uid=owner, language='en', source='omi', onboarding_mode=False),
@@ -36,6 +42,12 @@ host = SimpleNamespace(
     pusher_enabled=True,
     batch_record_capture=row,
 )
+if fresh:
+    assert server_batch.eligible(row, owner, batch_admitted=True)
+    assert server_batch.owned(row) and server_batch.has_retained_audio(row)
+    binding = client.document(f'users/{owner}/recording_sessions/{recording}').get().to_dict()
+    assert binding['conversation_id'] == conversation and binding['lifecycle_sequence'] == 0
+    assert binding['listen_producer_token'] == row['listen_batch_producer']['token']
 assert server_batch.suppress_live(host)
 for field in ('private_cloud_sync_enabled', 'use_custom_stt', 'is_multi_channel', 'pusher_enabled'):
     original = getattr(host, field)
@@ -46,15 +58,15 @@ assert not server_batch.suppress_live(SimpleNamespace(**{**vars(host), 'batch_re
 before = row['listen_batch_producer']
 assert before['phase'] == 'disconnected' and before['drained']
 assert before['deadline_at'] == now + timedelta(seconds=60)
-args = dict(origin_id='origin', source='omi', device_id='device', now=now, timeout=120, firestore_client=client)
-assert producer.claim(owner, 'c', 'r', token='python', **args) == 'claimed'
+args = dict(origin_id=origin, source='omi', device_id=device, now=now, timeout=120, firestore_client=client)
+assert producer.claim(owner, conversation, recording, token='python', **args) == 'claimed'
 active = ref.get().to_dict()['listen_batch_producer']
 assert active == {
     **{k: v for k, v in before.items() if k != 'deadline_at'},
     'phase': 'active', 'drained': False, 'token': 'python',
 }
-assert producer.claim(owner, 'c', 'r', token='other', **args) == 'busy'
+assert producer.claim(owner, conversation, recording, token='other', **args) == 'busy'
 assert producer.disconnect(
-    owner, 'c', 'r', 'python', disconnected_at=now, now=now, timeout=120, firestore_client=client
+    owner, conversation, recording, 'python', disconnected_at=now, now=now, timeout=120, firestore_client=client
 ) == 'held'
 assert ref.get().to_dict()['listen_batch_producer'] == {**before, 'token': 'python'}

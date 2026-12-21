@@ -75,6 +75,7 @@ func directSettings(project string) (directConfig, bool) {
 	}
 	cfg.redis = redisx.Config{Addr: net.JoinHostPort(host, port), Username: "default", Password: os.Getenv("REDIS_DB_PASSWORD"), TLS: tls, TLSCA: ca,
 		DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second}
+	cfg.service.Fresh = freshSettings(project)
 	ok := configureStorage(&cfg.service)
 	return cfg, ok
 }
@@ -188,11 +189,11 @@ func (s *server) openDirect(ctx context.Context, cfg directConfig, registry *pro
 
 func mobileRequest(uid string, r *http.Request) (listenbatch.Request, bool) {
 	q := r.URL.Query()
-	req := listenbatch.Request{UID: uid, Origin: q.Get("client_conversation_id"), Source: q.Get("source"), Shared: q.Get("capture_receipts") == "1",
+	req := listenbatch.Request{UID: uid, AppVersion: r.Header.Get("X-App-Version"), Origin: q.Get("client_conversation_id"), Source: q.Get("source"), Shared: q.Get("capture_receipts") == "1",
 		Platform: strings.ToLower(strings.TrimSpace(r.Header.Get("X-App-Platform"))), DeviceHash: strings.ToLower(strings.TrimSpace(r.Header.Get("X-Device-Id-Hash")))}
 	if !req.Shared || q.Get("audio_custody") != "1" || !slices.Contains([]string{"opus", "opus_fs320"}, q.Get("codec")) ||
 		!slices.Contains([]string{"", "soniox", "parakeet"}, q.Get("stt_service")) || !slices.Contains([]string{"", "enabled", "disabled"}, q.Get("vad_gate")) ||
-		len(r.Header.Values("X-App-Platform")) != 1 || len(r.Header.Values("X-Device-Id-Hash")) != 1 {
+		len(r.Header.Values("X-App-Version")) > 1 || len(r.Header.Values("X-App-Platform")) != 1 || len(r.Header.Values("X-Device-Id-Hash")) != 1 {
 		return req, false
 	}
 	req.Timeout = 120 * time.Second

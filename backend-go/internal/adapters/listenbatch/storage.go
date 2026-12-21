@@ -31,7 +31,8 @@ type route struct {
 
 func (a *archive) fenced(ctx context.Context, fn func(*docstore.Tx, *snapshot, time.Time) error) error {
 	return a.p.transaction(ctx, false, func(tx *docstore.Tx, s *snapshot, now time.Time) error {
-		if !s.hasAudio() || !a.p.owns(s, now) || !get[time.Time](s.producer, "boundary_at").After(now) {
+		first := a.p.fresh() != nil && s.noBounds() && s.capture["server_batch_audio_received"] == true
+		if (!s.hasAudio() && !first) || !a.p.owns(s, now) || !get[time.Time](s.producer, "boundary_at").After(now) {
 			return listen.ErrBatchFenced
 		}
 		return fn(tx, s, now)
@@ -188,8 +189,11 @@ func (a *archive) publish(ctx context.Context, r route, w pack, receipt row) err
 		if len(w.pcm) == 0 {
 			return nil
 		}
-		first := math.Min(w.start, get[float64](s.capture, "server_batch_audio_start"))
-		last := math.Max(w.end, get[float64](s.capture, "server_batch_audio_end"))
+		first, last := w.start, w.end
+		if s.hasAudio() {
+			first = math.Min(first, get[float64](s.capture, "server_batch_audio_start"))
+			last = math.Max(last, get[float64](s.capture, "server_batch_audio_end"))
+		}
 		return tx.Update(s.conversation, row{"server_batch_audio_start": first, "server_batch_audio_end": last,
 			"started_at": time.UnixMicro(int64(math.Round(first * 1e6))).UTC(), "finished_at": time.UnixMicro(int64(math.Round(last * 1e6))).UTC(),
 			"has_content": true, "server_batch_audio_received": true})
