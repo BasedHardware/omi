@@ -1878,7 +1878,7 @@ overlay:
             value: '5184000'
             category: rollout
           # SCA-9923: backfill-lane jobs go to sync-jobs-fresh on backend-sync so backend-sync-backfill can scale
-          # to zero. Rollback: 'true' in one config train, after backend-sync-backfill is scaled back up.
+          # to zero. Restore deployment, fence checks, image roster, invoker and capacity before re-enabling.
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'false'
             category: rollout
@@ -2401,8 +2401,9 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
+          # SCA-9923: retries from the retiring worker must also use sync-jobs-fresh.
           SYNC_BACKFILL_ROUTING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           SYNC_BACKFILL_TASKS_HANDLER_URL:
             env_var: SYNC_BACKFILL_TASKS_HANDLER_URL

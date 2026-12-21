@@ -512,6 +512,17 @@ def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation(
     assert abort['run'].count('--threshold-value="$THRESHOLD" --alignment-period="$WINDOW"') == 2
 
 
+def test_retired_backfill_has_no_production_router():
+    # Restore the deploy target, fence gate, image roster and invoker before routing to it again.
+    manifest = yaml.load((REPOSITORY_ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
+    services = manifest['environments']['prod']['cloud_run']['services']
+    key = 'SYNC_BACKFILL_ROUTING_ENABLED'
+    for name, service in services.items():
+        env = service['env']
+        if name in ('backend-sync', 'backend-sync-backfill') or key in env:
+            assert env[key].get('value') == 'false', name
+
+
 def test_cloud_run_default_service_lists_exclude_sync_backfill():
     root = Path(__file__).resolve().parents[2] / 'scripts'
     preflight = (root / 'preflight-cloud-run-deploy.py').read_text()
