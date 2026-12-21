@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -18,13 +19,26 @@ import (
 //go:embed enrichment_system.txt
 var textSystem string
 
-// TextNotes resolves evidence for one guarded snapshot. A resolver may opt in
-// only after relevance, privacy, model routing and the one-shot gate. It must
-// supply normalized language, language-filtered writer rules and Python's
-// transcript_word_count for the selected context. Never cache across claims.
-type TextNotes func(context.Context, queue.Guarded, finalization.Claim, finalization.Conversation) (TextEvidence, error)
+// TextNotes binds one pre-authorized, single-scope, unnamed-speaker snapshot.
+// The caller owns privacy, relevance, profile selection and language filtering.
+// Never reuse the binding across claims.
+type TextNotes struct {
+	Profile          string
+	Ref              finalization.Ref
+	SyncRevision     int64
+	Clock            clock.Clock
+	StartedAt        time.Time
+	Timezone         string
+	Language         string
+	ResponseLanguage string
+	ProfileName      string
+	KnownSpellings   string
+	MeetingContext   string
+	WriterRules      string
+	OpenTasks        []TextTask
+}
 
-var _ finalization.NotesPrompt = TextNotes(nil)
+var _ finalization.NotesPrompt = TextNotes{}
 
 // TextProfile pins the one supported branch of _shaped_conversation_notes_steps.
 // A different profile needs its own Python oracle before it can be admitted.
@@ -33,22 +47,20 @@ const TextProfile = "managed-one-shot/mobile/text/legacy/open-loops"
 // TextEvidence holds resolved prompt inputs in memory, never in the job row.
 // OpenTasks accepts only description-only matches, not arbitrary task documents.
 type TextEvidence struct {
-	Profile          string           `json:"-"`
-	Ref              finalization.Ref `json:"-"`
-	SyncRevision     int64            `json:"-"`
-	Words            int              `json:"words"`
-	ResponseLanguage string           `json:"response_language"`
-	Timezone         string           `json:"timezone"`
-	StartedAt        time.Time        `json:"started_at"`
-	Context          string           `json:"context"`
-	ShapedContext    string           `json:"shaped_context"`
-	AccountOwnerName string           `json:"account_owner_name"`
-	OwnerNames       []string         `json:"owner_names"`
-	TitlePeople      []string         `json:"title_people"`
-	KnownSpellings   string           `json:"known_spellings"`
-	MeetingContext   string           `json:"meeting_context"`
-	WriterRules      string           `json:"writer_rules"`
-	OpenTasks        []TextTask       `json:"open_tasks"`
+	Profile          string     `json:"-"`
+	Words            int        `json:"words"`
+	ResponseLanguage string     `json:"response_language"`
+	Timezone         string     `json:"timezone"`
+	StartedAt        time.Time  `json:"started_at"`
+	Context          string     `json:"context"`
+	ShapedContext    string     `json:"shaped_context"`
+	AccountOwnerName string     `json:"account_owner_name"`
+	OwnerNames       []string   `json:"owner_names"`
+	TitlePeople      []string   `json:"title_people"`
+	KnownSpellings   string     `json:"known_spellings"`
+	MeetingContext   string     `json:"meeting_context"`
+	WriterRules      string     `json:"writer_rules"`
+	OpenTasks        []TextTask `json:"open_tasks"`
 }
 
 // TextTask is the shape returned by notes_task_context._mentioned_tasks.
@@ -58,39 +70,36 @@ type TextTask struct {
 
 // PrepareNotes uses the serving prompt path. The family owns the input hash,
 // durable operation checkpoint, live-source recheck, keyed POST and recovery.
-func (resolve TextNotes) PrepareNotes(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) (finalization.NotesPlan, error) {
-	var empty finalization.NotesPlan
-	if err := validateClaim(g, claim, row); err != nil {
-		return empty, err
+func (n TextNotes) PrepareNotes(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) (finalization.NotesPlan, error) {
+	if err := n.check(ctx, g, claim, row); err != nil {
+		return finalization.NotesPlan{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
-	if resolve == nil || claim.LiveBYOK || claim.Epoch <= 0 || row.Discarded || row.AppPlatform == "desktop" ||
-		claim.Intent.Revision <= 0 || claim.Intent.Ref.ID == "" || claim.Intent.Ref.Owner == "" ||
-		claim.Intent.JobID == "" || g.Operation(finalization.StepNotes) != queue.OperationID(row.JobID, finalization.StepNotes) {
-		return empty, finalization.ErrInvalid
-	}
-	e, err := resolve(ctx, g, claim, row)
+	evidence, _, err := n.resolve(row.Transcript)
 	if err != nil {
-		return empty, err
+		return finalization.NotesPlan{}, err
 	}
-	if e.Ref != claim.Intent.Ref || e.SyncRevision != row.SyncRevision {
-		return empty, finalization.ErrSourceChanged
+	if err := n.check(ctx, g, claim, row); err != nil {
+		return finalization.NotesPlan{}, err
 	}
-	if err := g.Err(); err != nil {
-		return empty, err
-	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
-	return e.plan()
+	return evidence.plan()
 }
 
-// ValidateActions blocks persistence of any extracted actions until their
-// validator is ported. Omitting this port would silently discard them.
-func (TextNotes) ValidateActions(context.Context, queue.Guarded, finalization.Claim, finalization.Conversation, []json.RawMessage) ([]map[string]any, error) {
-	return nil, finalization.ErrInvalid
+func (n TextNotes) check(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) error {
+	if err := validateClaim(g, claim, row); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if n.Profile != TextProfile || n.Clock == nil || claim.LiveBYOK || claim.Epoch <= 0 || row.Discarded || row.AppPlatform == "desktop" ||
+		claim.Intent.Revision <= 0 || claim.Intent.Ref.ID == "" || claim.Intent.Ref.Owner == "" ||
+		claim.Intent.JobID == "" || g.Operation(finalization.StepNotes) != queue.OperationID(row.JobID, finalization.StepNotes) {
+		return finalization.ErrInvalid
+	}
+	if n.Ref != claim.Intent.Ref || n.SyncRevision != row.SyncRevision {
+		return finalization.ErrSourceChanged
+	}
+	return nil
 }
 
 func (e TextEvidence) plan() (finalization.NotesPlan, error) {

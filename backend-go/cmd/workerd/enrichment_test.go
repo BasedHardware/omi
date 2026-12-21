@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -29,8 +31,8 @@ func TestEnrichmentManagedNotesRecovery(t *testing.T) {
 		Model string `json:"model"`
 		Hash  string `json:"system_sha256"`
 		Cases map[string]struct {
-			Input syncfinalization.TextEvidence `json:"input"`
-			User  string                        `json:"user"`
+			Started time.Time `json:"started_at"`
+			User    string    `json:"user"`
 		} `json:"cases"`
 	}
 	data, err := os.ReadFile("../../internal/adapters/syncfinalization/testdata/enrichment_notes.json")
@@ -40,18 +42,27 @@ func TestEnrichmentManagedNotesRecovery(t *testing.T) {
 	if err = json.Unmarshal(data, &oracle); err != nil {
 		t.Fatal(err)
 	}
+	data, err = os.ReadFile("../../internal/adapters/syncfinalization/testdata/enrichment_source.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &oracle); err != nil {
+		t.Fatal(err)
+	}
 	basic := oracle.Cases["basic"]
 	ref := finalization.Ref{Owner: "fixture-owner", ID: "fixture-sync"}
 	jobID := finalization.JobID(ref, 1)
-	bench := docstoretest.Open(t)
+	var reads, writes atomic.Int32
+	bench := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true },
+		Read: func(_, _, _ string, n int) { reads.Add(int32(n)) }, Write: func(_, _, _ string) { writes.Add(1) }})
 	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
 	doc := bench.Raw.Doc("users/" + ref.Owner + "/conversations/" + ref.ID)
-	speech := strings.TrimPrefix(basic.Input.Context, "FULL TRANSCRIPT\n")
+	speech := "We agreed to ship the amber sample on Tuesday."
 	if _, err = doc.Set(t.Context(), map[string]any{
 		"status": "processing", "finalization_engine": "go", "finalization_owner_epoch": int64(1),
 		"finalization_job_id": jobID, "finalization_revision": int64(1), "sync_content_revision": int64(1),
 		"summary_title_provenance": "server_minimum", "structured": map[string]any{"title": "Stand-in"},
-		"transcript_segments": []map[string]any{{"id": "s1", "text": speech}},
+		"transcript_segments": []map[string]any{{"id": "s0", "text": speech, "speaker_id": 3}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -65,18 +76,8 @@ func TestEnrichmentManagedNotesRecovery(t *testing.T) {
 	effects := syntheticEffects{}
 	family := &finalization.Service{Queue: h.Store, Meeting: effects, Effects: effects, Targets: effects, Batch: effects, Integrations: effects}
 	wireFinalizationDocuments(family, finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}, SyncOnly: true}, nil, true)
-	family.NotesPrompt = syncfinalization.TextNotes(func(_ context.Context, _ queue.Guarded, claim finalization.Claim, row finalization.Conversation) (syncfinalization.TextEvidence, error) {
-		in := basic.Input
-		var segment struct {
-			Text string `json:"text"`
-		}
-		if len(row.Transcript) != 1 || json.Unmarshal(row.Transcript[0], &segment) != nil {
-			return in, finalization.ErrInvalid
-		}
-		in.Context = "FULL TRANSCRIPT\n" + segment.Text
-		in.Ref, in.SyncRevision, in.Profile = claim.Intent.Ref, row.SyncRevision, syncfinalization.TextProfile
-		return in, nil
-	})
+	family.NotesPrompt = syncfinalization.TextNotes{Profile: syncfinalization.TextProfile, Ref: ref, SyncRevision: 1,
+		Clock: clock.Fixed{T: basic.Started}, StartedAt: basic.Started, Timezone: "UTC", Language: "en", ResponseLanguage: "en"}
 	var posts, gets atomic.Int32
 	var posted atomic.Value
 	const endpoint = "/v1/chat/completions/operations"
@@ -115,7 +116,7 @@ func TestEnrichmentManagedNotesRecovery(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == endpoint+"/"+key && posted.Load() == key:
 			gets.Add(1)
 			w.Header().Set("X-Omi-Idempotency-Key", key)
-			if _, writeErr := w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Amber sample\",\"overview\":\"Ship on Tuesday.\",\"sections\":[],\"action_items\":[]}"}}]}`)); writeErr != nil {
+			if _, writeErr := w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Amber sample\",\"overview\":\"Ship on Tuesday.\",\"sections\":[],\"action_items\":[{\"description\":\"Ship sample\",\"source_segment_ids\":[\"s0\",\"fake\"]}]}"}}]}`)); writeErr != nil {
 				t.Error(writeErr)
 			}
 		default:
@@ -137,7 +138,24 @@ func TestEnrichmentManagedNotesRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview, err := snapshot.DataAt("structured.overview"); err != nil || overview != "Ship on Tuesday." {
+	if overview, readErr := snapshot.DataAt("structured.overview"); readErr != nil || overview != "Ship on Tuesday." {
 		t.Fatal("recovered summary missing")
+	}
+	t.Logf("workerd recovery (gateway excluded): %dR/%dW", reads.Load(), writes.Load())
+	if reads.Load() <= 0 || reads.Load() > 23 || writes.Load() <= 0 || writes.Load() > 8 {
+		t.Fatal("seeded recovery budget drift")
+	}
+	actions, readErr := snapshot.DataAt("structured.action_items")
+	items, ok := actions.([]any)
+	if readErr != nil || !ok || len(items) != 1 {
+		t.Fatalf("action recovery: %v %v", actions, readErr)
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok || item["description"] != "Ship sample" || item["completed"] != false {
+		t.Fatal("wrong recovered action")
+	}
+	ids, ok := item["source_segment_ids"].([]any)
+	if !ok || len(ids) != 1 || ids[0] != "s0" {
+		t.Fatal("wrong action citations")
 	}
 }
