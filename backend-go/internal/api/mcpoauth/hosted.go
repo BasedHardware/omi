@@ -1,0 +1,67 @@
+package mcpoauth
+
+import (
+	"context"
+	"slices"
+	"strconv"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+// HostedProduct has no credential-management or write capabilities. Memory
+// grants are checked against the verified identity, never a user-supplied ID.
+type HostedProduct interface {
+	Product
+	CanReadMemory(context.Context, apix.Call) (bool, error)
+	apix.Limiter
+}
+
+func (r *routes) hostedRPC(product HostedProduct, issuer string) {
+	reg, err := loadRegistry(registryGen)
+	if err != nil {
+		reg = registry{}
+	}
+	reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool {
+		switch t.Name {
+		case "get_conversations", "get_conversation_by_id", "get_memories", "search_memories":
+			return false
+		}
+		return true
+	})
+	reg.Instructions = "Read conversations and memories using the available tools. Follow next_cursor when present."
+	p := Ports{Issuer: issuer, registry: reg, Product: product, hosted: product}
+	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
+		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, p.rpc(path))
+	}
+}
+
+// The shell already spent the first UID slot. Spend the rest, notifications
+// included, before any message executes.
+func (p Ports) admitBatch(ctx context.Context, c apix.Call, n int) error {
+	if p.hosted == nil {
+		return nil
+	}
+	for i := 1; i < n; i++ {
+		count, err := p.hosted.Take(ctx, mcpLimit("POST", "/v1/mcp"), c.Tenant())
+		if err != nil {
+			return problem(503, "Rate limiter unavailable")
+		}
+		if count.Current > count.Max {
+			e := problem(429, "Rate limit exceeded")
+			e.Header = map[string]string{"Retry-After": strconv.FormatInt(max(1, count.TTLSeconds), 10)}
+			return e
+		}
+	}
+	return nil
+}
+
+func (p Ports) memoryAccess(ctx context.Context, c apix.Call, write bool) (bool, error) {
+	if p.hosted != nil {
+		if write {
+			return false, nil
+		}
+		return p.hosted.CanReadMemory(ctx, c)
+	}
+	principal := c.Principal()
+	return p.Store(ctx, c, c.Tenant()).MemoryAccess(principal.RateKey, principal.Class == apix.AuthMCPOAuth, write)
+}

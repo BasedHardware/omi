@@ -107,6 +107,7 @@ type Ports struct {
 	GoogleConfigured                          bool
 	// registry is the generated tool registry, loaded by Unit.
 	registry registry
+	hosted   HostedProduct
 }
 
 const rejected apix.Reason = "mcp_rejected"

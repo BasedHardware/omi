@@ -20,9 +20,10 @@ type VoiceWait interface {
 	Recheck(context.Context, apix.Call) *apix.Error
 }
 
-// HostedReads excludes product dispatch and all issuance and management routes.
-func HostedReads(voice VoiceWait) apix.Unit {
+// HostedReads serves only the audited read tools, transport probes and voice wait.
+func HostedReads(voice VoiceWait, product HostedProduct, issuer string) apix.Unit {
 	var r routes
+	r.hostedRPC(product, issuer)
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.stateless(path)
 	}

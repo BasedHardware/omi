@@ -27,10 +27,11 @@ type mcpScopeKey struct{}
 // Only a digest survives the wait. The first admission shares one deadline
 // across the credential, Redis revocation marker and uncached deletion read.
 type mcpAdmission struct {
-	started time.Time
-	keyHash string
-	wait    bool
-	oauth   *apix.Principal
+	identity mcpoauthstore.Identity
+	started  time.Time
+	keyHash  string
+	wait     bool
+	oauth    *apix.Principal
 }
 
 func mcpScope(next func(context.Context, string, string) (context.Context, func(int))) func(context.Context, string, string) (context.Context, func(int)) {
@@ -126,6 +127,7 @@ func (a mcpAuth) Authenticate(ctx context.Context, class apix.AuthClass, in apix
 	if id.UID == "" {
 		return zero, a.refused(in)
 	}
+	state.identity = id
 	p := apix.Principal{Tenant: id.UID, RateKey: mcpRateKey(id), Scopes: id.Scopes}
 	if !key {
 		state.oauth = &p
@@ -145,7 +147,12 @@ func (b *batch) mcpHosted() (apix.Unit, error) {
 	if b.docs == nil || b.redis == nil || b.voiceRedis == nil {
 		return apix.Unit{}, errors.New("MCP requires Firestore, Redis and a dedicated wait pool")
 	}
-	return mcpoauth.HostedReads(&voiceWait{batch: b, auth: b.mcpVerifier(), active: make(map[string]bool)}), nil
+	auth := b.mcpVerifier()
+	product, err := b.mcpProduct()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return mcpoauth.HostedReads(&voiceWait{batch: b, auth: auth, active: make(map[string]bool)}, product, auth.issuer), nil
 }
 
 func (v *voiceWait) Recheck(ctx context.Context, c apix.Call) *apix.Error {
