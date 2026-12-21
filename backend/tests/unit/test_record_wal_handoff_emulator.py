@@ -1215,6 +1215,10 @@ async def test_external_replay_checks_exact_receipt_without_admission(duplicate_
         assert json.loads(response.body)['job_id'] == case.canonical
         # A lost reply must converge on precisely the same handle, even after the gate rolls back.
         assert (await live_upload.registered_record_response(**args)).body == response.body
+    elif change == 'deleted':
+        # Deletion during proof is a terminal privacy answer, as on the Python record path.
+        assert response.status_code == 409
+        assert json.loads(response.body)['code'] == 'record_capture_privacy_blocked'
     else:
         assert response.status_code == 503
         assert json.loads(response.body)['code'] == 'record_capture_pending'

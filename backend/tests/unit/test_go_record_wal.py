@@ -323,8 +323,10 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         assert not status_calls
     else:
         if fault == 'off':
-            assert len(reads) == 7
-        assert result.status_code == 503
+            # One extra intake read: no completed Python record exists to prove against.
+            assert len(reads) == 8
+        # A conversation deleted mid-proof is a terminal privacy answer, as on the Python path.
+        assert result.status_code == (409 if fault == 'deleted' else 503)
         assert not any(tx.sets for tx in client.transactions)
 
 
