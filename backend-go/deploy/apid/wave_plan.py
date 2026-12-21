@@ -424,8 +424,10 @@ def routed_drift(snapshot: dict, backend_env: dict) -> dict:
 
 
 def apid_compared_names(w: dict) -> list[str]:
-    """The apid env names a wave's preconditions compare with backend (sameAsApid, levers)."""
+    """Installed values that must match the plan before a forward step."""
     names = set()
+    if w['name'] == 'mcp-read-post':
+        names.add('APID_MCP_FALLBACK_ORIGIN')
     for _, pre in route_preconditions(w):
         names.update(pre['backendEnv'].get('sameAsApid', []))
         if 'levers' in pre['backendEnv']:
@@ -459,7 +461,8 @@ def apid_install_drift(w: dict, apid_manifest: str | None) -> list[str]:
 
 
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
-         python_documents: dict | None = None, backend_env: dict | None = None, apid_manifest: str | None = None) -> dict:
+         python_documents: dict | None = None, backend_env: dict | None = None, apid_manifest: str | None = None,
+         apid_timeout_seconds: int | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
     On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
@@ -479,6 +482,9 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if to_weight > from_weight and blocked:
         raise ValueError(f'wave {name} serves a blocked route: ' + '; '.join(blocked))
     if to_weight > from_weight:
+        if name == 'mcp-read-post' and (apid_timeout_seconds is None or apid_timeout_seconds < 130):
+            raise ValueError('mcp-read-post requires --apid-timeout-seconds of at least 130 from the live apid '
+                             'backend service (120s Python fallback plus 10s response grace)')
         unit_preconditions(w, python_documents)
         problems, _ = backend_drift(w, backend_env)
         problems += apid_install_drift(w, apid_manifest)
@@ -857,6 +863,11 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     earlier: set[tuple[str, str]] = set()
     for w in CONTRACT['waves']:
         name = w['name']
+        if name == 'mcp-read-post':
+            if routes(w) != [('POST', '/v1/mcp', {}), ('POST', '/v1/mcp/sse', {})]:
+                problems.append(f'{name}: require only the two exact hosted POST routes')
+            if incumbent(w) != canary.ROOT + 'prod-omi-backend-integration':
+                problems.append(f'{name}: require the backend-integration incumbent')
         for unit in w['allowlist']:
             if unit not in readable_units:
                 problems.append(f'{name}: unit {unit} has no read-only route')
@@ -874,8 +885,6 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
         for p in paths(w):
             # D1 catches only the non-poll remainder below P2 and the status_poll guard.
             mcp_post = (seen.get(p), name) == ('mcp-hosted', 'mcp-read-post') and p in ('/v1/mcp', '/v1/mcp/sse')
-            if mcp_post and any(r['method'] != 'POST' or not r.get('headerMatches') for r in w['routes']):
-                problems.append(f'{name}: require explicit tool headers on POST')
             if p in seen and not mcp_post and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name
@@ -935,6 +944,8 @@ def main(argv: list[str]) -> int:
                    help='{revision: [{name, value}]} of backend-env-names on every serving backend revision')
     p.add_argument('--apid-manifest', type=Path, metavar='MANIFEST.yaml',
                    help='the installed apid release (`helm get manifest apid`), for a wave compared with apid')
+    p.add_argument('--apid-timeout-seconds', type=int,
+                   help='observed apid backend service timeoutSec, required for mcp-read-post forward plans')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
@@ -996,7 +1007,7 @@ def main(argv: list[str]) -> int:
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
                           args.accept_low_traffic,
                           json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env,
-                          args.apid_manifest.read_text() if args.apid_manifest else None)
+                          args.apid_manifest.read_text() if args.apid_manifest else None, args.apid_timeout_seconds)
             if args.to_weight > args.from_weight:
                 for note in backend_drift(wave(args.wave), backend_env)[1]:
                     print(note, file=sys.stderr)

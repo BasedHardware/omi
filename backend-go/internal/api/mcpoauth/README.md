@@ -22,13 +22,15 @@ and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
   `get_daily_summaries` preserves calendar gaps and removes learned memories, counts
   and coverage without both the memory scope and persisted grant.
 
-The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts at zero
-and matches only explicit tool headers. Unannotated calls, the trailing-slash alias,
-interactive OAuth, issuance, discovery and writes stay on Python.
-The generated registry has 11 other tools. Keep all of them outside read discovery
-and routing, even `process_recent_conversations`, which has a read scope.
+The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
+at zero. In routed mode Go advertises all scope-visible, ungated tools.
+The router sends all 11 non-native tools, unknown methods and tools, and
+vector-enabled searches to backend-integration before Go admission. It sends
+the original request once, including every message of a mixed batch.
+Read-only mode advertises and executes only the native reads. Interactive
+OAuth, token issuance and trailing-slash aliases remain on Python.
 
-| Python tools | Required before routing |
+| Python tools | Required before native execution |
 |---|---|
 | `create_memory`, `create_memories`, `edit_memory`, `delete_memory` | Live per-credential write grants, canonical write receipts, suppression and processing effects |
 | `create_action_item`, `complete_action_item`, `update_action_item`, `delete_action_item` | A write-capable unit with MCP-specific validation, ownership, deletion fencing and task effects |

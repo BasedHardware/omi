@@ -169,15 +169,17 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     upload = wave_plan.values("sync-upload")
     assert "synchttp-upload" not in before["allowlist"]
     assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
-    expected = wave_plan.values("mcp-hosted")
-    assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
+    hosted = wave_plan.values("mcp-hosted")
+    origin = {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"}
+    assert hosted == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"], "env": [origin, *upload["env"]]}
     held = wave_plan.values("held-manifest")
-    assert held == {**expected, "allowlist": [*expected["allowlist"], "synchttp-held-manifest"]}
-    post = wave_plan.values("mcp-read-post")
+    assert held == {**hosted, "allowlist": [*hosted["allowlist"], "synchttp-held-manifest"]}
+    expected = wave_plan.values("mcp-read-post")
+    assert expected["allowlist"] == held["allowlist"]
+    assert expected["env"] == held["env"]
     cursor = {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"}
-    assert post["secretEnv"].count(cursor) == 1
-    assert {**post, "secretEnv": [e for e in post["secretEnv"] if e != cursor]} == held
-    expected = held
+    assert expected["secretEnv"].count(cursor) == 1
+    assert [e for e in expected["secretEnv"] if e != cursor] == held["secretEnv"]
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -420,7 +422,7 @@ def test_waves_stage_independently(tmp_path):
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
         with pytest.raises(ValueError, match="cannot express"):
-            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name == "sync-upload" else None)
+            wave_plan.plan(live, name, 0, 10, apid_timeout_seconds=130, apid_manifest=upload if name == "sync-upload" else None)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
@@ -670,6 +672,19 @@ def test_chart_requires_the_pinned_mcp_values_when_the_unit_loads(tmp_path):
     render(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=env), *PROD_INSTALL[2:])
     for broken in (env[:1], [env[0], {**env[1], "value": "https://api.omi.me/v1/mcp"}]):
         assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=broken), *PROD_INSTALL[2:])
+
+
+def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path):
+    w = wave_plan.wave("mcp-read-post")
+    key = "APID_MCP_FALLBACK_ORIGIN"
+    env = [e for e in w["env"] if e["name"] != key]
+    for broken in (env, [*env, {"name": key, "value": "https://api.omi.me"}]):
+        assert any(key in err for err in wave_plan.apid_install_drift(w, installed_manifest(broken)))
+        assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, w["name"], env=broken), *PROD_INSTALL[2:])
+    serving = matching_backend(w)
+    assert not wave_plan.backend_drift(w, serving)[0]
+    serving["backend-prod-00001"].append({"name": "OMI_PINECONE_ENABLED", "value": "true"})
+    assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
 
 
 def test_plan_keeps_other_services_rules_untouched():

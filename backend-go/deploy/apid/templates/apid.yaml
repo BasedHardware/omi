@@ -59,6 +59,13 @@
 {{- if not $seen }}{{ fail (printf "sync upload requires the existing %s reference" $key) }}{{ end }}
 {{- end }}
 {{- end }}
+{{- if has "mcp-hosted" $allowlist }}
+{{- $envNames = concat $envNames (list "APID_MCP_FALLBACK_ORIGIN" "OMI_PINECONE_ENABLED") }}
+{{- $origin := "https://backend-integration-hhibjajaja-uc.a.run.app" }}
+{{- $found := false }}
+{{- range $canary.env }}{{- if and (eq .name "APID_MCP_FALLBACK_ORIGIN") (eq .value $origin) }}{{- $found = true }}{{- end }}{{- end }}
+{{- if not $found }}{{ fail "mcp-hosted requires APID_MCP_FALLBACK_ORIGIN pinned to the direct backend-integration origin" }}{{ end }}
+{{- end }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
