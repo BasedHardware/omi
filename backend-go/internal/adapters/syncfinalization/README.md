@@ -129,19 +129,21 @@ Only first summaries with one inline, unbound mobile turn and deterministic
 relevance qualify. The resolver requires explicit serving modes, a Firebase
 name, two successful Redis misses (preferred app and meeting mapping), and
 empty meeting, integration, screen activity, speaker, task and vocabulary collections. Unsupported unpaid
-work returns its original wake. Changing authority after reservation keeps
-the same operation for recovery. Neither Firebase nor Redis runs inside a
+work returns its original wake. An absent photo marker needs an additional
+empty photo query. A reserved operation checks the gateway before resolving
+mutable prompt preferences. A cache miss requires the original digest and
+fresh authorization. Temporary lookup errors retry that same operation. Neither Firebase nor Redis runs inside a
 Firestore transaction. Those services cannot share a snapshot with Firestore.
 
 `TestBatchAuthorities` checks normalized prompt bytes against the HTTP oracle
-using real summary, speaker and meeting code. Both fixtures use 28 worker
-reads (5 before lookup, 12 at claim, 6 before payment and 5 at settlement)
-and 6 writes. Each empty collection query counts as one read.
+using the Python projection model, compressed storage, and real summary,
+speaker and meeting code. The worker uses 5 reads before lookup, 12 or 13
+at claim, 6 before payment, 5 at settlement and 6 writes. Each empty collection query counts as one read.
 
 | First delivery | Go worker + v2 gateway + Python effects | Python route + gateway |
 | --- | --- | --- |
 | Explicit reminder | 28/6 + 3/4 + 10/5 = 41R/15W | 38/14 + 4/3 = 42R/17W |
-| Substantial speech | 28/6 + 3/4 + 10/5 = 41R/15W | 37/14 + 4/3 = 41R/17W |
+| Substantial speech, no photo marker | 29/6 + 3/4 + 11/5 = 43R/15W | 39/14 + 4/3 = 43R/17W |
 
 Totals combine emulator measurements. Firebase and model responses, task
 authentication, external effects and telemetry use fixtures. Shared intake,

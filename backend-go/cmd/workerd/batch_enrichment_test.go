@@ -36,7 +36,7 @@ type batchProof struct {
 	key, hint          atomic.Value
 	suffix             string
 	fixture            string
-	lost               bool
+	lost, transient    bool
 	race               func()
 	start              time.Time
 }
@@ -78,6 +78,14 @@ func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
 			if p.lost {
 				panic(http.ErrAbortHandler)
 			}
+		case r.Method == http.MethodGet && r.URL.Path == endpoint+"/"+key && key != "" && p.posts.Load() == 0:
+			p.gets.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			if _, err := w.Write([]byte(`{"error":{"code":"idempotency_not_found","message":"absent"}}`)); err != nil {
+				t.Error(err)
+			}
+			return
 		case r.Method == http.MethodGet && r.URL.Path == endpoint+"/"+key && key == p.key.Load():
 			p.gets.Add(1)
 		default:
@@ -196,7 +204,7 @@ func runBatchProof(t *testing.T, name string) {
 	if _, err := source.Set(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	p := &batchProof{lost: name == "lost", start: now.Add(-time.Minute)}
+	p := &batchProof{lost: name == "lost" || name == "authority_cached", transient: name == "authority_transient", start: now.Add(-time.Minute)}
 	p.fixture = "python"
 	if name == "authority_substantial" {
 		p.fixture = "substantial"
@@ -248,6 +256,12 @@ func runBatchProof(t *testing.T, name string) {
 		}
 	case "rollback":
 		runtime.nativeSummary.basisPoints = 0
+	case "authority_cached":
+		p.race = func() {
+			if _, meetingErr := db.Raw.Doc("users/"+s.UID+"/meetings/new").Set(ctx, map[string]any{"id": "new"}); meetingErr != nil {
+				t.Error(meetingErr)
+			}
+		}
 	case "repair":
 		p.race = func() {
 			current, readErr := db.Raw.Doc(outbox).Get(ctx)
@@ -340,7 +354,7 @@ func runBatchProof(t *testing.T, name string) {
 			t.Fatal("reserved operation needs a keyed redrive")
 		}
 	}
-	if p.race != nil && name != "repair" || name == "other_session" {
+	if p.race != nil && name != "repair" && name != "authority_cached" || name == "other_session" {
 		var want int32
 		if p.race != nil {
 			want = 1
@@ -350,13 +364,16 @@ func runBatchProof(t *testing.T, name string) {
 		}
 		return
 	}
+	if p.transient && p.gets.Load() < 2 {
+		t.Fatal("authority lookup failure did not retry the keyed operation")
+	}
 	if *result.Outcome != queue.TerminalSuccess || p.posts.Load() != 1 || p.hints.Load() != 1 || (p.gets.Load() == 1) != (p.lost || name == "repair") {
 		t.Fatalf("delivery failed, receipt=%+v", receipt.Data())
 	}
 	if src.Data()["summary_completed_at"] == nil || src.Data()["status"] != "completed" || src.Data()["finalization_engine"] != nil || receipt.Data()["summary_seen"] != true || receipt.Data()["dormant"] != true || receipt.Data()["go_batch_notes_key"] != nil {
 		t.Fatal("incomplete atomic settlement")
 	}
-	if !p.lost && name != "repair" {
+	if !p.lost && !p.transient && name != "repair" {
 		checkBatchBudget(t, src.Data(), reads.Load(), writes.Load(), p.fixture)
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(s.UID+"\x00"+s.ConversationID+"\x00effects")))
@@ -389,13 +406,18 @@ func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32, 
 		}
 	}
 	python, effects := batch[fixture], batch["effects"]
+	wantReads := int32(28)
+	if fixture == "substantial" {
+		effects = batch["substantial_effects"]
+		wantReads++ // No has_photos marker. Prove the subcollection is empty.
+	}
 	structured, ok := source["structured"].(map[string]any)
 	if !ok || structured["title"] != python.Title || structured["overview"] != python.Overview || source["summary_title_provenance"] != "generated" || source["summary_output_present"] != true {
 		t.Fatalf("notes differ from Python: %+v", structured)
 	}
 	gotR, gotW := reads+gateway["v2"].Reads+effects.Reads, writes+gateway["v2"].Writes+effects.Writes
 	maxR, maxW := python.Reads+gateway["python"].Reads, python.Writes+gateway["python"].Writes
-	if reads != 28 || writes != 6 || gotR > maxR || gotW > maxW {
+	if reads != wantReads || writes != 6 || gotR > maxR || gotW > maxW {
 		t.Fatalf("batch %dR/%dW, Python %dR/%dW", gotR, gotW, maxR, maxW)
 	}
 }

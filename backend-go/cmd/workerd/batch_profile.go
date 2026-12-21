@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 
 	identity "google.golang.org/api/identitytoolkit/v1"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -24,6 +26,8 @@ type batchAuthorities struct {
 	shapedMode, packetMode, openLoops, ownerGuard string
 }
 
+var errBatchLookup = errors.New("batch authority unavailable")
+
 // resolve uses the same per-conversation meeting mapping, preferred app and
 // Firebase display-name precedence as Python. Failure is not an empty result.
 // A missing display name needs the profile/AI fallback and remains on Python.
@@ -36,14 +40,21 @@ func (a batchAuthorities) resolve(ctx context.Context, g queue.Guarded, ref fina
 		return "", err
 	}
 	for _, key := range []string{"user:" + ref.Owner + ":preferred_app", "conversation:" + ref.ID + ":meeting_id"} {
-		if _, ok, err := a.preferences.Get(ctx, key); err != nil || ok {
+		_, ok, err := a.preferences.Get(ctx, key)
+		if err != nil {
+			return "", errBatchLookup
+		}
+		if ok {
 			return "", finalizationdocs.ErrUnsupported
 		}
 	}
 	result, err := a.identity.Projects.Accounts_.Lookup(a.project, &identity.GoogleCloudIdentitytoolkitV1GetAccountInfoRequest{
 		LocalId: []string{ref.Owner},
 	}).Fields("users(localId,disabled,displayName)").Context(ctx).Do()
-	if err != nil || result == nil || len(result.Users) != 1 || result.Users[0] == nil {
+	if err != nil {
+		return "", errBatchLookup
+	}
+	if result == nil || len(result.Users) != 1 || result.Users[0] == nil {
 		return "", finalizationdocs.ErrUnsupported
 	}
 	user := result.Users[0]
@@ -60,14 +71,14 @@ const noOwnerRules = `SPEAKER GROUNDING: no transcript segment is attributed to 
 
 func mobileNotes(user, source map[string]any, owner string, segments []json.RawMessage) (syncfinalization.TextNotes, error) {
 	var notes syncfinalization.TextNotes
-	if owner == "" || user["language"] != "en" || user["time_zone"] != "UTC" || source["language"] != "en" ||
+	if user["language"] != "en" || user["time_zone"] != "UTC" || source["language"] != "en" ||
 		source["source"] != "omi" || (source["client_platform"] != "ios" && source["client_platform"] != "android") ||
 		source["private_cloud_sync_enabled"] != true || source["data_protection_level"] != "standard" ||
-		source["has_photos"] != false || len(segments) != 1 {
+		source["has_photos"] != nil && source["has_photos"] != false || !batchconv.NoUserCorrections(source) || len(segments) != 1 {
 		return notes, finalizationdocs.ErrUnsupported
 	}
-	for _, k := range []string{"calendar_meeting_context", "calendar_event_id", "external_data", "meeting_id", "user_corrections", "manual_speaker_assignments", "summary_app_id", "capture_group", "smart_merge", "processing_deferred", "v3_derived", "sync_bridge_pending", "sync_merged_into", "user_kept", "manual_end", "ended_by_user", "kind", "content_kind", "has_transcript_corrections", "audio_files", "audio_url", "photos", "app_id", "app_results", "screen_frames", "sync_merged_from", "transcript_corrections"} {
-		if source[k] != nil && source[k] != false {
+	for _, k := range []string{"calendar_meeting_context", "calendar_event", "calendar_event_id", "external_data", "meeting_id", "manual_speaker_assignments", "summary_app_id", "capture_group", "smart_merge", "processing_deferred", "v3_derived", "sync_bridge_pending", "sync_merged_into", "user_kept", "manual_end", "ended_by_user", "kind", "content_kind", "audio_files", "audio_url", "photos", "app_id", "apps_results", "app_results", "screen_frames", "sync_merged_from", "transcript_corrections"} {
+		if !emptyBatchField(source[k]) {
 			return notes, finalizationdocs.ErrUnsupported
 		}
 	}
@@ -85,17 +96,54 @@ func mobileNotes(user, source map[string]any, owner string, segments []json.RawM
 		turn.IsUser == nil || *turn.IsUser || !certainKeep(turn.Text) {
 		return notes, finalizationdocs.ErrUnsupported
 	}
-	for key := range fields {
-		switch key {
-		case "text", "start", "end", "is_user", "id", "speaker_id", "speaker_id_scope":
-		default:
-			return notes, finalizationdocs.ErrUnsupported
-		}
+	if !unboundTurn(fields) {
+		return notes, finalizationdocs.ErrUnsupported
 	}
 	// _proposes_task_candidates is desktop-only. On mobile neither the
 	// candidate instructions nor explicit-reminder claims are admissible.
 	return syncfinalization.TextNotes{Profile: syncfinalization.TextProfile, Language: "en", ResponseLanguage: "en", Timezone: "UTC",
 		ProfileName: owner, WriterRules: noOwnerRules}, nil
+}
+
+func emptyBatchField(v any) bool {
+	switch value := v.(type) {
+	case []any:
+		return len(value) == 0
+	case map[string]any:
+		return len(value) == 0
+	default:
+		return v == nil || v == false
+	}
+}
+
+// Accept only unbound TranscriptSegment.model_dump defaults and the
+// corresponding batch assignment metadata. Never drop an attribution.
+func unboundTurn(fields map[string]any) bool {
+	for key, value := range fields {
+		if !unboundField(key, value, fields["speaker_identity_status"]) {
+			return false
+		}
+	}
+	return true
+}
+
+func unboundField(key string, value, status any) bool {
+	switch key {
+	case "text", "start", "end", "is_user", "id", "speaker_id", "speaker_id_scope", "stt_provider", "speaker":
+		return true
+	case "person_id", "original_text", "speaker_label_source":
+		return value == nil
+	case "translations":
+		return emptyBatchField(value)
+	case "speech_profile_processed":
+		return value == true
+	case "speaker_identity_status":
+		return value == "unknown" || value == "no_match"
+	case "speaker_match_source":
+		return value == nil || status == "no_match" && (value == "batch_pyannote" || value == "batch_vendor")
+	default:
+		return false
+	}
 }
 
 // A conservative subset of relevance_rules.deterministic_relevance. Explicit

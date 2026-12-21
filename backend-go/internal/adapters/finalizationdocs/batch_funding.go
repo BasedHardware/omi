@@ -2,6 +2,7 @@ package finalizationdocs
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
@@ -36,16 +37,42 @@ func batchFunded(user document, now time.Time) bool {
 // A missing contextual record is evidence only after a successful read.
 // The mobile one-shot profile needs no meeting, speaker, task or spelling
 // resolution when these collections are empty. Never page or decode them.
-func (b batchSnapshot) checkEvidence(tx *docstore.Tx, uid string, w finalization.BatchWake, evidence batchSnapshot, now time.Time) error {
+func (b batchSnapshot) checkClaim(tx *docstore.Tx, uid string, w finalization.BatchWake, evidence batchSnapshot, now time.Time, cached bool) error {
+	if b.reserved(w) != evidence.reserved(w) {
+		return finalization.ErrSourceChanged
+	}
 	if b.generation != evidence.generation {
 		return b.unsupported(w, now)
 	}
+	if cached {
+		if !b.reserved(w) || !b.version.Equal(evidence.version) || b.row["go_batch_notes_key"] != evidence.row["go_batch_notes_key"] {
+			return finalization.ErrSourceChanged
+		}
+		return nil
+	}
+	return b.checkContext(tx, uid, w, now)
+}
+
+func (b batchSnapshot) checkContext(tx *docstore.Tx, uid string, w finalization.BatchWake, now time.Time) error {
 	root, err := docstore.Doc("users", uid)
 	if err != nil {
 		return err
 	}
 	for _, collection := range []string{"meetings", "integrations", "screen_activity", "people", "action_items", "dream_vocabulary"} {
 		found, err := tx.HasChildren(root, collection)
+		if err != nil {
+			return err
+		}
+		if found {
+			return b.unsupported(w, now)
+		}
+	}
+	if b.source["has_photos"] == nil {
+		src, err := docstore.Doc("users", uid, "conversations", field[string](b.row, "conversation_id"))
+		if err != nil {
+			return err
+		}
+		found, err := tx.HasChildren(src, "photos")
 		if err != nil {
 			return err
 		}
@@ -71,12 +98,52 @@ func (s Store) batchEvidence(ctx context.Context, g queue.Guarded, in finalizati
 		now := s.Clock.Now().UTC()
 		var err error
 		b, err = readBatchAuthority(tx, in.Ref, w, now, admit)
-		if err != nil {
-			return b.admit(w, in.JobID, now, b.reserved(w), err)
+		if err == nil && !b.reserved(w) {
+			return nil
 		}
-		return nil
+		if err == nil {
+			b, err = b.loadSource(tx, in.Ref)
+		}
+		return b.admit(w, in.JobID, now, b.reserved(w), err)
 	})
 	return b, err
+}
+
+func (b batchSnapshot) operation(ref finalization.Ref, w finalization.BatchWake) string {
+	job := finalization.JobID(ref, w.Revision)
+	return finalization.NotesV2OperationID(queue.OperationID(job, "session:"+w.Session), field[int64](b.source, "sync_content_revision"))
+}
+
+// Recover a committed response before consulting mutable prompt preferences.
+// A miss must reprove the full profile and reproduce the original digest.
+func (b batchSnapshot) resolveTurn(ctx context.Context, g queue.Guarded, in finalization.Intent, w finalization.BatchWake, lookup BatchLookup, resolve BatchResolve, now time.Time) (string, string, error) {
+	if b.reserved(w) {
+		op := b.operation(in.Ref, w)
+		if b.row["go_batch_notes_key"] != op || field[string](b.row, "go_batch_notes_hash") == "" {
+			return "", "", finalization.ErrSourceChanged
+		}
+		text, err := lookup(ctx, g, op)
+		if err == nil && text != "" {
+			return "", text, nil
+		}
+		if err == nil {
+			return "", "", finalization.ErrInvalid
+		}
+		if !errors.Is(err, finalization.ErrCompletionAbsent) {
+			return "", "", err
+		}
+	}
+	owner, err := resolve(ctx, g, in.Ref)
+	if ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	if err != nil && b.reserved(w) && !errors.Is(err, ErrUnsupported) {
+		return "", "", err
+	}
+	if err != nil || owner == "" {
+		return "", "", b.unsupported(w, now)
+	}
+	return owner, "", nil
 }
 
 // CheckBatchPayment runs immediately before every POST, including a recovery

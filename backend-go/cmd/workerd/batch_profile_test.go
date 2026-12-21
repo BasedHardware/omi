@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,13 +17,14 @@ import (
 	identity "google.golang.org/api/identitytoolkit/v1"
 	"google.golang.org/api/option"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestBatchAuthorities(t *testing.T) {
-	for _, test := range []string{"paid", "substantial", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
+	for _, test := range []string{"paid", "substantial", "transient", "cached", "photo", "bad_photo_flag", "correction", "assigned", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
 		t.Run(test, func(t *testing.T) { runBatchProof(t, "authority_"+test) })
 	}
 }
@@ -39,6 +41,12 @@ func seedBatchAuthority(t *testing.T, name string, db docstoretest.Bench, s sess
 		t.Fatal("bad subscription fixture")
 	}
 	switch name {
+	case "authority_bad_photo_flag":
+		source["has_photos"] = map[string]any{}
+	case "authority_photo":
+		if _, err := db.Raw.Doc("users/"+s.UID+"/conversations/"+s.ConversationID+"/photos/p").Set(t.Context(), map[string]any{"id": "p"}); err != nil {
+			t.Fatal(err)
+		}
 	case "authority_substantial":
 		var lines []string
 		for i := range 9 {
@@ -76,7 +84,7 @@ func seedBatchAuthority(t *testing.T, name string, db docstoretest.Bench, s sess
 	case "authority_language":
 		user["language"] = "multi"
 	case "authority_calendar":
-		source["calendar_meeting_context"] = map[string]any{}
+		source["calendar_meeting_context"] = map[string]any{"title": "Review"}
 	case "authority_unknown_speaker":
 		segment["owner_confidence"] = 0.98
 	case "authority_people", "authority_meetings", "authority_integrations", "authority_screen_activity", "authority_action_items", "authority_dream_vocabulary":
@@ -85,7 +93,58 @@ func seedBatchAuthority(t *testing.T, name string, db docstoretest.Bench, s sess
 			t.Fatal(err)
 		}
 	}
-	return strings.HasPrefix(name, "authority_") && name != "authority_paid" && name != "authority_substantial" && !strings.HasPrefix(name, "authority_revoked_")
+	switch name {
+	case "authority_paid", "authority_substantial", "authority_photo", "authority_correction", "authority_assigned":
+		projectedBatch(t, name, source, segment)
+	}
+	switch name {
+	case "authority_paid", "authority_substantial", "authority_transient", "authority_cached":
+		return false
+	}
+	return strings.HasPrefix(name, "authority_") && !strings.HasPrefix(name, "authority_revoked_")
+}
+
+// Use the real Conversation.model_dump defaults and the standard compressed
+// JSON list format of batchconv.sealField, including empty corrections.
+func projectedBatch(t *testing.T, name string, source, segment map[string]any) {
+	t.Helper()
+	data, err := os.ReadFile("../../internal/adapters/finalizationdocs/testdata/enrichment_authority.json")
+	var fixture map[string]struct {
+		Defaults map[string]any `json:"defaults"`
+	}
+	if err != nil || json.Unmarshal(data, &fixture) != nil {
+		t.Fatal("missing model defaults")
+	}
+	maps.Copy(source, fixture["python"].Defaults)
+	turns, ok := source["transcript_segments"].([]any)
+	if !ok || len(turns) != 1 {
+		t.Fatal("missing projected turn")
+	}
+	turn, ok := turns[0].(map[string]any)
+	if !ok {
+		t.Fatal("malformed projected turn")
+	}
+	turn["text"] = segment["text"]
+	switch name {
+	case "authority_photo", "authority_substantial":
+		delete(source, "has_photos")
+		turn["speaker_match_source"], turn["speaker_identity_status"] = "batch_vendor", "no_match"
+	case "authority_correction":
+		source["user_corrections"] = []any{map[string]any{"text": "edit"}}
+	case "authority_assigned":
+		turn["person_id"] = "person1"
+	}
+	for _, key := range []string{"transcript_segments", "user_corrections"} {
+		raw, err := json.Marshal(source[key])
+		if err != nil {
+			t.Fatal(err)
+		}
+		source[key], err = (crypt.Codec{}).ProtectJSON("fixture-owner17", raw, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source[key+"_compressed"] = true
+	}
 }
 
 func testBatchAuthorities(t *testing.T, name string, s session.Session, db docstoretest.Bench, user map[string]any) batchAuthorities {
@@ -124,6 +183,15 @@ func testBatchAuthorities(t *testing.T, name string, s session.Session, db docst
 			uid = "different-owner"
 		}
 		call := calls.Add(1)
+		if name == "authority_cached" && call > 2 {
+			t.Error("cached result repeated an external profile lookup")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if name == "authority_transient" && (call == 2 || call == 3) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if call == 1 && name == "authority_preclaim_consent" || call >= 2 && strings.HasPrefix(name, "authority_revoked_") {
 			switch name {
 			case "authority_revoked_byok":

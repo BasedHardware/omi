@@ -40,8 +40,23 @@ class Authority:
         self.start = row['started_at']
         account = {'plan': 'unlimited_v2', 'status': 'active', 'current_period_end': int(self.start.timestamp()) + 86400}
         user.update({'subscription': account, 'language': 'en', 'time_zone': 'UTC'})
-        row.update(client_platform='ios', has_photos=False)
-        row['transcript_segments'][0].update(text=self.text, end=35)
+        from models.conversation import Conversation
+
+        row.update(client_platform='ios')
+        row['transcript_segments'][0].update(text=self.text, end=35, speaker='SPEAKER_03', stt_provider='soniox')
+        # Start with the real projection model defaults, then overlay the
+        # session binding and server-owned summary fields from the producer.
+        projected = Conversation(**row).model_dump()
+        self.defaults = {key: value for key, value in projected.items() if key not in row}
+        self.defaults['transcript_segments'] = projected['transcript_segments']
+        row.update(self.defaults)
+        if self.text == TEXT:
+            row['has_photos'] = False
+        from database.conversations import _protect_json_value
+
+        for field in ('transcript_segments', 'user_corrections'):
+            row[field] = _protect_json_value(row[field], OWNER, 'standard')
+            row[field + '_compressed'] = True
 
     def install(self, stack, db):
         from database import _client, auth, calendar_meetings, notifications, users
@@ -115,12 +130,12 @@ def main():
     parser.add_argument('--write', action='store_true')
     args = parser.parse_args()
     result = {}
-    for name in ('python', 'effects', 'substantial'):
+    for name in ('python', 'effects', 'substantial', 'substantial_effects'):
         db = firestore.Client(project='demo-' + uuid4().hex[:12], credentials=AnonymousCredentials())
-        authority = Authority(SUBSTANTIAL if name == 'substantial' else TEXT)
+        authority = Authority(SUBSTANTIAL if name.startswith('substantial') else TEXT)
         try:
-            result[name] = replay(db, name == 'effects', authority=authority)
-            if name != 'effects':
+            result[name] = replay(db, name.endswith('effects'), authority=authority)
+            if not name.endswith('effects'):
                 system, user = authority.messages
                 assert system['role'] == 'system' and user['role'] == 'user'
                 prompt = (
@@ -133,6 +148,7 @@ def main():
                     (system['content'][0]['text'] + '\0' + prompt).encode()
                 ).hexdigest()
             if name == 'python':
+                result[name]['defaults'] = authority.defaults
                 check_funding(db)
         finally:
             db.close()

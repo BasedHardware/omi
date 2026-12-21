@@ -85,7 +85,7 @@ type batchTurn struct {
 	request  finalization.CompletionRequest
 }
 
-func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[string]any, owner string) (batchTurn, string, error) {
+func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[string]any, owner string, recovered bool) (batchTurn, string, error) {
 	var turn batchTurn
 	ref := claim.Intent.Ref
 	// Only inline input is eligible in a transaction. Offloaded sources retain
@@ -119,6 +119,9 @@ func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[stri
 	if err != nil {
 		return turn, "", err
 	}
+	if recovered {
+		return batchTurn{snapshot: snapshot, revision: row.Revision, prompt: prompt}, "", nil
+	}
 	plan, err := prompt.InlinePlan(snapshot)
 	if err != nil {
 		return turn, "", err
@@ -136,12 +139,13 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 		return finalization.ErrInvalid
 	}
 	var turn batchTurn
-	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, b.admit(claim.Intent.Ref.Owner), b.resolve, func(source, user map[string]any, owner string) (string, error) {
-		var hash string
-		var prepareErr error
-		turn, hash, prepareErr = b.prepare(claim, source, user, owner)
-		return hash, prepareErr
-	})
+	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, b.admit(claim.Intent.Ref.Owner),
+		b.gateway.RecoverNotesV2, finalizationdocs.BatchResolve(b.resolve), func(source, user map[string]any, owner string, recovered bool) (string, error) {
+			var hash string
+			var prepareErr error
+			turn, hash, prepareErr = b.prepare(claim, source, user, owner, recovered)
+			return hash, prepareErr
+		})
 	if b.observeClaim != nil {
 		b.observeClaim(lease.Recover, err)
 	}
@@ -179,13 +183,14 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 }
 
 func (b batchEnrichment) complete(ctx context.Context, g queue.Guarded, l finalizationdocs.BatchLease, req finalization.CompletionRequest, owner string) (string, error) {
-	if l.Recover {
-		text, err := b.gateway.RecoverNotesV2(ctx, g, l.Operation)
-		if !errors.Is(err, finalization.ErrCompletionAbsent) {
-			return text, err
-		}
+	if l.RecoveredText != "" {
+		return l.RecoveredText, nil
 	}
-	if current, err := b.resolve(ctx, g, l.Delivery.Ref); err != nil || current != owner {
+	current, err := b.resolve(ctx, g, l.Delivery.Ref)
+	if err != nil && !errors.Is(err, finalizationdocs.ErrUnsupported) {
+		return "", err
+	}
+	if err != nil || current != owner {
 		return "", finalization.ErrSourceChanged
 	}
 	if err := b.docs.CheckBatchPayment(ctx, g, l); err != nil {
