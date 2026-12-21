@@ -184,6 +184,8 @@ type NotesPrompt interface {
 
 // NotesPlan is either one paid turn or an already decided minimum.
 type NotesPlan struct {
+	// ReminderEvidence binds the source clock and citations to recovery without changing provider messages.
+	ReminderEvidence string                `json:"reminder_evidence,omitempty"`
 	Messages         []Message             `json:"messages"`
 	Minimum          *NotesMinimum         `json:"minimum"`
 	Relevance        *RelevanceDecision    `json:"relevance"`

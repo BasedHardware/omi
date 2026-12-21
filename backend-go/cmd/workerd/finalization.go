@@ -47,6 +47,9 @@ type finalizationDocuments struct {
 }
 
 func (f finalizationDocuments) CheckLive(ctx context.Context, g queue.Guarded, intent finalization.Intent, syncRevision int64) error {
+	if intent.FoldedSync() && syncRevision > 0 {
+		return f.jobs.CheckFoldedNotes(ctx, g, intent, syncRevision)
+	}
 	ref := conversations.Ref{Owner: intent.Ref.Owner, ID: intent.Ref.ID}
 	err := f.store.CheckLive(ctx, g, ref, intent.JobID, intent.Revision, syncRevision)
 	if syncRevision > 0 && errors.Is(err, conversations.ErrChanged) {

@@ -41,10 +41,13 @@ func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim f
 		if json.Unmarshal(b, &fields) != nil {
 			continue
 		}
-		if fields["reminder_intent"] != nil {
+		if fields["reminder_intent"] != nil && e.reminders == nil {
 			return nil, finalization.ErrInvalid
 		}
 		if item := validateAction(fields, ids, zone, now); item != nil {
+			if fields["reminder_intent"] != nil && !e.reminders.prepare(item, fields, now) {
+				continue
+			}
 			items = append(items, item)
 		}
 	}
