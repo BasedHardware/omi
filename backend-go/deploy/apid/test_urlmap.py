@@ -1127,3 +1127,28 @@ def test_mcp_hosted_keeps_tool_posts_issuance_and_explicit_waits_on_python():
         assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?" + query) == {"service": INTEGRATION}
     assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?after=1-0") != {"service": INTEGRATION}
     assert apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_held_manifest_only_moves_exact_get_and_rolls_back_independently():
+    start = converted(live())
+    name = "held-manifest"
+    path = "/v2/sync-local-files/held-audio"
+    poll = "/v2/sync-local-files/bp_go_" + "a" * 64
+    assert wave_plan.current_weight(start, name) == 0
+    active = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
+    both = apply(active, wave_plan.plan(active, name, 0, 10))
+    assert wave_plan.current_weight(both, name) == 10
+    assert wave_plan.current_weight(both, "status-poll") == 10
+    assert urlmap.resolve(api(active), "GET", path) == {"service": canary.INCUMBENT}
+    for query in ("", "?limit=50&cursor=7.0%3Aa"):
+        assert urlmap.resolve(api(both), "GET", path + query) != {"service": canary.INCUMBENT}
+    for other in (path + "/", path + "/segment/audio", path + "/commit", poll, "/v2/sync-local-files/legacy"):
+        for method in ("GET", "POST"):
+            assert urlmap.resolve(api(both), method, other) == urlmap.resolve(api(active), method, other)
+    for method in ("POST", "DELETE", "HEAD", "OPTIONS", "PATCH"):
+        assert urlmap.resolve(api(both), method, path) == {"service": canary.INCUMBENT}
+    assert apply(both, wave_plan.plan(both, name, 10, 0))["pathMatchers"] == active["pathMatchers"]
+    alone = apply(both, wave_plan.plan(both, "status-poll", 10, 0))
+    assert wave_plan.current_weight(alone, name) == 10
+    assert urlmap.resolve(api(alone), "GET", poll) == {"service": canary.INCUMBENT}
+    assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
