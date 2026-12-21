@@ -1046,23 +1046,18 @@ previous behavior. No routing-state reset is required.
 
 ## Pushd writer routing
 
-Production Listen keeps `LISTEN_PUSHD_ROUTE_MODE=shadow` and
-`LISTEN_PUSHD_MIRROR_PERCENT=0` during a writer canary. Zero disables the
-mirror. It does **not** close a writer cohort. With Cloud Tasks, listen-local
-BYOK finalization, external close notices and `PUSHER_SHARED_SECRET` enabled,
-Listen reads `/var/run/omi-pushd/route` from the optional
-`prod-omi-pushd-route` ConfigMap when opening a pusher session.
+During a writer canary, keep `LISTEN_PUSHD_ROUTE_MODE=shadow` and
+`LISTEN_PUSHD_MIRROR_PERCENT=0`. Zero disables only mirroring. Cloud Tasks,
+local BYOK finalization, external close notices and `PUSHER_SHARED_SECRET` are required.
+At session start, Listen reads the optional `prod-omi-pushd-route` ConfigMap at
+`/var/run/omi-pushd/route`. Only `serve:N` (1–3 ASCII digits, 1–100) routes a stable
+user cohort to `prod-omi-pushd-serve`. Other values or read failures select Python.
+Reconnects retain that choice. Legacy cohort settings have no effect here.
+Never target the writer with the mirror or enable direct serve in production.
 
-Only `serve:N` with one to three ASCII digits in the range 1–100 selects a
-stable percentage of users for `prod-omi-pushd-serve`. The legacy environment
-allowlist and percentage do not apply. Missing, unreadable, malformed and
-`off` routes keep new sessions on Python. Each session uses one destination
-across reconnects. Never point the mirror at the writer or activate the
-legacy direct-serve mode in production.
-
-Release uses `pushd-python` to publish `off`. Projection is asynchronous.
-Confirm new sessions reach Python on both live Listen slots and drain latched
-sessions before writer teardown. See the [routing change](changes/2026-12-21-pushd-writer-route.md).
+Release stops the cohort with `pushd-python`, which publishes `off` asynchronously.
+Before teardown, confirm new sessions reach Python on both live Listen slots and
+drain existing writer sessions. See the [routing change](changes/2026-12-21-pushd-writer-route.md).
 
 ## Pushd realtime app integrations
 
