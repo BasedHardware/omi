@@ -405,6 +405,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
+| mcp-read-post | no new unit | 18 | POST on /v1/mcp and /v1/mcp/sse for nine named read tools, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -673,15 +674,23 @@ The release loads `wave_plan.py values --wave mcp-hosted` at weight zero. This a
 only the read unit to the previous wave. Before a URL-map change, check the installed
 allowlist, the backend-integration revision against the wave preconditions and the
 wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 seconds on
-backend-integration while the apid backend timeout is 30 seconds. Tool POSTs, OAuth
-issuance and the rest of the MCP API stay on backend-integration at any wave weight.
-Return to weight zero to send all seven routes back.
+backend-integration while the apid backend timeout is 30 seconds. Returning this wave
+to zero sends all seven routes back independently of the POST wave.
 
-The unit also mounts read-only POST dispatch for hermetic checks. The chart supplies
-the existing `TYPESENSE_HOST` and `TYPESENSE_API_KEY` for candidate search. Firestore
-remains authoritative for every returned memory. The four-tool registry cannot
-serve a general POST canary until the remaining tools and cross-runtime paging
-contracts are covered. Interactive sign-in and grant issuance remain on Python.
+The separate `mcp-read-post` wave has the same allowlist and starts at zero. Its
+route rules require POST, the exact path `/v1/mcp` or `/v1/mcp/sse`, `Mcp-Method:
+tools/call` and an exact `Mcp-Name` from the nine hosted reads. Headers select
+traffic only. Authorization, scopes, memory grants and dispatch use the authenticated
+request and its body. Unannotated clients, discovery, writes, other tools and
+interactive OAuth stay on backend-integration. Roll back only this wave by returning
+it to zero. Never apply a path-only rule to either shared path.
+
+Before moving any traffic, measure the eligible header share and verify the
+cross-runtime continuation contract. Mixed-memory and corrected or multipart
+transcript cursors carry Go-specific state. Keep these requests on one runtime
+until interoperability is established. Verify the existing Typesense and encryption
+settings and memory visibility policy. Search uses keyword candidates hydrated
+from Firestore and reports the missing vector index.
 
 ### Sync upload
 

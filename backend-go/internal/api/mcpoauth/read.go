@@ -16,6 +16,10 @@ import (
 // ReadQuery carries validated arguments only. Tenant and credential never come
 // from JSON-RPC parameters.
 type ReadQuery struct {
+	IDs                                                []string
+	IncludeTranscript, Outline                         bool
+	Completed                                          *bool
+	Since, Ingested                                    *time.Time
 	Now                                                time.Time
 	ID, Query, Sort, Cursor, Kind, Zone, Format        string
 	Limit, Offset, MaxSegments, MaxChars               int
@@ -139,8 +143,12 @@ func ParseRead(op Operation) (ReadQuery, error) {
 	switch op.Name {
 	case "get_conversations":
 		a.conversation(&q, loc)
-	case "get_conversation_by_id":
-		a.detail(&q)
+	case "get_conversation_by_id", "get_conversations_by_ids":
+		a.detail(&q, op.Name)
+	case "get_action_items", "get_chat_messages":
+		a.page(&q, op.Name)
+	case "search_transcripts", "search_conversations":
+		a.search(&q, op.Name, loc)
 	case "get_memories":
 		q.Limit = a.number("limit", 20, 1, 100)
 		q.Sort = a.text("sort", "created_desc")
@@ -233,16 +241,47 @@ func (a *readArgs) conversation(q *ReadQuery, loc *time.Location) {
 	if !slices.Contains([]string{"", "media", "background", "conversation", "voice_work"}, q.Kind) || q.Kind != "" && q.Offset > 0 {
 		a.invalid("kind")
 	}
-	if a.flag("include_transcript", false) || a.a["ingested_since"] != nil || a.a["updated_since"] != nil {
+	q.IncludeTranscript = a.flag("include_transcript", false)
+	if q.IncludeTranscript {
+		a.transcript(q)
+	}
+	if a.a["updated_since"] != nil {
+		a.invalid("updated_since")
+	}
+	q.Ingested = a.stamp("ingested_since")
+	if q.Ingested != nil && (q.Offset != 0 || q.Start != nil || q.End != nil || len(q.Categories) != 0) {
 		a.invalid("conversation view")
 	}
 }
 
-func (a *readArgs) detail(q *ReadQuery) {
-	q.ID = a.text("conversation_id", "")
-	if !ValidID(q.ID) {
-		a.invalid("conversation_id")
+func (a *readArgs) detail(q *ReadQuery, name string) {
+	if name == "get_conversations_by_ids" {
+		ids := a.list("conversation_ids")
+		if len(ids) < 1 || len(ids) > 20 {
+			a.invalid("conversation_ids")
+		}
+		for _, id := range ids {
+			if !ValidID(id) {
+				a.invalid("conversation_ids")
+			}
+			if !slices.Contains(q.IDs, id) {
+				q.IDs = append(q.IDs, id)
+			}
+		}
+	} else {
+		q.ID = a.text("conversation_id", "")
+		if !ValidID(q.ID) {
+			a.invalid("conversation_id")
+		}
 	}
+	q.Outline = a.text("view", "transcript") == "outline"
+	if q.Outline && name != "get_conversation_by_id" {
+		a.invalid("view")
+	}
+	a.transcript(q)
+}
+
+func (a *readArgs) transcript(q *ReadQuery) {
 	q.Participants = a.flag("include_participants", true)
 	q.Summary = a.flag("summary_only", false)
 	q.MaxSegments = a.number("max_segments", 500, 1, 500)
@@ -252,7 +291,62 @@ func (a *readArgs) detail(q *ReadQuery) {
 		def = "segments"
 	}
 	q.Format = a.text("format", def)
-	if q.Format != "segments" && q.Format != "lines" || a.text("view", "transcript") != "transcript" {
+	if q.Format != "segments" && q.Format != "lines" || !q.Outline && a.text("view", "transcript") != "transcript" {
 		a.invalid("transcript view")
 	}
+}
+
+func (a *readArgs) page(q *ReadQuery, name string) {
+	if name == "get_chat_messages" {
+		q.Limit = a.number("limit", 50, 1, 200)
+		return
+	}
+	q.Limit = a.number("limit", 100, 1, 500)
+	q.Completed = a.optional("completed")
+	q.Start = a.day("due_start_date", time.UTC, false)
+	q.End = a.day("due_end_date", time.UTC, true)
+	q.Since = a.stamp("updated_since")
+	if q.Since != nil && (q.Completed != nil || q.Start != nil || q.End != nil || q.Offset != 0) {
+		a.invalid("updated_since")
+	}
+}
+
+func (a *readArgs) search(q *ReadQuery, name string, loc *time.Location) {
+	q.Query = strings.Join(strings.Fields(a.text("query", "")), " ")
+	if q.Query == "" {
+		a.invalid("query")
+	}
+	q.Start = a.day("start_date", loc, false)
+	q.End = a.day("end_date", loc, true)
+	if q.Start != nil && q.End != nil && q.Start.After(*q.End) {
+		a.invalid("date window")
+	}
+	if name == "search_conversations" {
+		q.Limit = a.number("limit", 10, 1, 100)
+		return
+	}
+	q.Limit = a.number("limit", 10, 1, 20)
+	if len([]rune(q.Query)) > 200 {
+		a.invalid("query")
+	}
+	q.ID = a.text("conversation_id", "")
+	if q.ID != "" && (!ValidID(q.ID) || q.Cursor != "" || q.Start != nil || q.End != nil) {
+		a.invalid("conversation_id")
+	}
+}
+
+// Offset resolves the visible-row cursor shared by task and chat lists.
+func Offset(q ReadQuery, uid, tool string, filters map[string]any) (int, error) {
+	if q.Cursor == "" {
+		return q.Offset, nil
+	}
+	pos, err := Position(q.Cursor, uid, tool, filters)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := pos["offset"].(float64)
+	if !ok || n < 0 || n > 100000 || n != float64(int(n)) {
+		return 0, ReadError(400, "Invalid cursor")
+	}
+	return int(n), nil
 }

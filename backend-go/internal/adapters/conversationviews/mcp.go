@@ -72,6 +72,11 @@ func mcpPosition(r docstore.ScanRow) mcpDoc {
 // for the missing visible slots plus one lookahead, never a count query.
 func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (map[string]any, error) {
 	uid := c.Tenant()
+	if q.Ingested != nil {
+		return s.mcpIngest(ctx, c, q)
+	}
+	ctx, cancel, budget := s.viewContext(ctx)
+	defer cancel()
 	scan, filters, err := mcpScan(uid, q)
 	if err != nil {
 		return nil, err
@@ -85,17 +90,12 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 		if e != nil {
 			return e
 		}
-		cards := make([]mcpDoc, 0, len(rows))
-		for _, r := range rows {
-			card, e := mcpCard(r, q.Zone)
-			if e != nil {
-				return e
-			}
-			selected, e := selectMCPFields(card, q.Fields)
-			if e != nil {
-				return e
-			}
-			cards = append(cards, selected)
+		cards, e := s.mcpCards(tx, uid, rows, q, budget)
+		if e != nil {
+			return e
+		}
+		if len(cards) < len(rows) {
+			resume = mcpPosition(rows[len(cards)-1])
 		}
 		result = mcpDoc{"conversations": cards, "has_more": resume != nil, "effective_limit": q.Limit, "timezone": q.Zone}
 		if resume != nil {
@@ -359,19 +359,12 @@ func mcpSummary(f mcpDoc, row storedDetail) mcpDoc {
 
 func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, budget *viewBudget) (storedDetail, mcpDoc, error) {
 	target := "users/" + uid + "/conversations/" + q.ID
-	projection := strings.Fields(mcpCardMask + " transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections")
+	projection := strings.Fields(mcpDetailMask)
 	rows, e := tx.ScanChildren(nil, docstore.GroupScan{Collection: "conversations", Fields: projection, StartPath: target, Limit: 1})
 	if e != nil {
 		return storedDetail{}, nil, e
 	}
 	if len(rows) != 1 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
-		return storedDetail{}, nil, ErrMissing
-	}
-	row, e := storedProjection(rows[0].Fields)
-	if e != nil {
-		return storedDetail{}, nil, e
-	}
-	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) {
 		return storedDetail{}, nil, ErrMissing
 	}
 	deleted, err := hasTombstone(tx, q.ID)
@@ -381,18 +374,5 @@ func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.R
 	if deleted {
 		return storedDetail{}, nil, ErrMissing
 	}
-	if row.Locked {
-		return storedDetail{}, nil, ErrLocked
-	}
-	if rows[0].Fields["has_transcript_corrections"] == true || !mcpProtection(row.Protection) {
-		return storedDetail{}, nil, mcpoauth.ReadError(503, "This transcript is unavailable.")
-	}
-	if e = s.hydrateDetailMultipart(tx, uid, q.ID, &row, false, budget); e != nil {
-		return storedDetail{}, nil, e
-	}
-	card, e := mcpCard(rows[0], q.Zone)
-	if e != nil {
-		return storedDetail{}, nil, e
-	}
-	return row, card, nil
+	return s.prepareMCPDetail(tx, uid, q, rows[0], budget)
 }

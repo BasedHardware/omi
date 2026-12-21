@@ -24,11 +24,16 @@ type mcpReads struct {
 	conversations *conversationviews.Store
 	memories      *memorystore.Store
 	index         memorystore.KeywordIndex
+	history       *crypt.Codec
 }
 
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
 	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)), memories: memorystore.New(b.docs)}
+	if crypt.Check(secret) == nil {
+		codec := crypt.New(secret)
+		p.history = &codec
+	}
 	host, key := os.Getenv("TYPESENSE_HOST"), os.Getenv("TYPESENSE_API_KEY")
 	// Older release manifests lack both settings. Keep the seven existing
 	// routes serving and fail index requests closed during an image rollout.
@@ -85,10 +90,20 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 	switch op.Name {
 	case "get_conversations":
 		body, err = p.conversations.MCPList(ctx, c, q)
+	case "get_chat_messages":
+		body, err = p.chatPage(ctx, c, q)
+	case "get_action_items":
+		body, err = p.taskPage(ctx, c, q)
+	case "get_conversations_by_ids":
+		body, err = p.conversations.MCPBatch(ctx, c, q)
+	case "search_transcripts":
+		body, err = p.conversations.MCPLiteral(ctx, c, q)
+	case "search_conversations":
+		body, err = p.searchCards(ctx, c, q)
 	case "get_conversation_by_id":
 		body, err = p.conversations.MCPDetail(ctx, c, q)
 	case "get_memories":
-		body, err = p.memories.MCPList(ctx, c, q)
+		body, err = p.memories.MCPList(ctx, c, q, p.history)
 	case "search_memories":
 		body, err = p.memories.MCPSearch(ctx, c, q, p.index)
 	default:
@@ -116,4 +131,22 @@ func localizeMemoryPage(rows []map[string]any, zone string) {
 			}
 		}
 	}
+}
+
+func (p *mcpReads) searchCards(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (mcpRow, error) {
+	var profile struct {
+		Protection string `firestore:"data_protection_level"`
+	}
+	_, err := p.docs.ReadTenantRoot(ctx, c, []string{"data_protection_level"}, &profile)
+	if err != nil {
+		return nil, err
+	}
+	if profile.Protection == "e2ee" {
+		return nil, mcpoauth.ReadError(503, "Conversation search is unavailable.")
+	}
+	ids, err := p.index.ConversationIDs(ctx, c.Tenant(), q)
+	if err != nil {
+		return nil, err
+	}
+	return p.conversations.MCPKeywordCards(ctx, c, q, ids)
 }

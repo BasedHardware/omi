@@ -62,7 +62,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
     seen, previous = set(), set()
     for w in wave_plan.CONTRACT["waves"]:
         paths = set(wave_plan.paths(w))
-        assert paths & seen == (set(wave_plan.paths(wave_plan.wave("P2"))) if w["name"] == "D1" else set())
+        overlap = {"D1": set(wave_plan.paths(wave_plan.wave("P2"))), "mcp-read-post": {"/v1/mcp", "/v1/mcp/sse"}}
+        assert paths & seen == overlap.get(w["name"], set())
         assert canary.PATH not in paths
         seen |= paths
         allow = w["allowlist"]
@@ -104,7 +105,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-4:] == ["2E", "D1", "sync-upload", "mcp-hosted"]  # appended in order: every earlier wave keeps its route-rule priority
+    assert NAMES[-5:] == ["2E", "D1", "sync-upload", "mcp-hosted", "mcp-read-post"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -243,8 +244,18 @@ def dumps():
     return apid, python
 
 
+# These waves must use route rules. Neither owns every method on the path.
+MCP_PATH_WARNINGS = [
+    f"{wave}: Python {method} {url} shares {url}"
+    for wave, methods in (("mcp-hosted", ("POST",)), ("mcp-read-post", ("GET", "HEAD", "DELETE")))
+    for method in methods for url in ("/v1/mcp", "/v1/mcp/sse")
+]
+
+
 def test_audit_accepts_matching_dumps():
-    assert wave_plan.audit(*dumps()) == ([], [])
+    problems, unsafe = wave_plan.audit(*dumps())
+    assert problems == []
+    assert sorted(unsafe) == sorted(MCP_PATH_WARNINGS)
 
 
 def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
@@ -255,9 +266,9 @@ def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
                {"method": "DELETE", "path": "/v1/goals/{goal_id}"}]
     problems, unsafe = wave_plan.audit(apid, python)
     assert problems == []
-    assert sorted(unsafe) == ["2B: Python PATCH /v1/users/profile shares /v1/users/profile",
+    assert sorted(unsafe) == sorted([*MCP_PATH_WARNINGS, "2B: Python PATCH /v1/users/profile shares /v1/users/profile",
                               "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*",
-                              "2E: Python DELETE /v1/goals/{} shares /v1/goals/{goal_id}"]
+                              "2E: Python DELETE /v1/goals/{} shares /v1/goals/{goal_id}"])
 
 
 @pytest.mark.parametrize(("mutate", "problem"), [
@@ -549,7 +560,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "mcp-read-post": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -559,7 +570,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted", "mcp-read-post"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -846,7 +857,9 @@ def test_cli(tmp_path):
     assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
-    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "path_rule_unsafe": []}
+    audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
+    assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
+    assert audit == {"clean": True, "problems": []}
     python.remove({"method": "GET", "path": "/v1/scores"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
