@@ -120,11 +120,11 @@ func (p externalPage) commit(tx *docstore.Tx, uid, hash string, receipts []Exter
 }
 
 func (p externalPage) project(tx *docstore.Tx, uid string, receipts []ExternalReceipt, expires time.Time) error {
-	type write struct {
-		ref    docstore.Ref
-		fields externalRow
+	parent, err := docstore.Doc("users", uid)
+	if err != nil {
+		return err
 	}
-	var pending []write
+	refs := make([]docstore.Ref, 0, len(receipts))
 	after := p.after
 	for _, r := range receipts {
 		key, ok := strings.CutPrefix(r.Handle, "bp_go_")
@@ -132,27 +132,32 @@ func (p externalPage) project(tx *docstore.Tx, uid string, receipts []ExternalRe
 			return ErrReceiptConflict
 		}
 		after = r.ContentID
-		ref, current, err := externalRead(tx, "users", uid, "sync_content_ledger", r.ContentID)
-		if err != nil {
-			return err
+		ref, refErr := docstore.Doc("users", uid, "sync_content_ledger", r.ContentID)
+		if refErr != nil {
+			return refErr
 		}
+		refs = append(refs, ref)
+	}
+	// Read only existing receipts. Create still guards each missing ID, and
+	// the entire page and cursor commit together under the same fences.
+	existing, err := tx.ExistingChildren(parent, "sync_content_ledger", refs)
+	if err != nil {
+		return err
+	}
+	for i, r := range receipts {
 		status := "go_session_receipt"
 		if r.Cancelled {
 			status = "owner_cancelled"
 		}
-		if current != nil {
+		if current, present := existing[refs[i]]; present {
 			if current["engine"] != "go" || current["job_id"] != r.Handle || current["status"] != status ||
 				current["engine_epoch"] != p.epoch {
 				return ErrReceiptConflict
 			}
 			continue
 		}
-		pending = append(pending, write{ref, externalRow{"engine": "go", "engine_epoch": p.epoch,
-			"job_id": r.Handle, "status": status, "expires_at": expires}})
-	}
-	// Firestore requires all reads to precede the first write.
-	for _, w := range pending {
-		if err := tx.Create(w.ref, w.fields); err != nil {
+		if err := tx.Create(refs[i], externalRow{"engine": "go", "engine_epoch": p.epoch,
+			"job_id": r.Handle, "status": status, "expires_at": expires}); err != nil {
 			return err
 		}
 	}

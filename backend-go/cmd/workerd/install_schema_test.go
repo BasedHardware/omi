@@ -112,6 +112,16 @@ func TestInstallSchema(t *testing.T) {
 	runCommand("migration-plan", "error")
 	runCommand("migrate-additive", "error")
 	exec("UPDATE schema_sessionstore SET name='020_summary_cohort_deletions.sql' WHERE name='held'")
+	// A deployment that already has 020 must still install 018 manually.
+	exec(`DELETE FROM schema_sessionstore WHERE name='018_record_retention.sql';
+		DROP TABLE session_record_retention;
+		ALTER TABLE session_chunks DROP COLUMN retention_generation, DROP COLUMN retention_ambiguous`)
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	if err = migrateWorkerd(ctx, store, url, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("manual installation of 018 after 020: %v", err)
+	}
+	runCommand("migration-plan", "current")
 	// A later checksum failure must roll back the earlier pending column.
 	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")

@@ -64,6 +64,7 @@ import wave
 from prometheus_client import Counter
 
 from config.batch_pipeline import Priority
+from config.capture_retention import RETAINED_AT
 from config.go_batch import (
     declared_server_batch_native_record_enabled,
     external_native_record_enabled,
@@ -127,6 +128,7 @@ OUTCOMES = (
     'stalled',
     'held_reseal',
     'held_in_flight',
+    'held_retained',
     'held_live_fence',
     'held_ambiguous',
     'held_unconfirmed',
@@ -577,6 +579,7 @@ def _claim(
     ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
     present that is not the exact one ``resume()`` proved terminal. ``stale``
     when the current pin or reservation no longer permits this submission.
+    ``retained`` prevents fallback to either engine.
     """
 
     # Resolve the runtime bucket outside the Firestore transaction.
@@ -630,6 +633,8 @@ def _claim(
         row = snapshots.get('conversations', {}).get(cid)
         if row is None:
             row = tx.get('conversations', f'{uid}/{cid}')
+        if RETAINED_AT in row:
+            return 'retained'
         admission_time = _admission_time(fence, marker['upload_revision'], now, row.get('finished_at'))
         barrier = require_record_audio_barrier(row)
         if (
@@ -1264,6 +1269,9 @@ async def route(
             enroll=enroll,
             declared_server_batch=declared_server_batch,
         )
+        if claimed == 'retained':
+            _observe('held_retained', content)
+            return {'outcome': 'go_held'}
         if claimed == 'stale':
             return await decline('ineligible', 'claim_changed')
         if claimed == 'live':
