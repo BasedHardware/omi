@@ -1,8 +1,8 @@
 # Soniox replay for listend
 
-DESIGN: Execute one ordered real-time provider stream offline. There is no
-runtime caller, endpoint, API key, remote write port or client admission
-path. The pure engine yields the config without credentials, binary audio
+DESIGN: Execute one ordered real-time provider stream offline. The loopback
+listend harness connects this engine to a local WebSocket mock and a
+demo Firestore emulator. Production installs no replay dependency. The pure engine yields the config without credentials, binary audio
 and text controls. It consumes provider replies and emits provider callbacks.
 Those callbacks still contain private timing evidence. They are unsafe to
 store or deliver as client payloads.

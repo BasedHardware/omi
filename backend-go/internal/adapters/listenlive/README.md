@@ -1,8 +1,9 @@
 # Live transcript replay
 
-Only the offline Soniox differential calls this adapter. It requires a local
+The offline Soniox differential and loopback listend harness require a local
 Firestore emulator, a demo project, and a current typed replay policy at
-zero. No handler, provider credential, live traffic or rollout is connected.
+zero. Production construction leaves the handler dependency nil. The mock
+receives only credential-free configuration, audio and control frames.
 
 ## Authority and limits
 
@@ -45,6 +46,10 @@ the session token nor a text update changes the Redis lifecycle fingerprint.
 | Rule | Test |
 | --- | --- |
 | Only local demo stores and current zero policy | TestLiveEmulatorOnly, TestLivePolicyAndLease |
+| Local route admission, unchanged fallback, ambiguous claims | TestLiveHandlerRejectsBeforeClaim, TestLiveClaimFailureBoundary |
+| Delayed final words, encrypted Home receipts, keepalive, epoch and pod drain | TestLiveHandlerFinalDrain |
+| Takeover, consent changes, policy rotation, provider rejection and timeout | TestLiveHandlerFencedAfterClaim |
+| Native 16 kHz mobile Opus through the real handler | TestLiveHandlerOpus (libopus) |
 | Unmarked conversations cannot be claimed | TestLiveLegacyDoesNotEnroll |
 | Recovery lease, phase, deletion, privacy, ownership, schema and encryption fences | TestLiveTransactionFences |
 | Ordered accepted audio, no recovered proof, duplicate after lost reply | TestLiveProofAndRetry |

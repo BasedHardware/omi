@@ -129,6 +129,9 @@ func TestLiveTransactionFences(t *testing.T) {
 			data[tc.key] = tc.value
 			f.set(t, tc.path, data)
 			before := f.read(t, convPath)
+			if err := f.Renew(t.Context()); err == nil {
+				t.Fatal("renewal crossed fence")
+			}
 			out := &sink{}
 			delta, err := f.Deliver(t.Context(), out, "second", word("world", .2, .4))
 			if err == nil || len(delta.Segments) > 0 || out.sends != 0 || !sameJSON(before, f.read(t, convPath)) {
@@ -247,5 +250,22 @@ func TestLiveLegacyDoesNotEnroll(t *testing.T) {
 	}
 	if !sameJSON(before, f.read(t, sessionPath)) || !sameJSON(conversation, f.read(t, convPath)) {
 		t.Fatal("mutated legacy binding")
+	}
+}
+
+func TestLiveClaimFailureBoundary(t *testing.T) {
+	f := setup(t)
+	before := f.read(t, sessionPath)
+	// Store checks the pin both before entering and after staging writes.
+	checks := 0
+	f.current = func(time.Time) bool { checks++; return checks == 1 }
+	if attempted, err := f.Claim(t.Context()); err == nil || !attempted {
+		t.Fatal("possible write permitted proxy")
+	}
+	if attempted, err := f.Claim(t.Context()); err == nil || attempted {
+		t.Fatal("unavailable policy reached write")
+	}
+	if !sameJSON(before, f.read(t, sessionPath)) {
+		t.Fatal("rotated policy wrote lease")
 	}
 }
