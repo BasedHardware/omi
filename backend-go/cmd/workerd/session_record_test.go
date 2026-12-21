@@ -317,16 +317,16 @@ func TestCrashAfterStagePreservesSharedGeneration(t *testing.T) {
 }
 
 func TestPartialRecordReplayThenCompleteReseal(t *testing.T) {
-	b := openRecordBench(t, true)
+	b := openRecordFixture(t, nil)
 	audio := speechSessionWAV(1)
 	page := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord})
 	content := strings.Repeat("a", 64)
 	page.Chunks[0].Meta.PartialContent = content
-	fullKey := session.Key("owner", recordCapture, sha256.Sum256(audio))
+	fullKey := session.Key(b.uid, recordCapture, sha256.Sum256(audio))
 	sum := sha256.Sum256([]byte("partial:" + content + ":" + string(fullKey)))
 	page.Keys = []session.IdempotencyKey{session.IdempotencyKey(fmt.Sprintf("%x", sum))}
 	for range 2 {
-		if code := b.post("owner", page); code != http.StatusOK {
+		if code := b.post(b.uid, page); code != http.StatusOK {
 			t.Fatalf("page: %d", code)
 		}
 	}
@@ -334,13 +334,16 @@ func TestPartialRecordReplayThenCompleteReseal(t *testing.T) {
 		t.Fatal("replay changed custody or created seal evidence")
 	}
 	page.Finish = &session.Finish{JobID: "finish", Revision: 1, UploadRevision: 2, SealedAt: recordCapture + 60}
+	if code := b.post(b.uid, page); code != http.StatusUnprocessableEntity {
+		t.Fatal("partial page claimed Finish without ranges")
+	}
 	page.RecordRanges = []session.RecordRange{{Start: recordCapture, End: recordCapture + 1, Revision: 2}}
-	if code := b.post("owner", page); code != http.StatusUnprocessableEntity {
+	if code := b.post(b.uid, page); code != http.StatusUnprocessableEntity {
 		t.Fatal("partial page claimed Finish")
 	}
 	full := recordAdmission(audio, page.sessionRecordWire)
 	full.Keys = []session.IdempotencyKey{fullKey}
-	if code := b.post("owner", full); code != http.StatusOK {
+	if code := b.post(b.uid, full); code != http.StatusOK {
 		t.Fatalf("reseal: %d", code)
 	}
 	if b.count("SELECT count(*) FROM session_chunks") != 2 || b.count("SELECT count(*) FROM sessions WHERE finish IS NOT NULL") != 1 {
