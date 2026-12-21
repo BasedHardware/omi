@@ -129,7 +129,7 @@ async def test_same_wal_repeats_503_with_longer_body_hint_before_decode_or_artif
     assert first_body['code'] == 'record_capture_pending'
     assert first_body['retry_after_seconds'] == 30
     assert json.loads(repeat.body) == {**first_body, 'retry_after_seconds': 1800}
-    assert 'retry-after' not in first.headers and 'retry-after' not in repeat.headers
+    assert first.headers['retry-after'] == '30' and repeat.headers['retry-after'] == '30'
     assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
     assert world.redis.reads == 2 and world.redis.writes == 1
 

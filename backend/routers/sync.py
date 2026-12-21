@@ -333,7 +333,9 @@ async def _renew_custody_lease(uid, conversation_id):
         )
     except Exception as error:
         logger.warning('event=record_token_lease_renewal outcome=unavailable exception_type=%s', type(error).__name__)
-        raise HTTPException(status_code=503, detail='Retain local audio and retry custody admission') from error
+        raise HTTPException(
+            status_code=503, detail='Retain local audio and retry custody admission', headers={'Retry-After': '30'}
+        ) from error
 
 
 @router.post('/v2/sync-capture-manifest', response_model=SyncCaptureManifestResponse)
@@ -373,7 +375,9 @@ async def create_sync_capture_manifest(
         )
     except Exception as e:
         logger.error('sync capture manifest claim unavailable uid=%s error=%s', uid, type(e).__name__)
-        raise HTTPException(status_code=503, detail='Fresh capture provenance is temporarily unavailable') from e
+        raise HTTPException(
+            status_code=503, detail='Fresh capture provenance is temporarily unavailable', headers={'Retry-After': '30'}
+        ) from e
     if not claimed:
         raise HTTPException(status_code=409, detail='Conversation fresh content was already claimed')
     manifest = issue_capture_manifest(
@@ -439,7 +443,7 @@ async def check_sync_retry(
                         OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL.inc(size)
                         return JSONResponse(
                             status_code=503,
-                            headers={'X-Omi-Wal-Coverage': 'wait'},
+                            headers={'X-Omi-Wal-Coverage': 'wait', 'Retry-After': str(retry)},
                             content={'code': 'record_capture_pending', 'retry_after_seconds': retry},
                         )
         return Response(status_code=204)
@@ -500,7 +504,9 @@ async def record_sync_capture_end(
         outcome = await run_blocking(db_executor, _store_capture_end, uid, payload.recording_session_id, marker)
     except Exception as e:
         logger.error('sync capture end unavailable uid=%s error=%s', uid, type(e).__name__)
-        raise HTTPException(status_code=503, detail='Capture end is temporarily unavailable') from e
+        raise HTTPException(
+            status_code=503, detail='Capture end is temporarily unavailable', headers={'Retry-After': '30'}
+        ) from e
     capture_end.record_received(marker['end_type'], outcome)
     # No session yet: no upload for this recording has been bound. The phone's
     # resend after its last accepted file covers that case.
@@ -1206,7 +1212,9 @@ async def sync_local_files_v2(
             if os.getenv('SYNC_BACKFILL_ENABLED', 'true').lower() != 'true':
                 future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
                 designed_refusal.mark_designed_refusal('retained_recovery_disabled', x_cloud_trace_context)
-                raise HTTPException(503, detail='Historical recovery is paused; retain local audio')
+                raise HTTPException(
+                    503, detail='Historical recovery is paused; retain local audio', headers={'Retry-After': '30'}
+                )
             lane_decision = replace(
                 lane_decision,
                 lane=SyncLane.BACKFILL,
@@ -1451,6 +1459,16 @@ async def sync_local_files_v2(
             )
         )
         # Both discovery sites must use the same original files, source evidence and recovery grant.
+        # A reset/estimated clock cannot establish the age of a recording.
+        # Without an end claim, allow the same trailing slack as session binding.
+        record_end = None
+        if not (early_capture_received_at or future_capture or estimated_capture or retained_capture):
+            latest = max(get_timestamp_from_path(name) for name in filenames)
+            record_end = (
+                max(latest, audio_end_seconds)
+                if isinstance(audio_end_seconds, (int, float))
+                else latest + SESSION_CLAIM_TRAILING_SLACK_SECONDS
+            )
         route_record = partial(
             observe_upload,
             registered_record_response,
@@ -1460,6 +1478,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
+            audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),

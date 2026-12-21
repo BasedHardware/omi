@@ -1127,7 +1127,9 @@ async def accept_upload(
             if record_router is None:
                 OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL.labels(reason='record_router_missing').inc()
                 logger.info('event=sync_record_upload outcome=pending reason=record_router_missing')
-                return JSONResponse(status_code=503, content={'code': 'record_capture_pending'})
+                return JSONResponse(
+                    status_code=503, headers={'Retry-After': '30'}, content={'code': 'record_capture_pending'}
+                )
             # Return the original response. The HTTP boundary uses its private
             # coverage proof to annotate waits after either owner lookup.
             return await record_router(
