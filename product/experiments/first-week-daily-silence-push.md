@@ -43,6 +43,9 @@ hash, so a rollout change never moves an account (the mechanism of `yearly-switc
   day the pass will serve the account (it can run, the day's cap has room, the account is in its
   sign-in window, on day 1 to 7 and under its 6), and for 7 days after each push this rule sends, so a
   test-arm account never gets a 24 to 72 h push within 7 days of its last daily push (day 8 included).
+  When another wear push (a trial lesson, a reactivation step, the 24 to 72 h push) went to the
+  account in the last 20 hours, the due moment is taken and exposed as usual and nothing is sent
+  (`silence_push_today`): those rules can send in an hour before this one's 10:00.
 
 **Enrollment.** Omi flag store rule `first-week-daily-silence-push`, read only by the notifications
 job (`backend/utils/other/first_week_silence_push.py`). The rollout percentage is the share of new
