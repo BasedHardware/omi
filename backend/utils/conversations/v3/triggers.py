@@ -20,11 +20,11 @@ from config.conversations_v3 import (
     late_follow_up_presence_skip_enabled,
     settle_older_enabled,
     v3_intake_held_out,
-    wake_coalesce_enabled,
+    wake_coalesce_cohort,
 )
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
-from utils.cloud_tasks import enqueue_named_task, named_task_schedule
+from utils.cloud_tasks import enqueue_named_task
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 from utils.stt.demand_presence import owner_presence
@@ -55,11 +55,6 @@ OWED_COALESCE_SOURCES = frozenset({'speech_write', 'batch_commit', 'sync_assign'
 # minute ahead of the pass that asks), ``-backoff-<second>`` (the backoff's expiry plus 5 s; a later expiry is a
 # later second, so a backoff extended under a waiting or running wake always gets a fresh wake after it ends).
 COALESCED_CONTINUATIONS = frozenset({'unvisited', 'backoff'})
-# C4 probes the refused name before a follow-up. A process whose service account may not read tasks stops
-# probing after the first refusal (the follow-up is then created as before), so it does not pay the round trip
-# on every refused write. Process-local and only ever turns probing off; a restart retries it.
-_late_probe_denied = False
-
 RECONCILE_PATH = '/v1/conversations-v3/reconcile'
 MEMORY_PATH = '/v1/conversations-v3/memory'
 # A stage task is named by the work it does (conversation and content state), so the same hand-off made
@@ -157,6 +152,7 @@ def enqueue(
     settlement=False,
     finish_wake=None,
     owed_since=None,
+    c1_cohort=None,
     continuation=None,
     outline_open_id=None,
 ):
@@ -173,7 +169,10 @@ def enqueue(
     minute = scheduled // 60
     prefix = 'conversations-v3-' + hashlib.sha256(uid.encode()).hexdigest()[:32]
     task_id = f'{prefix}-{minute}'
-    payload = {'uid': uid, **card_trace.wake_clock(uid, scheduled)}
+    # Preserve the producer's assignment across retries and percentage changes. A refused
+    # wake's slot-end task measures from the same write, including time spent waiting for the slot.
+    attribution = {'c1_cohort': c1_cohort, 'c1_wake_ms': time.time_ns() // 1_000_000} if c1_cohort else {}
+    payload = {'uid': uid, **attribution, **card_trace.wake_clock(uid, scheduled)}
     if finish_wake is not None:
         cut_key, landed_at = finish_wake
         # Name by cut across minutes. Re-arming a stale hold, repeated projection or a lost queue
@@ -246,12 +245,13 @@ def enqueue(
         and finish_wake is None
         and continuation is None
         and reliability_experiments.enabled('instant_live_text', uid)
-        and not _refused_task_still_waits(builder_queue, task_id, by=slot_end)
     ):
         # Experiment instant_live_text: this minute's name is taken. Its task may have read the owner's
         # speech before this write (it ran or is running) or may be scheduled for later in the minute,
         # so the write would wait for the owner's next scheduled wake. One task at the end of the
         # current slot starts after every write of that slot; further writes of the slot share its name.
+        # Even an undispatched task due now can hit a busy owner and be ACKed without reading this
+        # write. Keep the slot wake independent of the original task's schedule (SCA-10135).
         # Only write-driven wakes do this, an owed write's (C1) included: the builder's own scheduled wakes (at=)
         # never chain.
         # SCA-6050: count whether anyone could see the text (the owner's listen presence). Measurement only
@@ -284,7 +284,7 @@ def enqueue(
                 builder_queue,
                 url,
                 follow_up_id or f'{task_id}-late-{follow_up_at}',
-                {'uid': uid, **card_trace.wake_clock(uid, follow_up_at)},
+                {'uid': uid, **attribution, **card_trace.wake_clock(uid, follow_up_at)},
                 schedule_at=follow_up_at,
             )
         except Exception:
@@ -296,47 +296,6 @@ def enqueue(
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
     return created
-
-
-def _refused_task_still_waits(queue_name, task_id, *, by):
-    """C4: True when the task holding a refused write-driven name will deliver this write no later than the
-    follow-up would (epoch second ``by``): Cloud Tasks has not dispatched it yet (``dispatch_count == 0``) and it
-    is due by then. A delivery already started (running, or retrying after a busy answer), a free name (the task
-    finished), a due time after ``by``, a missing due time or any other answer keep the follow-up, as before
-    Phase 1. A denied read (403) turns probing off for the process."""
-    global _late_probe_denied
-    if _late_probe_denied or not wake_coalesce_enabled():
-        return False
-    try:
-        state = named_task_schedule(queue_name, task_id)
-    except Exception as error:
-        if getattr(error, 'code', None) != 403:  # PermissionDenied; any other error keeps the follow-up this time
-            logger.info('event=v3_wake action=late_probe outcome=unknown exception_type=%s', type(error).__name__)
-            return False
-        _late_probe_denied = True
-        logger.warning('event=v3_wake action=late_probe outcome=denied')
-        record_fallback(
-            component='conversations_v3',
-            from_mode='late_probe',
-            to_mode='late_follow_up',
-            reason='auth',
-            outcome='recovered',
-        )
-        return False
-    if not _waits_until(state, by):
-        return False
-    wake_attribution.wake('late_follow_up', 'skipped')
-    return True
-
-
-def _waits_until(state, by):
-    """``named_task_schedule``'s answer is an undispatched task due at a real time no later than ``by``."""
-    if not isinstance(state, tuple) or len(state) != 2:
-        return False
-    dispatches, due = state
-    if type(dispatches) is not int or dispatches != 0 or not isinstance(due, datetime) or due.tzinfo is None:
-        return False
-    return 0 < due.timestamp() <= by  # an epoch-zero time is an unset field read back, not a due time
 
 
 def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):
@@ -497,9 +456,9 @@ def _wake_held_finish(uid, cid, landed_at):
 def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
     """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
     ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
-    owed = (
-        {} if source in OWED_COALESCE_SOURCES and not manual_end and not wake_key and wake_coalesce_enabled() else None
-    )
+    eligible = source in OWED_COALESCE_SOURCES and not manual_end and not wake_key
+    cohort = wake_coalesce_cohort(cid) if eligible else None
+    owed = {} if cohort == 'on' else None
     if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
         owed_since = (owed or {}).get('since')
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
@@ -508,6 +467,7 @@ def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_ke
             uid,
             source=source,
             manual_end_id=cid if manual_end else None,
+            **({'c1_cohort': cohort} if cohort else {}),
             **({'wake_key': wake_key} if wake_key else {}),
             **({'owed_since': owed_since} if _owed(owed_since) else {}),
         )
@@ -519,7 +479,7 @@ def _owed(since):
     return since is not None and since <= datetime.now(timezone.utc) - OWED_AFTER  # a datetime (store.mark_pending)
 
 
-def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_since=None):
+def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_since=None, c1_cohort=None):
     try:
         enqueue(
             uid,
@@ -527,6 +487,7 @@ def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_sinc
             **({'manual_end_id': manual_end_id} if manual_end_id else {}),
             **({'wake_key': wake_key} if wake_key else {}),
             **({'owed_since': owed_since} if owed_since is not None else {}),
+            **({'c1_cohort': c1_cohort} if c1_cohort else {}),
         )
     except Exception as error:
         metrics.RECONCILES.labels('dispatch_error').inc()

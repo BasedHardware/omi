@@ -6,6 +6,7 @@ import json
 import time
 
 from config import historical_tier
+from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.sync import processing_hold
 
 from database import conversations as conversations_db
@@ -52,7 +53,9 @@ def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
     digest = fingerprint(conversation)
     if row.get(CHECKPOINT) == digest:
         return
-    apply_settled_enrichment(uid, conversation)
+    # Durable background work: memory extraction may try Flex first (gateway Standard reserve on fallback).
+    with background_flex(getattr(conversation, 'finished_at', None), features=MEMORY_FEATURES, after_deadline=True):
+        apply_settled_enrichment(uid, conversation)
     # Existing writer applies deletion/privacy fences. A concurrent revision gets
     # its own dirty outbox version and a different input hash on the next run.
     conversations_db.record_demand_enrichment_checkpoint(uid, conversation_id, digest)

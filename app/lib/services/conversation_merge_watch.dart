@@ -54,6 +54,10 @@ class ConversationMergeWatch {
   bool _probing = false;
   bool _sourcesGone = false;
   bool _serverStillMerging = false;
+  bool _sourcesPresentNotMerging = false;
+
+  /// The last probe read a source that is still there and not merging: the merge has not started.
+  bool get sourcesPresentNotMerging => _sourcesPresentNotMerging;
 
   Future<void> _refreshRecovery() async {
     try {
@@ -81,6 +85,7 @@ class ConversationMergeWatch {
     if (_cancelled || _probing || !isCurrent()) return;
     _probing = true;
     _sourcesGone = false;
+    _sourcesPresentNotMerging = false;
     try {
       for (final id in sourceIds) {
         final result = await fetch(id);
@@ -89,6 +94,7 @@ class ConversationMergeWatch {
         // inferred to be the merged result, even if it is completed.
         if (result is ApiSuccess<ServerConversation>) {
           _serverStillMerging = result.data.status == ConversationStatus.merging;
+          _sourcesPresentNotMerging = !_serverStillMerging;
           return;
         }
         if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) return;

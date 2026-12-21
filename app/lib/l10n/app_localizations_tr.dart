@@ -469,6 +469,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String get autoSyncDescription => 'Cihazınız bağlandığında çevrimdışı kayıtları otomatik olarak eşitleyin';
 
   @override
+  String get savedRecordingsToCustomStt => 'Kayıtlı ses kayıtlarını STT sunucuma gönder';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Transkriptlerini Omi\'ye de gönder';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Kapalı: bu kayıtlarla ilgili hiçbir şey Omi\'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir.';
+
+  @override
   String get omiButtonActions => 'Omi Düğme İşlemleri';
 
   @override
@@ -15607,6 +15621,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playPurchasePending => 'Ödemeniz beklemede. Google Play onayladığında Omi Pro başlar.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro başka bir hesapta. Satın aldığınız hesapla oturum açın veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Satın alma işleminizi doğrulayamadık. Tekrar deneyin veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreSwitch => 'Hesap değiştir';
+
+  @override
+  String get playRestoreSupport => 'Destekle İletişime Geç';
+
+  @override
   String get playPurchaseOtherAccount => 'Bu Google Play satın alımı başka bir Omi hesabına ait.';
 
   @override
@@ -17577,16 +17605,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Kayıtlı ses kayıtlarını STT sunucuma gönder';
+  String get playRestoreOtherSignInTitle => 'Omi Pro’nuzu bulduk';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Transkriptlerini Omi\'ye de gönder';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Kapalı: bu kayıtlarla ilgili hiçbir şey Omi\'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir.';
+  String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
 }

@@ -468,6 +468,20 @@ class AppLocalizationsMr extends AppLocalizations {
   String get autoSyncDescription => 'तुमचे डिव्हाइस कनेक्ट झाल्यावर ऑफलाइन रेकॉर्डिंग आपोआप सिंक करा';
 
   @override
+  String get savedRecordingsToCustomStt => 'जतन केलेली रेकॉर्डिंग माझ्या STT सर्व्हरवर पाठवा';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'फोनपासून दूर असताना केलेली रेकॉर्डिंग आपोआप सिंक होतात आणि Omi ऐवजी तुमच्या स्वतःच्या प्रतिलेख सर्व्हरवर जातात. स्वयंचलित सिंक आवश्यक.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'त्यांचे प्रतिलेख Omi लाही पाठवा';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'बंद: या रेकॉर्डिंगबद्दल काहीही Omi पर्यंत पोहोचत नाही. चालू: प्रतिलेख (ऑडिओ नाही) तुमच्या Omi संभाषणांत जोडला जातो.';
+
+  @override
   String get omiButtonActions => 'Omi बटण क्रिया';
 
   @override
@@ -15597,6 +15611,19 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playPurchasePending => 'तुमचे पेमेंट प्रलंबित आहे. Google Play ने पुष्टी करताच Omi Pro सुरू होईल.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'तुमचे Omi Pro दुसऱ्या खात्यावर आहे. खरेदीसाठी वापरलेल्या खात्याने साइन इन करा किंवा सहाय्याशी संपर्क साधा.';
+
+  @override
+  String get playRestoreUnavailable => 'खरेदीची पडताळणी करता आली नाही. पुन्हा प्रयत्न करा किंवा सहाय्याशी संपर्क साधा.';
+
+  @override
+  String get playRestoreSwitch => 'खाते बदला';
+
+  @override
+  String get playRestoreSupport => 'सपोर्टशी संपर्क साधा';
+
+  @override
   String get playPurchaseOtherAccount => 'ही Google Play खरेदी दुसऱ्या Omi खात्याची आहे.';
 
   @override
@@ -17562,16 +17589,8 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'जतन केलेली रेकॉर्डिंग माझ्या STT सर्व्हरवर पाठवा';
+  String get playRestoreOtherSignInTitle => 'आपला Omi Pro सापडला आहे';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'फोनपासून दूर असताना केलेली रेकॉर्डिंग आपोआप सिंक होतात आणि Omi ऐवजी तुमच्या स्वतःच्या प्रतिलेख सर्व्हरवर जातात. स्वयंचलित सिंक आवश्यक.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'त्यांचे प्रतिलेख Omi लाही पाठवा';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'बंद: या रेकॉर्डिंगबद्दल काहीही Omi पर्यंत पोहोचत नाही. चालू: प्रतिलेख (ऑडिओ नाही) तुमच्या Omi संभाषणांत जोडला जातो.';
+  String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
 }

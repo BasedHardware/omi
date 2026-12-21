@@ -551,6 +551,10 @@
     "offlineSync": "ஆப்லைன் ஒத்திசை",
     "autoSync": "தானியங்கி ஒத்திசைவு",
     "autoSyncDescription": "உங்கள் சாதனம் இணைக்கப்படும்போது ஆஃப்லைன் பதிவுகளைத் தானாகவே ஒத்திசைக்கவும்",
+    "savedRecordingsToCustomStt": "சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு",
+    "savedRecordingsToCustomSttDescription": "தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.",
+    "savedRecordingsTranscriptsToOmi": "அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு",
+    "savedRecordingsTranscriptsToOmiDescription": "முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்.",
     "omiButtonActions": "Omi பொத்தான் செயல்கள்",
     "@offlineSync": {
         "description": "Page title for offline sync"
@@ -12181,6 +12185,10 @@
     "playManageSubscription": "சந்தாவை நிர்வகி",
     "playBilledByGoogle": "Google Play மூலம் கட்டணம் வசூலிக்கப்படும்",
     "playPurchasePending": "உங்கள் கட்டணம் நிலுவையில் உள்ளது. Google Play உறுதிசெய்ததும் Omi Pro தொடங்கும்.",
+    "playRestoreOtherSignIn": "உங்கள் Omi Pro வேறொரு கணக்கில் உள்ளது. வாங்கப் பயன்படுத்திய கணக்கில் உள்நுழையவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.",
+    "playRestoreUnavailable": "வாங்கியதைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயலவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.",
+    "playRestoreSwitch": "கணக்கை மாற்று",
+    "playRestoreSupport": "ஆதரவைத் தொடர்புகொள்",
     "playPurchaseOtherAccount": "இந்த Google Play வாங்குதல் வேறொரு Omi கணக்கைச் சேர்ந்தது.",
     "playPurchaseNotConfirmed": "உங்கள் வாங்குதலை இன்னும் உறுதிசெய்ய முடியவில்லை. தானாக மீண்டும் முயல்வோம்.",
     "playRenewalTerms": "நீங்கள் ரத்து செய்யும் வரை காட்டப்பட்ட விலையில் தானாகப் புதுப்பிக்கப்படும். Google Play இல் எப்போது வேண்டுமானாலும் நிர்வகிக்கலாம் அல்லது ரத்து செய்யலாம்.",
@@ -12714,8 +12722,6 @@
     "shopifyClaimInvalid": "இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
     "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
     "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது.",
-    "savedRecordingsToCustomStt": "சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு",
-    "savedRecordingsToCustomSttDescription": "தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.",
-    "savedRecordingsTranscriptsToOmi": "அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு",
-    "savedRecordingsTranscriptsToOmiDescription": "முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்."
+    "playRestoreOtherSignInTitle": "உங்கள் Omi Pro கிடைத்தது",
+    "playRestoreUnavailableTitle": "மீட்டமைப்பு முடிக்கப்படவில்லை"
 }

@@ -465,6 +465,20 @@ class AppLocalizationsHe extends AppLocalizations {
   String get autoSyncDescription => 'סנכרן אוטומטית הקלטות לא מקוונות כשהמכשיר שלך מתחבר';
 
   @override
+  String get savedRecordingsToCustomStt => 'שליחת הקלטות שמורות לשרת ה-STT שלי';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'לשלוח גם את התמלולים שלהן ל-Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi.';
+
+  @override
   String get omiButtonActions => 'פעולות כפתור Omi';
 
   @override
@@ -15482,6 +15496,19 @@ class AppLocalizationsHe extends AppLocalizations {
   String get playPurchasePending => 'התשלום ממתין. Omi Pro יתחיל ברגע ש-Google Play יאשר אותו.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'מינוי Omi Pro שלך משויך לחשבון אחר. יש להיכנס לחשבון ששימש לרכישה או לפנות לתמיכה.';
+
+  @override
+  String get playRestoreUnavailable => 'לא ניתן לאמת את הרכישה. יש לנסות שוב או לפנות לתמיכה.';
+
+  @override
+  String get playRestoreSwitch => 'החלפת חשבון';
+
+  @override
+  String get playRestoreSupport => 'פנייה לתמיכה';
+
+  @override
   String get playPurchaseOtherAccount => 'הרכישה הזו ב-Google Play שייכת לחשבון Omi אחר.';
 
   @override
@@ -17425,16 +17452,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'שליחת הקלטות שמורות לשרת ה-STT שלי';
+  String get playRestoreOtherSignInTitle => 'מצאנו את ה־Omi Pro שלך';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'לשלוח גם את התמלולים שלהן ל-Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi.';
+  String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
 }

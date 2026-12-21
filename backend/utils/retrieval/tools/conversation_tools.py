@@ -42,6 +42,7 @@ from utils.model_text import (
     ELAPSED_LEGEND,
     UNTRUSTED_LEGEND,
     format_date,
+    lookup_failed,
     none_found,
     truncation_note,
     untrusted_block,
@@ -720,11 +721,14 @@ def search_conversations_tool(
     withheld_discarded = 0
     transcript_search = ChatTranscriptSearch([], False)
     keyword_degraded = False
+    vector_skipped = False
     active_path = 'firestore'
 
     def with_keyword_note(result: str) -> str:
         if keyword_degraded:
-            return result + '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+            result += '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+        if vector_skipped:
+            result += '\n\n[Summary-vector search did not run; results may be incomplete]'
         return result
 
     def record_path(path: str, count: int, degraded: bool = False) -> None:
@@ -785,28 +789,37 @@ def search_conversations_tool(
                 record_path('keyword', len(keyword_ids), keyword_degraded)
             active_path = 'vector'
             index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
-            query_vector = vector_db.embeddings.embed_query(query) if index_available else None
-            vector_ids = vector_db.query_vectors(
-                query=query,
-                uid=uid,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                k=limit,
-                **({'query_vector': query_vector} if query_vector is not None else {}),
-            )
-            record_path('vector', len(vector_ids), not index_available)
-            active_path = 'transcript'
-            transcript_search = search_chat_transcript_chunks(
-                uid,
-                query,
-                limit=limit,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                query_vector=query_vector,
-                index_available=index_available,
-                search_transcript_chunks=vector_db.search_transcript_chunks,
-            )
-            record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            vector_skipped = not index_available
+            # Vector and transcript failures must not discard keyword hits already in hand.
+            try:
+                query_vector = vector_db.embeddings.embed_query(query) if index_available else None
+                vector_ids = vector_db.query_vectors(
+                    query=query,
+                    uid=uid,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    k=limit,
+                    **({'query_vector': query_vector} if query_vector is not None else {}),
+                )
+                record_path('vector', len(vector_ids), not index_available)
+                active_path = 'transcript'
+                transcript_search = search_chat_transcript_chunks(
+                    uid,
+                    query,
+                    limit=limit,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    query_vector=query_vector,
+                    index_available=index_available,
+                    search_transcript_chunks=vector_db.search_transcript_chunks,
+                )
+                record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            except Exception as e:
+                if not keyword_ids and not vector_ids:
+                    raise
+                vector_skipped = vector_skipped or active_path == 'vector'
+                record_path(active_path, 0, degraded=True)
+                logger.warning("search_conversations_tool %s search failed (%s)", active_path, type(e).__name__)
             conversation_ids = merge_chat_conversation_ids(
                 keyword_ids, transcript_search.conversation_ids, vector_ids, limit
             )
@@ -995,5 +1008,5 @@ def search_conversations_tool(
 
     except Exception as e:
         record_path(active_path, 0, degraded=True)
-        logger.warning("search_conversations_tool vector search failed (%s)", type(e).__name__)
-        return with_keyword_note("Found vector search results but encountered an error processing them.")
+        logger.warning("search_conversations_tool %s lookup failed (%s)", active_path, type(e).__name__)
+        return with_keyword_note(lookup_failed('conversations'))

@@ -470,6 +470,20 @@ class AppLocalizationsTa extends AppLocalizations {
   String get autoSyncDescription => 'உங்கள் சாதனம் இணைக்கப்படும்போது ஆஃப்லைன் பதிவுகளைத் தானாகவே ஒத்திசைக்கவும்';
 
   @override
+  String get savedRecordingsToCustomStt => 'சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்.';
+
+  @override
   String get omiButtonActions => 'Omi பொத்தான் செயல்கள்';
 
   @override
@@ -15697,6 +15711,20 @@ class AppLocalizationsTa extends AppLocalizations {
   String get playPurchasePending => 'உங்கள் கட்டணம் நிலுவையில் உள்ளது. Google Play உறுதிசெய்ததும் Omi Pro தொடங்கும்.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'உங்கள் Omi Pro வேறொரு கணக்கில் உள்ளது. வாங்கப் பயன்படுத்திய கணக்கில் உள்நுழையவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'வாங்கியதைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயலவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.';
+
+  @override
+  String get playRestoreSwitch => 'கணக்கை மாற்று';
+
+  @override
+  String get playRestoreSupport => 'ஆதரவைத் தொடர்புகொள்';
+
+  @override
   String get playPurchaseOtherAccount => 'இந்த Google Play வாங்குதல் வேறொரு Omi கணக்கைச் சேர்ந்தது.';
 
   @override
@@ -17708,16 +17736,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'சேமித்த பதிவுகளை என் STT சேவையகத்திற்கு அனுப்பு';
+  String get playRestoreOtherSignInTitle => 'உங்கள் Omi Pro கிடைத்தது';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'தொலைபேசியிலிருந்து விலகி இருக்கும்போது செய்த பதிவுகள் தானாக ஒத்திசைந்து Omi-க்கு பதிலாக உங்கள் சொந்த எழுத்தாக்க சேவையகத்திற்குச் செல்லும். தானியங்கி ஒத்திசைவு தேவை.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'அவற்றின் எழுத்துப்படிகளையும் Omi-க்கு அனுப்பு';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'முடக்கம்: இந்தப் பதிவுகள் பற்றி எதுவும் Omi-ஐ அடையாது. இயக்கம்: எழுத்துப்படி (ஒலி அல்ல) உங்கள் Omi உரையாடல்களில் சேர்க்கப்படும்.';
+  String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
 }

@@ -95,3 +95,92 @@ def test_full_pass_keeps_flex(budgets, monkeypatch):
     with pass_budget.limit():
         memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
     assert budgets[0][0] > 54_000
+
+
+@pytest.mark.parametrize(('left', 'expected_ms'), [(41.9, None), (42.5, (38_500, 39_500)), (50, (46_000, 47_000))])
+def test_pass_window_is_42s_and_the_budget_never_outlives_the_pass(budgets, monkeypatch, left, expected_ms):
+    """memory-l1 needs a 24s Standard reserve + a 12s Flex attempt (+ transport): 42s of pass is enough."""
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    with pass_budget.limit():
+        monkeypatch.setattr(pass_budget, 'deadline', lambda: memory.monotonic() + left)
+        memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
+    ((l1, _),) = budgets
+    if expected_ms is None:
+        assert l1 == 0
+    else:
+        low, high = expected_ms
+        assert low < l1 <= high  # remaining pass - 3s, below the 57s worker cap
+
+
+def test_one_memory_scope_covers_l1_external_text_and_observation_intake(monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    with memory.flex_scope(datetime.now(timezone.utc)):
+        for feature in ('memory_l1', 'memories', 'memory_l2'):
+            assert background_flex.budget_ms(feature) > 54_000
+        assert background_flex.budget_ms('conv_structure') == 0
+        assert background_flex.budget_ms('conversation_v3_summary') == 0
+
+
+def test_a_later_call_below_its_standard_reserve_goes_out_without_a_budget(monkeypatch):
+    """An observation-intake call late in a shared scope keeps its own Standard timeout, not the scope's tail."""
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    now = datetime.now(timezone.utc)
+    with background_flex.background_flex(now, features=background_flex.MEMORY_FEATURES, max_seconds=19):
+        assert background_flex.budget_ms('memory_l1') == 0  # below its 24s reserve
+        assert background_flex.budget_ms('memories') == 0
+        assert background_flex.budget_ms('memory_l2') == 0
+    with background_flex.background_flex(now, features=background_flex.MEMORY_FEATURES, max_seconds=21):
+        assert background_flex.budget_ms('memory_l2') > 20_000
+
+
+def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypatch):
+    from utils.conversations import lazy_enrichment
+    from utils.conversations import process_conversation as processor
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    finished = datetime.now(timezone.utc)
+    row = {'status': 'completed', 'finished_at': finished}
+    seen = []
+    monkeypatch.setattr(lazy_enrichment, 'read_product_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda row: True)
+    monkeypatch.setattr(lazy_enrichment, 'is_silent_redrive', lambda row: False)
+    monkeypatch.setattr(lazy_enrichment.historical_tier, 'is_historical', lambda row: False)
+    monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(finished_at=finished))
+    monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda conversation: 'digest')
+    monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', lambda *a: None)
+    monkeypatch.setattr(
+        processor,
+        'apply_settled_enrichment',
+        lambda uid, conversation: seen.append({f: background_flex.budget_ms(f) for f in ('memory_l1', 'memories')}),
+    )
+    lazy_enrichment.enrich_settled('u', 'c', 'en')
+    ((budget,),) = [tuple(seen)]
+    assert budget['memory_l1'] > 54_000 and budget['memories'] > 54_000
+    assert background_flex.budget_ms('memory_l1') == 0
+
+
+def test_ai_profile_refresh_queued_from_a_memory_scope_gets_no_flex_budget(monkeypatch):
+    from utils import ai_profile_refresh
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    seen = []
+    monkeypatch.setattr(ai_profile_refresh, 'automatic_refresh_enabled', lambda: True)
+    monkeypatch.setattr(ai_profile_refresh, 'is_stale', lambda profile: True)
+    monkeypatch.setattr(
+        ai_profile_refresh, 'submit_with_context', lambda *a: seen.append(background_flex.budget_ms('memories'))
+    )
+    with memory.flex_scope(datetime.now(timezone.utc)):
+        assert ai_profile_refresh.schedule_refresh('u', None, known=True)
+        assert background_flex.budget_ms('memories') > 54_000
+    ai_profile_refresh._automatic_slots.release()
+    assert seen == [0]
+
+
+def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(monkeypatch):
+    from utils.llm import memories as memories_llm
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    assert memories_llm._flex_deadline() is None
+    with memory.flex_scope(datetime.now(timezone.utc)):
+        assert memories_llm._flex_deadline() == 60.0
+    assert memories_llm._flex_deadline() is None

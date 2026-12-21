@@ -1353,6 +1353,10 @@
     "offlineSync": "Sinchronizavimas neprisijungus",
     "autoSync": "Automatinis sinchronizavimas",
     "autoSyncDescription": "Automatiškai sinchronizuoti neprisijungus įrašytus įrašus, kai prijungiamas įrenginys",
+    "savedRecordingsToCustomStt": "Siųsti išsaugotus įrašus į mano STT serverį",
+    "savedRecordingsToCustomSttDescription": "Įrašai, padaryti toli nuo telefono, sinchronizuojami automatiškai ir siunčiami į jūsų transkripcijos serverį, o ne į Omi. Reikia automatinio sinchronizavimo.",
+    "savedRecordingsTranscriptsToOmi": "Taip pat siųsti jų transkripcijas į Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Išjungta: niekas apie šiuos įrašus nepasiekia Omi. Įjungta: transkripcija (ne garsas) pridedama prie jūsų Omi pokalbių.",
     "omiButtonActions": "Omi mygtuko veiksmai",
     "ok": "Gerai",
     "olderDeviceDetected": "Aptiktas senesnis įrenginys",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "Tvarkyti prenumeratą",
     "playBilledByGoogle": "Mokestis per Google Play",
     "playPurchasePending": "Mokėjimas laukia. Omi Pro prasidės, kai Google Play jį patvirtins.",
+    "playRestoreOtherSignIn": "„Omi Pro“ yra kitoje paskyroje. Prisijunkite prie paskyros, su kuria pirkote, arba kreipkitės į pagalbos tarnybą.",
+    "playRestoreUnavailable": "Nepavyko patvirtinti pirkimo. Bandykite dar kartą arba kreipkitės į pagalbos tarnybą.",
+    "playRestoreSwitch": "Keisti paskyrą",
+    "playRestoreSupport": "Susisiekti su pagalba",
     "playPurchaseOtherAccount": "Šis Google Play pirkinys priklauso kitai Omi paskyrai.",
     "playPurchaseNotConfirmed": "Pirkinio dar nepavyko patvirtinti. Bandysime dar kartą automatiškai.",
     "playRenewalTerms": "Automatiškai atnaujinama nurodyta kaina, kol atšauksite. Tvarkykite ar atšaukite bet kada Google Play.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.",
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
     "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
-    "savedRecordingsToCustomStt": "Siųsti išsaugotus įrašus į mano STT serverį",
-    "savedRecordingsToCustomSttDescription": "Įrašai, padaryti toli nuo telefono, sinchronizuojami automatiškai ir siunčiami į jūsų transkripcijos serverį, o ne į Omi. Reikia automatinio sinchronizavimo.",
-    "savedRecordingsTranscriptsToOmi": "Taip pat siųsti jų transkripcijas į Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Išjungta: niekas apie šiuos įrašus nepasiekia Omi. Įjungta: transkripcija (ne garsas) pridedama prie jūsų Omi pokalbių."
+    "playRestoreOtherSignInTitle": "Radome jūsų Omi Pro",
+    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas"
 }

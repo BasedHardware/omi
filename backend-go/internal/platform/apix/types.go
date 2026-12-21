@@ -11,6 +11,7 @@ package apix
 
 import (
 	"context"
+	"io"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
@@ -118,6 +119,9 @@ type Input struct {
 	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
 	// for an Authenticator, a fence or a BodyNone route.
 	Body []byte
+	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
+	Upload io.Reader
+	Length int64
 	// Method, URLPath, RemoteAddr and ClientIP describe the request for authenticators and
 	// fences only, so an authenticator can attribute what it accepts. URLPath never carries
 	// the query string. RemoteAddr is the socket peer; ClientIP is the address the rate
@@ -131,6 +135,8 @@ type Input struct {
 
 // Output is a handler's response.
 type Output struct {
+	// ForwardUpload is valid only before the first custody effect.
+	ForwardUpload bool
 	// Status is the HTTP status; zero means 200.
 	Status int
 	// Body is marshalled with encoding/json; nil means no body.

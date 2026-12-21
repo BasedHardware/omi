@@ -138,6 +138,10 @@
     "offlineSync": "Sinkronisasi luring",
     "autoSync": "Sinkronisasi otomatis",
     "autoSyncDescription": "Sinkronkan rekaman offline secara otomatis saat perangkat Anda terhubung",
+    "savedRecordingsToCustomStt": "Kirim rekaman tersimpan ke server STT saya",
+    "savedRecordingsToCustomSttDescription": "Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.",
+    "savedRecordingsTranscriptsToOmi": "Kirim juga transkripnya ke Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda.",
     "omiButtonActions": "Tindakan Tombol Omi",
     "deviceSettings": "Pengaturan Perangkat",
     "integrations": "Integrasi",
@@ -4742,6 +4746,10 @@
     "playManageSubscription": "Kelola langganan",
     "playBilledByGoogle": "Ditagih oleh Google Play",
     "playPurchasePending": "Pembayaran tertunda. Omi Pro dimulai setelah Google Play mengonfirmasinya.",
+    "playRestoreOtherSignIn": "Omi Pro Anda ada di akun lain. Masuk dengan akun yang digunakan untuk membeli atau hubungi dukungan.",
+    "playRestoreUnavailable": "Pembelian Anda tidak dapat diverifikasi. Coba lagi atau hubungi dukungan.",
+    "playRestoreSwitch": "Ganti akun",
+    "playRestoreSupport": "Hubungi Dukungan",
     "playPurchaseOtherAccount": "Pembelian Google Play ini milik akun Omi lain.",
     "playPurchaseNotConfirmed": "Kami belum bisa mengonfirmasi pembelian. Kami akan mencoba lagi otomatis.",
     "playRenewalTerms": "Diperpanjang otomatis dengan harga yang ditampilkan sampai Anda membatalkan. Kelola atau batalkan kapan saja di Google Play.",
@@ -5275,8 +5283,6 @@
     "shopifyClaimInvalid": "Tautan ini tidak valid. Periksa tautan asli di email pesanan Anda.",
     "shopifyClaimFailed": "Gagal mengklaim Omi Pro. Silakan coba lagi.",
     "shopifyClaimSuccess": "Omi Pro aktif hingga {date}.",
-    "savedRecordingsToCustomStt": "Kirim rekaman tersimpan ke server STT saya",
-    "savedRecordingsToCustomSttDescription": "Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.",
-    "savedRecordingsTranscriptsToOmi": "Kirim juga transkripnya ke Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda."
+    "playRestoreOtherSignInTitle": "Kami menemukan Omi Pro Anda",
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
 }

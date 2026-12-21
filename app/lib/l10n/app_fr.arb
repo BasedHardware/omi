@@ -138,6 +138,10 @@
     "offlineSync": "Synchronisation hors ligne",
     "autoSync": "Synchronisation automatique",
     "autoSyncDescription": "Synchroniser automatiquement les enregistrements hors ligne lorsque votre appareil se connecte",
+    "savedRecordingsToCustomStt": "Envoyer les enregistrements sauvegardés à mon serveur STT",
+    "savedRecordingsToCustomSttDescription": "Les enregistrements faits loin du téléphone se synchronisent automatiquement et vont à votre propre serveur de transcription au lieu d'Omi. Nécessite la synchronisation automatique.",
+    "savedRecordingsTranscriptsToOmi": "Envoyer aussi leurs transcriptions à Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Désactivé : rien de ces enregistrements n'arrive chez Omi. Activé : la transcription (pas l'audio) est ajoutée à vos conversations Omi.",
     "omiButtonActions": "Actions du bouton Omi",
     "deviceSettings": "Paramètres de l'appareil",
     "integrations": "Intégrations",
@@ -4742,6 +4746,10 @@
     "playManageSubscription": "Gérer l'abonnement",
     "playBilledByGoogle": "Facturé par Google Play",
     "playPurchasePending": "Votre paiement est en attente. Omi Pro démarre dès que Google Play le confirme.",
+    "playRestoreOtherSignIn": "Votre Omi Pro est lié à un autre compte. Connectez-vous avec le compte utilisé pour l’achat ou contactez l’assistance.",
+    "playRestoreUnavailable": "Impossible de vérifier votre achat. Réessayez ou contactez l’assistance.",
+    "playRestoreSwitch": "Changer de compte",
+    "playRestoreSupport": "Contacter l'assistance",
     "playPurchaseOtherAccount": "Cet achat Google Play appartient à un autre compte Omi.",
     "playPurchaseNotConfirmed": "Nous n'avons pas encore pu confirmer votre achat. Nous réessaierons automatiquement.",
     "playRenewalTerms": "Se renouvelle automatiquement au prix indiqué jusqu'à résiliation. Gérez ou résiliez à tout moment dans Google Play.",
@@ -5275,8 +5283,6 @@
     "shopifyClaimInvalid": "Ce lien n'est pas valide. Consultez l'e-mail de votre commande pour trouver le lien d'origine.",
     "shopifyClaimFailed": "Impossible d'activer Omi Pro. Veuillez réessayer.",
     "shopifyClaimSuccess": "Omi Pro est actif jusqu'au {date}.",
-    "savedRecordingsToCustomStt": "Envoyer les enregistrements sauvegardés à mon serveur STT",
-    "savedRecordingsToCustomSttDescription": "Les enregistrements faits loin du téléphone se synchronisent automatiquement et vont à votre propre serveur de transcription au lieu d'Omi. Nécessite la synchronisation automatique.",
-    "savedRecordingsTranscriptsToOmi": "Envoyer aussi leurs transcriptions à Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Désactivé : rien de ces enregistrements n'arrive chez Omi. Activé : la transcription (pas l'audio) est ajoutée à vos conversations Omi."
+    "playRestoreOtherSignInTitle": "Nous avons trouvé votre Omi Pro",
+    "playRestoreUnavailableTitle": "La restauration n'a pas abouti"
 }

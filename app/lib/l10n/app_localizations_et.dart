@@ -468,6 +468,20 @@ class AppLocalizationsEt extends AppLocalizations {
   String get autoSyncDescription => 'Sünkrooni võrguühenduseta salvestised automaatselt, kui seade ühendatakse';
 
   @override
+  String get savedRecordingsToCustomStt => 'Saada salvestatud salvestised minu STT-serverisse';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Saada nende transkriptsioonid ka Omile';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse.';
+
+  @override
   String get omiButtonActions => 'Omi nupu toimingud';
 
   @override
@@ -15586,6 +15600,19 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playPurchasePending => 'Makse ootel. Omi Pro algab, kui Google Play selle kinnitab.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Sinu Omi Pro on teisel kontol. Logi sisse ostuks kasutatud kontoga või võta ühendust klienditoega.';
+
+  @override
+  String get playRestoreUnavailable => 'Ostu ei saanud kinnitada. Proovi uuesti või võta ühendust klienditoega.';
+
+  @override
+  String get playRestoreSwitch => 'Vaheta kontot';
+
+  @override
+  String get playRestoreSupport => 'Võta toega ühendust';
+
+  @override
   String get playPurchaseOtherAccount => 'See Google Play ost kuulub teisele Omi kontole.';
 
   @override
@@ -17558,16 +17585,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Saada salvestatud salvestised minu STT-serverisse';
+  String get playRestoreOtherSignInTitle => 'Leidsime teie Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Saada nende transkriptsioonid ka Omile';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse.';
+  String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
 }

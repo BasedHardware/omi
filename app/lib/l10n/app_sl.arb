@@ -551,6 +551,10 @@
     "offlineSync": "Sinhroniziranje brez povezave",
     "autoSync": "Samodejna sinhronizacija",
     "autoSyncDescription": "Samodejno sinhroniziraj posnetke brez povezave, ko se naprava poveže",
+    "savedRecordingsToCustomStt": "Pošlji shranjene posnetke na moj strežnik STT",
+    "savedRecordingsToCustomSttDescription": "Posnetki, narejeni stran od telefona, se samodejno sinhronizirajo in gredo na vaš lastni strežnik za transkripcijo namesto v Omi. Zahteva samodejno sinhronizacijo.",
+    "savedRecordingsTranscriptsToOmi": "Pošlji tudi njihove prepise v Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Izklopljeno: nič o teh posnetkih ne pride do Omija. Vklopljeno: prepis (ne zvok) se doda vašim pogovorom v Omiju.",
     "omiButtonActions": "Dejanja gumba Omi",
     "@offlineSync": {
         "description": "Page title for offline sync"
@@ -12181,6 +12185,10 @@
     "playManageSubscription": "Upravljaj naročnino",
     "playBilledByGoogle": "Obračunano prek Google Play",
     "playPurchasePending": "Plačilo je v teku. Omi Pro se začne, ko ga Google Play potrdi.",
+    "playRestoreOtherSignIn": "Vaš Omi Pro je v drugem računu. Prijavite se z računom, uporabljenim za nakup, ali se obrnite na podporo.",
+    "playRestoreUnavailable": "Nakupa ni bilo mogoče preveriti. Poskusite znova ali se obrnite na podporo.",
+    "playRestoreSwitch": "Zamenjaj račun",
+    "playRestoreSupport": "Obrni se na podporo",
     "playPurchaseOtherAccount": "Ta nakup v Google Play pripada drugemu računu Omi.",
     "playPurchaseNotConfirmed": "Nakupa še nismo mogli potrditi. Samodejno bomo poskusili znova.",
     "playRenewalTerms": "Samodejno se podaljšuje po prikazani ceni, dokler ne prekličete. Upravljajte ali prekličite kadar koli v Google Play.",
@@ -12714,8 +12722,6 @@
     "shopifyClaimInvalid": "Ta povezava ni veljavna. Izvirno povezavo poiščite v e-pošti z naročilom.",
     "shopifyClaimFailed": "Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.",
     "shopifyClaimSuccess": "Omi Pro je aktiven do {date}.",
-    "savedRecordingsToCustomStt": "Pošlji shranjene posnetke na moj strežnik STT",
-    "savedRecordingsToCustomSttDescription": "Posnetki, narejeni stran od telefona, se samodejno sinhronizirajo in gredo na vaš lastni strežnik za transkripcijo namesto v Omi. Zahteva samodejno sinhronizacijo.",
-    "savedRecordingsTranscriptsToOmi": "Pošlji tudi njihove prepise v Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Izklopljeno: nič o teh posnetkih ne pride do Omija. Vklopljeno: prepis (ne zvok) se doda vašim pogovorom v Omiju."
+    "playRestoreOtherSignInTitle": "Našli smo vaš Omi Pro",
+    "playRestoreUnavailableTitle": "Obnovitev ni bila dokončana"
 }

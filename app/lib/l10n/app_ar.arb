@@ -138,6 +138,10 @@
     "offlineSync": "المزامنة دون اتصال",
     "autoSync": "المزامنة التلقائية",
     "autoSyncDescription": "مزامنة التسجيلات دون اتصال تلقائيًا عند توصيل جهازك",
+    "savedRecordingsToCustomStt": "إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي",
+    "savedRecordingsToCustomSttDescription": "تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.",
+    "savedRecordingsTranscriptsToOmi": "إرسال نصوصها إلى Omi أيضًا",
+    "savedRecordingsTranscriptsToOmiDescription": "إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi.",
     "omiButtonActions": "إجراءات زر Omi",
     "deviceSettings": "إعدادات الجهاز",
     "integrations": "التكاملات",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "إدارة الاشتراك",
     "playBilledByGoogle": "تتم الفوترة عبر Google Play",
     "playPurchasePending": "دفعتك قيد الانتظار. يبدأ Omi Pro عند تأكيد Google Play لها.",
+    "playRestoreOtherSignIn": "اشتراك Omi Pro مرتبط بحساب آخر. سجّل الدخول بالحساب الذي اشتريت به الاشتراك أو تواصل مع الدعم.",
+    "playRestoreUnavailable": "تعذّر التحقق من عملية الشراء. حاول مجددًا أو تواصل مع الدعم.",
+    "playRestoreSwitch": "تبديل الحساب",
+    "playRestoreSupport": "التواصل مع الدعم",
     "playPurchaseOtherAccount": "هذا الشراء من Google Play يخص حساب Omi آخر.",
     "playPurchaseNotConfirmed": "تعذّر تأكيد الشراء الآن. سنحاول مرة أخرى تلقائيًا.",
     "playRenewalTerms": "يتجدد تلقائيًا بالسعر المعروض حتى تلغيه. يمكنك الإدارة أو الإلغاء في أي وقت من Google Play.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
     "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
-    "savedRecordingsToCustomStt": "إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي",
-    "savedRecordingsToCustomSttDescription": "تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.",
-    "savedRecordingsTranscriptsToOmi": "إرسال نصوصها إلى Omi أيضًا",
-    "savedRecordingsTranscriptsToOmiDescription": "إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi."
+    "playRestoreOtherSignInTitle": "لقد وجدنا Omi Pro الخاص بك",
+    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة"
 }

@@ -461,6 +461,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get autoSyncDescription => '设备连接时自动同步离线录音';
 
   @override
+  String get savedRecordingsToCustomStt => '将保存的录音发送到我的 STT 服务器';
+
+  @override
+  String get savedRecordingsToCustomSttDescription => '离开手机时录制的内容会自动同步，并发送到你自己的转录服务器，而不是 Omi。需要开启自动同步。';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => '同时将其转录发送到 Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription => '关闭：这些录音的任何内容都不会发送到 Omi。开启：转录（不含音频）会添加到你的 Omi 对话中。';
+
+  @override
   String get omiButtonActions => 'Omi 按钮操作';
 
   @override
@@ -15342,6 +15354,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playPurchasePending => '付款待处理。Google Play 确认后 Omi Pro 即会开始。';
 
   @override
+  String get playRestoreOtherSignIn => '你的 Omi Pro 绑定在另一个账号上。请使用购买时的账号登录，或联系客服。';
+
+  @override
+  String get playRestoreUnavailable => '无法验证你的购买。请重试或联系客服。';
+
+  @override
+  String get playRestoreSwitch => '切换账号';
+
+  @override
+  String get playRestoreSupport => '联系支持';
+
+  @override
   String get playPurchaseOtherAccount => '此 Google Play 购买属于另一个 Omi 账户。';
 
   @override
@@ -17267,14 +17291,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => '将保存的录音发送到我的 STT 服务器';
+  String get playRestoreOtherSignInTitle => '我们找到了您的 Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription => '离开手机时录制的内容会自动同步，并发送到你自己的转录服务器，而不是 Omi。需要开启自动同步。';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => '同时将其转录发送到 Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription => '关闭：这些录音的任何内容都不会发送到 Omi。开启：转录（不含音频）会添加到你的 Omi 对话中。';
+  String get playRestoreUnavailableTitle => '恢复未完成';
 }

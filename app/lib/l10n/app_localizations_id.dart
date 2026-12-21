@@ -468,6 +468,20 @@ class AppLocalizationsId extends AppLocalizations {
   String get autoSyncDescription => 'Sinkronkan rekaman offline secara otomatis saat perangkat Anda terhubung';
 
   @override
+  String get savedRecordingsToCustomStt => 'Kirim rekaman tersimpan ke server STT saya';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Kirim juga transkripnya ke Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda.';
+
+  @override
   String get omiButtonActions => 'Tindakan Tombol Omi';
 
   @override
@@ -15605,6 +15619,19 @@ class AppLocalizationsId extends AppLocalizations {
   String get playPurchasePending => 'Pembayaran tertunda. Omi Pro dimulai setelah Google Play mengonfirmasinya.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro Anda ada di akun lain. Masuk dengan akun yang digunakan untuk membeli atau hubungi dukungan.';
+
+  @override
+  String get playRestoreUnavailable => 'Pembelian Anda tidak dapat diverifikasi. Coba lagi atau hubungi dukungan.';
+
+  @override
+  String get playRestoreSwitch => 'Ganti akun';
+
+  @override
+  String get playRestoreSupport => 'Hubungi Dukungan';
+
+  @override
   String get playPurchaseOtherAccount => 'Pembelian Google Play ini milik akun Omi lain.';
 
   @override
@@ -17584,16 +17611,8 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Kirim rekaman tersimpan ke server STT saya';
+  String get playRestoreOtherSignInTitle => 'Kami menemukan Omi Pro Anda';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Rekaman yang dibuat jauh dari ponsel disinkronkan otomatis dan dikirim ke server transkripsi milik Anda, bukan ke Omi. Memerlukan sinkronisasi otomatis.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Kirim juga transkripnya ke Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Mati: tidak ada apa pun dari rekaman ini yang sampai ke Omi. Nyala: transkrip (bukan audio) ditambahkan ke percakapan Omi Anda.';
+  String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 }

@@ -477,6 +477,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
             },
         )
 
@@ -585,6 +586,75 @@ class SelectionTests(unittest.TestCase):
 
                 self.assertEqual(sorted(live_diff), ["pr_file.txt"])
                 self.assertEqual(sorted(stale_diff), ["pr_file.txt", "unrelated_file.txt"])
+
+    def test_hygiene_remerges_a_stale_pr_merge_ref_onto_current_main(self) -> None:
+        """#29304: GitHub tested the PR on a merge ref built on an hours-old main.
+
+        Main had since gained #29301's stricter flag rule, so Hygiene passed and
+        only the merge queue failed. Run the workflow's own re-merge step against
+        a fixture: it must test the PR head on current main, keep a fresh merge
+        ref, and fall back to the stale ref with a warning on a conflict.
+        """
+        workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
+        hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
+        step = hygiene_job.split("      - name: Re-merge a stale PR merge ref onto current main\n", 1)[1]
+        self.assertLess(hygiene_job.index("Re-merge a stale PR"), hygiene_job.index("Run shared PR contract preflight"))
+        script = "\n".join(
+            line[10:] for line in step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0].splitlines()
+        )
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", BASE_REF="origin/main")
+
+        def git(cwd: Path, *args: str) -> str:
+            return subprocess.run(
+                ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                 "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                cwd=cwd, env=env, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+        def commit(cwd: Path, path: str, content: str) -> str:
+            (cwd / path).write_text(content, encoding="utf-8")
+            git(cwd, "add", path)
+            git(cwd, "commit", "-q", "-m", path)
+            return git(cwd, "rev-parse", "HEAD")
+
+        def fixture(root: Path, main_path: str) -> tuple[str, str]:
+            git(root, "init", "-q", "-b", "main")
+            commit(root, "flags.yaml", "base")
+            git(root, "checkout", "-q", "-b", "pr")
+            pr_head = commit(root, "flags.yaml", "pr row")
+            git(root, "checkout", "-q", "--detach", "main")
+            git(root, "merge", "-q", "--no-ff", "--no-edit", pr_head)
+            stale = git(root, "rev-parse", "HEAD")
+            git(root, "checkout", "-q", "main")
+            git(root, "update-ref", "refs/remotes/origin/main", commit(root, main_path, "main moved"))
+            git(root, "checkout", "-q", "--detach", stale)
+            return pr_head, stale
+
+        def remerge(root: Path, pr_head: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script], cwd=root, env={**env, "PR_HEAD": pr_head},
+                check=True, capture_output=True, text=True,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pr_head, stale = fixture(root, "check_rule.py")
+            self.assertIn("checks run on a fresh merge", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD^1"), git(root, "rev-parse", "origin/main"))
+            self.assertEqual(git(root, "rev-parse", "HEAD^2"), pr_head)
+            self.assertEqual((root / "check_rule.py").read_text(encoding="utf-8"), "main moved")
+            self.assertEqual((root / "flags.yaml").read_text(encoding="utf-8"), "pr row")
+            fresh = git(root, "rev-parse", "HEAD")
+            self.assertIn("already contains origin/main", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), fresh)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pr_head, stale = fixture(root, "flags.yaml")
+            self.assertIn("conflicts with origin/main", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), stale)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
 
     def test_changed_files_agrees_on_branch_head_and_both_merge_parent_orders(self) -> None:
         """make preflight / product-invariants consume this list.
@@ -705,6 +775,9 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
+                "pr-head-repo",
+                "pr-file-overlap-guard",
                 "desktop-changelog-data",
                 "mobile-changelog-data",
                 "deferred-work-markers",

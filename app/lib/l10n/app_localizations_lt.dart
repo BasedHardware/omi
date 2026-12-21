@@ -469,6 +469,20 @@ class AppLocalizationsLt extends AppLocalizations {
       'Automatiškai sinchronizuoti neprisijungus įrašytus įrašus, kai prijungiamas įrenginys';
 
   @override
+  String get savedRecordingsToCustomStt => 'Siųsti išsaugotus įrašus į mano STT serverį';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Įrašai, padaryti toli nuo telefono, sinchronizuojami automatiškai ir siunčiami į jūsų transkripcijos serverį, o ne į Omi. Reikia automatinio sinchronizavimo.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Taip pat siųsti jų transkripcijas į Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Išjungta: niekas apie šiuos įrašus nepasiekia Omi. Įjungta: transkripcija (ne garsas) pridedama prie jūsų Omi pokalbių.';
+
+  @override
   String get omiButtonActions => 'Omi mygtuko veiksmai';
 
   @override
@@ -15612,6 +15626,20 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playPurchasePending => 'Mokėjimas laukia. Omi Pro prasidės, kai Google Play jį patvirtins.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      '„Omi Pro“ yra kitoje paskyroje. Prisijunkite prie paskyros, su kuria pirkote, arba kreipkitės į pagalbos tarnybą.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Nepavyko patvirtinti pirkimo. Bandykite dar kartą arba kreipkitės į pagalbos tarnybą.';
+
+  @override
+  String get playRestoreSwitch => 'Keisti paskyrą';
+
+  @override
+  String get playRestoreSupport => 'Susisiekti su pagalba';
+
+  @override
   String get playPurchaseOtherAccount => 'Šis Google Play pirkinys priklauso kitai Omi paskyrai.';
 
   @override
@@ -17587,16 +17615,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Siųsti išsaugotus įrašus į mano STT serverį';
+  String get playRestoreOtherSignInTitle => 'Radome jūsų Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Įrašai, padaryti toli nuo telefono, sinchronizuojami automatiškai ir siunčiami į jūsų transkripcijos serverį, o ne į Omi. Reikia automatinio sinchronizavimo.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Taip pat siųsti jų transkripcijas į Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Išjungta: niekas apie šiuos įrašus nepasiekia Omi. Įjungta: transkripcija (ne garsas) pridedama prie jūsų Omi pokalbių.';
+  String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
 }

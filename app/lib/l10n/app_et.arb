@@ -138,6 +138,10 @@
     "offlineSync": "Võrguühenduseta sünkroonimine",
     "autoSync": "Automaatne sünkroonimine",
     "autoSyncDescription": "Sünkrooni võrguühenduseta salvestised automaatselt, kui seade ühendatakse",
+    "savedRecordingsToCustomStt": "Saada salvestatud salvestised minu STT-serverisse",
+    "savedRecordingsToCustomSttDescription": "Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.",
+    "savedRecordingsTranscriptsToOmi": "Saada nende transkriptsioonid ka Omile",
+    "savedRecordingsTranscriptsToOmiDescription": "Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse.",
     "omiButtonActions": "Omi nupu toimingud",
     "deviceSettings": "Seadme seaded",
     "integrations": "Integratsioonid",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "Halda tellimust",
     "playBilledByGoogle": "Arveldus Google Play kaudu",
     "playPurchasePending": "Makse ootel. Omi Pro algab, kui Google Play selle kinnitab.",
+    "playRestoreOtherSignIn": "Sinu Omi Pro on teisel kontol. Logi sisse ostuks kasutatud kontoga või võta ühendust klienditoega.",
+    "playRestoreUnavailable": "Ostu ei saanud kinnitada. Proovi uuesti või võta ühendust klienditoega.",
+    "playRestoreSwitch": "Vaheta kontot",
+    "playRestoreSupport": "Võta toega ühendust",
     "playPurchaseOtherAccount": "See Google Play ost kuulub teisele Omi kontole.",
     "playPurchaseNotConfirmed": "Ostu ei õnnestunud veel kinnitada. Proovime automaatselt uuesti.",
     "playRenewalTerms": "Uueneb automaatselt näidatud hinnaga, kuni tühistad. Halda või tühista igal ajal Google Plays.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "See link ei ole kehtiv. Vaadake oma tellimuse e-kirjast algset linki.",
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
     "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
-    "savedRecordingsToCustomStt": "Saada salvestatud salvestised minu STT-serverisse",
-    "savedRecordingsToCustomSttDescription": "Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.",
-    "savedRecordingsTranscriptsToOmi": "Saada nende transkriptsioonid ka Omile",
-    "savedRecordingsTranscriptsToOmiDescription": "Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse."
+    "playRestoreOtherSignInTitle": "Leidsime teie Omi Pro",
+    "playRestoreUnavailableTitle": "Taastamine ei lõppenud"
 }

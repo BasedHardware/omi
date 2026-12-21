@@ -2,6 +2,7 @@
 // journal and WAL index retain custody of the files across a restart.
 import 'dart:async';
 
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/wal.dart';
 
 enum MobileBatchHoldState {
@@ -186,7 +187,15 @@ class MobileBatchUploadHold {
       if (entry.published) groups.putIfAbsent((entry.wal.recordingSessionId!, entry.arm), () => []).add(entry);
     }
     final shorten = silenceEnabled?.call() == true;
+    // In the background wake at an actual release or flag refresh deadline.
+    // More seals and silence changes call tick themselves.
+    final refreshFlags = _refreshFlags;
+    final last = _lastFlagRefresh;
+    final due = last == null ? Duration.zero : _flagRefreshInterval - now.difference(last);
     var nextTick = _flagTick;
+    if (!_foreground && LockedParkV2.enabled) {
+      nextTick = refreshFlags == null ? state.limit : (due > Duration.zero ? due : _flagRefreshInterval);
+    }
     for (final group in groups.values) {
       var remaining = state.limit;
       var audioMicros = 0;
@@ -210,9 +219,7 @@ class MobileBatchUploadHold {
     }
     if (_pending.isEmpty) return;
     _timer = Timer(nextTick, tick);
-    final refreshFlags = _refreshFlags;
-    final last = _lastFlagRefresh;
-    if (refreshFlags != null && (last == null || now.difference(last) >= _flagRefreshInterval)) {
+    if (refreshFlags != null && due <= Duration.zero) {
       _lastFlagRefresh = now;
       unawaited(refreshFlags().then((_) => tick()));
     }

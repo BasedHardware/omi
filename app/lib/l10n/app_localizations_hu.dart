@@ -470,6 +470,20 @@ class AppLocalizationsHu extends AppLocalizations {
   String get autoSyncDescription => 'Offline felvételek automatikus szinkronizálása az eszköz csatlakozásakor';
 
   @override
+  String get savedRecordingsToCustomStt => 'Mentett felvételek küldése a saját STT-szerveremre';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'A telefontól távol készült felvételek automatikusan szinkronizálódnak, és az Omi helyett a saját átírószerveredre kerülnek. Automatikus szinkronizálás szükséges.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Az átiratokat az Omi-nak is küldje el';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Ki: ezekről a felvételekről semmi sem jut el az Omi-hoz. Be: az átirat (nem a hang) bekerül az Omi-beszélgetéseid közé.';
+
+  @override
   String get omiButtonActions => 'Omi gombműveletek';
 
   @override
@@ -15647,6 +15661,20 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playPurchasePending => 'A fizetés függőben van. Az Omi Pro akkor indul, amikor a Google Play megerősíti.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Az Omi Pro egy másik fiókhoz tartozik. Jelentkezz be a vásárláshoz használt fiókkal, vagy keresd az ügyfélszolgálatot.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Nem sikerült ellenőrizni a vásárlást. Próbáld újra, vagy keresd az ügyfélszolgálatot.';
+
+  @override
+  String get playRestoreSwitch => 'Fiókváltás';
+
+  @override
+  String get playRestoreSupport => 'Kapcsolatfelvétel az ügyfélszolgálattal';
+
+  @override
   String get playPurchaseOtherAccount => 'Ez a Google Play-vásárlás egy másik Omi-fiókhoz tartozik.';
 
   @override
@@ -17624,16 +17652,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Mentett felvételek küldése a saját STT-szerveremre';
+  String get playRestoreOtherSignInTitle => 'Megtaláltuk az Omi Pro-odat';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'A telefontól távol készült felvételek automatikusan szinkronizálódnak, és az Omi helyett a saját átírószerveredre kerülnek. Automatikus szinkronizálás szükséges.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Az átiratokat az Omi-nak is küldje el';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Ki: ezekről a felvételekről semmi sem jut el az Omi-hoz. Be: az átirat (nem a hang) bekerül az Omi-beszélgetéseid közé.';
+  String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
 }

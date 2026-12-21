@@ -20,13 +20,8 @@
           }
         ]
       },
-      "shares": {
-        "as_of": "2026-11-01",
-        "company_overhead": 0.4,
-        "engineering_tooling": 0.2,
-        "product_runtime": 0.25,
-        "unknown": 0.15
-      }
+      "product_runtime_vendors": ["sample_saas_a", "sample_saas_b"],
+      "engineering_tooling_vendors": ["sample_saas_c"]
     },
     "stripe_fees": {
       "mode": "subscription_measured"

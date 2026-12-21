@@ -138,6 +138,10 @@
     "offlineSync": "Bezsaistes sinhronizācija",
     "autoSync": "Automātiska sinhronizācija",
     "autoSyncDescription": "Automātiski sinhronizēt bezsaistes ierakstus, kad ierīce tiek savienota",
+    "savedRecordingsToCustomStt": "Sūtīt saglabātos ierakstus uz manu STT serveri",
+    "savedRecordingsToCustomSttDescription": "Ieraksti, kas veikti prom no tālruņa, tiek sinhronizēti automātiski un nonāk jūsu transkripcijas serverī, nevis Omi. Nepieciešama automātiska sinhronizācija.",
+    "savedRecordingsTranscriptsToOmi": "Sūtīt arī to transkripcijas uz Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Izslēgts: nekas par šiem ierakstiem nenonāk Omi. Ieslēgts: transkripcija (ne audio) tiek pievienota jūsu Omi sarunām.",
     "omiButtonActions": "Omi pogas darbības",
     "deviceSettings": "Ierīces iestatījumi",
     "integrations": "Integrācijas",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "Pārvaldīt abonementu",
     "playBilledByGoogle": "Norēķini caur Google Play",
     "playPurchasePending": "Maksājums gaida. Omi Pro sāksies, tiklīdz Google Play to apstiprinās.",
+    "playRestoreOtherSignIn": "Jūsu Omi Pro ir citā kontā. Pierakstieties ar pirkumam izmantoto kontu vai sazinieties ar atbalsta dienestu.",
+    "playRestoreUnavailable": "Neizdevās pārbaudīt pirkumu. Mēģiniet vēlreiz vai sazinieties ar atbalsta dienestu.",
+    "playRestoreSwitch": "Mainīt kontu",
+    "playRestoreSupport": "Sazināties ar atbalstu",
     "playPurchaseOtherAccount": "Šis Google Play pirkums pieder citam Omi kontam.",
     "playPurchaseNotConfirmed": "Pirkumu vēl neizdevās apstiprināt. Mēģināsim vēlreiz automātiski.",
     "playRenewalTerms": "Automātiski atjaunojas par norādīto cenu, līdz atcelsiet. Pārvaldiet vai atceliet jebkurā laikā Google Play.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
     "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
-    "savedRecordingsToCustomStt": "Sūtīt saglabātos ierakstus uz manu STT serveri",
-    "savedRecordingsToCustomSttDescription": "Ieraksti, kas veikti prom no tālruņa, tiek sinhronizēti automātiski un nonāk jūsu transkripcijas serverī, nevis Omi. Nepieciešama automātiska sinhronizācija.",
-    "savedRecordingsTranscriptsToOmi": "Sūtīt arī to transkripcijas uz Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Izslēgts: nekas par šiem ierakstiem nenonāk Omi. Ieslēgts: transkripcija (ne audio) tiek pievienota jūsu Omi sarunām."
+    "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
 }

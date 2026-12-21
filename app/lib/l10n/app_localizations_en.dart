@@ -467,6 +467,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get autoSyncDescription => 'Automatically sync offline recordings when your device connects';
 
   @override
+  String get savedRecordingsToCustomStt => 'Send saved recordings to my STT server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Recordings made away from the phone sync automatically and go to your own transcription server instead of Omi. Needs Auto-Sync.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Also send their transcripts to Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Off: nothing about these recordings reaches Omi. On: the transcript (not the audio) is added to your Omi conversations.';
+
+  @override
   String get omiButtonActions => 'Omi Button Actions';
 
   @override
@@ -15576,6 +15590,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playPurchasePending => 'Your payment is pending. Omi Pro starts as soon as Google Play confirms it.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.';
+
+  @override
+  String get playRestoreUnavailable => 'We couldn’t verify your purchase. Try again or contact support.';
+
+  @override
+  String get playRestoreSwitch => 'Switch Account';
+
+  @override
+  String get playRestoreSupport => 'Contact Support';
+
+  @override
   String get playPurchaseOtherAccount => 'This Google Play purchase belongs to another Omi account.';
 
   @override
@@ -17535,16 +17562,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Send saved recordings to my STT server';
+  String get playRestoreOtherSignInTitle => 'We found your Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Recordings made away from the phone sync automatically and go to your own transcription server instead of Omi. Needs Auto-Sync.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Also send their transcripts to Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Off: nothing about these recordings reaches Omi. On: the transcript (not the audio) is added to your Omi conversations.';
+  String get playRestoreUnavailableTitle => 'Restore didn’t finish';
 }

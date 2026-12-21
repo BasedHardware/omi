@@ -468,6 +468,20 @@ class AppLocalizationsPt extends AppLocalizations {
       'Sincronizar automaticamente as gravações offline quando o seu dispositivo se conectar';
 
   @override
+  String get savedRecordingsToCustomStt => 'Enviar gravações guardadas para o meu servidor STT';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'As gravações feitas longe do telemóvel sincronizam automaticamente e vão para o seu próprio servidor de transcrição em vez da Omi. Requer sincronização automática.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Enviar também as transcrições para a Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Desligado: nada destas gravações chega à Omi. Ligado: a transcrição (não o áudio) é adicionada às suas conversas na Omi.';
+
+  @override
   String get omiButtonActions => 'Ações do botão Omi';
 
   @override
@@ -15618,6 +15632,19 @@ class AppLocalizationsPt extends AppLocalizations {
   String get playPurchasePending => 'O pagamento está pendente. O Omi Pro começa assim que o Google Play o confirmar.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Seu Omi Pro está em outra conta. Entre com a conta usada na compra ou fale com o suporte.';
+
+  @override
+  String get playRestoreUnavailable => 'Não foi possível verificar sua compra. Tente novamente ou fale com o suporte.';
+
+  @override
+  String get playRestoreSwitch => 'Trocar de conta';
+
+  @override
+  String get playRestoreSupport => 'Falar com o suporte';
+
+  @override
   String get playPurchaseOtherAccount => 'Esta compra do Google Play pertence a outra conta Omi.';
 
   @override
@@ -17602,16 +17629,8 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Enviar gravações guardadas para o meu servidor STT';
+  String get playRestoreOtherSignInTitle => 'Encontramos seu Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'As gravações feitas longe do telemóvel sincronizam automaticamente e vão para o seu próprio servidor de transcrição em vez da Omi. Requer sincronização automática.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Enviar também as transcrições para a Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Desligado: nada destas gravações chega à Omi. Ligado: a transcrição (não o áudio) é adicionada às suas conversas na Omi.';
+  String get playRestoreUnavailableTitle => 'A restauração não foi concluída';
 }

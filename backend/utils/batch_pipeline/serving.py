@@ -25,10 +25,12 @@ from config.batch_pipeline import (
     RECOVERY_WINDOW_DISPATCH_WORKERS,
     projection_hold_recovery_enabled,
     projection_outbox_enabled,
+    python_intake_refused,
     serving_metrics_min_refresh_seconds,
     serving_projection_sweep_enabled,
     serving_tick_seconds,
     scan_parking_enabled,
+    sweep_leader_only_enabled,
 )
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
@@ -51,12 +53,13 @@ from utils.batch_pipeline.leader import (
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
+    SERVING_SWEEP,
     LeaderLease,
 )
 from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeldDeadLetter
 from utils.batch_pipeline.ready_discovery import ReadyDiscovery
 from utils.batch_pipeline.merge import OrderedMerge
-from utils.batch_pipeline.metrics import QueueMetrics
+from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES, QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler, idle_deep_enabled
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
@@ -104,6 +107,7 @@ class Serving:
         legacy_metrics_leader=None,
         outbox=None,
         cleanup_leader=None,
+        sweep_leader=None,
     ):
         self.store = store
         self.metrics = metrics
@@ -123,6 +127,8 @@ class Serving:
         self.legacy_metrics_leader = legacy_metrics_leader
         # Strict lease for artifact cleanup (SCA-8001): its pace is fleet-wide, so exactly one deleter.
         self.cleanup_leader = cleanup_leader
+        # Advisory lease for the periodic sweep and follow-up discovery (BATCH_PIPELINE_SWEEP_LEADER_ONLY).
+        self.sweep_leader = sweep_leader
         # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
         # where the last periodic pass held the maintenance lease (see ``reconcile``).
         self.recent_lead = projection_followup_recent.RecentLead()
@@ -252,7 +258,9 @@ class Serving:
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes or recent:
+            elif priority or self.projector.has_async_followups or owes or recent or not self._sweep_lead_held():
+                # Follow-up discovery stays on every instance: its cursor and slots are the fleet's capacity for
+                # rows no wake or walk names. A pass that did not sweep cannot tell whether async rows wait.
                 # The keyword is passed only when set, so a pass with the rule off calls as before.
                 await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
             await followup_push.flush(self.projector)
@@ -272,6 +280,25 @@ class Serving:
         lease = self.leader if leader is None else leader
         return not periodic or lease is None or lease.acquire()
 
+    def _sweep_leads(self, periodic: bool) -> bool:
+        """Whether this pass sweeps. With BATCH_PIPELINE_SWEEP_LEADER_ONLY a periodic pass sweeps only on
+        the ``serving_sweep`` holder; explicit requests always do. The lease fails open, so a lease-store
+        outage never stops projection."""
+        if not periodic or self.sweep_leader is None or not sweep_leader_only_enabled():
+            return True
+        leads = self.sweep_leader.acquire()
+        from utils.batch_pipeline.projection_drain import note_sweep_lead
+
+        # A passive live-target hold is safe only where a sweep will re-request the owner.
+        note_sweep_lead(leads)
+        return leads
+
+    def _sweep_lead_held(self) -> bool:
+        """Whether this process swept: a held or failed-open ``serving_sweep`` lease, or the rule off."""
+        if self.sweep_leader is None or not sweep_leader_only_enabled():
+            return True
+        return self.sweep_leader.allows_advisory_work()
+
     def _maintenance_leader(self, *, run_held_expiry: bool):
         # The held-expiry supervisor owns SERVING_MAINTENANCE. Any maintenance
         # pass that skips its inline expiry tick uses the separate lease.
@@ -287,6 +314,9 @@ class Serving:
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
+        if python_intake_refused():
+            # Refusing Python intake leaves allowance-held units parked: no release, no rollback write.
+            return 0
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         leads = self._leads(True, leader=maintenance_leader)
         self._note_recent_lead(leads, maintenance_leader)
@@ -457,9 +487,15 @@ class Serving:
             priority = self._reconcile_owner(owner_id, recovered)
         # Projection is throughput, ordered and fenced in its own transactions.
         # Metrics elect their own queue sampler; local samplers stay per instance.
+        # Elected even with the sweep switched off: follow-up discovery follows the same lease.
+        sweeps = self.projector is not None and self._sweep_leads(periodic)
         if self.projector and serving_projection_sweep_enabled():
-            self.projector.sweep()
-        # Catch-up rows this instance held for projection depth may now fit.
+            if sweeps:
+                self.projector.sweep()
+            else:
+                PROJECTION_STOCK_PASSES.labels('leader_skip').inc()
+        # Catch-up rows this instance held for projection depth may now fit. Every instance, leader or
+        # not: only this process's own drains fill ``held_owners``.
         for held_owner in list(self.merge.held_owners):
             try:
                 self.drain_owner_in_maintenance(held_owner)
@@ -755,6 +791,8 @@ def _serving_for_stage(stage: str) -> Serving:
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
         leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
         legacy_metrics_leader=LeaderLease(store, SERVING_LEGACY_METRICS, ttl_seconds=60),
+        # Same TTL: a sweep pass is short, and a holder that stops sweeping hands over within 60s.
+        sweep_leader=LeaderLease(store, SERVING_SWEEP, ttl_seconds=60),
         # A cleanup pass's deletes end before this lease can lapse, and a new holder takes it only after it
         # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
         cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
@@ -899,7 +937,12 @@ def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
     if not serving_enabled:
-        return None
+        # SCA-7495: with serving off, the serving role keeps artifact cleanup (its own ARTIFACT_CLEANUP lease) and the
+        # Record drain, the only caller of the Go native Record handoff; it never admits into Python while serving is
+        # off. Set only on backend-integration: every CPU host calls this with serving off.
+        residual = os.getenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'false').strip().lower() == 'true'
+        if not residual:
+            return None
     outbox_enabled = projection_outbox_enabled()
     stop = asyncio.Event()
 
@@ -945,6 +988,7 @@ def start_serving_from_env():
             service.store,
             provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
             metrics=getattr(service, 'metrics', None),
+            python_admission=serving_enabled,
         )
 
     async def drain():
@@ -1053,7 +1097,11 @@ def start_serving_from_env():
         finally:
             set_recurring_sweep(None)
 
-    return stop, start_background_task(run(), name='batch_pipeline_serving')
+    async def serving_off_loops():
+        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop))
+
+    main = run() if serving_enabled else serving_off_loops()
+    return stop, start_background_task(main, name='batch_pipeline_serving')
 
 
 async def stop_serving(runtime):

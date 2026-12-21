@@ -19,7 +19,7 @@ and settlement deadline.
   instead of by the minute: one task per owed epoch per slot, where every minute of writes added another. A
   fresh mark, owed work younger than 90 s and a future `v3_pending_since` (a builder's deferred wake) keep the
   minute name. A refused owed name keeps the `instant_live_text` `-late-` follow-up (`-owed-<epoch>-<slot>-late-<t>`),
-  decided by C4 like a refused minute name: the owed task of the slot may already have run, and the next slot is
+  like a refused minute name: the owed task of the slot may already have run, and the next slot is
   only reached by another write.
 - **C2, one ordinary wake per committed pass.** `_after_projection` collects the race retry, unfinished-group
   and held-End wakes and creates only the earliest (`wake_coalesce.OrdinaryWakes`). Every settlement deadline still
@@ -32,22 +32,20 @@ and settlement deadline.
   `_wake_after_backoff` names its task `-backoff-<second>` (the backoff's expiry plus 5 s) instead of
   `-wake-<sha(token)>`. A backoff extended while a wake waits, or while it runs, ends at a later second, so its
   wake gets a fresh name after the new expiry.
-- **C4, `instant_live_text` follow-up.** Before the `-late-` follow-up of a refused write-driven wake,
-  `cloud_tasks.named_task_schedule` reads the refused task (BASIC view). The follow-up is skipped only when that
-  task has not been dispatched (`dispatch_count == 0`) and its `schedule_time` is no later than the follow-up's
-  own time, so it reads the write at least as soon. A dispatched task (running, or retrying after a busy answer),
-  a free name, a later or missing `schedule_time` and any error keep the follow-up. HTTP 403 stops probing for
-  the process.
+- **C4 removed (SCA-10135).** A task due now can still hit a busy lease and be acknowledged without reading
+  the write. Refused minute and owed names retain the independent slot-end follow-up under the existing
+  live-text presence policy. No task schedule lookup is needed.
+
+`passes` enables only C2 and C3. `on` also enables C1 where writes land.
 
 ## Readback
 
 - `omi_conversations_v3_wakes_total{result="skipped"}`: wakes coalescing never attempted (C2 ordinary wakes under
-  their source, C4 follow-ups under `late_follow_up`).
+  their source).
 - `omi_conversations_v3_wakes_total{result="coalesced"}`: C1 writes whose owed name Cloud Tasks refused, the
   write joining that task. With the switch off this result never appears and `deduped` keeps main's meaning,
   so the 24 h readback compares `deduped` like for like.
-- `deliveries_total{name_class}`: `owed`, `owed_late` (a refused owed write's follow-up: the owed task had
-  already run), `unvisited` and `backoff`. `owed_late` against `owed` is the share of coalesced writes that still
+- `deliveries_total{name_class}`: `owed`, `owed_late` (a refused owed write's follow-up), `unvisited` and `backoff`. `owed_late` against `owed` is the share of coalesced writes that still
   needed a fast follow-up.
 
 ## Safety
@@ -58,9 +56,11 @@ and settlement deadline.
   re-wakes anything owed for ten minutes, and the pass tail's `has_pending` still keeps the chain going for
   pending recordings a pass did not load.
 - The builder lease still fences passes; C2 and C3 change only which tasks are created.
-- C4 needs `cloudtasks.tasks.get` on the waking runtimes; without it the probe answers 403 once and the
-  follow-up is created as before. Confirming BASIC-view `dispatch_count`/`schedule_time` in a non-prod queue,
-  the grant and the probe's latency on the canary runtime is a pre-canary gate.
+
+## Ramp
+
+`passes` (the reconcile runtime's first ramp stage) enables only C2 and C3: one ordinary wake per committed pass
+and named continuations. `on` adds C1 owed-write names.
 
 ## Rollback
 

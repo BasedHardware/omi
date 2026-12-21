@@ -931,7 +931,15 @@ def build(
     prior = existing or {}
     structured = prior.get('structured', {})
     # A rebuilt card that lost the speech its notes describe is written again from its own outline.
-    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    # The first stored speech replaces any legacy live-only notes, even
+    # when the retained window has exactly the same boundaries.
+    stale_notes = bool(
+        existing
+        and (
+            (policy.awaiting_end_transcript(existing) and segments)
+            or (not retained and _notes_lost_span(existing, start, end))
+        )
+    )
     if stale_notes:
         logger.info('event=v3_stale_notes_reset')
         structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
@@ -1122,7 +1130,9 @@ def build(
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not prior.get('summary_covers_through'):
+    # Stored sections have no line anchors. Keep the original metadata only on its own card.
+    reused_outline = window.get('_deferred_outline_owner') == cid
+    if not prior.get('summary_covers_through') and not reused_outline:
         row['structured']['sections'] = [
             {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
             for s in section_clip.own(window.get('sections'), lines)

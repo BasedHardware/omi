@@ -469,6 +469,20 @@ class AppLocalizationsMk extends AppLocalizations {
   String get autoSyncDescription => 'Автоматски синхронизирај офлајн снимки кога ќе се поврзе уредот';
 
   @override
+  String get savedRecordingsToCustomStt => 'Испраќај ги зачуваните снимки на мојот STT сервер';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Снимките направени подалеку од телефонот се синхронизираат автоматски и одат на вашиот сопствен сервер за транскрипција наместо на Omi. Потребна е автоматска синхронизација.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Испраќај ги и нивните транскрипти на Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Исклучено: ништо од овие снимки не стигнува до Omi. Вклучено: транскриптот (не звукот) се додава во вашите Omi разговори.';
+
+  @override
   String get omiButtonActions => 'Дејства на копчето Omi';
 
   @override
@@ -15655,6 +15669,20 @@ class AppLocalizationsMk extends AppLocalizations {
   String get playPurchasePending => 'Плаќањето чека. Omi Pro започнува штом Google Play го потврди.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Вашиот Omi Pro е на друга сметка. Најавете се со сметката со која го купивте или контактирајте со поддршката.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Не можевме да го потврдиме купувањето. Обидете се повторно или контактирајте со поддршката.';
+
+  @override
+  String get playRestoreSwitch => 'Смени сметка';
+
+  @override
+  String get playRestoreSupport => 'Контактирај поддршка';
+
+  @override
   String get playPurchaseOtherAccount => 'Ова купување на Google Play припаѓа на друга Omi сметка.';
 
   @override
@@ -17634,16 +17662,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Испраќај ги зачуваните снимки на мојот STT сервер';
+  String get playRestoreOtherSignInTitle => 'Го пронајдовме вашиот Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Снимките направени подалеку од телефонот се синхронизираат автоматски и одат на вашиот сопствен сервер за транскрипција наместо на Omi. Потребна е автоматска синхронизација.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Испраќај ги и нивните транскрипти на Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Исклучено: ништо од овие снимки не стигнува до Omi. Вклучено: транскриптот (не звукот) се додава во вашите Omi разговори.';
+  String get playRestoreUnavailableTitle => 'Враќањето не заврши';
 }

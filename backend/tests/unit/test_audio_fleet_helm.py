@@ -200,6 +200,7 @@ def test_prod_pool_placement_preserves_current_cpu_pools(chart):
     terms = pod['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms']
     expressions = terms[0]['matchExpressions']
     labels = {e['key']: e['values'] for e in expressions}
+    operators = {e['key']: e['operator'] for e in expressions}
     assert labels['service'] == [chart]
     assert labels['env'] == ['prod']
     assert 'cloud.google.com/gke-nodepool' not in labels
@@ -213,7 +214,12 @@ def test_prod_pool_placement_preserves_current_cpu_pools(chart):
         assert 'topologySpreadConstraints' not in pod
         assert not pod.get('tolerations')
         expected = {'service': [chart], 'env': ['prod']}
-        expected.update({'type': ['high-cpu']} if chart == 'backend-listen' else {'version': ['v3']})
+        if chart == 'backend-listen':
+            # SCA-5987: required, because the autoscaler ignores the soft n4 preference.
+            expected.update({'type': ['high-cpu'], 'topology.kubernetes.io/zone': ['us-central1-f']})
+            assert operators['topology.kubernetes.io/zone'] == 'NotIn'
+        else:
+            expected.update({'version': ['v3']})
         assert labels == expected
 
 
@@ -297,3 +303,46 @@ def test_optional_missing_configmap_is_not_an_unresolved_runtime_binding(monkeyp
     container['env'][0]['valueFrom']['configMapKeyRef']['optional'] = False
     with pytest.raises(RuntimeError):
         audit.effective_env(['kubectl', '--context=explicit'], 'prod', container, {})
+
+
+_DIGEST = 'sha256:' + 'a' * 64
+_ZONE_EXCLUDED = [
+    (
+        'backend/charts/llm-gateway',
+        ['-f', 'backend/charts/llm-gateway/prod_omi_llm_gateway_values.yaml', '--set', 'image.tag=t'],
+    ),
+    (
+        'backend-go/deploy/apid',
+        ['-f', 'backend-go/deploy/apid/values-prod.yaml', '--set-string', f'image.digest={_DIGEST}'],
+    ),
+    (
+        'backend-go/deploy/pushd',
+        [
+            '-f',
+            'backend-go/deploy/pushd/values-prod.yaml',
+            '--set',
+            'enabled=true',
+            '--set-string',
+            f'image.digest={_DIGEST}',
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize('chart,args', _ZONE_EXCLUDED, ids=['llm-gateway', 'apid', 'pushd'])
+def test_prod_go_and_gateway_pods_exclude_zone_f(chart, args):
+    # SCA-5987: us-central1-f has no pusher, workerd or batch nodes, so every hop from it crosses zones.
+    out = subprocess.check_output(
+        ['helm', 'template', 'prod-omi-' + Path(chart).name, chart, '--namespace', 'prod-omi-backend', *args],
+        cwd=ROOT,
+        text=True,
+    )
+    (deployment,) = [o for o in yaml.safe_load_all(out) if o and o['kind'] == 'Deployment']
+    terms = deployment['spec']['template']['spec']['affinity']['nodeAffinity'][
+        'requiredDuringSchedulingIgnoredDuringExecution'
+    ]['nodeSelectorTerms']
+    assert terms and all(
+        {'key': 'topology.kubernetes.io/zone', 'operator': 'NotIn', 'values': ['us-central1-f']}
+        in t['matchExpressions']
+        for t in terms
+    )

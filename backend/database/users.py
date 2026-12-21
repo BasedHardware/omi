@@ -35,7 +35,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan
+from database import guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -1624,51 +1624,6 @@ def get_person_speaker_embedding(uid: str, person_id: str) -> Optional[list]:
     return person_data.get('speaker_embedding')
 
 
-def set_person_speech_sample_transcript(uid: str, person_id: str, sample_index: int, transcript: str) -> bool:
-    """
-    Update transcript at a specific index in the speech_sample_transcripts array.
-
-    Args:
-        uid: User ID
-        person_id: Person ID
-        sample_index: Index of the sample/transcript to update
-        transcript: The transcript text to set
-
-    Returns:
-        True if updated successfully, False if person not found or index out of bounds
-    """
-    person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
-
-    if not person_doc.exists:
-        return False
-
-    person_data = person_doc.to_dict()
-    samples = person_data.get('speech_samples', [])
-    transcripts = person_data.get('speech_sample_transcripts', [])
-
-    # Validate index
-    if sample_index < 0 or sample_index >= len(samples):
-        return False
-
-    # Extend transcripts array if needed
-    while len(transcripts) < len(samples):
-        transcripts.append('')
-
-    transcripts[sample_index] = transcript
-
-    write_person(
-        db,
-        person_ref,
-        'update',
-        {
-            'speech_sample_transcripts': transcripts,
-            'updated_at': datetime.now(timezone.utc),
-        },
-    )
-    return True
-
-
 def update_person_speech_samples_after_migration(
     uid: str,
     person_id: str,
@@ -2204,7 +2159,12 @@ StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
 
 @cache_writer('subscription_cache')
 def update_user_subscription(
-    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+    uid: str,
+    subscription_data: dict,
+    *,
+    expected_stripe_grace: Subscription | None = None,
+    checkout_token: str | None = None,
+    checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
@@ -2255,16 +2215,23 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None:
+        if not feature_enabled and guard is None and checkout_token is None:
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if checkout_token:
+                fields.append(stripe_checkout.FIELD)
             if feature_enabled:
                 fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
             data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            checkout_patch = {}
+            if checkout_token:
+                stripe_checkout.require_owner(data, checkout_token)
+                if checkout_customer:
+                    checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, stored)) is not None:
                 return refusal
@@ -2291,7 +2258,13 @@ def update_user_subscription(
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
             transaction.update(
                 user_ref,
-                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+                {
+                    'subscription': subscription_data_to_store,
+                    **paid_patch,
+                    **trialing_patch,
+                    **pending_patch,
+                    **checkout_patch,
+                },
             )
             return 'applied' if guard is not None else None
 

@@ -19,7 +19,7 @@ var boostExempt = map[string]bool{
 	"dev:memories_write_burst": true, "dev:conversations": true, "dev:conversations_from_segments": true,
 	"mcp:oauth_url_client": true, "mcp:oauth_url_client_global": true, "screen_task:gate": true,
 	"screen_task:gate_daily": true, "users:budget_choice": true, "conversations:task-presence": true,
-	"google_calendar:selection": true, "diagnostics:chunk-upload": true,
+	"google_calendar:selection": true, "diagnostics:chunk-upload": true, "phone:verify": true,
 	"conversations:historical_summary_open": true, "conversations:historical_summary_open_daily": true,
 }
 

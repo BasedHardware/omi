@@ -15,6 +15,7 @@ gateway.py with the same --provider / --model / --token-file / --budget-usd (def
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,19 @@ from evals.memory_accuracy import gateway, run
 from evals.memory_accuracy.adapter import Invoker
 from evals.memory_accuracy.contracts import Conversation, Day, load_days
 from evals.memory_accuracy.notes_arm import extract_action_items
+
+
+def _merge_budgets(notes_budget: dict[str, Any], replay_budget: dict[str, Any] | None) -> dict[str, Any]:
+    if not replay_budget:
+        return notes_budget
+    return {
+        'cap_usd': notes_budget['cap_usd'],
+        'spent_usd': round(float(notes_budget['spent_usd']) + float(replay_budget['spent_usd']), 4),
+        'calls': int(notes_budget['calls']) + int(replay_budget['calls']),
+        'refused_calls': int(notes_budget['refused_calls']) + int(replay_budget['refused_calls']),
+        'unpriced_calls': int(notes_budget['unpriced_calls']) + int(replay_budget['unpriced_calls']),
+        'rates_usd_per_million': notes_budget['rates_usd_per_million'],
+    }
 
 
 def predict_notes(
@@ -57,15 +71,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--memories', type=Path, required=True, help='memory predictions JSONL from run.py')
     parser.add_argument('--condition', choices=(*run.CONDITIONS, 'both'), default='both')
+    parser.add_argument('--days', nargs='*', help='subset of day ids (e.g. day_01)')
     gateway.add_arguments(parser)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--save-predictions', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--label', default='')
-    parser.add_argument('--judge', choices=('cache', 'none'), default='cache', help='offline task judge for scoring')
+    parser.add_argument(
+        '--judge', choices=('cache', 'live', 'none'), default='cache', help='trap/task judge for scoring'
+    )
+    parser.add_argument('--judge-model', default=gateway.DEFAULT_MODEL)
     args = parser.parse_args(argv)
     try:
         budget = gateway.budget_from_args(args, [args.model])
+        if args.judge == 'live' and args.judge_model != args.model and gateway.card_rates(args.judge_model) is None:
+            raise gateway.ClientConfigError(
+                f'no rate card for judge model {args.judge_model!r}: use a rate-carded --judge-model'
+            )
         endpoint = gateway.resolve_endpoint(
             args.provider, args.model, base_url=args.base_url, token_file=args.token_file
         )
@@ -77,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         return gateway.BudgetedChat(endpoint, args.model, budget)
 
     days = load_days()
+    if args.days:
+        days = [day for day in days if day.id in set(args.days)]
     conditions = run.CONDITIONS if args.condition == 'both' else (args.condition,)
     predictions = run.load_predictions(args.memories)
     source = f'{args.provider}:{args.model}'
@@ -97,11 +121,58 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 3
     run.write_predictions(args.save_predictions, predictions)
-    print(f'notes: {errors} conversation(s) failed; spend {budget.summary()}', file=sys.stderr)
-    return run.main(
-        ['--arm', 'replay', '--predictions', str(args.save_predictions), '--out', str(args.out), '--label', args.label]
-        + ['--condition', args.condition, '--judge', args.judge]
-    )
+    notes_summary = budget.summary()
+    print(f'notes: {errors} conversation(s) failed; spend {notes_summary}', file=sys.stderr)
+    replay_argv = [
+        '--arm',
+        'replay',
+        '--predictions',
+        str(args.save_predictions),
+        '--out',
+        str(args.out),
+        '--label',
+        args.label,
+        '--condition',
+        args.condition,
+        '--judge',
+        args.judge,
+    ]
+    if args.days:
+        replay_argv += ['--days', *args.days]
+    if args.judge == 'live':
+        remaining = round(budget.cap_usd - budget.spent_usd, 6)
+        if remaining <= 0:
+            print(f'notes_run: budget exhausted before live judging ({notes_summary})', file=sys.stderr)
+            return 3
+        replay_argv += [
+            '--provider',
+            'gateway',
+            '--model',
+            args.judge_model,
+            '--judge-model',
+            args.judge_model,
+            '--budget-usd',
+            str(remaining),
+        ]
+        if args.base_url:
+            replay_argv += ['--base-url', args.base_url]
+        if args.token_file:
+            replay_argv += ['--token-file', str(args.token_file)]
+        if args.judge_model == args.model:
+            if args.price_in is not None:
+                replay_argv += ['--price-in', str(args.price_in)]
+            if args.price_out is not None:
+                replay_argv += ['--price-out', str(args.price_out)]
+    code = run.main(replay_argv)
+    if code != 0:
+        return code
+    report = json.loads(args.out.read_text(encoding='utf-8'))
+    meta = report.setdefault('meta', {})
+    judge_budget = meta.get('budget')
+    meta['notes_budget'] = notes_summary
+    meta['budget'] = _merge_budgets(notes_summary, judge_budget)
+    args.out.write_text(run.dump_results(report) + '\n', encoding='utf-8')
+    return 0
 
 
 if __name__ == '__main__':

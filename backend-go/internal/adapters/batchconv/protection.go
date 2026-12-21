@@ -50,8 +50,11 @@ func (r *encoder) protect(fields, current map[string]any) ([]string, error) {
 			return nil, err
 		}
 	}
+	quarantined := truthy(effectiveField(fields, current, quarantineField)) ||
+		effectiveField(fields, current, "home_hidden_reason") == quarantineReason
 	fields["home_list_visible"] = !truthy(effectiveField(fields, current, "recording")) &&
-		!truthy(effectiveField(fields, current, "home_hidden"))
+		!truthy(effectiveField(fields, current, "home_hidden")) &&
+		!quarantined
 	if err := carryRetainedLoops(r.codec, r.owner, level, fields, current); err != nil {
 		return nil, err
 	}

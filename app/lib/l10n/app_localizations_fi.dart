@@ -466,6 +466,20 @@ class AppLocalizationsFi extends AppLocalizations {
   String get autoSyncDescription => 'Synkronoi offline-tallenteet automaattisesti, kun laitteesi yhdistetään';
 
   @override
+  String get savedRecordingsToCustomStt => 'Lähetä tallennetut nauhoitteet omalle STT-palvelimelleni';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Puhelimen ulottumattomissa tehdyt nauhoitteet synkronoidaan automaattisesti ja lähetetään omalle litterointipalvelimellesi Omin sijaan. Vaatii automaattisen synkronoinnin.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Lähetä myös niiden litteroinnit Omiin';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Pois: mitään näistä nauhoitteista ei päädy Omiin. Päällä: litterointi (ei ääntä) lisätään Omi-keskusteluihisi.';
+
+  @override
   String get omiButtonActions => 'Omi-painikkeen toiminnot';
 
   @override
@@ -15596,6 +15610,19 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playPurchasePending => 'Maksusi odottaa. Omi Pro alkaa, kun Google Play vahvistaa sen.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro on toisella tilillä. Kirjaudu ostoon käyttämälläsi tilillä tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreUnavailable => 'Ostosta ei voitu vahvistaa. Yritä uudelleen tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreSwitch => 'Vaihda tiliä';
+
+  @override
+  String get playRestoreSupport => 'Ota yhteyttä tukeen';
+
+  @override
   String get playPurchaseOtherAccount => 'Tämä Google Play -osto kuuluu toiselle Omi-tilille.';
 
   @override
@@ -17575,16 +17602,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Lähetä tallennetut nauhoitteet omalle STT-palvelimelleni';
+  String get playRestoreOtherSignInTitle => 'Löysimme Omi Pro -ostoksesi';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Puhelimen ulottumattomissa tehdyt nauhoitteet synkronoidaan automaattisesti ja lähetetään omalle litterointipalvelimellesi Omin sijaan. Vaatii automaattisen synkronoinnin.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Lähetä myös niiden litteroinnit Omiin';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Pois: mitään näistä nauhoitteista ei päädy Omiin. Päällä: litterointi (ei ääntä) lisätään Omi-keskusteluihisi.';
+  String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
 }

@@ -469,6 +469,20 @@ class AppLocalizationsRu extends AppLocalizations {
   String get autoSyncDescription => 'Автоматически синхронизировать офлайн-записи при подключении устройства';
 
   @override
+  String get savedRecordingsToCustomStt => 'Отправлять сохранённые записи на мой STT-сервер';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Записи, сделанные вдали от телефона, синхронизируются автоматически и отправляются на ваш собственный сервер расшифровки вместо Omi. Требуется автосинхронизация.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Также отправлять их расшифровки в Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Выкл.: ничего об этих записях не попадает в Omi. Вкл.: расшифровка (не аудио) добавляется в ваши разговоры Omi.';
+
+  @override
   String get omiButtonActions => 'Действия кнопки Omi';
 
   @override
@@ -15639,6 +15653,19 @@ class AppLocalizationsRu extends AppLocalizations {
       'Платёж ожидает подтверждения. Omi Pro начнётся, как только Google Play его подтвердит.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Ваш Omi Pro привязан к другому аккаунту. Войдите в аккаунт, с которого совершили покупку, или обратитесь в поддержку.';
+
+  @override
+  String get playRestoreUnavailable => 'Не удалось проверить покупку. Попробуйте ещё раз или обратитесь в поддержку.';
+
+  @override
+  String get playRestoreSwitch => 'Сменить аккаунт';
+
+  @override
+  String get playRestoreSupport => 'Связаться с поддержкой';
+
+  @override
   String get playPurchaseOtherAccount => 'Эта покупка в Google Play принадлежит другому аккаунту Omi.';
 
   @override
@@ -17613,16 +17640,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Отправлять сохранённые записи на мой STT-сервер';
+  String get playRestoreOtherSignInTitle => 'Мы нашли ваш Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Записи, сделанные вдали от телефона, синхронизируются автоматически и отправляются на ваш собственный сервер расшифровки вместо Omi. Требуется автосинхронизация.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Также отправлять их расшифровки в Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Выкл.: ничего об этих записях не попадает в Omi. Вкл.: расшифровка (не аудио) добавляется в ваши разговоры Omi.';
+  String get playRestoreUnavailableTitle => 'Восстановление не завершено';
 }

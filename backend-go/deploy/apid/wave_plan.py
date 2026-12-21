@@ -74,6 +74,8 @@ def logged_daily(w: dict) -> float:
     daily = w['dailyRequests']
     if 'loggedEstimate' in daily:
         return daily['loggedEstimate']
+    if w.get('name') == 'sync-upload' and 'successes' not in daily:
+        return daily['count'] * LOGGED_SUCCESS_SHARE
     return daily['count'] - (daily['successes'] + daily['throttled']) * (1 - LOGGED_SUCCESS_SHARE)
 
 
@@ -478,6 +480,8 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         unit_preconditions(w, python_documents)
         problems, _ = backend_drift(w, backend_env)
         problems += apid_install_drift(w, apid_manifest)
+        if name == 'sync-upload':
+            check_upload_install(apid_manifest)
         if problems:
             raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
@@ -540,14 +544,51 @@ def routed_units(snapshot: dict) -> set[str]:
     return units
 
 
-def guard(snapshot: dict, allowlist: list[str]) -> dict:
+def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> dict:
     """The one refusal for a rolling apid install or rollback: the release about to run must
     still load every unit the URL map routes to apid. Anything else may roll while serving."""
     routed = routed_units(snapshot)
     missing = sorted(routed - set(allowlist))
     if missing:
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
+    if 'synchttp-upload' in routed:
+        check_upload_install(manifest)
     return {'routed': sorted(routed), 'allowlist': allowlist}
+
+
+def check_upload_install(manifest: str | None) -> None:
+    """Validate what the pod actually mounts, including the source ConfigMap."""
+    import yaml
+
+    if not manifest or 'synchttp-upload' not in manifest_allowlist(manifest):
+        raise ValueError('sync upload needs the installed upload manifest')
+    docs = [d for d in yaml.safe_load_all(manifest) if d]
+    pod, = [d['spec']['template']['spec'] for d in docs if d.get('kind') == 'Deployment']
+    container, = pod['containers']
+    args = container['args']
+    mounts = {m['mountPath']: m['name'] for m in container.get('volumeMounts', [])}
+    volumes = {v['name']: v for v in pod.get('volumes', [])}
+    source = volumes.get(mounts.get('/etc/apid'), {}).get('configMap', {})
+    filename = 'sync-upload.txt'
+    config = [d['data'].get(filename, '') for d in docs if d.get('kind') == 'ConfigMap'
+              and d['metadata']['name'] == source.get('name')]
+    expected = ['POST /v1/users/migration/batch-requests', 'POST /v2/sync-local-files']
+    if ([a for a in args if a.startswith('--mode=')] != ['--mode=routes']
+            or [a for a in args if a.startswith('--routes=')] != ['--routes=/etc/apid/' + filename]
+            or source.get('items') != [{'key': filename, 'path': filename}]
+            or len(config) != 1 or config[0].splitlines() != expected):
+        raise ValueError('sync upload requires the exact writable route manifest')
+    env = manifest_env(manifest)
+    pins = {e['name']: e['value'] for e in wave('sync-upload')['env']}
+    required = {'GO_BATCH_SESSION_NAMESPACE', 'GO_BATCH_SESSION_BUCKET', 'APID_DATABASE_IAM_AUTH',
+                'APID_DATABASE_URL', *apid_compared_names(wave('sync-upload'))}
+    refs = {e['name']: e.get('valueFrom', {}).get('secretKeyRef') for e in container.get('env', [])}
+    if (any(env.get(k) != pins[k] for k in required) or env.get('GOMEMLIMIT') != '640MiB'
+            or 'SYNC_DECODE_FAILURE_TERMINAL_REFUSAL' in env or 'SYNC_CONTENT_ID_SECRET' in refs
+            or volumes.get(mounts.get('/tmp'), {}).get('emptyDir') != {'sizeLimit': '256Mi'}
+            or any(refs.get(k) != {'name': 'prod-omi-backend-secrets', 'key': k}
+                   for k in ('GO_BATCH_SESSION_UID_ALLOWLIST', 'ENCRYPTION_SECRET'))):
+        raise ValueError('sync upload requires pinned environment, scratch and secret references')
 
 
 def manifest_allowlist(manifest: str) -> list[str]:
@@ -804,8 +845,10 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     problems, unsafe = [], []
     mountable = {(r['method'], r['path']): r for r in apid_routes if r['mountable_in_mode']}
     writable = {(r['unit'], r['method'], r['path']) for r in apid_routes if r.get('writable')}
-    if writable != {('user-migration', 'POST', '/v1/users/migration/batch-requests')}:
-        problems.append('expected only POST /v1/users/migration/batch-requests writable in user-migration')
+    expected_writes = {('user-migration', 'POST', '/v1/users/migration/batch-requests'),
+                       ('synchttp-upload', 'POST', '/v2/sync-local-files')}
+    if writable != expected_writes:
+        problems.append('expected exactly the migration and sync upload POST routes writable')
     readable_units = {r['unit'] for r in mountable.values()}
     served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}
@@ -941,7 +984,8 @@ def main(argv: list[str]) -> int:
         elif args.command == 'convert':
             result = convert(json.loads(args.snapshot.read_text()))
         elif args.command == 'guard':
-            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
+            manifest = args.manifest.read_text()
+            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest)
         elif args.command == 'plan':
             backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,

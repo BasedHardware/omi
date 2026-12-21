@@ -24,6 +24,7 @@ if str(BACKEND_DIR) not in sys.path:
 pytest_plugins = ['tests.conftest']
 
 import pytest
+from prometheus_client import CollectorRegistry
 from psycopg.errors import InvalidTextRepresentation
 
 from config.batch_pipeline import RECORD_DEAD_LETTER_SECONDS
@@ -32,6 +33,8 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_record_dead_letter import requeue_record
 from testing.store_fixtures import store_backend  # noqa: F401
 from utils.batch_pipeline import live
+from utils.batch_pipeline.held_dead_letter import INTERVAL_SECONDS, ProjectionHeldDeadLetter
+from utils.batch_pipeline.metrics import QueueMetrics
 
 pytestmark = pytest.mark.integration
 T0 = 1_800_000_000.0
@@ -156,6 +159,53 @@ async def test_pl487_deadline_boundary_requeues_once_without_releasing_custody(h
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('store_backend', ['emulator'], indirect=True)
+async def test_admission_refusal_counts_with_aged_barriers_until_requeued(h, monkeypatch):
+    async def refuse(*_args, **_kwargs):
+        raise ValueError('uncovered raw capture is invalid')
+
+    monkeypatch.setattr(live, 'admit_recording', refuse)
+    registry = CollectorRegistry()
+    metrics = QueueMetrics(registry=registry)
+    before = write(h)
+    await live.drain_recordings(h.store, metrics=metrics)
+    dead = read(h)
+    assert dead['state'] == 'dead' and dead['dead_letter_reason'] == 'record_admission_refused'
+    assert registry.get_sample_value('omi_batch_record_dead_letter_total') == 1
+    assert not any(metric.samples for metric in metrics.record_barrier_aged.collect())
+
+    def seed_stock(tx):
+        for segment, state, reason in (
+            ('aged', 'dead', 'record_barrier_aged'),
+            ('other', 'dead', 'input_expiring'),
+            ('cancelled', 'cancelled', 'record_admission_refused'),
+        ):
+            tx.put('jobs', segment, {**dead, 'segment_id': segment, 'state': state, 'dead_letter_reason': reason})
+
+    h.store.run(seed_stock)
+    sampler = ProjectionHeldDeadLetter(h.store, metrics=metrics)
+    sampler.tick(T0)
+    assert registry.get_sample_value('omi_batch_record_dead_letter_units') == 2
+    assert registry.get_sample_value('omi_batch_record_dead_letter_observed_at_seconds') == T0
+
+    assert requeue_record(h.store, SEGMENT, T0 + 1)
+    assert not requeue_record(h.store, SEGMENT, T0 + 2)
+    queued = read(h)
+    assert queued == {
+        **dead,
+        'state': 'record_pending',
+        'available_at': T0 + 1,
+        'merge_pending': False,
+        'dead_letter_reason': None,
+        'record_dead_letter_at': None,
+        'record_dead_letter_deadline_at': None,
+    }
+    assert queued['audio_uri'] == before['audio_uri']
+    sampler.tick(T0 + INTERVAL_SECONDS)
+    assert registry.get_sample_value('omi_batch_record_dead_letter_units') == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('deadline', [True, False, 'yesterday', {}, []])
 async def test_pl487_malformed_deadlines_cannot_authorize_expiry(h, deadline):
     before = write(h, record_dead_letter_deadline_at=deadline)
@@ -250,8 +300,9 @@ async def test_pl487_stale_worker_cannot_expire_a_new_owner_or_cross_privacy(h, 
 
 
 @pytest.mark.parametrize('fence', ['account', 'conversation', 'generation'])
-def test_pl487_requeue_rechecks_real_privacy_without_mutating_retained_debt(h, fence):
-    before = write(h, state='dead', dead_letter_reason='record_barrier_aged', record_dead_letter_deadline_at=T0 - 1)
+@pytest.mark.parametrize('reason', ['record_barrier_aged', 'record_admission_refused'])
+def test_pl487_requeue_rechecks_real_privacy_without_mutating_retained_debt(h, fence, reason):
+    before = write(h, state='dead', dead_letter_reason=reason, record_dead_letter_deadline_at=T0 - 1)
     if fence == 'account':
         h.customer.delete_account(h.uid('o'))
     elif fence == 'conversation':

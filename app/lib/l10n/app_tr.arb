@@ -138,6 +138,10 @@
     "offlineSync": "Çevrimdışı Senkronizasyon",
     "autoSync": "Otomatik eşitleme",
     "autoSyncDescription": "Cihazınız bağlandığında çevrimdışı kayıtları otomatik olarak eşitleyin",
+    "savedRecordingsToCustomStt": "Kayıtlı ses kayıtlarını STT sunucuma gönder",
+    "savedRecordingsToCustomSttDescription": "Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.",
+    "savedRecordingsTranscriptsToOmi": "Transkriptlerini Omi'ye de gönder",
+    "savedRecordingsTranscriptsToOmiDescription": "Kapalı: bu kayıtlarla ilgili hiçbir şey Omi'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir.",
     "omiButtonActions": "Omi Düğme İşlemleri",
     "deviceSettings": "Cihaz Ayarları",
     "integrations": "Entegrasyonlar",
@@ -4742,6 +4746,10 @@
     "playManageSubscription": "Aboneliği yönet",
     "playBilledByGoogle": "Google Play üzerinden faturalandırılır",
     "playPurchasePending": "Ödemeniz beklemede. Google Play onayladığında Omi Pro başlar.",
+    "playRestoreOtherSignIn": "Omi Pro başka bir hesapta. Satın aldığınız hesapla oturum açın veya destek ekibiyle iletişime geçin.",
+    "playRestoreUnavailable": "Satın alma işleminizi doğrulayamadık. Tekrar deneyin veya destek ekibiyle iletişime geçin.",
+    "playRestoreSwitch": "Hesap değiştir",
+    "playRestoreSupport": "Destekle İletişime Geç",
     "playPurchaseOtherAccount": "Bu Google Play satın alımı başka bir Omi hesabına ait.",
     "playPurchaseNotConfirmed": "Satın alımınızı henüz doğrulayamadık. Otomatik olarak yeniden deneyeceğiz.",
     "playRenewalTerms": "İptal edene kadar gösterilen fiyattan otomatik olarak yenilenir. Google Play'den istediğiniz zaman yönetin veya iptal edin.",
@@ -5275,8 +5283,6 @@
     "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
     "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
-    "savedRecordingsToCustomStt": "Kayıtlı ses kayıtlarını STT sunucuma gönder",
-    "savedRecordingsToCustomSttDescription": "Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.",
-    "savedRecordingsTranscriptsToOmi": "Transkriptlerini Omi'ye de gönder",
-    "savedRecordingsTranscriptsToOmiDescription": "Kapalı: bu kayıtlarla ilgili hiçbir şey Omi'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir."
+    "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
 }

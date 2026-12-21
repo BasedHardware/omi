@@ -75,6 +75,25 @@ const _droppedConnectionMessages = [
 // connection). Reporting these to Crashlytics drowns out real signal — caller
 // logs them locally and either returns null or rethrows for the upstream sync
 // state machine.
+/// Path segments whose next segment is a bearer capability (a share token).
+const _capabilityPathMarkers = {'shared', 'tasks'};
+
+/// [url] without its query, fragment or the share token in a capability path, for crash reports.
+String redactCapabilityUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return '<unparseable url>';
+  final segments = [...uri.pathSegments];
+  for (var i = 0; i < segments.length - 1; i++) {
+    if (_capabilityPathMarkers.contains(segments[i])) segments[i + 1] = ':token';
+  }
+  return Uri(
+    scheme: uri.scheme.isEmpty ? null : uri.scheme,
+    host: uri.hasAuthority ? uri.host : null,
+    port: uri.hasPort ? uri.port : null,
+    pathSegments: segments,
+  ).toString();
+}
+
 bool isTransientNetworkError(Object e) {
   if (e is SocketException) return true;
   if (e is HandshakeException) return true;
@@ -771,7 +790,8 @@ Future<http.Response?> makeApiCall({
   } catch (e, stackTrace) {
     Logger.debug('HTTP request failed: $e, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter
+          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
     }
     return null;
   }
@@ -982,7 +1002,8 @@ Future<http.Response> makeMultipartApiCall({
   } catch (e, stackTrace) {
     Logger.debug('Multipart HTTP request failed: $e, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter
+          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
     }
     rethrow;
   }
@@ -1056,7 +1077,8 @@ Future<http.Response> makeMultipartApiCallUnpooled({
   } catch (e, stackTrace) {
     Logger.debug('Unpooled multipart HTTP request failed: $e, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter
+          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
     }
     rethrow;
   } finally {
@@ -1259,7 +1281,8 @@ Stream<String> makeStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter
+          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
     }
     throw failure;
   }
@@ -1358,7 +1381,8 @@ Stream<String> makeMultipartStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Multipart streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': 'POST'});
+      PlatformManager.instance.crashReporter
+          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': 'POST'});
     }
     throw failure;
   }

@@ -551,6 +551,10 @@
     "offlineSync": "Синхронизовање без интернета",
     "autoSync": "Аутоматска синхронизација",
     "autoSyncDescription": "Аутоматски синхронизуј офлајн снимке када се уређај повеже",
+    "savedRecordingsToCustomStt": "Шаљи сачуване снимке на мој STT сервер",
+    "savedRecordingsToCustomSttDescription": "Снимци направљени даље од телефона синхронизују се аутоматски и иду на ваш сопствени сервер за препис уместо на Omi. Потребна је аутоматска синхронизација.",
+    "savedRecordingsTranscriptsToOmi": "Шаљи и њихове преписе на Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Искључено: ништа о овим снимцима не стиже до Omi. Укључено: препис (не звук) додаје се вашим Omi разговорима.",
     "omiButtonActions": "Радње Omi дугмета",
     "@offlineSync": {
         "description": "Page title for offline sync"
@@ -12181,6 +12185,10 @@
     "playManageSubscription": "Управљај претплатом",
     "playBilledByGoogle": "Наплаћује се преко Google Play-а",
     "playPurchasePending": "Плаћање је на чекању. Omi Pro почиње када га Google Play потврди.",
+    "playRestoreOtherSignIn": "Ваш Omi Pro је на другом налогу. Пријавите се налогом који сте користили за куповину или се обратите подршци.",
+    "playRestoreUnavailable": "Нисмо могли да потврдимо куповину. Покушајте поново или се обратите подршци.",
+    "playRestoreSwitch": "Промени налог",
+    "playRestoreSupport": "Контактирај подршку",
     "playPurchaseOtherAccount": "Ова куповина на Google Play-у припада другом Omi налогу.",
     "playPurchaseNotConfirmed": "Куповину још нисмо могли да потврдимо. Покушаћемо поново аутоматски.",
     "playRenewalTerms": "Аутоматски се обнавља по приказаној цени док не откажете. Управљајте или откажите било када на Google Play-у.",
@@ -12714,8 +12722,6 @@
     "shopifyClaimInvalid": "Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.",
     "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
     "shopifyClaimSuccess": "Omi Pro је активан до {date}.",
-    "savedRecordingsToCustomStt": "Шаљи сачуване снимке на мој STT сервер",
-    "savedRecordingsToCustomSttDescription": "Снимци направљени даље од телефона синхронизују се аутоматски и иду на ваш сопствени сервер за препис уместо на Omi. Потребна је аутоматска синхронизација.",
-    "savedRecordingsTranscriptsToOmi": "Шаљи и њихове преписе на Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Искључено: ништа о овим снимцима не стиже до Omi. Укључено: препис (не звук) додаје се вашим Omi разговорима."
+    "playRestoreOtherSignInTitle": "Пронашли смо ваш Omi Pro",
+    "playRestoreUnavailableTitle": "Обнављање није завршено"
 }

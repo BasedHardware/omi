@@ -468,6 +468,20 @@ class AppLocalizationsDa extends AppLocalizations {
   String get autoSyncDescription => 'Synkroniser offline-optagelser automatisk, når din enhed opretter forbindelse';
 
   @override
+  String get savedRecordingsToCustomStt => 'Send gemte optagelser til min STT-server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Optagelser lavet væk fra telefonen synkroniseres automatisk og sendes til din egen transskriptionsserver i stedet for Omi. Kræver automatisk synkronisering.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Send også deres transskriptioner til Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Fra: intet om disse optagelser når Omi. Til: transskriptionen (ikke lyden) føjes til dine Omi-samtaler.';
+
+  @override
   String get omiButtonActions => 'Omi-knaphandlinger';
 
   @override
@@ -15584,6 +15598,19 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playPurchasePending => 'Din betaling afventer. Omi Pro starter, når Google Play bekræfter den.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Dit Omi Pro er på en anden konto. Log ind med den konto, du brugte til købet, eller kontakt support.';
+
+  @override
+  String get playRestoreUnavailable => 'Vi kunne ikke bekræfte dit køb. Prøv igen, eller kontakt support.';
+
+  @override
+  String get playRestoreSwitch => 'Skift konto';
+
+  @override
+  String get playRestoreSupport => 'Kontakt support';
+
+  @override
   String get playPurchaseOtherAccount => 'Dette Google Play-køb tilhører en anden Omi-konto.';
 
   @override
@@ -17558,16 +17585,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Send gemte optagelser til min STT-server';
+  String get playRestoreOtherSignInTitle => 'Vi fandt dit Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Optagelser lavet væk fra telefonen synkroniseres automatisk og sendes til din egen transskriptionsserver i stedet for Omi. Kræver automatisk synkronisering.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Send også deres transskriptioner til Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Fra: intet om disse optagelser når Omi. Til: transskriptionen (ikke lyden) føjes til dine Omi-samtaler.';
+  String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
 }

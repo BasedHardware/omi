@@ -467,6 +467,20 @@ class AppLocalizationsBn extends AppLocalizations {
   String get autoSyncDescription => 'আপনার ডিভাইস সংযুক্ত হলে অফলাইন রেকর্ডিংগুলি স্বয়ংক্রিয়ভাবে সিঙ্ক করুন';
 
   @override
+  String get savedRecordingsToCustomStt => 'সংরক্ষিত রেকর্ডিং আমার STT সার্ভারে পাঠান';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'ফোন থেকে দূরে থাকা অবস্থায় করা রেকর্ডিং স্বয়ংক্রিয়ভাবে সিঙ্ক হয় এবং Omi-এর বদলে আপনার নিজের ট্রান্সক্রিপশন সার্ভারে যায়। স্বয়ংক্রিয় সিঙ্ক প্রয়োজন।';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'এগুলোর ট্রান্সক্রিপ্টও Omi-তে পাঠান';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'বন্ধ: এই রেকর্ডিংগুলোর কিছুই Omi-তে যায় না। চালু: ট্রান্সক্রিপ্ট (অডিও নয়) আপনার Omi কথোপকথনে যোগ হয়।';
+
+  @override
   String get omiButtonActions => 'Omi বোতাম অ্যাকশন';
 
   @override
@@ -15585,6 +15599,19 @@ class AppLocalizationsBn extends AppLocalizations {
   String get playPurchasePending => 'আপনার পেমেন্ট অপেক্ষমাণ। Google Play নিশ্চিত করলেই Omi Pro শুরু হবে।';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'আপনার Omi Pro অন্য অ্যাকাউন্টে আছে। যে অ্যাকাউন্ট দিয়ে কিনেছিলেন তা দিয়ে সাইন ইন করুন বা সহায়তা নিন।';
+
+  @override
+  String get playRestoreUnavailable => 'কেনাকাটা যাচাই করা যায়নি। আবার চেষ্টা করুন বা সহায়তা নিন।';
+
+  @override
+  String get playRestoreSwitch => 'অ্যাকাউন্ট বদলান';
+
+  @override
+  String get playRestoreSupport => 'সাপোর্টে যোগাযোগ করুন';
+
+  @override
   String get playPurchaseOtherAccount => 'এই Google Play কেনাকাটা অন্য একটি Omi অ্যাকাউন্টের।';
 
   @override
@@ -17547,16 +17574,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'সংরক্ষিত রেকর্ডিং আমার STT সার্ভারে পাঠান';
+  String get playRestoreOtherSignInTitle => 'আমরা আপনার Omi Pro খুঁজে পেয়েছি';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'ফোন থেকে দূরে থাকা অবস্থায় করা রেকর্ডিং স্বয়ংক্রিয়ভাবে সিঙ্ক হয় এবং Omi-এর বদলে আপনার নিজের ট্রান্সক্রিপশন সার্ভারে যায়। স্বয়ংক্রিয় সিঙ্ক প্রয়োজন।';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'এগুলোর ট্রান্সক্রিপ্টও Omi-তে পাঠান';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'বন্ধ: এই রেকর্ডিংগুলোর কিছুই Omi-তে যায় না। চালু: ট্রান্সক্রিপ্ট (অডিও নয়) আপনার Omi কথোপকথনে যোগ হয়।';
+  String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
 }

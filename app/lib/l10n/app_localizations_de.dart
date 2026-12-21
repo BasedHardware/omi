@@ -473,6 +473,20 @@ class AppLocalizationsDe extends AppLocalizations {
   String get autoSyncDescription => 'Offline-Aufnahmen automatisch synchronisieren, wenn dein Gerät verbunden wird';
 
   @override
+  String get savedRecordingsToCustomStt => 'Gespeicherte Aufnahmen an meinen STT-Server senden';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Aufnahmen, die ohne Telefon entstanden sind, werden automatisch synchronisiert und gehen an deinen eigenen Transkriptionsserver statt an Omi. Erfordert automatische Synchronisierung.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Ihre Transkripte auch an Omi senden';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Aus: Nichts von diesen Aufnahmen erreicht Omi. An: Das Transkript (nicht das Audio) wird deinen Omi-Unterhaltungen hinzugefügt.';
+
+  @override
   String get omiButtonActions => 'Omi-Tastenaktionen';
 
   @override
@@ -15708,6 +15722,20 @@ class AppLocalizationsDe extends AppLocalizations {
   String get playPurchasePending => 'Deine Zahlung ist ausstehend. Omi Pro startet, sobald Google Play sie bestätigt.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Dein Omi Pro ist mit einem anderen Konto verknüpft. Melde dich mit dem beim Kauf verwendeten Konto an oder kontaktiere den Support.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Wir konnten deinen Kauf nicht bestätigen. Versuche es erneut oder kontaktiere den Support.';
+
+  @override
+  String get playRestoreSwitch => 'Konto wechseln';
+
+  @override
+  String get playRestoreSupport => 'Support kontaktieren';
+
+  @override
   String get playPurchaseOtherAccount => 'Dieser Google-Play-Kauf gehört zu einem anderen Omi-Konto.';
 
   @override
@@ -17706,16 +17734,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Gespeicherte Aufnahmen an meinen STT-Server senden';
+  String get playRestoreOtherSignInTitle => 'Wir haben Ihr Omi Pro gefunden';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Aufnahmen, die ohne Telefon entstanden sind, werden automatisch synchronisiert und gehen an deinen eigenen Transkriptionsserver statt an Omi. Erfordert automatische Synchronisierung.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Ihre Transkripte auch an Omi senden';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Aus: Nichts von diesen Aufnahmen erreicht Omi. An: Das Transkript (nicht das Audio) wird deinen Omi-Unterhaltungen hinzugefügt.';
+  String get playRestoreUnavailableTitle => 'Wiederherstellung nicht abgeschlossen';
 }

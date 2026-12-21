@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
+import 'package:crypto/crypto.dart';
+
+import 'package:omi/services/pending_work/pending_work_store.dart' show FailedRecordings;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -161,6 +166,44 @@ List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
           w
     ];
 
+/// A failure the signed-in owner can retry: never a hold, a backup or another account's file.
+bool _ownerCanRetry(Wal w, String uid) {
+  final owner = w.ownerUid;
+  if (owner != null && owner != 'legacy' && owner != uid) return false;
+  if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
+  return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
+}
+
+final _failedRecordings = Expando<(int, FailedRecordings)>();
+final _failedFileIds = Expando<(String, String)>();
+
+/// Names the file, not the recording: two files can share [Wal.id]. A file is stored under its
+/// basename ([Wal.getFilePath]); a row without one falls back to its generated name and file number.
+String _failedFileId(Wal w) {
+  final name = (w.filePath ?? '').isEmpty ? '${w.fileBasename}#${w.fileNum}' : w.fileBasename;
+  final known = _failedFileIds[w];
+  if (known != null && known.$1 == name) return known.$2;
+  final id = sha256.convert(utf8.encode(name)).toString();
+  _failedFileIds[w] = (name, id);
+  return id;
+}
+
+/// The failed recordings [uid], the live session's owner, can retry: what the Settings dot points to and Activity log marks
+/// seen. Reads only the failures, and only after a recording changed.
+FailedRecordings failedRecordings(WalDerivedViews views, String? uid) {
+  if (uid == null) return FailedRecordings.none;
+  final last = _failedRecordings[views];
+  final sameOwner = last != null && last.$2.owner == uid;
+  if (sameOwner && last.$1 == views.recordingRevision) return last.$2;
+  final ids = [
+    for (final w in views.retryable)
+      if (_ownerCanRetry(w, uid)) _failedFileId(w),
+  ];
+  final failed = sameOwner && listEquals(last.$2.ids, ids) ? last.$2 : FailedRecordings(uid, ids);
+  _failedRecordings[views] = (views.recordingRevision, failed);
+  return failed;
+}
+
 /// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
 /// file can join two failed pieces, so select the actions only after grouping the whole row.
 class PendingRecordingBlocks {
@@ -186,14 +229,7 @@ class PendingRecordingBlocks {
             : groupRecordingBlocks(attention).length;
 
     // The sheet discloses only failures the owner can retry, never a hold or a backup.
-    bool canRetry(Wal w) {
-      final owner = w.ownerUid;
-      if (owner != null && owner != 'legacy' && owner != uid) return false;
-      if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
-      return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
-    }
-
-    retryableCount = rows.where((row) => row.wals.any(canRetry)).length;
+    retryableCount = rows.where((row) => row.wals.any((w) => _ownerCanRetry(w, uid))).length;
     _key = key;
   }
 }

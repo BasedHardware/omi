@@ -263,7 +263,6 @@ def load_rates(model: str, rate_card_path: Path, *, rate_card_id: str = '') -> R
     raise LookupError(f'no rate card for {wanted} in {rate_card_path}')
 
 
-TTL_STAMP_START = date(2026, 12, 16)
 # Rows expire 30 days after they are written; a day stays whole until day + 29.
 READABLE_DAYS = 29
 
@@ -278,7 +277,7 @@ def date_range(end: date, days: int) -> list[str]:
 def expired_dates(days: Sequence[str], today: date) -> list[str]:
     """Return stamped dates whose ledger rows may already have been deleted by the 30-day TTL."""
     oldest = today - timedelta(days=READABLE_DAYS)
-    return [day for day in days if TTL_STAMP_START <= date.fromisoformat(day) < oldest]
+    return [day for day in days if date.fromisoformat(day) < oldest]
 
 
 def fetch_rows(

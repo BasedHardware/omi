@@ -470,6 +470,20 @@ class AppLocalizationsTl extends AppLocalizations {
       'Awtomatikong i-sync ang mga offline na recording kapag nakakonekta ang iyong device';
 
   @override
+  String get savedRecordingsToCustomStt => 'Ipadala ang mga naka-save na recording sa aking STT server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Ang mga recording na ginawa nang malayo sa phone ay awtomatikong nagsi-sync at napupunta sa sarili mong transcription server sa halip na sa Omi. Kailangan ang awtomatikong pag-sync.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Ipadala rin ang kanilang mga transcript sa Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Off: walang anuman tungkol sa mga recording na ito ang umaabot sa Omi. On: idinadagdag ang transcript (hindi ang audio) sa iyong mga usapan sa Omi.';
+
+  @override
   String get omiButtonActions => 'Mga aksyon ng button ng Omi';
 
   @override
@@ -15715,6 +15729,20 @@ class AppLocalizationsTl extends AppLocalizations {
       'Nakabinbin ang bayad mo. Magsisimula ang Omi Pro kapag kinumpirma ito ng Google Play.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Nasa ibang account ang iyong Omi Pro. Mag-sign in gamit ang account na ginamit sa pagbili o makipag-ugnayan sa suporta.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Hindi namin maverify ang pagbili mo. Subukang muli o makipag-ugnayan sa suporta.';
+
+  @override
+  String get playRestoreSwitch => 'Lumipat ng account';
+
+  @override
+  String get playRestoreSupport => 'Makipag-ugnayan sa Suporta';
+
+  @override
   String get playPurchaseOtherAccount => 'Ang pagbiling ito sa Google Play ay pag-aari ng ibang Omi account.';
 
   @override
@@ -17709,16 +17737,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Ipadala ang mga naka-save na recording sa aking STT server';
+  String get playRestoreOtherSignInTitle => 'Nahanap namin ang iyong Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Ang mga recording na ginawa nang malayo sa phone ay awtomatikong nagsi-sync at napupunta sa sarili mong transcription server sa halip na sa Omi. Kailangan ang awtomatikong pag-sync.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Ipadala rin ang kanilang mga transcript sa Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Off: walang anuman tungkol sa mga recording na ito ang umaabot sa Omi. On: idinadagdag ang transcript (hindi ang audio) sa iyong mga usapan sa Omi.';
+  String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
 }

@@ -44,7 +44,7 @@ final class LimitlessFlashDrainEngine {
     private var deviceUuid: String?
     private var messageIndex = 0
     private var requestId: Int64 = 0
-    private var fragmentBuffer: [Int: [Int: Data]] = [:]
+    private var fragments = LimitlessFragmentAssembler()
     private var endPage = 0
     private var maxSeenPageIndex = -1
     private var lastAppendedPageIndex = -1
@@ -168,16 +168,10 @@ final class LimitlessFlashDrainEngine {
             onStorageState(state)
         }
 
-        guard let packet = LimitlessProtocol.parseBlePacket(data) else { return }
-        fragmentBuffer[packet.index, default: [:]][packet.seq] = packet.payload
-        guard let fragments = fragmentBuffer[packet.index], fragments.count == packet.numFrags else { return }
-
-        var complete = Data(capacity: fragments.values.reduce(0) { $0 + $1.count })
-        for i in 0 ..< packet.numFrags {
-            guard let fragment = fragments[i] else { continue }
-            complete.append(fragment)
-        }
-        fragmentBuffer.removeValue(forKey: packet.index)
+        guard let packet = LimitlessProtocol.parseBlePacket(data),
+              let complete = fragments.add(
+                index: packet.index, seq: packet.seq, numFrags: packet.numFrags, payload: packet.payload)
+        else { return }
 
         if phase == .draining {
             for page in LimitlessProtocol.parsePendantMessage(complete) {
@@ -202,7 +196,7 @@ final class LimitlessFlashDrainEngine {
             phase = .idle
             return
         }
-        fragmentBuffer.removeAll()
+        fragments.reset()
         endPage = state.newestFlashPage
         maxSeenPageIndex = -1
         lastAppendedPageIndex = -1
@@ -300,7 +294,7 @@ final class LimitlessFlashDrainEngine {
         stallCheckTimer?.cancel()
         statusTimeoutTask = nil
         stallCheckTimer = nil
-        fragmentBuffer.removeAll()
+        fragments.reset()
         if phase == .draining {
             NSLog("[LimitlessDrain] drain aborted (\(reason)): acked<=\(lastAckedPageIndex)")
             setBoolPref("pendantDraining", false)
@@ -371,4 +365,57 @@ final class LimitlessFlashDrainEngine {
             characteristicUuid: charUuid.lowercased()
         )
     }
+}
+
+/// Reassembles a Limitless BLE message from its fragments (Dart: `LimitlessFragmentAssembler` in
+/// `limitless_fragment_assembler.dart`, Android: `LimitlessFragmentAssembler` in
+/// `LimitlessFlashDrainEngine.kt`). A message is emitted only when every fragment `0 ..< numFrags` is
+/// present, so a lost fragment never splices a hole into a flash page. A fragment outside its message
+/// is dropped, a fragment declaring a different count restarts its message so a stale fragment never
+/// fills a gap, and messages more than `window` indices from the newest packet are evicted, so packets
+/// lost for the rest of a connection never grow the buffer.
+struct LimitlessFragmentAssembler {
+    static let window = 64
+
+    private struct PendingMessage {
+        let numFrags: Int
+        var fragments: [Int: Data] = [:]
+    }
+
+    private var buffer: [Int: PendingMessage] = [:]
+
+    /// Messages waiting for a fragment.
+    var pending: Int { buffer.count }
+
+    /// The complete message once [payload] was its last missing fragment, else nil.
+    mutating func add(index: Int, seq: Int, numFrags: Int, payload: Data) -> Data? {
+        guard numFrags > 0, seq >= 0, seq < numFrags else {
+            NSLog("[LimitlessDrain] dropped fragment outside its message: seq=\(seq) numFrags=\(numFrags)")
+            return nil
+        }
+        if buffer.count > Self.window {
+            buffer = buffer.filter { ($0.key &- index).magnitude <= UInt(Self.window) }
+        }
+        // A fragment declaring a different count belongs to another message under the same index:
+        // restart the message so a stale fragment can never fill a gap in the new one.
+        var entry: PendingMessage
+        if let existing = buffer[index], existing.numFrags == numFrags {
+            entry = existing
+        } else {
+            entry = PendingMessage(numFrags: numFrags)
+        }
+        entry.fragments[seq] = payload
+        var message = Data()
+        for partSeq in 0 ..< numFrags {
+            guard let part = entry.fragments[partSeq] else {
+                buffer[index] = entry
+                return nil
+            }
+            message.append(part)
+        }
+        buffer.removeValue(forKey: index)
+        return message
+    }
+
+    mutating func reset() { buffer.removeAll() }
 }

@@ -404,61 +404,6 @@ struct RewindSearchEmptyNote: View {
 
 // MARK: - Chips and tiles
 
-/// One filter pill: a glyph, a word, a very light fill and a very subtle edge.
-struct RewindSearchChip<Leading: View>: View {
-  let leading: Leading
-  let title: String
-  let isSelected: Bool
-  let action: () -> Void
-
-  @State private var isHovering = false
-
-  init(
-    @ViewBuilder leading: () -> Leading,
-    title: String,
-    isSelected: Bool,
-    action: @escaping () -> Void
-  ) {
-    self.leading = leading()
-    self.title = title
-    self.isSelected = isSelected
-    self.action = action
-  }
-
-  private var fill: Color {
-    if isSelected { return RewindSearchInk.chipFillSelected }
-    return isHovering ? RewindSearchInk.chipFillHover : RewindSearchInk.chipFill
-  }
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 5) {
-        leading
-        Text(title)
-          .inkStyle(.statusLabel, color: isSelected ? Ink.primary : Ink.secondary)
-          .lineLimit(1)
-          .fixedSize()
-      }
-      .padding(.horizontal, 10)
-      .frame(height: RewindSearchLayout.chipHeight)
-      .background(
-        Capsule(style: .continuous)
-          .fill(fill)
-          .overlay(
-            Capsule(style: .continuous)
-              .strokeBorder(RewindSearchInk.chipStroke, lineWidth: 1))
-      )
-      .contentShape(Capsule(style: .continuous))
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-    .omiAnimation(.easeOut(duration: InkMotion.press), value: isHovering)
-    .help(title)
-    .accessibilityLabel(Text(title))
-    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-  }
-}
-
 /// The app filter is icons, not pills — a large rounded app icon with its name under it.
 ///
 /// Different in kind from a chip on purpose, and the reference is right about why: a person

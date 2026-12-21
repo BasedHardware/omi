@@ -470,6 +470,20 @@ class AppLocalizationsRo extends AppLocalizations {
   String get autoSyncDescription => 'Sincronizează automat înregistrările offline când dispozitivul tău se conectează';
 
   @override
+  String get savedRecordingsToCustomStt => 'Trimite înregistrările salvate către serverul meu STT';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Înregistrările făcute departe de telefon se sincronizează automat și ajung la propriul tău server de transcriere în loc de Omi. Necesită sincronizare automată.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Trimite și transcrierile lor către Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Oprit: nimic din aceste înregistrări nu ajunge la Omi. Pornit: transcrierea (nu sunetul) este adăugată în conversațiile tale Omi.';
+
+  @override
   String get omiButtonActions => 'Acțiuni buton Omi';
 
   @override
@@ -15655,6 +15669,19 @@ class AppLocalizationsRo extends AppLocalizations {
   String get playPurchasePending => 'Plata este în așteptare. Omi Pro începe imediat ce Google Play o confirmă.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro este pe alt cont. Conectează-te cu contul folosit la cumpărare sau contactează asistența.';
+
+  @override
+  String get playRestoreUnavailable => 'Nu am putut verifica achiziția. Încearcă din nou sau contactează asistența.';
+
+  @override
+  String get playRestoreSwitch => 'Schimbă contul';
+
+  @override
+  String get playRestoreSupport => 'Contactează asistența';
+
+  @override
   String get playPurchaseOtherAccount => 'Această achiziție Google Play aparține altui cont Omi.';
 
   @override
@@ -17638,16 +17665,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Trimite înregistrările salvate către serverul meu STT';
+  String get playRestoreOtherSignInTitle => 'Am găsit Omi Pro-ul tău';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Înregistrările făcute departe de telefon se sincronizează automat și ajung la propriul tău server de transcriere în loc de Omi. Necesită sincronizare automată.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Trimite și transcrierile lor către Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Oprit: nimic din aceste înregistrări nu ajunge la Omi. Pornit: transcrierea (nu sunetul) este adăugată în conversațiile tale Omi.';
+  String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
 }

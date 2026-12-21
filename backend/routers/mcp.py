@@ -11,8 +11,14 @@ from utils.other.list_budget import (
     ListReadBudgetExhausted,
     finish_list_budget,
     list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
 )
-from utils.executors import conversation_list_executor, postprocess_executor
+from utils.executors import (
+    ExecutorSaturatedError,
+    conversation_list_executor,
+    mcp_memory_search_executor,
+    postprocess_executor,
+)
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -411,28 +417,49 @@ class SearchedMemory(CleanerMemory):
 
 
 @router.get("/v1/mcp/memories/search", tags=["mcp"], response_model=List[SearchedMemory])
-def search_memories(
+async def search_memories(
     query: str,
     limit: int = 10,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_read_context),
     request: Request = None,
 ):
-    app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
-    if not app_key_grant.allowed:
-        raise HTTPException(
-            status_code=app_key_grant.status_code,
-            detail=app_key_grant.observability,
-        )
-
     uid = auth_context.uid
-    logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
     budget = list_read_budget_for_request(request, route='historical-search', owner_uid=uid, context=auth_context)
-    token = mcp_keyword_budget.set(budget)
+    # A keyword RPC can consume its entire budget. Allow time to return the
+    # canonical hits in that case, keeping four seconds for the GET response.
+    outer = list_read_budget_for_request(
+        request,
+        route='mcp_memory_search',
+        seconds=resolve_list_read_budget_seconds() + 2,
+        owner_uid=uid,
+        context=auth_context,
+    )
+
+    def read_search():
+        outer.check()
+        app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
+        if not app_key_grant.allowed:
+            raise HTTPException(
+                status_code=app_key_grant.status_code,
+                detail=app_key_grant.observability,
+            )
+
+        logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
+        token = mcp_keyword_budget.set(budget)
+        try:
+            result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
+            return result["memories"]
+        finally:
+            mcp_keyword_budget.reset(token)
+
     try:
-        result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
-        return result["memories"]
-    finally:
-        mcp_keyword_budget.reset(token)
+        return await _read_within_budget(read_search, outer, executor=mcp_memory_search_executor)
+    except (ListReadBudgetExhausted, ExecutorSaturatedError):
+        raise HTTPException(
+            status_code=503,
+            detail="Memory search temporarily unavailable. Try again shortly.",
+            headers={"Retry-After": "1"},
+        ) from None
 
 
 @router.get("/v1/mcp/memories", tags=["mcp"], response_model=List[CleanerMemory])
@@ -716,19 +743,15 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
     ]
 
 
-async def _read_within_budget(read: Any, budget: ListReadBudget) -> Any:
-    """Run one blocking MCP read on its bulkhead, inside the request budget.
-
-    Async list and detail routes are admitted on the event loop, then their
-    blocking work runs on the dedicated conversation-list pool: a shared
-    thread pool held by long batch work cannot leave these routes waiting out
-    the middleware's GET cutoff with no work done.
-    """
+async def _read_within_budget(read: Any, budget: ListReadBudget, *, executor: Any = None) -> Any:
+    """Count queue time and blocking work against the request deadline."""
+    if executor is None:
+        executor = conversation_list_executor
     if budget.remaining_seconds < LIST_READ_MIN_PAGE_SECONDS:
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline')
     context = contextvars.copy_context()
-    future = conversation_list_executor.submit(context.run, read)
+    future = executor.submit(context.run, read)
     try:
         return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
     except (asyncio.TimeoutError, TimeoutError):
@@ -737,9 +760,7 @@ async def _read_within_budget(read: Any, budget: ListReadBudget) -> Any:
             future.add_done_callback(_log_abandoned_read_failure)
         raise ListReadBudgetExhausted('deadline') from None
     finally:
-        # Queued work can be cancelled; a running sync read observes the budget
-        # when it returns and lives on its own pool, so abandoning it cannot
-        # starve the pool another request needs.
+        # Cancel queued work. A running sync read retains its slot until it exits.
         future.cancel()
 
 

@@ -138,6 +138,10 @@
     "offlineSync": "Συγχρονισμός εκτός σύνδεσης",
     "autoSync": "Αυτόματος συγχρονισμός",
     "autoSyncDescription": "Αυτόματος συγχρονισμός των εκτός σύνδεσης εγγραφών όταν συνδέεται η συσκευή σας",
+    "savedRecordingsToCustomStt": "Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου",
+    "savedRecordingsToCustomSttDescription": "Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.",
+    "savedRecordingsTranscriptsToOmi": "Αποστολή και των απομαγνητοφωνήσεών τους στο Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi.",
     "omiButtonActions": "Ενέργειες κουμπιού Omi",
     "deviceSettings": "Ρυθμίσεις Συσκευής",
     "integrations": "Ενσωματώσεις",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "Διαχείριση συνδρομής",
     "playBilledByGoogle": "Χρέωση μέσω Google Play",
     "playPurchasePending": "Η πληρωμή εκκρεμεί. Το Omi Pro ξεκινά μόλις την επιβεβαιώσει το Google Play.",
+    "playRestoreOtherSignIn": "Το Omi Pro σας είναι σε άλλον λογαριασμό. Συνδεθείτε με τον λογαριασμό της αγοράς ή επικοινωνήστε με την υποστήριξη.",
+    "playRestoreUnavailable": "Δεν ήταν δυνατή η επαλήθευση της αγοράς. Δοκιμάστε ξανά ή επικοινωνήστε με την υποστήριξη.",
+    "playRestoreSwitch": "Αλλαγή λογαριασμού",
+    "playRestoreSupport": "Επικοινωνία με την υποστήριξη",
     "playPurchaseOtherAccount": "Αυτή η αγορά Google Play ανήκει σε άλλο λογαριασμό Omi.",
     "playPurchaseNotConfirmed": "Δεν μπορέσαμε να επιβεβαιώσουμε την αγορά ακόμα. Θα ξαναδοκιμάσουμε αυτόματα.",
     "playRenewalTerms": "Ανανεώνεται αυτόματα στην τιμή που εμφανίζεται μέχρι να την ακυρώσετε. Διαχείριση ή ακύρωση οποτεδήποτε στο Google Play.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "Αυτός ο σύνδεσμος δεν είναι έγκυρος. Ελέγξτε το email της παραγγελίας για τον αρχικό σύνδεσμο.",
     "shopifyClaimFailed": "Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.",
     "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}.",
-    "savedRecordingsToCustomStt": "Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου",
-    "savedRecordingsToCustomSttDescription": "Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.",
-    "savedRecordingsTranscriptsToOmi": "Αποστολή και των απομαγνητοφωνήσεών τους στο Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi."
+    "playRestoreOtherSignInTitle": "Βρήκαμε το Omi Pro σας",
+    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε"
 }

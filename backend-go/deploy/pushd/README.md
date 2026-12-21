@@ -5,13 +5,8 @@ published workerd image's `/pushd` binary at `replicas: 0`, its KSA and a PodMon
 **no Service** by default. The release is `<env>-omi-pushd` in
 `<env>-omi-backend`.
 
-For an L5 shadow mirror, set `enabled: true`, pin `image.digest`, choose a positive
-`replicas` count and set `service.enabled: true`. This adds a ClusterIP Service at
-`<env>-omi-pushd.<env>-omi-backend:8080` targeting the pod's `http` port. The sender
-must still opt in to mirroring. Keep fixed settings and custody off.
-Independently, `sharedSecretName` can name an existing Secret in the release namespace.
-Its `PUSHER_SHARED_SECRET` key must be nonempty for pushd to verify `X-Pusher-Secret`
-on trigger streams. With the default empty name no shared secret is injected.
+For the private-cloud comparison use the [protected mirror dispatch](MIRROR.md).
+Fixed settings leave private cloud disabled. A Service alone cannot enable sampling.
 
 Defaults are the shadow load step of [the rollout](../../cmd/pushd/README.md#rollout):
 `PUSHD_MODE=shadow` (every port counts and drops; no egress),
@@ -65,8 +60,30 @@ does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecr
 custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
 `OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
 backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay
-sets it true, matching Python, so live custody refuses to start until pushd ports regional raw-live.
+pairs it with `regionalRawLiveOptIn` to set `PUSHD_REGIONAL_RAW_LIVE=on` only for live custody.
+Check the canonical and derived buckets and the new-reservation percent against Python before serving.
+Set `regionalRawLivePercent=0` to stop new reservations while retaining reads of previous routes.
+Shadow and mirror pods receive no regional storage configuration.
 
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
 replicas, shadow mode, Service opt-in, live sizing, credential isolation, image pinning, drain and
 termination grace, and the environment guards.
+
+## Protected dark dispatch
+
+Release runs `gcp_backend.yml` from main with `environment=prod`, `requested_by`,
+the full admitted `release_sha` and `pushd_digest=sha256:<64 lowercase hex>`.
+Use the workerd digest whose OCI revision **and** backend-go tree match that
+source. A reused tree tag with a different revision will fail admission.
+
+- `mode=pushd-install` installs or upgrades one shadow replica.
+- `mode=pushd-rollback` resets an existing release to zero replicas. Supply the
+  verified source and digest to retain at rest. To restore the previous one-pod
+  shadow, use install with its previously verified pair.
+
+Both modes reset Helm values, disable the Service and live adapters, and refuse
+the release-named Service or any namespace Service whose nonempty selector
+matches the pod template or existing release pods. Both checks assume any
+`pod-template-hash` can match the template because the controller assigns it.
+Neither mode changes Listen mirroring.
+After rollout, record the running pod image ID and effective Helm values on the Release issue.

@@ -469,6 +469,20 @@ class AppLocalizationsLv extends AppLocalizations {
   String get autoSyncDescription => 'Automātiski sinhronizēt bezsaistes ierakstus, kad ierīce tiek savienota';
 
   @override
+  String get savedRecordingsToCustomStt => 'Sūtīt saglabātos ierakstus uz manu STT serveri';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Ieraksti, kas veikti prom no tālruņa, tiek sinhronizēti automātiski un nonāk jūsu transkripcijas serverī, nevis Omi. Nepieciešama automātiska sinhronizācija.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Sūtīt arī to transkripcijas uz Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Izslēgts: nekas par šiem ierakstiem nenonāk Omi. Ieslēgts: transkripcija (ne audio) tiek pievienota jūsu Omi sarunām.';
+
+  @override
   String get omiButtonActions => 'Omi pogas darbības';
 
   @override
@@ -15625,6 +15639,20 @@ class AppLocalizationsLv extends AppLocalizations {
   String get playPurchasePending => 'Maksājums gaida. Omi Pro sāksies, tiklīdz Google Play to apstiprinās.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Jūsu Omi Pro ir citā kontā. Pierakstieties ar pirkumam izmantoto kontu vai sazinieties ar atbalsta dienestu.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Neizdevās pārbaudīt pirkumu. Mēģiniet vēlreiz vai sazinieties ar atbalsta dienestu.';
+
+  @override
+  String get playRestoreSwitch => 'Mainīt kontu';
+
+  @override
+  String get playRestoreSupport => 'Sazināties ar atbalstu';
+
+  @override
   String get playPurchaseOtherAccount => 'Šis Google Play pirkums pieder citam Omi kontam.';
 
   @override
@@ -17595,16 +17623,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Sūtīt saglabātos ierakstus uz manu STT serveri';
+  String get playRestoreOtherSignInTitle => 'Mēs atradām jūsu Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Ieraksti, kas veikti prom no tālruņa, tiek sinhronizēti automātiski un nonāk jūsu transkripcijas serverī, nevis Omi. Nepieciešama automātiska sinhronizācija.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Sūtīt arī to transkripcijas uz Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Izslēgts: nekas par šiem ierakstiem nenonāk Omi. Ieslēgts: transkripcija (ne audio) tiek pievienota jūsu Omi sarunām.';
+  String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
 }

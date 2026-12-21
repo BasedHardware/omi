@@ -22,6 +22,7 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
+from omi_logging import configure_logging
 from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, generate_latest
 from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
@@ -296,11 +297,12 @@ async def supervise(
         # still refreshes its queue gauges, so the HPA never goes blind when
         # every replica is busy. Failures retain the last sample and freshness.
         while True:
+            started = time.monotonic()
             try:
                 await pump.sample_metrics()
             except Exception as error:
                 logger.warning('event=batch_queue_metrics outcome=retry exception_type=%s', type(error).__name__)
-            await asyncio.sleep(METRICS_SAMPLE_SECONDS)
+            await asyncio.sleep(max(0, METRICS_SAMPLE_SECONDS - (time.monotonic() - started)))
 
     async def renew_sampler_lease(lease: LeaderLease):
         while True:
@@ -411,7 +413,9 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
                 uncapped_leader=pump_leader,
                 # Keep queue freshness inside the adapter's 60s window. Lease
                 # checks and the per-pod heartbeat still run every 15s.
-                oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
+                oldest_min_refresh_seconds=2 * METRICS_SAMPLE_SECONDS,
+                retry_min_refresh_seconds=90,
+                lifecycle_refresh_seconds=480,
             )
         pump_factory = Pump
         if go_endpoint is not None:
@@ -696,8 +700,22 @@ def supervise_processes(
     return next((code for code in drained if code not in (0, -signal.SIGTERM)), 0)
 
 
+def configure_worker_logging() -> None:
+    """Send INFO to stdout and WARNING+ to stderr, with the shared quiet HTTP-client levels.
+
+    basicConfig wrote every INFO line to stderr, which GKE stores as ERROR, and that
+    stream has no INFO exclusion: about 6 GiB/day, nearly half of it one httpx line per
+    workerd-intake POST (SCA-3664). Text format keeps every textPayload filter matching.
+    BATCH_WORKER_SPLIT_LOGGING_ENABLED=false restores basicConfig.
+    """
+    if os.getenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', 'true').strip().lower() == 'false':
+        logging.basicConfig(level=logging.INFO)
+        return
+    configure_logging('batch-pipeline-worker', default_format='text')
+
+
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_worker_logging()
     if os.getenv('BATCH_PIPELINE_WORKER_ENABLED', 'false').lower() != 'true':
         logger.info('event=batch_worker outcome=disabled')
         return

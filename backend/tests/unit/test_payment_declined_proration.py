@@ -62,6 +62,7 @@ def _install_stub_modules() -> None:
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
+        "database.stripe_checkout",
         "database.users",
         "database.conversations",
         "database.memories",
@@ -99,6 +100,8 @@ def _install_stub_modules() -> None:
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
+    db_mod.promotion_redemptions = _shared_mock()
+    db_mod.promotion_redemptions.get.return_value = None
 
     redis_mod = sys.modules["database.redis_db"]
     redis_mod.bounded_redis = nullcontext

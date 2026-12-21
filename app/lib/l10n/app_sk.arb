@@ -138,6 +138,10 @@
     "offlineSync": "Offline synchronizácia",
     "autoSync": "Automatická synchronizácia",
     "autoSyncDescription": "Automaticky synchronizovať offline nahrávky pri pripojení zariadenia",
+    "savedRecordingsToCustomStt": "Posielať uložené nahrávky na môj STT server",
+    "savedRecordingsToCustomSttDescription": "Nahrávky vytvorené mimo telefónu sa synchronizujú automaticky a idú na váš vlastný prepisovací server namiesto do Omi. Vyžaduje automatickú synchronizáciu.",
+    "savedRecordingsTranscriptsToOmi": "Posielať do Omi aj ich prepisy",
+    "savedRecordingsTranscriptsToOmiDescription": "Vypnuté: nič z týchto nahrávok sa do Omi nedostane. Zapnuté: prepis (nie zvuk) sa pridá do vašich konverzácií v Omi.",
     "omiButtonActions": "Akcie tlačidla Omi",
     "deviceSettings": "Nastavenia zariadenia",
     "integrations": "Integrácie",
@@ -4707,6 +4711,10 @@
     "playManageSubscription": "Spravovať predplatné",
     "playBilledByGoogle": "Účtované cez Google Play",
     "playPurchasePending": "Platba čaká. Omi Pro začne, keď ju Google Play potvrdí.",
+    "playRestoreOtherSignIn": "Omi Pro máte na inom účte. Prihláste sa účtom použitým pri nákupe alebo kontaktujte podporu.",
+    "playRestoreUnavailable": "Nákup sa nepodarilo overiť. Skúste to znova alebo kontaktujte podporu.",
+    "playRestoreSwitch": "Prepnúť účet",
+    "playRestoreSupport": "Kontaktovať podporu",
     "playPurchaseOtherAccount": "Tento nákup v Google Play patrí inému účtu Omi.",
     "playPurchaseNotConfirmed": "Nákup sa zatiaľ nepodarilo potvrdiť. Skúsime to znova automaticky.",
     "playRenewalTerms": "Automaticky sa obnovuje za uvedenú cenu, kým ho nezrušíte. Spravovať alebo zrušiť ho môžete kedykoľvek v Google Play.",
@@ -5240,8 +5248,6 @@
     "shopifyClaimInvalid": "Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.",
     "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
     "shopifyClaimSuccess": "Omi Pro je aktívny do {date}.",
-    "savedRecordingsToCustomStt": "Posielať uložené nahrávky na môj STT server",
-    "savedRecordingsToCustomSttDescription": "Nahrávky vytvorené mimo telefónu sa synchronizujú automaticky a idú na váš vlastný prepisovací server namiesto do Omi. Vyžaduje automatickú synchronizáciu.",
-    "savedRecordingsTranscriptsToOmi": "Posielať do Omi aj ich prepisy",
-    "savedRecordingsTranscriptsToOmiDescription": "Vypnuté: nič z týchto nahrávok sa do Omi nedostane. Zapnuté: prepis (nie zvuk) sa pridá do vašich konverzácií v Omi."
+    "playRestoreOtherSignInTitle": "Našli sme vaše Omi Pro",
+    "playRestoreUnavailableTitle": "Obnovenie nebolo dokončené"
 }

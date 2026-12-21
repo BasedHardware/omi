@@ -1409,6 +1409,16 @@ async def delete_calendar_event_tool(
         return "An unexpected error occurred while deleting calendar events. Please try again later."
 
 
+def _shifted_end(event: Dict[str, Any], new_start: datetime) -> Optional[datetime]:
+    """End that keeps the event's current duration when only the start moves; None when it is unknown."""
+    try:
+        start = datetime.fromisoformat(event['start']['dateTime'].replace('Z', '+00:00'))
+        end = datetime.fromisoformat(event['end']['dateTime'].replace('Z', '+00:00'))
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    return new_start + (end - start)
+
+
 @tool
 async def update_calendar_event_tool(
     event_id: Optional[str] = None,
@@ -1421,6 +1431,8 @@ async def update_calendar_event_tool(
     add_attendees: Optional[str] = None,
     remove_attendees: Optional[str] = None,
     set_attendees: Optional[str] = None,
+    new_start: Optional[str] = None,
+    new_end: Optional[str] = None,
     config: RunnableConfig = None,  # type: ignore[reportAssignmentType]  # langchain injects at runtime; None default for direct calls
 ) -> str:
     """
@@ -1437,6 +1449,7 @@ async def update_calendar_event_tool(
     To identify the event:
     - If event_id is provided, use it directly
     - Otherwise, search for events matching event_title and date range
+    - start_date/end_date only narrow that search; to reschedule, pass new_start/new_end
 
     Attendee modifications:
     - add_attendees: Comma-separated list of names or emails to ADD to existing attendees
@@ -1455,6 +1468,8 @@ async def update_calendar_event_tool(
         add_attendees: Optional comma-separated list of attendee names or emails to add
         remove_attendees: Optional comma-separated list of attendee names or emails to remove
         set_attendees: Optional comma-separated list of attendee names or emails to set (replaces all)
+        new_start: Optional new event start in ISO format with timezone (if new_end is omitted, the duration is kept)
+        new_end: Optional new event end in ISO format with timezone
 
     Returns:
         Confirmation message with updated event details if successful, or error message if failed.
@@ -1479,6 +1494,14 @@ async def update_calendar_event_tool(
             return access_err
         if uid is None or integration is None or access_token is None:
             return "Google Calendar access token not found."
+        new_start_dt, err = parse_iso_with_tz('new_start', new_start, "(with timezone)")
+        if err:
+            return err
+        new_end_dt, err = parse_iso_with_tz('new_end', new_end, "(with timezone)")
+        if err:
+            return err
+        if new_start_dt and new_end_dt and new_end_dt <= new_start_dt:
+            return "Error: new_end must be after new_start."
         # Find the event if event_id not provided
         target_event_id = event_id
         if not target_event_id:
@@ -1621,33 +1644,45 @@ async def update_calendar_event_tool(
 
             update_attendees = current_emails
 
-        # Update the event
-        try:
-            updated_event = await update_google_calendar_event(
-                access_token=access_token,
-                event_id=target_event_id,
-                summary=update_summary,
-                description=update_description,
-                location=update_location,
-                attendees=update_attendees,
+        if new_start_dt and not new_end_dt:
+            new_end_dt = _shifted_end(current_event, new_start_dt)
+            if new_end_dt is None:  # all-day or malformed event: never send a start-only PATCH
+                return "Error: Could not keep this event's duration. Please also provide new_end."
+        update_fields: Dict[str, Any] = {
+            'summary': update_summary,
+            'start_time': new_start_dt,
+            'end_time': new_end_dt,
+            'description': update_description,
+            'location': update_location,
+            'attendees': update_attendees,
+        }
+        if all(value is None for value in update_fields.values()):
+            return (
+                "Error: No changes were provided. Please specify what to update: title, description, location, "
+                "attendees, or a new start/end time (new_start/new_end)."
             )
 
+        def _format_updated(updated_event: Dict[str, Any]) -> str:
             result = f"✅ Successfully updated calendar event: {updated_event.get('summary', 'Untitled')}\n"
-
             if update_summary:
                 result += f"   Title: {update_summary}\n"
-
+            if new_start_dt or new_end_dt:
+                result += f"   Time: {format_span(new_start_dt, new_end_dt, clock_for_config(config, uid))}\n"
             if update_location:
                 result += f"   Location: {update_location}\n"
-
             if update_attendees is not None:
                 result += f"   Attendees: {', '.join(update_attendees)}\n"
-
             event_link = updated_event.get('htmlLink', '')
             if event_link:
                 result += f"   View event: {event_link}"
-
             return result.strip()
+
+        # Update the event
+        try:
+            updated_event = await update_google_calendar_event(
+                access_token=access_token, event_id=target_event_id, **update_fields
+            )
+            return _format_updated(updated_event)
 
         except GoogleAPIError as e:
             _log_failure("Google API error updating calendar event", e)
@@ -1658,18 +1693,9 @@ async def update_calendar_event_tool(
                 if new_token:
                     try:
                         updated_event = await update_google_calendar_event(
-                            access_token=new_token,
-                            event_id=target_event_id,
-                            summary=update_summary,
-                            description=update_description,
-                            location=update_location,
-                            attendees=update_attendees,
+                            access_token=new_token, event_id=target_event_id, **update_fields
                         )
-
-                        result = f"✅ Successfully updated calendar event: {updated_event.get('summary', 'Untitled')}\n"
-                        if update_attendees is not None:
-                            result += f"   Attendees: {', '.join(update_attendees)}\n"
-                        return result.strip()
+                        return _format_updated(updated_event)
                     except Exception as retry_error:
                         _log_failure("Error after token refresh updating event", retry_error)
                         return "Error updating calendar event. Please try again."

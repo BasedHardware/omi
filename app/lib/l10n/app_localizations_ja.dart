@@ -462,6 +462,20 @@ class AppLocalizationsJa extends AppLocalizations {
   String get autoSyncDescription => 'デバイスの接続時にオフライン録音を自動的に同期します';
 
   @override
+  String get savedRecordingsToCustomStt => '保存された録音を自分のSTTサーバーに送信';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'スマートフォンから離れている間の録音が自動で同期され、Omiではなくご自身の文字起こしサーバーに送られます。自動同期が必要です。';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'その文字起こしもOmiに送信';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'オフ：これらの録音に関する情報はOmiに届きません。オン：文字起こし（音声ではありません）がOmiの会話に追加されます。';
+
+  @override
   String get omiButtonActions => 'Omiボタンの操作';
 
   @override
@@ -15360,6 +15374,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playPurchasePending => 'お支払いは保留中です。Google Play で確認され次第 Omi Pro が始まります。';
 
   @override
+  String get playRestoreOtherSignIn => 'Omi Pro は別のアカウントに紐づいています。購入時のアカウントでログインするか、サポートにお問い合わせください。';
+
+  @override
+  String get playRestoreUnavailable => '購入を確認できませんでした。もう一度試すか、サポートにお問い合わせください。';
+
+  @override
+  String get playRestoreSwitch => 'アカウントを切り替える';
+
+  @override
+  String get playRestoreSupport => 'サポートに問い合わせる';
+
+  @override
   String get playPurchaseOtherAccount => 'この Google Play の購入は別の Omi アカウントのものです。';
 
   @override
@@ -17288,16 +17314,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => '保存された録音を自分のSTTサーバーに送信';
+  String get playRestoreOtherSignInTitle => 'Omi Proが見つかりました';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'スマートフォンから離れている間の録音が自動で同期され、Omiではなくご自身の文字起こしサーバーに送られます。自動同期が必要です。';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'その文字起こしもOmiに送信';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'オフ：これらの録音に関する情報はOmiに届きません。オン：文字起こし（音声ではありません）がOmiの会話に追加されます。';
+  String get playRestoreUnavailableTitle => '復元が完了しませんでした';
 }

@@ -11,7 +11,7 @@ MAX_READ_SECONDS = 45
 MAX_READERS = 64
 
 
-def _live(snapshot):
+def live_readers(snapshot):
     now = snapshot.read_time.timestamp()
     readers = (snapshot.to_dict() or {}).get('readers', {})
     if not isinstance(readers, dict):
@@ -39,7 +39,7 @@ def read_for_processing(repo, bucket, uid, key, claimed):
 
     def begin(tx):
         snapshot = repo._check(tx, key)
-        now, readers = _live(snapshot)
+        now, readers = live_readers(snapshot)
         row = verify_claim(tx, now)
         if len(readers) >= MAX_READERS:
             raise IntakeDenied('processing reads at capacity')
@@ -52,7 +52,7 @@ def read_for_processing(repo, bucket, uid, key, claimed):
 
     def finish(tx):
         snapshot = repo._check(tx, key)
-        now, readers = _live(snapshot)
+        now, readers = live_readers(snapshot)
         verify_claim(tx, now)
         if token not in readers:
             raise IntakeDenied('read authorization expired')
@@ -64,7 +64,7 @@ def read_for_processing(repo, bucket, uid, key, claimed):
         state = snapshot.to_dict() or {}
         if state.get('generation') != key.generation or token not in state.get('readers', {}):
             return
-        _, readers = _live(snapshot)
+        _, readers = live_readers(snapshot)
         readers.pop(token, None)
         changes: dict = {'readers': readers}
         if state.get('state') == 'draining' and not readers:
@@ -97,7 +97,7 @@ def fence_owner(repo, key, verify_erasure):
         current = snapshot.to_dict() or {}
         if current.get('generation') != key.generation or current.get('state') not in ('open', 'draining', 'erasing'):
             raise IntakeDenied('stale or unknown owner erasure')
-        _, readers = _live(snapshot)
+        _, readers = live_readers(snapshot)
         target = 'draining' if readers else 'erasing'
         if current.get('state') != target or current.get('readers', {}) != readers:
             tx.update(owner, {'state': target, 'readers': readers})

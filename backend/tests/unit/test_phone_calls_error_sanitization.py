@@ -30,6 +30,7 @@ def client():
 @pytest.fixture(autouse=True)
 def _stub_guards(monkeypatch):
     monkeypatch.setattr(phone_calls, 'check_call_access', MagicMock())
+    monkeypatch.setattr(phone_calls.auth, '_enforce_rate_limit', MagicMock())
     monkeypatch.setattr(phone_calls, 'check_destination_allowed', MagicMock())
     monkeypatch.setattr(
         phone_calls,

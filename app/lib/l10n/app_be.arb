@@ -551,6 +551,10 @@
     "offlineSync": "Аўтаномная сінхранізацыя",
     "autoSync": "Аўтасінхранізацыя",
     "autoSyncDescription": "Аўтаматычна сінхранізаваць офлайн-запісы пры падключэнні прылады",
+    "savedRecordingsToCustomStt": "Адпраўляць захаваныя запісы на мой сервер STT",
+    "savedRecordingsToCustomSttDescription": "Запісы, зробленыя без тэлефона, сінхранізуюцца аўтаматычна і ідуць на ваш уласны сервер транскрыпцыі замест Omi. Патрабуе аўтасінхранізацыі.",
+    "savedRecordingsTranscriptsToOmi": "Таксама адпраўляць іх транскрыпты ў Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Выкл.: нічога пра гэтыя запісы не трапляе ў Omi. Укл.: транскрыпт (не аўдыя) дадаецца ў вашы размовы Omi.",
     "omiButtonActions": "Дзеянні кнопкі Omi",
     "@offlineSync": {
         "description": "Page title for offline sync"
@@ -12181,6 +12185,10 @@
     "playManageSubscription": "Кіраваць падпіскай",
     "playBilledByGoogle": "Аплата праз Google Play",
     "playPurchasePending": "Аплата ў чаканні. Omi Pro пачнецца, калі Google Play яе пацвердзіць.",
+    "playRestoreOtherSignIn": "Ваш Omi Pro звязаны з іншым уліковым запісам. Увайдзіце ў запіс, з якога зрабілі пакупку, або звярніцеся ў падтрымку.",
+    "playRestoreUnavailable": "Не ўдалося праверыць пакупку. Паўтарыце спробу або звярніцеся ў падтрымку.",
+    "playRestoreSwitch": "Змяніць уліковы запіс",
+    "playRestoreSupport": "Звязацца з падтрымкай",
     "playPurchaseOtherAccount": "Гэтая пакупка ў Google Play належыць іншаму акаўнту Omi.",
     "playPurchaseNotConfirmed": "Не ўдалося пацвердзіць пакупку. Мы паспрабуем зноў аўтаматычна.",
     "playRenewalTerms": "Аўтаматычна падаўжаецца па паказаным кошце, пакуль вы не скасуеце. Кіраваць ці скасаваць можна ў любы час у Google Play.",
@@ -12714,8 +12722,6 @@
     "shopifyClaimInvalid": "Гэта спасылка недзейная. Знайдзіце арыгінальную спасылку ў лісце аб замове.",
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
     "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
-    "savedRecordingsToCustomStt": "Адпраўляць захаваныя запісы на мой сервер STT",
-    "savedRecordingsToCustomSttDescription": "Запісы, зробленыя без тэлефона, сінхранізуюцца аўтаматычна і ідуць на ваш уласны сервер транскрыпцыі замест Omi. Патрабуе аўтасінхранізацыі.",
-    "savedRecordingsTranscriptsToOmi": "Таксама адпраўляць іх транскрыпты ў Omi",
-    "savedRecordingsTranscriptsToOmiDescription": "Выкл.: нічога пра гэтыя запісы не трапляе ў Omi. Укл.: транскрыпт (не аўдыя) дадаецца ў вашы размовы Omi."
+    "playRestoreOtherSignInTitle": "Мы знайшлі ваш Omi Pro",
+    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася"
 }

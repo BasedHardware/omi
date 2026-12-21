@@ -469,6 +469,20 @@ class AppLocalizationsTe extends AppLocalizations {
   String get autoSyncDescription => 'మీ పరికరం కనెక్ట్ అయినప్పుడు ఆఫ్‌లైన్ రికార్డింగ్‌లను స్వయంచాలకంగా సింక్ చేయండి';
 
   @override
+  String get savedRecordingsToCustomStt => 'సేవ్ చేసిన రికార్డింగ్‌లను నా STT సర్వర్‌కు పంపు';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'ఫోన్‌కు దూరంగా ఉన్నప్పుడు చేసిన రికార్డింగ్‌లు ఆటోమేటిక్‌గా సింక్ అయి Omi బదులు మీ సొంత ట్రాన్‌స్క్రిప్షన్ సర్వర్‌కు వెళ్తాయి. ఆటో సింక్ అవసరం.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'వాటి ట్రాన్‌స్క్రిప్ట్‌లను Omiకి కూడా పంపు';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'ఆఫ్: ఈ రికార్డింగ్‌ల గురించి ఏదీ Omiకి చేరదు. ఆన్: ట్రాన్‌స్క్రిప్ట్ (ఆడియో కాదు) మీ Omi సంభాషణలకు జోడించబడుతుంది.';
+
+  @override
   String get omiButtonActions => 'Omi బటన్ చర్యలు';
 
   @override
@@ -15653,6 +15667,20 @@ class AppLocalizationsTe extends AppLocalizations {
   String get playPurchasePending => 'మీ చెల్లింపు పెండింగ్‌లో ఉంది. Google Play నిర్ధారించగానే Omi Pro మొదలవుతుంది.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'మీ Omi Pro వేరే ఖాతాలో ఉంది. కొనుగోలు చేసిన ఖాతాతో సైన్ ఇన్ చేయండి లేదా సపోర్ట్‌ను సంప్రదించండి.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'కొనుగోలును ధృవీకరించలేకపోయాం. మళ్లీ ప్రయత్నించండి లేదా సపోర్ట్‌ను సంప్రదించండి.';
+
+  @override
+  String get playRestoreSwitch => 'ఖాతా మార్చండి';
+
+  @override
+  String get playRestoreSupport => 'సపోర్ట్‌ను సంప్రదించండి';
+
+  @override
   String get playPurchaseOtherAccount => 'ఈ Google Play కొనుగోలు మరో Omi ఖాతాకు చెందినది.';
 
   @override
@@ -17630,16 +17658,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'సేవ్ చేసిన రికార్డింగ్‌లను నా STT సర్వర్‌కు పంపు';
+  String get playRestoreOtherSignInTitle => 'మీ Omi Pro లభించింది';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'ఫోన్‌కు దూరంగా ఉన్నప్పుడు చేసిన రికార్డింగ్‌లు ఆటోమేటిక్‌గా సింక్ అయి Omi బదులు మీ సొంత ట్రాన్‌స్క్రిప్షన్ సర్వర్‌కు వెళ్తాయి. ఆటో సింక్ అవసరం.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'వాటి ట్రాన్‌స్క్రిప్ట్‌లను Omiకి కూడా పంపు';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'ఆఫ్: ఈ రికార్డింగ్‌ల గురించి ఏదీ Omiకి చేరదు. ఆన్: ట్రాన్‌స్క్రిప్ట్ (ఆడియో కాదు) మీ Omi సంభాషణలకు జోడించబడుతుంది.';
+  String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
 }

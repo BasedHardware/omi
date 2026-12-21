@@ -467,6 +467,20 @@ class AppLocalizationsSl extends AppLocalizations {
   String get autoSyncDescription => 'Samodejno sinhroniziraj posnetke brez povezave, ko se naprava poveže';
 
   @override
+  String get savedRecordingsToCustomStt => 'Pošlji shranjene posnetke na moj strežnik STT';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Posnetki, narejeni stran od telefona, se samodejno sinhronizirajo in gredo na vaš lastni strežnik za transkripcijo namesto v Omi. Zahteva samodejno sinhronizacijo.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Pošlji tudi njihove prepise v Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Izklopljeno: nič o teh posnetkih ne pride do Omija. Vklopljeno: prepis (ne zvok) se doda vašim pogovorom v Omiju.';
+
+  @override
   String get omiButtonActions => 'Dejanja gumba Omi';
 
   @override
@@ -15616,6 +15630,19 @@ class AppLocalizationsSl extends AppLocalizations {
   String get playPurchasePending => 'Plačilo je v teku. Omi Pro se začne, ko ga Google Play potrdi.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Vaš Omi Pro je v drugem računu. Prijavite se z računom, uporabljenim za nakup, ali se obrnite na podporo.';
+
+  @override
+  String get playRestoreUnavailable => 'Nakupa ni bilo mogoče preveriti. Poskusite znova ali se obrnite na podporo.';
+
+  @override
+  String get playRestoreSwitch => 'Zamenjaj račun';
+
+  @override
+  String get playRestoreSupport => 'Obrni se na podporo';
+
+  @override
   String get playPurchaseOtherAccount => 'Ta nakup v Google Play pripada drugemu računu Omi.';
 
   @override
@@ -17587,16 +17614,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Pošlji shranjene posnetke na moj strežnik STT';
+  String get playRestoreOtherSignInTitle => 'Našli smo vaš Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Posnetki, narejeni stran od telefona, se samodejno sinhronizirajo in gredo na vaš lastni strežnik za transkripcijo namesto v Omi. Zahteva samodejno sinhronizacijo.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Pošlji tudi njihove prepise v Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Izklopljeno: nič o teh posnetkih ne pride do Omija. Vklopljeno: prepis (ne zvok) se doda vašim pogovorom v Omiju.';
+  String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
 }

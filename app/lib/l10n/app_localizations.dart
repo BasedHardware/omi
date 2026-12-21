@@ -1077,6 +1077,30 @@ abstract class AppLocalizations {
   /// **'Automatically sync offline recordings when your device connects'**
   String get autoSyncDescription;
 
+  /// Device settings toggle: send recordings saved on the pendant to the user's own speech-to-text server
+  ///
+  /// In en, this message translates to:
+  /// **'Send saved recordings to my STT server'**
+  String get savedRecordingsToCustomStt;
+
+  /// Subtitle for the saved-recordings-to-own-STT-server toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings made away from the phone sync automatically and go to your own transcription server instead of Omi. Needs Auto-Sync.'**
+  String get savedRecordingsToCustomSttDescription;
+
+  /// Device settings toggle: also post transcripts of those saved recordings to Omi
+  ///
+  /// In en, this message translates to:
+  /// **'Also send their transcripts to Omi'**
+  String get savedRecordingsTranscriptsToOmi;
+
+  /// Subtitle for the transcripts-to-Omi toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Off: nothing about these recordings reaches Omi. On: the transcript (not the audio) is added to your Omi conversations.'**
+  String get savedRecordingsTranscriptsToOmiDescription;
+
   /// Toggle in device settings that controls whether the mobile app responds to Omi button actions
   ///
   /// In en, this message translates to:
@@ -27489,6 +27513,30 @@ abstract class AppLocalizations {
   /// **'Your payment is pending. Omi Pro starts as soon as Google Play confirms it.'**
   String get playPurchasePending;
 
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.'**
+  String get playRestoreOtherSignIn;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t verify your purchase. Try again or contact support.'**
+  String get playRestoreUnavailable;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Account'**
+  String get playRestoreSwitch;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Contact Support'**
+  String get playRestoreSupport;
+
   /// Google Play Billing (Android): playPurchaseOtherAccount
   ///
   /// In en, this message translates to:
@@ -30627,29 +30675,17 @@ abstract class AppLocalizations {
   /// **'Omi Pro is active until {date}.'**
   String shopifyClaimSuccess(String date);
 
-  /// Device settings toggle: send recordings saved on the pendant to the user's own speech-to-text server
+  /// Title of the Android Plans sheet screen shown after Restore finds a verified Google Play purchase of Omi Pro that belongs to a different Omi sign-in. The body below explains it is on another sign-in.
   ///
   /// In en, this message translates to:
-  /// **'Send saved recordings to my STT server'**
-  String get savedRecordingsToCustomStt;
+  /// **'We found your Omi Pro'**
+  String get playRestoreOtherSignInTitle;
 
-  /// Subtitle for the saved-recordings-to-own-STT-server toggle
+  /// Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support.
   ///
   /// In en, this message translates to:
-  /// **'Recordings made away from the phone sync automatically and go to your own transcription server instead of Omi. Needs Auto-Sync.'**
-  String get savedRecordingsToCustomSttDescription;
-
-  /// Device settings toggle: also post transcripts of those saved recordings to Omi
-  ///
-  /// In en, this message translates to:
-  /// **'Also send their transcripts to Omi'**
-  String get savedRecordingsTranscriptsToOmi;
-
-  /// Subtitle for the transcripts-to-Omi toggle
-  ///
-  /// In en, this message translates to:
-  /// **'Off: nothing about these recordings reaches Omi. On: the transcript (not the audio) is added to your Omi conversations.'**
-  String get savedRecordingsTranscriptsToOmiDescription;
+  /// **'Restore didn’t finish'**
+  String get playRestoreUnavailableTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -40,3 +41,26 @@ def test_existing_unknown_or_destructive_marker_fails_closed(payload):
     expected = payload.get('wipe_status') or ACCOUNT_DELETION_INVALID_STATUS
     assert fence.status == expected
     assert fence.blocks_projection_writes is True
+
+
+@pytest.mark.parametrize("status", ["running", "failed", "retrying", "blocked_operational_hold", "future_wipe_state"])
+@pytest.mark.parametrize("auth_deleted", [False, True])
+def test_irreversible_wipe_authorizes_cleanup_independent_of_nonrestorable_status(status, auth_deleted):
+    payload = {"wipe_status": status}
+    if auth_deleted:
+        payload["wipe_auth_deleted_at"] = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    fence = read_account_deletion_projection_fence("uid", db_client=_Client(exists=True, payload=payload))
+    assert fence.blocks_projection_writes is True
+    assert fence.provider_cleanup_authorized is auth_deleted
+
+
+@pytest.mark.parametrize("status", ["pending_deletion", "pending", "cancelled", "billing_failed"])
+def test_auth_timestamp_does_not_authorize_cleanup_for_restorable_or_access_allowed_marker(status):
+    fence = read_account_deletion_projection_fence(
+        "uid",
+        db_client=_Client(
+            exists=True,
+            payload={"wipe_status": status, "wipe_auth_deleted_at": datetime(2026, 12, 10, tzinfo=timezone.utc)},
+        ),
+    )
+    assert fence.provider_cleanup_authorized is False

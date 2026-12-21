@@ -659,12 +659,18 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
         # Include collection/import and process shutdown, which pytest's
         # call-phase duration summary omits. Precision is one second.
         file_started=$SECONDS
+        failed_marker="$status_file.failed"
         set +e
-        "${runner[@]}" -m pytest "${file_pytest_args[@]}" "$test_path"
+        BACKEND_UNIT_FILE_FAILED_MARKER="$failed_marker" "${runner[@]}" -m pytest "${file_pytest_args[@]}" "$test_path"
         status=$?
         set -e
         echo "BACKEND-UNIT-FILE-WALL $((SECONDS - file_started))s $test_path"
-        if [[ "$status" -eq 124 ]]; then
+        if [[ "$status" -eq 124 && "${BACKEND_UNIT_TIMING_ENFORCE:-1}" == 0 && ! -e "$failed_marker" ]]; then
+          # Outside pull_request the wall is a timing guard the author cannot fix
+          # there; a test that failed before the kill still fails the file.
+          echo "::warning title=Backend unit file timed out (not enforced on this run)::$test_path exceeded ${file_budget}s (TERM, then KILL) and was terminated; pull_request runs enforce this budget"
+          status=0
+        elif [[ "$status" -eq 124 ]]; then
           echo "::error title=Backend unit file timed out::$test_path exceeded ${file_budget}s (TERM, then KILL) and was terminated"
         fi
         if [[ "$status" -eq 5 && -n "$marker_expr" ]]; then

@@ -31,10 +31,6 @@
     {
       "path": "backend/utils/external_oauth/vault.py",
       "reason": "External OAuth control-plane scaffold is intentionally unwired: activation requires an explicit owner admission decision against config/external_oauth_admission.json (fail-closed by design). Contract behavior is exercised by backend/tests/unit/external_oauth/*; see docs/integrations/oauth-control-plane.md"
-    },
-    {
-      "path": "backend/utils/sync/retry_hygiene.py",
-      "reason": "C10 removed the sequencer, the only production importer. Batch state-machine and capture tests still call dispatch_cap and observe until that helper folds into the batch cap."
     }
   ]
 }

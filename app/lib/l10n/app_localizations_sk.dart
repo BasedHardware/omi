@@ -469,6 +469,20 @@ class AppLocalizationsSk extends AppLocalizations {
   String get autoSyncDescription => 'Automaticky synchronizovať offline nahrávky pri pripojení zariadenia';
 
   @override
+  String get savedRecordingsToCustomStt => 'Posielať uložené nahrávky na môj STT server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Nahrávky vytvorené mimo telefónu sa synchronizujú automaticky a idú na váš vlastný prepisovací server namiesto do Omi. Vyžaduje automatickú synchronizáciu.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Posielať do Omi aj ich prepisy';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Vypnuté: nič z týchto nahrávok sa do Omi nedostane. Zapnuté: prepis (nie zvuk) sa pridá do vašich konverzácií v Omi.';
+
+  @override
   String get omiButtonActions => 'Akcie tlačidla Omi';
 
   @override
@@ -15587,6 +15601,19 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playPurchasePending => 'Platba čaká. Omi Pro začne, keď ju Google Play potvrdí.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro máte na inom účte. Prihláste sa účtom použitým pri nákupe alebo kontaktujte podporu.';
+
+  @override
+  String get playRestoreUnavailable => 'Nákup sa nepodarilo overiť. Skúste to znova alebo kontaktujte podporu.';
+
+  @override
+  String get playRestoreSwitch => 'Prepnúť účet';
+
+  @override
+  String get playRestoreSupport => 'Kontaktovať podporu';
+
+  @override
   String get playPurchaseOtherAccount => 'Tento nákup v Google Play patrí inému účtu Omi.';
 
   @override
@@ -17557,16 +17584,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Posielať uložené nahrávky na môj STT server';
+  String get playRestoreOtherSignInTitle => 'Našli sme vaše Omi Pro';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Nahrávky vytvorené mimo telefónu sa synchronizujú automaticky a idú na váš vlastný prepisovací server namiesto do Omi. Vyžaduje automatickú synchronizáciu.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Posielať do Omi aj ich prepisy';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Vypnuté: nič z týchto nahrávok sa do Omi nedostane. Zapnuté: prepis (nie zvuk) sa pridá do vašich konverzácií v Omi.';
+  String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
 }

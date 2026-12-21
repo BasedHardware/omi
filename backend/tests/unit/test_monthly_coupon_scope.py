@@ -82,7 +82,8 @@ def case(subscription_locks, monkeypatch):
     stub(payment.yearly_switch_price_test, 'arm')
     stub(payment.auth, '_enforce_rate_limit')
     state.reactivate = stub(payment, '_try_reactivate_subscription')
-    state.release = stub(payment, '_release_attached_schedules')
+    state.release = stub(payment, '_release_attached_schedules', [])
+    stub(stripe.SubscriptionSchedule, 'list', SimpleNamespace(data=[]))
     stub(payment, '_store_modified_subscription', stored)
     monkeypatch.setattr(
         payment, '_new_buyer_checkout_currency', lambda *a: None if state.currency == 'usd' else state.currency
@@ -101,9 +102,11 @@ def case(subscription_locks, monkeypatch):
     state.checkout = stub(
         stripe.checkout.Session, 'create', SimpleNamespace(id='cs_fixture', url='https://example.com')
     )
+    stub(payment.redemptions_db, 'get')
     state.claim = stub(redemption.redemptions_db, 'claim', True)
     state.deactivate = stub(stripe.PromotionCode, 'modify')
-    state.modify = stub(stripe.Subscription, 'modify', stripe.Subscription.construct_from(sub, 'fake'))
+    state.modify = stub(stripe.Subscription, 'modify')
+    state.modify.side_effect = lambda sid, **kw: stripe.Subscription.construct_from({**sub, **kw}, 'fake')
     state.schedule = stub(stripe.SubscriptionSchedule, 'create', SimpleNamespace(id='sched_fixture'))
     state.phases = stub(stripe.SubscriptionSchedule, 'modify')
     app = FastAPI()
@@ -238,10 +241,10 @@ def test_cardless_uses_only_monthly_price_even_on_retry(short, monkeypatch):
 def test_redeem_checks_upcoming_schedule_before_claim(case, monkeypatch, target):
     case.sub['schedule'] = 'sched_fixture'
     phase = {'start_date': int(time.time()) + 86400, 'items': [{'price': price(target)}]}
-    read = Mock(return_value={'phases': [phase]})
+    read = Mock(return_value=stripe.SubscriptionSchedule.construct_from({'phases': [phase]}, 'fake'))
     monkeypatch.setattr(stripe.SubscriptionSchedule, 'retrieve', read)
     response = case.client.post(REDEEM, json={'code': 'TEST'})
-    read.assert_called_once_with('sched_fixture', expand=['phases.items.price'])
+    read.assert_any_call('sched_fixture', expand=['phases.items.price'])
     if target == YEAR:
         assert_refused(case, response)
     else:

@@ -471,6 +471,20 @@ class AppLocalizationsEl extends AppLocalizations {
   String get autoSyncDescription => 'Αυτόματος συγχρονισμός των εκτός σύνδεσης εγγραφών όταν συνδέεται η συσκευή σας';
 
   @override
+  String get savedRecordingsToCustomStt => 'Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Αποστολή και των απομαγνητοφωνήσεών τους στο Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi.';
+
+  @override
   String get omiButtonActions => 'Ενέργειες κουμπιού Omi';
 
   @override
@@ -15693,6 +15707,20 @@ class AppLocalizationsEl extends AppLocalizations {
   String get playPurchasePending => 'Η πληρωμή εκκρεμεί. Το Omi Pro ξεκινά μόλις την επιβεβαιώσει το Google Play.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Το Omi Pro σας είναι σε άλλον λογαριασμό. Συνδεθείτε με τον λογαριασμό της αγοράς ή επικοινωνήστε με την υποστήριξη.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Δεν ήταν δυνατή η επαλήθευση της αγοράς. Δοκιμάστε ξανά ή επικοινωνήστε με την υποστήριξη.';
+
+  @override
+  String get playRestoreSwitch => 'Αλλαγή λογαριασμού';
+
+  @override
+  String get playRestoreSupport => 'Επικοινωνία με την υποστήριξη';
+
+  @override
   String get playPurchaseOtherAccount => 'Αυτή η αγορά Google Play ανήκει σε άλλο λογαριασμό Omi.';
 
   @override
@@ -17695,16 +17723,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου';
+  String get playRestoreOtherSignInTitle => 'Βρήκαμε το Omi Pro σας';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Αποστολή και των απομαγνητοφωνήσεών τους στο Omi';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi.';
+  String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
 }

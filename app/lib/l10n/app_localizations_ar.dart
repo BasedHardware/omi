@@ -464,6 +464,20 @@ class AppLocalizationsAr extends AppLocalizations {
   String get autoSyncDescription => 'مزامنة التسجيلات دون اتصال تلقائيًا عند توصيل جهازك';
 
   @override
+  String get savedRecordingsToCustomStt => 'إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'إرسال نصوصها إلى Omi أيضًا';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi.';
+
+  @override
   String get omiButtonActions => 'إجراءات زر Omi';
 
   @override
@@ -15506,6 +15520,19 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playPurchasePending => 'دفعتك قيد الانتظار. يبدأ Omi Pro عند تأكيد Google Play لها.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'اشتراك Omi Pro مرتبط بحساب آخر. سجّل الدخول بالحساب الذي اشتريت به الاشتراك أو تواصل مع الدعم.';
+
+  @override
+  String get playRestoreUnavailable => 'تعذّر التحقق من عملية الشراء. حاول مجددًا أو تواصل مع الدعم.';
+
+  @override
+  String get playRestoreSwitch => 'تبديل الحساب';
+
+  @override
+  String get playRestoreSupport => 'التواصل مع الدعم';
+
+  @override
   String get playPurchaseOtherAccount => 'هذا الشراء من Google Play يخص حساب Omi آخر.';
 
   @override
@@ -17455,16 +17482,8 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي';
+  String get playRestoreOtherSignInTitle => 'لقد وجدنا Omi Pro الخاص بك';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'إرسال نصوصها إلى Omi أيضًا';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi.';
+  String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
 }

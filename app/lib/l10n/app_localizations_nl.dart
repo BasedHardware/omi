@@ -469,6 +469,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get autoSyncDescription => 'Synchroniseer offline-opnamen automatisch wanneer je apparaat verbinding maakt';
 
   @override
+  String get savedRecordingsToCustomStt => 'Opgeslagen opnames naar mijn STT-server sturen';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Opnames die zonder telefoon zijn gemaakt, synchroniseren automatisch en gaan naar je eigen transcriptieserver in plaats van naar Omi. Vereist automatisch synchroniseren.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Ook hun transcripties naar Omi sturen';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Uit: niets van deze opnames bereikt Omi. Aan: de transcriptie (niet de audio) wordt aan je Omi-gesprekken toegevoegd.';
+
+  @override
   String get omiButtonActions => 'Omi-knopacties';
 
   @override
@@ -15634,6 +15648,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playPurchasePending => 'Je betaling is in behandeling. Omi Pro start zodra Google Play die bevestigt.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Je Omi Pro staat op een ander account. Log in met het account waarmee je het hebt gekocht of neem contact op met support.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'We konden je aankoop niet verifiëren. Probeer het opnieuw of neem contact op met support.';
+
+  @override
+  String get playRestoreSwitch => 'Van account wisselen';
+
+  @override
+  String get playRestoreSupport => 'Contact opnemen met support';
+
+  @override
   String get playPurchaseOtherAccount => 'Deze Google Play-aankoop hoort bij een ander Omi-account.';
 
   @override
@@ -17613,16 +17641,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'Opgeslagen opnames naar mijn STT-server sturen';
+  String get playRestoreOtherSignInTitle => 'We hebben je Omi Pro gevonden';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'Opnames die zonder telefoon zijn gemaakt, synchroniseren automatisch en gaan naar je eigen transcriptieserver in plaats van naar Omi. Vereist automatisch synchroniseren.';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'Ook hun transcripties naar Omi sturen';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'Uit: niets van deze opnames bereikt Omi. Aan: de transcriptie (niet de audio) wordt aan je Omi-gesprekken toegevoegd.';
+  String get playRestoreUnavailableTitle => 'Herstellen is niet voltooid';
 }

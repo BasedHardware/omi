@@ -466,6 +466,20 @@ class AppLocalizationsTh extends AppLocalizations {
   String get autoSyncDescription => 'ซิงค์การบันทึกแบบออฟไลน์โดยอัตโนมัติเมื่ออุปกรณ์ของคุณเชื่อมต่อ';
 
   @override
+  String get savedRecordingsToCustomStt => 'ส่งการบันทึกที่บันทึกไว้ไปยังเซิร์ฟเวอร์ STT ของฉัน';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'การบันทึกที่ทำขณะอยู่ห่างจากโทรศัพท์จะซิงค์โดยอัตโนมัติและส่งไปยังเซิร์ฟเวอร์ถอดเสียงของคุณเองแทน Omi ต้องเปิดซิงค์อัตโนมัติ';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'ส่งข้อความถอดเสียงไปยัง Omi ด้วย';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'ปิด: ไม่มีข้อมูลใดของการบันทึกเหล่านี้ไปถึง Omi เปิด: ข้อความถอดเสียง (ไม่ใช่เสียง) จะถูกเพิ่มในบทสนทนา Omi ของคุณ';
+
+  @override
   String get omiButtonActions => 'การทำงานของปุ่ม Omi';
 
   @override
@@ -15522,6 +15536,19 @@ class AppLocalizationsTh extends AppLocalizations {
   String get playPurchasePending => 'การชำระเงินรอดำเนินการ Omi Pro จะเริ่มเมื่อ Google Play ยืนยัน';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro ของคุณอยู่ในอีกบัญชีหนึ่ง ลงชื่อเข้าใช้ด้วยบัญชีที่ใช้ซื้อหรือติดต่อฝ่ายสนับสนุน';
+
+  @override
+  String get playRestoreUnavailable => 'ยืนยันการซื้อไม่ได้ ลองอีกครั้งหรือติดต่อฝ่ายสนับสนุน';
+
+  @override
+  String get playRestoreSwitch => 'เปลี่ยนบัญชี';
+
+  @override
+  String get playRestoreSupport => 'ติดต่อฝ่ายสนับสนุน';
+
+  @override
   String get playPurchaseOtherAccount => 'การซื้อใน Google Play นี้เป็นของบัญชี Omi อื่น';
 
   @override
@@ -17477,16 +17504,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get savedRecordingsToCustomStt => 'ส่งการบันทึกที่บันทึกไว้ไปยังเซิร์ฟเวอร์ STT ของฉัน';
+  String get playRestoreOtherSignInTitle => 'เราพบ Omi Pro ของคุณแล้ว';
 
   @override
-  String get savedRecordingsToCustomSttDescription =>
-      'การบันทึกที่ทำขณะอยู่ห่างจากโทรศัพท์จะซิงค์โดยอัตโนมัติและส่งไปยังเซิร์ฟเวอร์ถอดเสียงของคุณเองแทน Omi ต้องเปิดซิงค์อัตโนมัติ';
-
-  @override
-  String get savedRecordingsTranscriptsToOmi => 'ส่งข้อความถอดเสียงไปยัง Omi ด้วย';
-
-  @override
-  String get savedRecordingsTranscriptsToOmiDescription =>
-      'ปิด: ไม่มีข้อมูลใดของการบันทึกเหล่านี้ไปถึง Omi เปิด: ข้อความถอดเสียง (ไม่ใช่เสียง) จะถูกเพิ่มในบทสนทนา Omi ของคุณ';
+  String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
 }
