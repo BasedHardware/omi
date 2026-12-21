@@ -168,7 +168,10 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
         from utils.conversations.final_pass_retry import consume as consume_speaker_pass
 
         return JSONResponse(
-            status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
+            status_code=200,
+            content=await run_blocking(
+                postprocess_executor, enrichment_route.run_consumer, consume_speaker_pass, *task
+            ),
         )
     from utils.enrichment import outbox
 

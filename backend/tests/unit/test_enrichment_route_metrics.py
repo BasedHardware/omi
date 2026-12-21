@@ -144,3 +144,14 @@ def test_demand_park_and_metric_failure_do_not_change_the_response(monkeypatch):
         meter.demand_parked()
         assert meter.run_consumer(lambda: result) is result
         assert state.path == 'demand_parked'
+
+
+def test_final_pass_records_worker_cpu_without_parsing_the_payload(monkeypatch):
+    times = iter((1, 1.5))
+    monkeypatch.setattr(meter.time, 'thread_time', lambda: next(times))
+    cpu = _value(meter._CPU, 'unclaimed', 'final_pass')
+    payload = {'outcome': 'success'}
+    with meter.attempt() as state:
+        state.path = 'final_pass'
+        assert meter.run_consumer(lambda: payload) is payload
+    assert _value(meter._CPU, 'unclaimed', 'final_pass') == cpu + 0.5

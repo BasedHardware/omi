@@ -160,6 +160,10 @@ def run_consumer(fn, *args, **kwargs):
     start = time.thread_time()
     path = 'error'
     try:
+        if state.path == 'final_pass':
+            # This consumer returns an HTTP payload instead of an outbox Result.
+            path = state.path
+            return fn(*args, **kwargs)
         result = fn(*args, **kwargs)
         path = _path(state, result)
         return result
