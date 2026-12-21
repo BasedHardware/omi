@@ -914,6 +914,11 @@ def coordinate(
                             'event': 'record_seal_repair_row',
                             'elapsed_ms': row_elapsed,
                             **output.profile,
+                            **(
+                                record_seal_profile.read_failure_fields(output.result)
+                                if disposition == 'read_error'
+                                else {}
+                            ),
                             'count': 1,
                             'lane': 'fresh' if process in fresh_processes else 'backlog',
                             **({'blocker': blocker} if blocker else {}),
@@ -991,6 +996,8 @@ def row_main(payload, *, progress=lambda _: None):
         result = 'budget_exhausted'
     except Exception:
         pass
+    if result == 'read_error':
+        reason.update(profile.read_failure)
     return {'disposition': result, **reason, **profile.snapshot()}
 
 

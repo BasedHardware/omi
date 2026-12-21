@@ -86,7 +86,8 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
         self.status = {"observedGeneration": 1, "updatedReplicas": 2, "replicas": 2, "readyReplicas": 2}
         self.row = dict(cutoff="2026-01-01T00:18:01.45Z", kind="external_upload", revision="a" * 40,
                         eligible=1, on_time=1, late=0, pending=0, terminal=0, unobserved=0,
-                        committed_attempts=1, committed_retries=0, delivery_seconds_p50_p90=[2, 2])
+                        committed_attempts=1, committed_retries=0, delivery_seconds_p50_p90=[2, 2],
+                        deletion_check_passed=True)
 
     def execute(self, *, attempt="1", logs=None, wait="0"):
         deployment = {"metadata": {"generation": 1}, "status": self.status,
@@ -158,19 +159,26 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
         self.assertNotEqual(self.execute(wait="1"), 0)
         self.assertEqual(self.calls, ["get", "create", "wait"])
 
+    def test_requires_deletion_check_on_every_row(self):
+        legacy = self.row.copy()
+        del legacy["deletion_check_passed"]
+        for rows in ([legacy], [self.row, legacy]):
+            self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
+        for marker in (False, None, 1, "true"):
+            with self.subTest(marker=marker):
+                rows = [self.row, dict(self.row, deletion_check_passed=marker)]
+                self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
+
     @unittest.skipUnless(shutil.which("helm"), "requires Helm for the real Deployment template")
     def test_serving_chart_requires_enabled_measurement(self):
         chart = ROOT / "backend-go/deploy/workerd"
-        # The report may land first. Until #29311 supplies the projection,
-        # even an intake-enabled serving Deployment must fail closed.
-        default_on = yaml.safe_load((chart / "values.yaml").read_text())["intake"].get("summaryCohort", False)
         intake = dict(enabled=True, loadBalancerIP="172.16.160.90", tlsSecret="fixture-tls", edgeSecret="fixture-edge",
                       bucket="based-hardware-batch-pipeline-staging", namespace="batch_pipeline_prod",
                       computeAudience="https://fixture.example", computeSubject="123456", privacySubject="654321",
                       summaryQueue="projects/based-hardware/locations/us-central1/queues/enrichment",
                       summaryHandler="https://fixture.example/summary",
                       summaryInvoker="fixture@based-hardware.iam.gserviceaccount.com")
-        for values, allowed in ((intake, default_on), (dict(intake, summaryCohort=False), False), ({}, False)):
+        for values, allowed in ((intake, True), (dict(intake, summaryCohort=False), False), ({}, False)):
             with self.subTest(intake=bool(values), allowed=allowed):
                 rendered = subprocess.run(
                     ["helm", "template", "prod-omi-workerd", str(chart), "--namespace", "prod-omi-backend",

@@ -162,14 +162,13 @@ def qualify(roll):
     pins = ((roll.prior_sha, roll.prior), (roll.target_sha, roll.target))
     if roll.seal:
         minimum = proof.load_floor(
-            Path("backend/charts/batch-pipeline-worker/producer-proof-floor.json"), required=False
+            Path("backend/charts/batch-pipeline-worker/producer-proof-floor.json"), required=True
         )
         for sha, image in pins:
             require(proof.resolve(image)["revision"] == sha, "Attested batch revision mismatch")
-            if minimum is not None:
-                proof.contract(
-                    proof.probe_image(image, Path(".github/scripts/producer_proof_contract_probe.py")), image, minimum
-                )
+            proof.contract(
+                proof.probe_image(image, Path(".github/scripts/producer_proof_contract_probe.py")), image, minimum
+            )
         return
 
     pending = dict(pins)

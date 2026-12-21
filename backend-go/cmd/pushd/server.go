@@ -64,10 +64,14 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
-	if s.cfg.mode == modeShadow {
+	// Required-but-missing credentials still go through the pre-upgrade 403 gate.
+	if s.cfg.mode == modeShadow && (len(s.cfg.sharedSecret) > 0 || s.cfg.sharedSecretRequired) {
 		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
 			s.listen(lifetime, w, r)
 		})
+	}
+	if s.cfg.mirrorOnly {
+		return mux
 	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
