@@ -16,6 +16,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config.capture_retention import RETAINED_AT
 from database._client import get_firestore_client
+from database.batch_go_privacy import fence_record_retention
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.lifecycle_metrics_queries import RETAINED_LIMIT, in_progress_capture_stock
 
@@ -117,6 +118,12 @@ def scan_page(client, db):
     return len(docs) == PAGE
 
 
+def fence(path, stamp, version, *, action):
+    check_path(path)
+    _, uid, _, conversation = path.split('/')
+    fence_record_retention(uid, conversation, stamp.isoformat(), version, action=action)
+
+
 def write_page(client, db, rollback):
     stamp = datetime.fromisoformat(db.execute('SELECT stamp FROM run').fetchone()[0])
     state = 'marked' if rollback else 'ready'
@@ -140,14 +147,16 @@ def write_page(client, db, rollback):
             # A crash after Commit but before local acknowledgement leaves a
             # pending page. Only that page can adopt the exact run timestamp.
             if prior == 'undo_pending' and RETAINED_AT not in row and cohort(row) and revision(snap) != version:
+                fence(path, stamp, revision(snap), action='undo')
                 db.execute("UPDATE plan SET state='undone' WHERE path=?", (path,))
                 continue
             if prior == 'pending' and owned and cohort(row):
                 db.execute("UPDATE plan SET state='marked', version=? WHERE path=?", (revision(snap), path))
                 continue
             if rollback and prior == 'pending' and not owned and snap.exists and revision(snap) == version:
-                db.execute("UPDATE plan SET state='ready' WHERE path=?", (path,))
-                continue
+                # A delayed apply can still commit at this version. Keep the
+                # fence closed until the operator reconciles the pending page.
+                raise ValueError
             if not cohort(row) or revision(snap) != version or (not owned if rollback else RETAINED_AT in row):
                 db.execute("UPDATE plan SET state='changed' WHERE path=?", (path,))
                 drift = True
@@ -166,7 +175,14 @@ def write_page(client, db, rollback):
         pending = 'undo_pending' if rollback else 'pending'
         with db:
             db.executemany("UPDATE plan SET state=? WHERE path=?", [(pending, p) for p in writes])
+        for path in writes:
+            fence(path, stamp, revision(snapshots[path]), action='check-undo' if rollback else 'block')
         results = batch.commit(**RPC)
+        if rollback:
+            # Any lost ack leaves undo_pending durable. The recovery branch
+            # verifies the postimage before acknowledging this same operation.
+            for path, result in zip(writes, results, strict=True):
+                fence(path, stamp, revision(result), action='undo')
         with db:
             db.executemany(
                 'UPDATE plan SET state=?, version=? WHERE path=?',
@@ -231,6 +247,10 @@ def run(client, db, args):
         if not complete or (undo and args.apply) or summary(db)['eligible'] != args.expected_eligible:
             raise ValueError
         if args.rollback:
+            # Do not strand a partially prepared page by making rollback
+            # irreversible before the apply acknowledgements are reconciled.
+            if db.execute("SELECT 1 FROM plan WHERE state='pending'").fetchone():
+                raise ValueError
             with db:
                 db.execute('UPDATE run SET undo=1')
     for _ in range(args.pages):

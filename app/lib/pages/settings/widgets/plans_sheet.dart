@@ -1031,7 +1031,7 @@ class _PlansSheetState extends State<PlansSheet> {
         }
         if (provider.billingProviderUnknown) return const PlayPlansLoading();
         if (provider.playBilledPurchaser || provider.subscription?.subscription.billedByPlay == true) {
-          return PlayPlansContent(analyticsSource: widget.analyticsSource);
+          return PlayPlansContent.plansSheet(analyticsSource: widget.analyticsSource);
         }
         final current = provider.subscription?.subscription;
         final acceptedPrepaidCode = _acceptedPrepaidCode(provider);

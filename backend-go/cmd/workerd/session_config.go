@@ -21,6 +21,11 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
+	// The deployment has no native batch profile binding yet.
+	profile batchProfile
+	// Separate from worker registration so zero drains existing reservations.
+	// Release must bind a funded profile and explicitly select the canary.
+	summaryBasisPoints int
 }
 
 func (s *sessionConfig) read(lookup lookupEnv) error {

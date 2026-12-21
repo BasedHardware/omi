@@ -2,7 +2,7 @@
 set -euo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-digest="sha256:$(printf '%064d' 1)"
+digest="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 render() {
   helm template prod-omi-workerd "$chart" --namespace prod-omi-backend \
     -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" \
@@ -58,13 +58,17 @@ intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.
   --set-string intake.summaryQueue=projects/based-hardware/locations/us-central1/queues/enrichment
   --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
   --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
+[[ "$disabled" != *OMI_LLM_GATEWAY* ]] || { echo 'unexpected gateway binding outside intake' >&2; exit 1; }
 intake_render="$(render "${erase[@]}" "${intake[@]}")"
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
     'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
     'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
-    'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
+    'name: WORKER_FINALIZATION_GATEWAY_ENABLED, value: "true"' \
+    'name: OMI_LLM_GATEWAY_URL, value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: OMI_LLM_GATEWAY_SERVICE_TOKEN}' \
+    'https://fixture.run.app/v2/enrichment/run' 'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 [[ "$(grep -c 'networking.gke.io/load-balancer-type: "Internal"' <<<"$intake_render")" == 2 ]]
@@ -92,6 +96,31 @@ quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string in
 if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
   echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# SCA-9476: intake projects the monitored image revision by default. The kill
+# switch removes the projection but must leave the pod's monitoring label intact.
+measured="$(render "${intake[@]}")"
+unmeasured="$(render "${intake[@]}" --set intake.summaryCohort=false)"
+[[ "$disabled" == "$(render --set migration.enabled=false --set intake.summaryCohort=false)" ]] ||
+  { echo 'summary switch changed a non-intake install' >&2; exit 1; }
+for fragment in '- name: summary-cohort' 'downwardAPI:' '- path: revision' \
+    "fieldPath: metadata.labels['omi_image_revision']" \
+    'name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true'; do
+  [[ "$measured" == *"$fragment"* && "$intake_render" == *"$fragment"* ]] ||
+    { echo "default intake missing $fragment" >&2; exit 1; }
+done
+for manifest in "$unmeasured" "$disabled" "$erase_render"; do
+  [[ "$manifest" != *summary-cohort* && "$manifest" != *'/var/run/workerd-summary'* ]] ||
+    { echo 'summary projection present with measurement or intake disabled' >&2; exit 1; }
+done
+for manifest in "$measured" "$unmeasured" "$disabled" "$erase_render"; do
+  [[ "$manifest" == *"omi_image_revision: \"${digest:7:40}\""* ]] ||
+    { echo 'missing or incorrect workerd revision label' >&2; exit 1; }
+done
+if result="$(render "${intake[@]}" --set-string intake.summaryCohort=false 2>&1)" ||
+    [[ "$result" != *'intake.summaryCohort must be boolean'* ]]; then
+  echo 'expected boolean validation for intake.summaryCohort' >&2; exit 1
 fi
 
 # The workerd-install "Admit isolated claims" preflight must let these two toggles change on a

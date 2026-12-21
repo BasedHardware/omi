@@ -37,6 +37,7 @@ func TestAPIDGrantContract(t *testing.T) {
 		"session_engine_seals":      true,
 		"session_external_receipts": true,
 		"session_external_parts":    true,
+		"session_record_retention":  true,
 	}
 	for table := range uploadOnly {
 		if grants[table] {

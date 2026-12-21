@@ -69,6 +69,18 @@ func TestUploadGrants(t *testing.T) {
 		t.Fatalf("seal %d: %v", sealed, err)
 	}
 
+	// SealEpoch can inspect the recording fence, never its history or payload.
+	var readable []string
+	var writable bool
+	if err := r.uploadPool.QueryRow(ctx, `SELECT
+		ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid='session_record_retention'::regclass
+			AND attnum > 0 AND NOT attisdropped AND has_column_privilege(attrelid, attnum, 'SELECT') ORDER BY attname),
+		has_any_column_privilege('session_record_retention', 'INSERT, UPDATE, REFERENCES')
+			OR has_table_privilege('session_record_retention', 'DELETE, TRUNCATE, TRIGGER')`).Scan(&readable, &writable); err != nil ||
+		strings.Join(readable, ",") != "blocked,conversation_id,uid" || writable {
+		t.Fatalf("upload retention columns %v, writable=%v: %v", readable, writable, err)
+	}
+
 	for _, write := range []string{
 		"DELETE FROM session_chunks",
 		"DELETE FROM sessions",

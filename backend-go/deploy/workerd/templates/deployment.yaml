@@ -41,6 +41,15 @@ spec:
         - name: intake-tls
           secret:
             secretName: {{ .Values.intake.tlsSecret | quote }}
+        {{- if not (kindIs "bool" .Values.intake.summaryCohort) }}{{ fail "intake.summaryCohort must be boolean" }}{{ end }}
+        {{- if .Values.intake.summaryCohort }}
+        - name: summary-cohort
+          downwardAPI:
+            items:
+              - path: revision
+                fieldRef:
+                  fieldPath: metadata.labels['omi_image_revision']
+        {{- end }}
       {{- end }}
       containers:
         - name: workerd
@@ -78,6 +87,12 @@ spec:
             - {name: ERASE_FIRESTORE_DATABASE, value: {{ .Values.firestoreDatabaseId | quote }}}
             {{- end }}
             {{- if .Values.intake.enabled }}
+            # Transport only. The enrichment queue still targets the Python handler.
+            - {name: WORKER_FINALIZATION_GATEWAY_ENABLED, value: "true"}
+            - {name: OMI_LLM_GATEWAY_URL, value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"}
+            - name: OMI_LLM_GATEWAY_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: OMI_LLM_GATEWAY_SERVICE_TOKEN}
             # Same completion notes, channel and per-account gate as apid.
             - name: REDIS_DB_HOST
               valueFrom:
@@ -130,6 +145,9 @@ spec:
             {{- end }}
             {{- if .Values.intake.enabled }}
             - {name: intake-tls, mountPath: /var/run/workerd-intake, readOnly: true}
+            {{- if .Values.intake.summaryCohort }}
+            - {name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true}
+            {{- end }}
             {{- end }}
           {{- end }}
 

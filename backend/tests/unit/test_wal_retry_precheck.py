@@ -69,7 +69,7 @@ def test_live_manifest_and_probe_recheck_state_independently(poll_client, monkey
     assert manifest.headers['x-omi-wal-retry'] == 'check'
     wait = poll_client.put(URL, json=payload, headers=headers)
     assert wait.status_code == 503 and wait.json()['code'] == 'record_capture_pending'
-    assert 'retry-after' not in wait.headers and 'x-omi-wal-retry' not in wait.headers
+    assert wait.headers['retry-after'].endswith(' GMT') and 'x-omi-wal-retry' not in wait.headers
     has_receipts = True
     assert poll_client.put(URL, json=payload, headers=headers).status_code == 204
     has_receipts = False
@@ -215,7 +215,8 @@ def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_cl
     before = [counter._value.get() for counter in counters]
     response = poll_client.post(URL + '?conversation_id=target', headers=headers, files=[('files', (name, audio))])
     assert response.status_code == (202 if case == 'receipt' else 503), response.text
-    assert 'retry-after' not in response.headers and 'x-omi-wal-retry' not in response.headers
+    assert ('retry-after' in response.headers) == (case != 'receipt')
+    assert 'x-omi-wal-retry' not in response.headers
     ticket = response.headers.get('x-omi-wal-coverage')
     archive.assert_called_once()
     delta = [counter._value.get() - value for counter, value in zip(counters, before)]
@@ -309,7 +310,7 @@ def test_coverage_put_reads_one_exact_memo_and_keeps_upload_metrics_separate(pol
     assert response.status_code == 503
     assert response.json()['code'] == 'record_capture_pending'
     assert 0 < response.json()['retry_after_seconds'] <= 900
-    assert 'retry-after' not in response.headers
+    assert int(response.headers['retry-after']) == response.json()['retry_after_seconds']
     assert response.headers['x-omi-wal-coverage'] == 'wait'
     assert reads == [key]
     assert sync.OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL._value.get() == before + 437000

@@ -105,7 +105,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-5:] == ["2E", "D1", "sync-upload", "mcp-hosted", "mcp-read-post"]  # appended in order: every earlier wave keeps its route-rule priority
+    assert NAMES[-6:] == ["2E", "D1", "sync-upload", "mcp-hosted", "held-manifest", "mcp-read-post"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -164,13 +164,20 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
+def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weight_zero():
     before = wave_plan.values("D1")
     upload = wave_plan.values("sync-upload")
     assert "synchttp-upload" not in before["allowlist"]
     assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
     expected = wave_plan.values("mcp-hosted")
     assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
+    held = wave_plan.values("held-manifest")
+    assert held == {**expected, "allowlist": [*expected["allowlist"], "synchttp-held-manifest"]}
+    post = wave_plan.values("mcp-read-post")
+    cursor = {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"}
+    assert post["secretEnv"].count(cursor) == 1
+    assert {**post, "secretEnv": [e for e in post["secretEnv"] if e != cursor]} == held
+    expected = held
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -193,6 +200,18 @@ def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     ]
     assert objects["ConfigMap"]["data"]["sync-upload.txt"].splitlines() == [
         "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files"]
+
+
+def test_held_manifest_refuses_broader_matches_and_backend_drift():
+    w = wave_plan.wave("held-manifest")
+    route, = w["routes"]
+    assert wave_plan.url_path(route) == "/v2/sync-local-files/held-audio"
+    for change in ({"method": "POST"}, {"urlPath": "/v2/sync-local-files/*"}):
+        with pytest.raises(ValueError, match="exact GET"):
+            wave_plan.url_path({**route, **change})
+    for name in ("CORS_ALLOWED_ORIGINS", "ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"):
+        problems, _ = wave_plan.backend_drift(w, {"prod": [{"name": name, "value": "on"}]})
+        assert len(problems) == 1 and name in problems[0]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -560,7 +579,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "mcp-read-post": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "held-manifest": 10, "mcp-read-post": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
