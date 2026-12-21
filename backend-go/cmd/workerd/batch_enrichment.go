@@ -139,10 +139,10 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 		turn, hash, prepareErr = b.prepare(claim, source, user)
 		return hash, prepareErr
 	})
-	if errors.Is(err, finalizationdocs.ErrReturnSessionWake) {
+	if back, ok := errors.AsType[*finalizationdocs.SessionHandbackError](err); ok {
 		ref := claim.Intent.Ref
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(ref.Owner+"\x00"+ref.ID)))
-		return b.outbox.SendSessionWake(ctx, g, id, wake.Token, b.docs.Clock.Now())
+		return b.outbox.SendSessionWake(ctx, g, id, wake.Token, back.Due, back.Generation)
 	}
 	if err != nil {
 		return err
@@ -169,7 +169,7 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 	if err != nil {
 		return err
 	}
-	return b.outbox.SendSessionWake(ctx, g, hint.DocumentID, hint.Token, hint.Due)
+	return b.outbox.SendSessionWake(ctx, g, hint.DocumentID, hint.Token, hint.Due, 0)
 }
 
 func (b batchEnrichment) complete(ctx context.Context, g queue.Guarded, l finalizationdocs.BatchLease, req finalization.CompletionRequest) (string, error) {

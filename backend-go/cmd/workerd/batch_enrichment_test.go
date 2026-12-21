@@ -35,6 +35,7 @@ const batchHandlerURL = "https://fixture.run.app/v2/enrichment/run"
 type batchProof struct {
 	posts, gets, hints atomic.Int32
 	key, hint          atomic.Value
+	suffix             string
 	lost               bool
 	race               func()
 }
@@ -54,7 +55,7 @@ func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
 			}
 			raw, err := base64.StdEncoding.DecodeString(call.Task.HttpRequest.Body)
 			var payload map[string]string
-			if err != nil || json.Unmarshal(raw, &payload) != nil || payload["kind"] != "sync_reprocess" || !strings.HasSuffix(call.Task.Name, "/sr-"+payload["key"]+"-"+payload["task_token"]) {
+			if err != nil || json.Unmarshal(raw, &payload) != nil || payload["kind"] != "sync_reprocess" || !strings.HasSuffix(call.Task.Name, "/sr-"+payload["key"]+"-"+payload["task_token"]+p.suffix) {
 				t.Error("bad named wake")
 			}
 			p.hints.Add(1)
@@ -128,7 +129,7 @@ func TestBatchEnrichment(t *testing.T) {
 	if (&sessionRuntime{}).summaryOutbox(nil).Submit != nil {
 		t.Fatal("installed native session route")
 	}
-	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "repair", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker"} {
+	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "repair", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker", "byok", "restricted", "migrating"} {
 		t.Run(name, func(t *testing.T) { runBatchProof(t, name) })
 	}
 }
@@ -165,13 +166,30 @@ func runBatchProof(t *testing.T, name string) {
 	if name == "other_session" {
 		seed["sync_batch_session_id"] = "other"
 	}
-	if _, err := db.Raw.Doc("users/"+s.UID).Set(ctx, map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": true}); err != nil {
+	account := map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": true}
+	switch name {
+	case "byok":
+		account["byok"] = map[string]any{"active": true, "last_seen_at": now}
+	case "restricted":
+		account["data_protection_level"] = "e2ee"
+	case "migrating":
+		account["migration_status"] = map[string]any{}
+	case "named_speaker":
+		previous := map[string]any{"version": 1, "go_batch_version": 1, "go_batch_notes_key": "prior", "wake_generation": 3, "lease_until": 0}
+		if _, err := db.Raw.Doc(outbox).Set(ctx, previous); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Raw.Doc("users/"+s.UID).Set(ctx, account); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := source.Set(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
 	p := &batchProof{lost: name == "lost"}
+	if name == "named_speaker" {
+		p.suffix = "-repair-3"
+	}
 	runtime, handlers := batchWorker(t, db, p, now)
 	err := h.Store.Tenant(ctx, s.UID, func(scope *queue.Scope) error {
 		return scope.WithEnqueue(ctx, func(a queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
@@ -249,7 +267,15 @@ func runBatchProof(t *testing.T, name string) {
 		t.Fatal(err)
 	}
 	t.Logf("result=%v reason=%v posts=%d gets=%d hints=%d reads=%d writes=%d", *result.Outcome, result.Reason, p.posts.Load(), p.gets.Load(), p.hints.Load(), reads.Load(), writes.Load())
-	if name == "named_speaker" || name == "custom_stt" {
+	if name == "named_speaker" && (wake.Version != 2 || receipt.Data()["go_batch_notes_key"] != "prior") {
+		t.Fatal("an older reservation must survive handback of a newer wake")
+	}
+	if name == "byok" || name == "restricted" || name == "migrating" {
+		if reads.Load() != 3 {
+			t.Fatal("account refusal must precede the protected source read")
+		}
+	}
+	if name == "named_speaker" || name == "custom_stt" || name == "byok" || name == "restricted" || name == "migrating" {
 		if p.posts.Load() != 0 || p.hints.Load() != 1 || p.hint.Load() != fmt.Sprint(wakeDoc.Ref.ID, ":", wake.Token) || writes.Load() != 0 || *result.Outcome != queue.TerminalSuccess {
 			t.Fatal("unsupported profile must reissue the original unpaid wake")
 		}

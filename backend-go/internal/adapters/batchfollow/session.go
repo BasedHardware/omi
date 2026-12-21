@@ -116,14 +116,19 @@ func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
 	if token == "" {
 		return nil, session.ErrInvalid
 	}
+	name := sessionWakeName(rowID, token, field[int64](patch, "wake_generation"))
+	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
+	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+}
+
+func sessionWakeName(rowID, token string, generation int64) string {
 	name := "sr-" + rowID + "-" + token
 	// Repair can advance the generation without rotating the token. An old
 	// task name can still return a conflict after that task was deleted.
-	if generation := field[int64](patch, "wake_generation"); generation > 0 {
+	if generation > 0 {
 		name += "-repair-" + strconv.FormatInt(generation, 10)
 	}
-	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
-	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+	return name
 }
 
 func warnSummary(ctx context.Context, err error) {
@@ -234,9 +239,9 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 
 // SendSessionWake sends a post-commit hint through the existing trusted
 // configuration. Never route using a caller-supplied URL or service account.
-func (s SessionOutbox) SendSessionWake(ctx context.Context, g queue.Guarded, id, token string, due time.Time) error {
+func (s SessionOutbox) SendSessionWake(ctx context.Context, g queue.Guarded, id, token string, due time.Time, generation int64) error {
 	if s.Tasks == nil || !s.Policy.Default.valid() || len(id) != 64 || len(token) != 32 {
 		return ErrConfiguration
 	}
-	return s.Tasks.send(ctx, g, s.Policy.Default, "sr-"+id+"-"+token, due, taskPayload{Kind: "sync_reprocess", Key: id, Token: token})
+	return s.Tasks.send(ctx, g, s.Policy.Default, sessionWakeName(id, token, generation), due, taskPayload{Kind: "sync_reprocess", Key: id, Token: token})
 }

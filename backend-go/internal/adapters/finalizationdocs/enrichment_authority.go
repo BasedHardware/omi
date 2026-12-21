@@ -125,6 +125,10 @@ func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64, now time.
 	return nil
 }
 
+// Ordinary sync still fences these profiles. An unpaid session can return
+// its existing task to Python without accessing the protected source.
+var errPythonProfile = fmt.Errorf("unsupported notes profile: %w", finalization.ErrStale)
+
 func notesAccount(tx *docstore.Tx, uid string, now time.Time) (int64, document, error) {
 	account, err := docstore.Doc("users", uid)
 	if err != nil {
@@ -135,11 +139,11 @@ func notesAccount(tx *docstore.Tx, uid string, now time.Time) (int64, document, 
 	if err != nil {
 		return 0, nil, err
 	}
-	if !found || !notesProtection(user) || user["migration_status"] != nil {
+	if !found {
 		return 0, nil, finalization.ErrStale
 	}
-	if activeBYOK(user["byok"], now) {
-		return 0, nil, finalization.ErrStale
+	if !notesProtection(user) || user["migration_status"] != nil || activeBYOK(user["byok"], now) {
+		return 0, nil, errPythonProfile
 	}
 	path, err := docstore.Doc("batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
 	if err != nil {

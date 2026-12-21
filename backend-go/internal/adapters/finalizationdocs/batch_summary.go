@@ -14,8 +14,28 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-// ErrReturnSessionWake is safe only before this revision has a provider reservation.
-var ErrReturnSessionWake = errors.New("batch session requires the original consumer")
+// SessionHandbackError returns the existing unpaid wake with its repair suffix.
+type SessionHandbackError struct {
+	Generation int64
+	Due        time.Time
+}
+
+func (*SessionHandbackError) Error() string { return "batch session requires the original consumer" }
+
+func (b batchSnapshot) handback(now time.Time) error {
+	due := seconds(b.row, "due_at")
+	if lease := seconds(b.row, "lease_until"); lease.After(due) {
+		due = lease
+	}
+	if now.After(due) {
+		due = now
+	}
+	return &SessionHandbackError{Generation: field[int64](b.row, "wake_generation"), Due: due}
+}
+
+func (b batchSnapshot) matches(w finalization.BatchWake) bool {
+	return b.row["go_session_summary"] == w.Session && b.row["version"] == w.Version && b.row["task_token"] == w.Token
+}
 
 // BatchLease binds a producer wake, the live source and the single allowed
 // paid request. No transcript or policy evidence is copied into the outbox.
@@ -119,7 +139,17 @@ func batchFirstSummary(r, row document, now time.Time) bool {
 	return !created.IsZero() && !pending.IsZero() && now.Sub(created) < 72*time.Hour && now.Sub(pending) < 72*time.Hour
 }
 
-func (b batchSnapshot) admit(w finalization.BatchWake, jobID string, now time.Time, reserved bool) error {
+func (b batchSnapshot) admit(w finalization.BatchWake, jobID string, now time.Time, reserved bool, err error) error {
+	if err != nil {
+		if !reserved && errors.Is(err, errPythonProfile) && b.matches(w) {
+			return b.handback(now)
+		}
+		if reserved && errors.Is(err, finalization.ErrStale) {
+			return finalization.ErrSourceChanged
+		}
+		return err
+	}
+
 	if reserved {
 		// A newer revision must never replace an unresolved paid key.
 		// A repair may rotate task_token, but cannot transfer the lease.
@@ -127,14 +157,24 @@ func (b batchSnapshot) admit(w finalization.BatchWake, jobID string, now time.Ti
 			!field[time.Time](b.row, "go_batch_source_at").Equal(b.version) || b.row["go_batch_notes_generation"] != b.generation || !b.eligible(w, now) {
 			return finalization.ErrSourceChanged
 		}
-	} else {
-		if b.row["go_session_summary"] != w.Session || b.row["version"] != w.Version || b.row["task_token"] != w.Token ||
-			b.source["sync_batch_session_id"] != w.Session || b.source["sync_batch_session_revision"] != w.Revision || b.row["owner"] != nil && b.row["owner"] != "" || seconds(b.row, "lease_until").After(now) {
-			return finalization.ErrStale
+		return nil
+	}
+	return b.admitUnpaid(w, now)
+}
+
+func (b batchSnapshot) admitUnpaid(w finalization.BatchWake, now time.Time) error {
+	if !b.matches(w) ||
+		b.source["sync_batch_session_id"] != w.Session || b.source["sync_batch_session_revision"] != w.Revision {
+		return finalization.ErrStale
+	}
+	if b.row["owner"] != nil && b.row["owner"] != "" || seconds(b.row, "lease_until").After(now) {
+		if b.row["go_batch_notes_key"] != nil && b.row["go_batch_version"] != w.Version {
+			return b.handback(now)
 		}
-		if !b.eligible(w, now) || seconds(b.row, "due_at").IsZero() || seconds(b.row, "due_at").After(now) {
-			return ErrReturnSessionWake
-		}
+		return finalization.ErrStale
+	}
+	if !b.eligible(w, now) || seconds(b.row, "due_at").IsZero() || seconds(b.row, "due_at").After(now) {
+		return b.handback(now)
 	}
 	return nil
 }
@@ -152,19 +192,13 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 		now := s.Clock.Now().UTC()
 		b, err := readBatchSnapshot(tx, in.Ref, now)
 		reserved := b.row["go_batch_version"] == w.Version && b.row["version"] == w.Version && b.row["go_batch_notes_key"] != nil
-		if err != nil {
-			if reserved && errors.Is(err, finalization.ErrStale) {
-				return finalization.ErrSourceChanged
-			}
-			return err
-		}
-		if err = b.admit(w, in.JobID, now, reserved); err != nil {
+		if err = b.admit(w, in.JobID, now, reserved, err); err != nil {
 			return err
 		}
 		input, err := prepare(b.source, b.user)
 		if err != nil {
 			if !reserved && (errors.Is(err, ErrUnsupported) || errors.Is(err, finalization.ErrInvalid)) {
-				return ErrReturnSessionWake
+				return b.handback(now)
 			}
 			return err
 		}
