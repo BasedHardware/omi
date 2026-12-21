@@ -8,6 +8,7 @@ from typing import Any, Dict, Literal, Optional
 from fastapi.websockets import WebSocket
 
 from database import conversation_finalization_jobs as finalization_jobs_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from services.conversation_finalization import final_attempt_failed
 from utils.byok import set_validated_byok_keys
@@ -29,6 +30,7 @@ from utils.conversations.finalizer import (
 from utils.durable_queue_policy import ProcessOutcome, QueuePolicy, decide_attempt
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
+from utils.observability.finalization import finalization_diagnostic_id
 from utils.observability.journeys import (
     record_capture_finalization_terminal,
     record_conversation_finalization_client_terminal,
@@ -78,6 +80,7 @@ async def process_conversation_task(
     client_kind: str = 'unknown',
     finalization_result_protocol: int = FINALIZATION_RESULT_PROTOCOL_LEGACY,
     *,
+    background_rollover: bool = False,
     on_result: Callable[[Dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
     """Process a leased conversation job and send a minimal result to listen.
@@ -239,18 +242,45 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
-            disposition = await finalize_persisted_conversation(
-                uid,
-                conversation_id,
-                language,
-                finalization_job_id=job_id,
-                dispatch_generation=generation,
-                lease_epoch=lease_epoch,
-                # A retryable app-delivery failure classifies transient: drop it
-                # on exactly the attempt where it would otherwise dead-letter.
-                final_attempt=_attempt_is_terminal(attempt_count, TRANSIENT_PROCESSING_FAILURE),
+        try:
+            with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
+                disposition = await finalize_persisted_conversation(
+                    uid,
+                    conversation_id,
+                    language,
+                    finalization_job_id=job_id,
+                    dispatch_generation=generation,
+                    lease_epoch=lease_epoch,
+                    background_structure=background_rollover and not byok_keys,
+                    # A retryable app-delivery failure classifies transient: drop it
+                    # on exactly the attempt where it would otherwise dead-letter.
+                    final_attempt=_attempt_is_terminal(attempt_count, TRANSIENT_PROCESSING_FAILURE),
+                )
+        except (BatchPrivacyBlocked, ConversationFinalizationError) as error:
+            refusal = error if isinstance(error, BatchPrivacyBlocked) else error.__cause__
+            if not isinstance(refusal, BatchPrivacyBlocked):
+                raise
+            completed = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_fenced,
+                job_id,
+                generation,
+                lease_epoch,
+                privacy_reason=refusal.reason,
             )
+            if not completed:
+                await send_result({'conversation_id': conversation_id, 'error': 'job_completion_conflict'})
+                return
+            logger.warning(
+                'pusher finalization dropped job_hash=%s failure=%s reason=%s',
+                finalization_diagnostic_id(job_id),
+                finalization_jobs_db.BATCH_PRIVACY_BLOCKED,
+                refusal.reason.value,
+            )
+            delivered = claim.get('fanout_completed', False)
+            record_completed('success' if delivered else 'stale', claim)
+            await send_result({'conversation_id': conversation_id, 'success' if delivered else 'fenced': True})
+            return
 
         if disposition == ConversationFinalizationDisposition.deferred:
             await send_result({'conversation_id': conversation_id, 'error': 'job_queued', 'terminal': False})

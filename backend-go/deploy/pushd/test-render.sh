@@ -23,6 +23,8 @@ test -z "$(render)"
 
 # Enabled: zero replicas, shadow mode, fixed settings, no Service and no credential.
 shadow="$(render --set enabled=true --set-string "image.digest=$digest")"
+grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$shadow"
+test "$(grep -c '^kind: ServiceAccount$' <<<"$shadow")" = 1
 grep -qE '^kind: Deployment$' <<<"$shadow"
 grep -qE '^kind: PodMonitoring$' <<<"$shadow"
 grep -qE '^  replicas: 0$' <<<"$shadow"
@@ -173,7 +175,7 @@ grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --
   --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 
 fails "live settings need redisSecret" --set enabled=true --set-string "image.digest=$digest" --set settings=live
-fails "mode must be shadow or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
+fails "mode must be shadow, mirror or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
 fails "appIntegrations.mode must be off or live" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=on
 fails "live app integrations need URL and OIDC audience" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=live
 fails "live app integrations need authorization approval" --set enabled=true --set-string "image.digest=$digest" \
@@ -203,6 +205,11 @@ approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
 cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
   --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+fails "serve Service requires" "${approved[@]}" --set-string sharedSecretName=
+grep -qFx '  name: prod-omi-pushd-serve' <<<"$cutover"
+test "$(grep -c 'pushd-serve: "true"' <<<"$cutover")" = 2
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$cutover"
+grep -qF '{name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MODE, value: "serve"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "140"}' <<<"$cutover"
 grep -A1 -Fx '            limits:' <<<"$cutover" | grep -Fxq '              memory: 4Gi'
@@ -210,7 +217,18 @@ grep -Fxq 'kind: Service' <<<"$cutover"
 grep -Fxq 'kind: HorizontalPodAutoscaler' <<<"$cutover"
 grep -Fxq '  minReplicas: 10' <<<"$cutover"
 grep -Fxq '  maxReplicas: 12' <<<"$cutover"
-# Python's regional raw-live is on, so the serve pod refuses live custody until row 22A.
+grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$cutover"
+grep -qF '{name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: "omi-audio-canonical-uc1"}' <<<"$cutover"
+grep -qF '{name: BUCKET_AUDIO_DERIVED, value: "omi-audio-derived-uc1"}' <<<"$cutover"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "25"}' <<<"$cutover"
+fails "regionalRawLiveOptIn must match" "${approved[@]}" --set regionalRawLiveOptIn=false
+fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-audio-derived-uc1
+fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-private-cloud-sync
+fails "regionalRawLivePercent must be" "${approved[@]}" --set regionalRawLivePercent=101
+paused="$(render "${approved[@]}" --set speakerLearning.readback=approved --set regionalRawLivePercent=0 \
+  --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$paused"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "0"}' <<<"$paused"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
 for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
@@ -218,4 +236,29 @@ for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEB
 done
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
+proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
+rendered="$(render "${proof[@]}")"
+if grep -Eq 'PUSHD_REGIONAL_RAW_LIVE|BUCKET_AUDIO_|AUDIO_CANONICAL_REGIONAL' <<<"$shadow$rendered"; then
+  echo "shadow and mirror must have no regional custody configuration" >&2
+  exit 1
+fi
+grep -qFx '      serviceAccountName: prod-omi-pushd-mirror' <<<"$rendered"
+test "$(grep -c '^kind: ServiceAccount$' <<<"$rendered")" = 2
+awk '/^---$/ {mirror=0}
+     /^  name: prod-omi-pushd-mirror$/ {mirror=1}
+     /iam.gke.io\/gcp-service-account:/ {if (!mirror) exit 1}' <<<"$rendered"
+test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$rendered")" = 1
+grep -qFx '    iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$rendered"
+fails "mirror requires the dedicated read-only identity" "${proof[@]}" --set "firestoreServiceAccount=$runtime"
+test "$(grep -c 'pushd-mirror: "true"' <<<"$rendered")" = 2
+grep -qF '{name: PUSHD_MODE, value: "mirror"}' <<<"$rendered"
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$rendered"
+grep -qF '{name: PUSHD_MAX_SESSIONS, value: "13"}' <<<"$rendered"
+if grep -Eq 'ENCRYPTION_SECRET|BUCKET_PRIVATE|PUSHD_FCM|PUSHD_DEV_WEBHOOKS|PUSHD_SPEAKER_LEARNING|kind: (Ingress|HorizontalPodAutoscaler)' <<<"$rendered"; then exit 1; fi
+for override in sharedSecretName= settings=fixed service.enabled=false; do
+  fails "mirror requires authenticated" "${proof[@]}" --set "$override"
+done
+fails "mirror requires one" "${proof[@]}" --set maxSessions=14
+fails "mirror forbids" "${proof[@]}" --set custody=live
+fails "mirror forbids" "${proof[@]}" --set appIntegrations.mode=live
 echo "pushd chart render checks passed"

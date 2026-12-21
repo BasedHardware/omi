@@ -11,13 +11,15 @@ backend/docs/storing-conversations.md).
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
+from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
+from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
-from utils.conversations.v3 import metrics as v3_metrics
+from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -346,32 +348,14 @@ def guard_match_score_size(data: dict, existing: Optional[dict] = None, path: Op
         _drop_match_scores(data)
 
 
-def _merge_owner_diagnostics(payload: dict, current: dict, path=None) -> None:
-    """Optional plaintext metadata; existing content commits must win every size/fault race."""
-    if owner_diagnostics.FIELD not in payload:
-        return
-    try:
-        value = owner_diagnostics.merge(current.get(owner_diagnostics.FIELD), payload.pop(owner_diagnostics.FIELD))
-        if value:
-            for row in value.get('live', []):
-                if row.get('scores_generated'):
-                    scores = payload.get(match_scores.FIELD, current.get(match_scores.FIELD))
-                    row['scores'] = 'present' if scores and scores is not firestore.DELETE_FIELD else 'absent'
-            value = owner_diagnostics.normalize(value)
-            candidate = {**current, **payload, owner_diagnostics.FIELD: value}
-            if (
-                document_size.estimate_firestore_document_bytes(candidate, path if isinstance(path, str) else None)
-                <= 900 * 1024
-            ):
-                payload[owner_diagnostics.FIELD] = value
-    except Exception:
-        payload.pop(owner_diagnostics.FIELD, None)
-        record_fallback(
-            component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
-        )
-
-
-def update_owner_recognition_diagnostics(uid: str, conversation_id: str, diagnostics: dict, *, firestore_client=None):
+def update_owner_recognition_diagnostics(
+    uid: str,
+    conversation_id: str,
+    diagnostics: dict,
+    *,
+    firestore_client=None,
+    live_producer: LiveProducer | None = None,
+):
     """Metadata-only terminal flush, including generations that never produced an identity map."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
@@ -382,6 +366,8 @@ def update_owner_recognition_diagnostics(uid: str, conversation_id: str, diagnos
         if not snapshot.exists:
             return False
         current = snapshot.to_dict() or {}
+        if not permits_flush(client, transaction, uid, conversation_id, current, live_producer):
+            return False
         if any(current.get(k) for k in ('deleted', 'is_locked')):
             return False
         patch = {owner_diagnostics.FIELD: diagnostics}
@@ -641,6 +627,27 @@ def _decode_transcript_segments_strict(
 def decode_transcript_segments_verified(uid: str, raw_segments: Any, compressed: bool) -> List[Any]:
     """Strict decode for callers outside this module: raises unless the blob decodes and decrypts."""
     return _decode_transcript_segments_strict(uid, raw_segments, compressed, require_decryption=True)
+
+
+def end_record_repair(uid: str, row: Mapping[str, Any]) -> dict | None:
+    """Return the marker repair, or None while a marked row lacks readable stored speech."""
+    if not row.get(v3_policy.END_RECORD):
+        return {}
+    try:
+        segments = decode_transcript_segments_blob(
+            uid,
+            row.get('transcript_segments') or [],
+            bool(row.get('transcript_segments_compressed')),
+            require_decryption=True,
+        )
+    except (
+        TranscriptSegmentsDecodeError,
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
+        return None
+    return {v3_policy.END_RECORD: False} if content_units(segments) else None
 
 
 def _decode_public_transcript_segments_bounded(
@@ -2237,6 +2244,16 @@ def persist_processing_result_with_lifecycle(
             ):
                 write_data.pop(field, None)
 
+        end_repair = {}
+        if existing.get(v3_policy.END_RECORD) and write_data.get('status') == ConversationStatus.completed:
+            end_repair = end_record_repair(uid, existing)
+            if end_repair is None or (
+                'transcript_segments' in write_data
+                and end_record_repair(uid, {**existing, **write_data, v3_policy.END_RECORD: True}) is None
+            ):
+                return declined('summary_transcript_pending', transient=True)
+            write_data.update(end_repair)
+
         # Restoring a legacy review row is an explicit user decision. A
         # processor that started before the restore may still carry the old
         # review/discarded verdict, so preserve the server-owned marker and
@@ -2336,7 +2353,7 @@ def persist_processing_result_with_lifecycle(
                         # clear it atomically with the new success classifier.
                         write_data['finalization_status'] = None
                     updates = claim_conversation_status_in_txn(
-                        existing,
+                        existing | end_repair,
                         expected_status=existing.get('status'),
                         claimed_status=ConversationStatus.completed.value,
                         extra_updates=write_data,
@@ -3063,6 +3080,7 @@ def get_conversations_without_photos(
         fields = set(Conversation.model_fields) - {'transcript_segments', 'transcript_segments_compressed'}
         fields.update(
             {
+                v3_policy.END_RECORD,
                 list_transcript.FIELD,
                 list_transcript.SOURCE_VERSION,
                 'home_source_version',
@@ -3825,6 +3843,22 @@ def refresh_conversation_after_chat_edit(uid: str, conversation_id: str) -> None
     """Reconcile derived conversation views after an edit or inverse commits."""
     invalidate_people_stats_cache(uid)
     _sync_conversation_search_index(uid, conversation_id)
+
+
+def record_batch_enrichment(uid: str, source, source_version, results: dict) -> None:
+    """Commit apps and their replay checkpoint together on the same settled source."""
+    from database.conversation_effect_fence import require_active_account, require_conversation_not_tombstoned
+
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection(conversations_collection).document(source.conversation_id)
+
+    @firestore.transactional
+    def commit(transaction):
+        require_active_account(transaction, client, uid)
+        require_conversation_not_tombstoned(transaction, client, uid, source.conversation_id)
+        transaction.update(ref, results, option=firestore.LastUpdateOption(source_version))
+
+    commit(client.transaction())
 
 
 def record_demand_enrichment_checkpoint(
@@ -4664,6 +4698,8 @@ def claim_conversation_status_in_txn(
     """
     if not _conversation_claim_matches(current, expected_status, expected_fields, allow_discarded=allow_discarded):
         return None
+    if claimed_status == ConversationStatus.completed and current.get(v3_policy.END_RECORD):
+        return None
     updates = {'status': claimed_status}
     if extra_updates:
         updates.update(extra_updates)
@@ -4721,8 +4757,11 @@ def claim_conversation_status(
                 uid, current, extra_updates, transcript_corrections=corrections
             )
         family_enabled = terminal_settled.serving(uid)
+        end_repair = end_record_repair(uid, current) if claimed_status == ConversationStatus.completed else {}
+        if end_repair is None:
+            return False
         updates = claim_conversation_status_in_txn(
-            current,
+            current | end_repair,
             expected_status=expected_status.value,
             claimed_status=claimed_status.value,
             extra_updates=bound_updates,
@@ -4741,7 +4780,7 @@ def claim_conversation_status(
             # Preserve the existing relevance metric outside the pure core.
             result = {**current, 'status': claimed_status.value, **(bound_updates or {})}
             stamp_terminal_decision(result, path='lifecycle_terminal')
-        transaction.update(conversation_ref, updates)
+        transaction.update(conversation_ref, updates | end_repair)
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.STATUS_TRANSITION):
@@ -5444,6 +5483,7 @@ def update_conversation_segments(
     return_segments: bool = False,
     preserve_unseen: bool = False,
     live_segments: Optional[List[dict]] = None,
+    live_producer: LiveProducer | None = None,
     live_capture_reasons: Optional[Dict[str, str]] = None,
     live_capture_proofs: Optional[Dict[str, CaptureWindowProof]] = None,
     segment_update_fields: Optional[tuple[str, ...]] = None,
@@ -5492,6 +5532,8 @@ def update_conversation_segments(
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
             # flush cannot append its provisional twin after projection.
+            return False
+        if not permits_flush(client, transaction, uid, conversation_id, current, live_producer):
             return False
         if require_row is not None and not require_row(current):
             return False
@@ -5789,6 +5831,7 @@ def materialize_translation(
     admission_kind: str = 'live',
     reservation: TranslationReservation | None = None,
     firestore_client: Any = None,
+    live_producer: LiveProducer | None = None,
 ) -> Optional[Dict[str, Any]]:
     """Fence a display translation against the current source and merge one target."""
     if not segment_id or not source_text or not target or not translated_text:
@@ -5814,6 +5857,10 @@ def materialize_translation(
         if not getattr(snapshot, 'exists', False):
             return None
         current = snapshot.to_dict() or {}
+        if admission_kind == 'live' and not permits_flush(
+            client, transaction, uid, conversation_id, current, live_producer
+        ):
+            return None
         if is_soft_deleted(current) or current.get('is_locked'):
             return None
         segments = _decode_transcript_segments_strict(

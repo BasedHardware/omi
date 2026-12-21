@@ -110,6 +110,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             max_count=config.MAX_SOURCES,
             require_archive=True,
             source_metadata=True,
+            strict_raw=True,
         )
 
     chunks = await run_blocking(storage_executor, list_partial_chunks)

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/backend/http/api/apps.dart' as apps_api;
 import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
@@ -138,6 +139,7 @@ class AuthenticationProvider extends BaseProvider {
       _authStateSubscription = _auth.authStateChanges().distinct((p, n) => p?.uid == n?.uid).listen((User? user) async {
         PlatformManager.instance.analytics.bindIdentity(user?.uid);
         AuthService.instance.handleAuthUserChanged(user?.uid);
+        PlayRestoreFlow.instance.accountChanged(user != null && !user.isAnonymous);
         Logger.debug(
           'DEBUG AuthProvider: authStateChanges fired - user=${user?.uid}, isAnonymous=${user?.isAnonymous}',
         );
@@ -175,6 +177,7 @@ class AuthenticationProvider extends BaseProvider {
       _idTokenSubscription = _auth.idTokenChanges().distinct((p, n) => p?.uid == n?.uid).listen((User? user) async {
         PlatformManager.instance.analytics.bindIdentity(user?.uid);
         AuthService.instance.handleAuthUserChanged(user?.uid);
+        PlayRestoreFlow.instance.accountChanged(user != null && !user.isAnonymous);
         if (user == null) {
           Logger.debug('User is currently signed out or the token has been revoked!');
           SharedPreferencesUtil().authToken = '';

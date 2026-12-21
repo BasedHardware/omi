@@ -528,7 +528,7 @@ jobs:
 
       # Custody C0 (SCA-8598 rev 5, SCA-8610): producer-proof admission runs only these files, from
       # the reviewed workflow commit, so an old deploy source can neither hide the floor nor bring
-      # an old checker. The floor file is added later, after C0's SERVING receipt and readback.
+      # an old checker.
       - name: Checkout immutable producer-proof admission
         if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker'
         uses: actions/checkout@v7
@@ -708,19 +708,15 @@ jobs:
             --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$(git rev-parse HEAD)"
           echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
 
-      # Each image-moving path (the batch-worker-provenance build, digest promotion, an independent
-      # repair pin in the source values, preserve-live forward/rollback/dry-run) admits every distinct
-      # digest by provenance plus the in-image release/hold probe while the trusted floor exists. Each write
-      # step below requires this step's success. Depth and env modes never change an image.
-      # PRODUCER_PROOF_FLOOR_REQUIRED stays "0" until the floor PR (after C0 SERVING and its 24 h
-      # readback) adds the floor file and sets it to "1"; from then on a missing or lowered floor
-      # refuses (floor_missing). Lowering it needs a reviewed edit of this workflow.
+      # Admit every distinct Helm digest (including independent pins) or the exact preserve-live
+      # or T4 target. Forward moves, rollbacks and rehearsals all require the trusted floor.
+      # The separate record-seal-image-only job checks both pins in side_service_image.py.
       - name: Admit producer-proof contract
         id: proof
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
         timeout-minutes: 45
         env:
-          PRODUCER_PROOF_FLOOR_REQUIRED: "0"
+          PRODUCER_PROOF_FLOOR_REQUIRED: "1"
           # gh attestation verify reads the attestation API with the job's read-only token.
           GH_TOKEN: ${{ github.token }}
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}

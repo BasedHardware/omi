@@ -452,6 +452,57 @@ class AdminProductionWorkflowAuthorizationTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(output, "")
 
+    def test_prod_authorization_window_covers_a_hosted_runner_queue_wait(self):
+        # A 30-minute token still admits after a ~20-minute runner queue; 1500s
+        # remaining fails the old 600s ceiling and passes at 1800s.
+        now = int(time.time())
+        for remaining in (600, 1500, 1790):
+            with self.subTest(remaining=remaining):
+                result, output = self.run_step(self.authorization(self.CANDIDATE, now + remaining))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, "environment=prod\n")
+        # The ceiling still rejects a token minted beyond the approved window.
+        for remaining in (1920, 3600):
+            with self.subTest(remaining=remaining):
+                result, output = self.run_step(self.authorization(self.CANDIDATE, now + remaining))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output, "")
+
+    def history(self):
+        """A disposable main: base -> product -> head, plus an unmerged side commit."""
+        repo = self.root / "history"
+        git = ["git", *GIT_ISOLATION, "-C", str(repo)]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+
+        def commit(message):
+            subprocess.run([*git, *identity, "commit", "-q", "--allow-empty", "-m", message], check=True)
+            return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+        commit("base")
+        product = commit("product")
+        head = commit("head")
+        subprocess.run([*git, "checkout", "-q", "-b", "side", product], check=True)
+        side = commit("side")
+        return repo, product, head, side
+
+    def test_prod_admits_signed_product_source_only_on_main_ancestry(self):
+        repo, product, head, side = self.history()
+        env = {"GIT_DIR": str(repo / ".git"), "GITHUB_SHA": head}
+        result, output = self.run_step(self.authorization(product), ADMIN_DEPLOY_PRODUCT_SOURCE=product, **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "environment=prod\n")
+        for token, source in (
+            (self.authorization(side), side),        # signed but not on main
+            (self.authorization(head), product),     # signed for head, not for the product
+            (self.authorization(product), head),     # signed for the product, asked for head
+            (self.authorization("f" * 40), "f" * 40), # signed but unknown commit
+        ):
+            with self.subTest(source=source):
+                result, output = self.run_step(token, ADMIN_DEPLOY_PRODUCT_SOURCE=source, **env)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output, "")
+
     def test_development_admits_without_production_credentials(self):
         for event, supplied_value in (("workflow_dispatch", "development"), ("push", "")):
             with self.subTest(event=event):

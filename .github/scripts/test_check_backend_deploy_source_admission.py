@@ -342,6 +342,61 @@ class WorkflowContractTests(unittest.TestCase):
                 if not allowed:
                     self.assertIn(name.encode(), result.stderr)
 
+        # Only the mirror lane can admit this release-owned ClusterIP. Rollback
+        # must tolerate it before Helm runs and require its absence afterwards.
+        selector = {"app.kubernetes.io/name": "pushd", "app.kubernetes.io/instance": job["env"]["RELEASE"],
+                    "pushd-mirror": "true"}
+        metadata = {"name": job["env"]["RELEASE"], "annotations": {
+            "meta.helm.sh/release-name": job["env"]["RELEASE"],
+            "meta.helm.sh/release-namespace": job["env"]["NAMESPACE"],
+        }}
+        spec = {"type": "ClusterIP", "selector": selector,
+                "ports": [{"port": 8080, "targetPort": "http", "protocol": "TCP"}]}
+        approved = {"metadata": metadata, "spec": spec}
+        deployment["spec"]["template"]["metadata"]["labels"] = {**selector, "service_name": "pushd"}
+        deployment["spec"]["replicas"] = 1
+        mirror_env = {"PUSHD_MODE": "mirror", "PUSHD_SETTINGS": "live", "PUSHD_CUSTODY": "off",
+                      "PUSHD_APP_INTEGRATIONS": "off", "PUSHD_MAX_SESSIONS": "13", "FIRESTORE_DATABASE_ID": "omi-uc1"}
+        deployment["spec"]["template"]["spec"] = {"containers": [{
+            "command": ["/pushd"], "image": "gcr.io/based-hardware/workerd@" + job["env"]["PUSHD_DIGEST"],
+            "env": [{"name": k, "value": v} for k, v in mirror_env.items()] + [
+                {"name": "PUSHER_SHARED_SECRET", "valueFrom": {"secretKeyRef": {
+                    "name": "prod-omi-backend-secrets", "key": "PUSHER_SHARED_SECRET"}}}],
+        }]}
+        pod = deployment["spec"]["template"]["spec"]
+        pod.update(serviceAccountName="prod-omi-pushd-mirror", automountServiceAccountToken=False)
+        isolation = script.split('helm template', 1)[0]
+        for override in ({"serviceAccountName": "prod-omi-pushd"}, {"automountServiceAccountToken": True}):
+            with self.subTest(override=override):
+                template = deployment["spec"]["template"]
+                wrong = {"spec": {"replicas": 1, "template": {**template, "spec": {**pod, **override}}}}
+                env = {**os.environ, **job["env"], "MODE": "pushd-mirror", "PODS": '{"items":[]}',
+                       "DEPLOYMENT": json.dumps(wrong), "SERVICES": '{"items":[]}'}
+                result = subprocess.run(["bash", "-c", stubs + script], env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"MUTATION", result.stdout)
+        for mode, phase, services, allowed in (
+            ("pushd-install", "before", [approved], False),
+            ("pushd-rollback", "before", [approved], False),
+            ("pushd-mirror", "before", [], True),
+            ("pushd-mirror", "after", [], False),
+            ("pushd-mirror", "after", [approved], True),
+            ("pushd-mirror-stop", "before", [approved], True),
+            ("pushd-mirror-stop", "after", [approved], False),
+            ("pushd-mirror-stop", "after", [], True),
+            ("pushd-mirror", "before", [approved, {"metadata": {"name": "extra"}, "spec": spec}], False),
+            ("pushd-mirror", "before", [{**approved, "spec": {**spec, "selector": labels}}], False),
+            ("pushd-mirror", "before", [{**approved, "spec": {**spec, "type": "NodePort"}}], False),
+            ("pushd-mirror", "before", [{**approved, "spec": {**spec, "externalIPs": ["192.0.2.1"]}}], False),
+            ("pushd-mirror", "before", [{**approved, "metadata": {"name": metadata["name"]}}], False),
+        ):
+            with self.subTest(mode=mode, phase=phase, services=services):
+                env = {**os.environ, **job["env"], "MODE": mode, "PODS": '{"items":[]}',
+                       "DEPLOYMENT": json.dumps(deployment), "SERVICES": json.dumps({"items": services})}
+                result = subprocess.run(["bash", "-c", stubs + isolation + 'echo "$DEPLOYMENT" | check_isolation ' + phase],
+                                        env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
     def test_pushd_exact_image_proof(self):
         jobs = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]
         job = jobs["pushd-helm"]
@@ -1164,6 +1219,13 @@ class WorkflowContractTests(unittest.TestCase):
                 self.mutate(root, CHECKER.AUTO_WORKFLOW_PATH, old, new)
                 self.assertIn(expected, CHECKER.validate(root))
 
+    def test_manual_indexes_exempt_only_the_route_stop(self) -> None:
+        for guard in ("", "        if: inputs.mode != 'pushd-serve'", "        continue-on-error: true"):
+            with self.subTest(guard=guard):
+                root = self.fixture_root()
+                self.mutate(root, CHECKER.MANUAL_WORKFLOW_PATH, "        if: inputs.mode != 'pushd-python'", guard)
+                self.assertIn("manual Firestore readiness may exclude only pushd-python", CHECKER.validate(root))
+
     def test_auto_workflow_rejects_steps_outside_the_source_admission_sequence(self) -> None:
         cases = (
             (
@@ -1230,8 +1292,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 

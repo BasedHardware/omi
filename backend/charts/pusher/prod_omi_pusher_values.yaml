@@ -120,6 +120,10 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  - name: CONVERSATIONS_V3_WAKE_COALESCE
+    value: "passes"
+  - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
+    value: "0"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
@@ -277,7 +281,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "1"
+    value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED

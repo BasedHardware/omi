@@ -323,7 +323,7 @@ func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) 
 	if src.Len() != 0 {
 		return nil, 0, false, false
 	}
-	parsed, err := partJSON(decoded)
+	parsed, err := PartJSON(decoded)
 	if errors.Is(err, ErrUnprovable) {
 		return nil, int64(len(decoded)), false, true
 	}
@@ -361,11 +361,11 @@ func openPart(c crypt.Codec, owner string, aad []byte, blob any) (data []byte, o
 	return nil, true, false
 }
 
-// partJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
+// PartJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
 // strict UTF-8 before json.loads; a part is not. json.detect_encoding reads a UTF-8 BOM, UTF-16
 // or UTF-32, and the bytes are decoded with surrogatepass, which also accepts UTF-8-encoded
 // surrogates (measured on Python 3.11.15: each of those loads, 0xFF and a second BOM raise).
-func partJSON(data []byte) (any, error) {
+func PartJSON(data []byte) (any, error) {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}):
 		data = data[3:] // utf-8-sig drops exactly one BOM

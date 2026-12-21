@@ -58,7 +58,6 @@ def _make_chat_client():
 
     graph.execute_chat_stream = fake_execute_chat_stream
     graph.execute_graph_chat = MagicMock()
-    graph.execute_persona_chat_stream = MagicMock()
 
     sys.modules.pop('utils.chat_session_target', None)
     sys.modules.pop('routers.chat', None)
@@ -355,6 +354,42 @@ def test_v2_voice_messages_silence_emits_typed_no_speech_frame(chat_environment)
         )
         module.llm_usage_db.record_chat_quota_question.assert_not_called()
         assert attempt.outcome == module.TranscriptionOutcome.EXPECTED_SILENCE
+    finally:
+        _cleanup(saved)
+
+
+def test_v2_voice_messages_answer_failure_after_message_ends_with_error_frame(chat_environment):
+    client, module, saved = chat_environment
+    try:
+        attempt = MagicMock(finished=False)
+
+        def finish(outcome):
+            attempt.finished = True
+            attempt.outcome = outcome
+
+        attempt.finish.side_effect = finish
+
+        async def failing_voice_stream(*args, **kwargs):
+            yield 'message: not-base64\n\n'
+            raise RuntimeError('answer stage failed')
+
+        with patch.object(module, 'TranscriptionAttempt', return_value=attempt):
+            with patch.object(module, 'retrieve_file_paths', return_value=['/tmp/upload.wav']):
+                with patch.object(module, 'decode_files_to_wav', return_value=['/tmp/decoded.wav']):
+                    with patch.object(module, 'process_voice_message_segment_stream', side_effect=failing_voice_stream):
+                        response = client.post(
+                            '/v2/voice-messages',
+                            files=[('files', ('test.wav', io.BytesIO(b'\x00' * 100), 'audio/wav'))],
+                            headers={'X-App-Platform': 'ios'},
+                        )
+
+        assert response.status_code == 200
+        frames = response.text.split('\n\n')
+        assert frames[0] == 'message: not-base64'
+        assert frames[1].startswith('error: {')
+        assert 'answer stage failed' not in response.text
+        assert attempt.finish.call_count == 1
+        assert attempt.outcome == module.TranscriptionOutcome.SUCCESS
     finally:
         _cleanup(saved)
 

@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Pārvaldīt abonementu",
     "playBilledByGoogle": "Norēķini caur Google Play",
     "playPurchasePending": "Maksājums gaida. Omi Pro sāksies, tiklīdz Google Play to apstiprinās.",
+    "playRestoreOtherSignIn": "Jūsu Omi Pro ir citā kontā. Pierakstieties ar pirkumam izmantoto kontu vai sazinieties ar atbalsta dienestu.",
+    "playRestoreUnavailable": "Neizdevās pārbaudīt pirkumu. Mēģiniet vēlreiz vai sazinieties ar atbalsta dienestu.",
+    "playRestoreSwitch": "Mainīt kontu",
+    "playRestoreSupport": "Sazināties ar atbalstu",
     "playPurchaseOtherAccount": "Šis Google Play pirkums pieder citam Omi kontam.",
     "playPurchaseNotConfirmed": "Pirkumu vēl neizdevās apstiprināt. Mēģināsim vēlreiz automātiski.",
     "playRenewalTerms": "Automātiski atjaunojas par norādīto cenu, līdz atcelsiet. Pārvaldiet vai atceliet jebkurā laikā Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Šis piedāvājums vairs nav pieejams.",
     "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
-    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}."
+    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
+    "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
 }

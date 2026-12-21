@@ -62,7 +62,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
     seen, previous = set(), set()
     for w in wave_plan.CONTRACT["waves"]:
         paths = set(wave_plan.paths(w))
-        assert paths & seen == (set(wave_plan.paths(wave_plan.wave("P2"))) if w["name"] == "D1" else set())
+        overlap = {"D1": set(wave_plan.paths(wave_plan.wave("P2"))), "mcp-read-post": {"/v1/mcp", "/v1/mcp/sse"}}
+        assert paths & seen == overlap.get(w["name"], set())
         assert canary.PATH not in paths
         seen |= paths
         allow = w["allowlist"]
@@ -71,7 +72,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         previous = set(allow)
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
-            assert r["method"] in ("GET", "HEAD", "POST")
+            assert r["method"] in ("GET", "HEAD", "POST") or (
+                w["name"] == "mcp-hosted" and r["method"] == "DELETE" and r["pattern"] in ("/v1/mcp", "/v1/mcp/sse"))
             if w["name"] == "status-poll":
                 assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]+$"
             elif "{" in r["pattern"] and "urlPath" in r:
@@ -103,7 +105,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-3:] == ["2E", "D1", "sync-upload"]  # appended in order: every earlier wave keeps its route-rule priority
+    assert NAMES[-7:] == ["2E", "D1", "sync-upload", "mcp-hosted", "held-manifest", "mcp-read-post", "developer-cards"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -162,10 +164,25 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
-    expected = wave_plan.values("D1")
-    assert "synchttp-upload" not in expected["allowlist"]
-    assert wave_plan.values("sync-upload")["allowlist"] == [*expected["allowlist"], "synchttp-upload"]
+def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weight_zero():
+    before = wave_plan.values("D1")
+    upload = wave_plan.values("sync-upload")
+    assert "synchttp-upload" not in before["allowlist"]
+    assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
+    hosted = wave_plan.values("mcp-hosted")
+    origin = {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"}
+    assert hosted == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"], "env": [origin, *upload["env"]]}
+    held = wave_plan.values("held-manifest")
+    assert held == {**hosted, "allowlist": [*hosted["allowlist"], "synchttp-held-manifest"]}
+    expected = wave_plan.values("mcp-read-post")
+    assert expected["allowlist"] == held["allowlist"]
+    assert expected["env"] == held["env"]
+    cursor = {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"}
+    assert expected["secretEnv"].count(cursor) == 1
+    assert [e for e in expected["secretEnv"] if e != cursor] == held["secretEnv"]
+    cards = wave_plan.values("developer-cards")
+    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"]}
+    expected = cards
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -175,12 +192,31 @@ def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
     pod = objects["Deployment"]["spec"]["template"]["spec"]
     c = container(objects)
     assert c["args"][0] == "--mode=routes"
-    assert "--routes=/etc/apid/user-migration.txt" in c["args"]
-    assert c["volumeMounts"] == [{"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True}]
-    assert pod["volumes"] == [{"name": "migration-routes", "configMap": {
-        "name": objects["ConfigMap"]["metadata"]["name"],
-        "items": [{"key": "user-migration.txt", "path": "user-migration.txt"}]}}]
-    assert objects["ConfigMap"]["data"]["user-migration.txt"].splitlines() == ["POST /v1/users/migration/batch-requests"]
+    assert "--routes=/etc/apid/developer-cards.txt" in c["args"]
+    assert c["volumeMounts"] == [
+        {"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True},
+        {"name": "upload-scratch", "mountPath": "/tmp"},
+    ]
+    assert pod["volumes"] == [
+        {"name": "migration-routes", "configMap": {
+            "name": objects["ConfigMap"]["metadata"]["name"],
+            "items": [{"key": "developer-cards.txt", "path": "developer-cards.txt"}]}},
+        {"name": "upload-scratch", "emptyDir": {"sizeLimit": "256Mi"}},
+    ]
+    assert objects["ConfigMap"]["data"]["developer-cards.txt"].splitlines() == [
+        "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files", "GET /v1/dev/user/conversations"]
+
+
+def test_held_manifest_refuses_broader_matches_and_backend_drift():
+    w = wave_plan.wave("held-manifest")
+    route, = w["routes"]
+    assert wave_plan.url_path(route) == "/v2/sync-local-files/held-audio"
+    for change in ({"method": "POST"}, {"urlPath": "/v2/sync-local-files/*"}):
+        with pytest.raises(ValueError, match="exact GET"):
+            wave_plan.url_path({**route, **change})
+    for name in ("CORS_ALLOWED_ORIGINS", "ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"):
+        problems, _ = wave_plan.backend_drift(w, {"prod": [{"name": name, "value": "on"}]})
+        assert len(problems) == 1 and name in problems[0]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -224,7 +260,7 @@ def dumps():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True,
-                         "writable": r["unit"] in ("user-migration", "synchttp-upload")})
+                         "writable": r["unit"] in ("user-migration", "synchttp-upload", "developer-cards")})
             python.append({"method": r["method"], "path": r["pattern"]})
     # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
     apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
@@ -232,8 +268,18 @@ def dumps():
     return apid, python
 
 
+# These waves must use route rules. Neither owns every method on the path.
+MCP_PATH_WARNINGS = [
+    f"{wave}: Python {method} {url} shares {url}"
+    for wave, methods in (("mcp-hosted", ("POST",)), ("mcp-read-post", ("GET", "HEAD", "DELETE")))
+    for method in methods for url in ("/v1/mcp", "/v1/mcp/sse")
+]
+
+
 def test_audit_accepts_matching_dumps():
-    assert wave_plan.audit(*dumps()) == ([], [])
+    problems, unsafe = wave_plan.audit(*dumps())
+    assert problems == []
+    assert sorted(unsafe) == sorted(MCP_PATH_WARNINGS)
 
 
 def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
@@ -244,9 +290,9 @@ def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
                {"method": "DELETE", "path": "/v1/goals/{goal_id}"}]
     problems, unsafe = wave_plan.audit(apid, python)
     assert problems == []
-    assert sorted(unsafe) == ["2B: Python PATCH /v1/users/profile shares /v1/users/profile",
+    assert sorted(unsafe) == sorted([*MCP_PATH_WARNINGS, "2B: Python PATCH /v1/users/profile shares /v1/users/profile",
                               "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*",
-                              "2E: Python DELETE /v1/goals/{} shares /v1/goals/{goal_id}"]
+                              "2E: Python DELETE /v1/goals/{} shares /v1/goals/{goal_id}"])
 
 
 @pytest.mark.parametrize(("mutate", "problem"), [
@@ -374,12 +420,12 @@ def test_waves_stage_independently(tmp_path):
     live = apply(live, wave_plan.plan(live, "2B", 10, 0))
     assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100, 0] + [10] * (len(PATH_NAMES) - 2)
     # Satisfy upload admission first so the refusal tests path-rule expressiveness.
-    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "sync-upload"), *PROD_INSTALL[2:]]
+    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "developer-cards"), *PROD_INSTALL[2:]]
     upload = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
-        with pytest.raises(ValueError, match="cannot express"):
-            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name == "sync-upload" else None)
+        with pytest.raises(ValueError, match="blocked route" if name == "developer-cards" else "cannot express"):
+            wave_plan.plan(live, name, 0, 10, apid_timeout_seconds=130, apid_manifest=upload if name in ("sync-upload", "developer-cards") else None)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
@@ -528,6 +574,14 @@ def test_boosted_rate_limits_match_python():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            if r["unit"] == "developer-cards":
+                # The two ordered buckets live in dependencies.py, not the singles manifest.
+                deps = (backend / "dependencies.py").read_text()
+                assert 'policy_name="dev:conversation_reads_total"' in deps
+                assert 'route_policy_name="dev:conversations_read"' in deps
+                assert config.RATE_POLICIES["dev:conversations_read"] == (60, 3600)
+                assert "dev:conversations_read" not in config.BOOST_EXEMPT_POLICIES
+                name = "dev:conversation_reads_total"
             boosted = name if name in config.RATE_POLICIES and name not in config.BOOST_EXEMPT_POLICIES else None
             assert r.get("boostedRateLimit") == boosted, f"{w['name']} {r['method']} {r['pattern']}"
     assert wave_plan.CONTRACT["incumbentRateLimitBoost"] == 100
@@ -538,7 +592,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "held-manifest": 10, "mcp-read-post": 10, "developer-cards": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -548,7 +602,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted", "mcp-read-post", "developer-cards"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -629,6 +683,19 @@ def test_chart_requires_the_pinned_mcp_values_when_the_unit_loads(tmp_path):
     render(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=env), *PROD_INSTALL[2:])
     for broken in (env[:1], [env[0], {**env[1], "value": "https://api.omi.me/v1/mcp"}]):
         assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=broken), *PROD_INSTALL[2:])
+
+
+def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path):
+    w = wave_plan.wave("mcp-read-post")
+    key = "APID_MCP_FALLBACK_ORIGIN"
+    env = [e for e in w["env"] if e["name"] != key]
+    for broken in (env, [*env, {"name": key, "value": "https://api.omi.me"}]):
+        assert any(key in err for err in wave_plan.apid_install_drift(w, installed_manifest(broken)))
+        assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, w["name"], env=broken), *PROD_INSTALL[2:])
+    serving = matching_backend(w)
+    assert not wave_plan.backend_drift(w, serving)[0]
+    serving["backend-prod-00001"].append({"name": "OMI_PINECONE_ENABLED", "value": "true"})
+    assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
 
 
 def test_plan_keeps_other_services_rules_untouched():
@@ -835,7 +902,9 @@ def test_cli(tmp_path):
     assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
-    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "path_rule_unsafe": []}
+    audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
+    assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
+    assert audit == {"clean": True, "problems": []}
     python.remove({"method": "GET", "path": "/v1/scores"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
@@ -1213,6 +1282,22 @@ def test_drift_checks_every_routed_wave_and_names_the_wave_and_variable(tmp_path
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "drift", tmp_path / "MAP.json",
                           "--backend-env", tmp_path / "ENV.json"], capture_output=True, text=True)
     assert out.returncode == 0 and json.loads(out.stdout) == {"clean": True, "drift": {}}
+
+
+def test_developer_cards_matches_off_backend_and_refuses_policy_drift():
+    wave = wave_plan.wave("developer-cards")
+    env = {"ACCOUNT_CUTOVER_ENFORCEMENT": "off", "DIRECTORY_ROUTING_MODE": "off",
+           "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true"}
+
+    def problems(values):
+        return wave_plan.backend_drift(wave, {"backend-prod": [
+            {"name": key, "value": value} for key, value in values.items()]})[0]
+
+    assert not problems(env)
+    for key, value in (("ACCOUNT_CUTOVER_ENFORCEMENT", "on"), ("DIRECTORY_ROUTING_MODE", "new_owners"),
+                       ("DIRECTORY_ROUTING_MODE", "false"), ("HOME_HIDE_BELOW_FLOOR_ROWS", "off"),
+                       ("LADDER_V1_MCP_DAILY_CAPS_ENABLED", "true")):
+        assert any(key in reason for reason in problems({**env, key: value}))
 
 
 def test_backend_env_names_without_a_wave_is_every_waves_drift_list():

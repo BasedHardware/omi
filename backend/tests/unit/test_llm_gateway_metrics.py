@@ -241,6 +241,7 @@ def test_pre_route_rejection_metric_has_only_bounded_contract_labels(monkeypatch
     [
         ('proactivity_item', 'PRIVATE', 'proactivity_item'),
         ('proactivity_admission.input_bound', None, 'proactivity_admission.input_bound'),
+        ('conversation_cap', 'conversation_cap', 'conversation_cap'),
         ('PRIVATE_SECRET\nforged_log=true', 'messages', 'unknown'),
         ('secret' * 1000, None, 'unknown'),
         (None, 'questions.PRIVATE_SECRET\nforged=true.criteria', 'parameter_questions'),

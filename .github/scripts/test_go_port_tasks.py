@@ -69,9 +69,11 @@ class PortTaskTests(unittest.TestCase):
             ]
         )
         tasks = port_tasks(42, self.families, paths, "a" * 40, "Change mapped behavior", self.empty_delta(), "b" * 40)
-        self.assertEqual([task["family"] for task in tasks], ["batch", "finalization"])
+        # The fresh listen producer mirrors lifecycle admission alongside finalization.
+        self.assertEqual([task["family"] for task in tasks], ["batch", "finalization", "listen-edge"])
         self.assertEqual(tasks[0]["matched_paths"], [BATCH_SCHEDULER])
         self.assertEqual(tasks[1]["matched_paths"], [FINALIZER, LIFECYCLE])
+        self.assertEqual(tasks[2]["matched_paths"], [LIFECYCLE])
 
     def test_renames_match_both_old_and_new_paths(self):
         paths = changed_paths([{"filename": BATCH_SCHEDULER, "previous_filename": FINALIZER, "status": "renamed"}])

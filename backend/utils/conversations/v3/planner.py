@@ -931,7 +931,15 @@ def build(
     prior = existing or {}
     structured = prior.get('structured', {})
     # A rebuilt card that lost the speech its notes describe is written again from its own outline.
-    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    # The first stored speech replaces any legacy live-only notes, even
+    # when the retained window has exactly the same boundaries.
+    stale_notes = bool(
+        existing
+        and (
+            (policy.awaiting_end_transcript(existing) and segments)
+            or (not retained and _notes_lost_span(existing, start, end))
+        )
+    )
     if stale_notes:
         logger.info('event=v3_stale_notes_reset')
         structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}

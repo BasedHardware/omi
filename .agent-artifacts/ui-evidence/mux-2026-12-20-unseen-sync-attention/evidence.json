@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-dot-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Failed recording on Home: no dot on main, orange gear dot with this change, then Settings, Activity log and Home after the visit",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-dot-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home and Settings with a failed recording in dark mode, main and this change",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-dot-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Home and Settings with a failed recording at the largest text size, main and this change",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-home-dot-relaunch.png",
+      "platform": "mobile-ios",
+      "description": "Quiet during a server pause and when an inspected recording fails again after a relaunch, lit for a new failure, then Try Again in Offline Sync",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-below-the-fold.png",
+      "platform": "mobile-ios",
+      "description": "Recording below the fold of Activity log: opening the page keeps the Home dot, scrolling to the recording clears it",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-home-dot-retaken.png",
+      "platform": "mobile-ios",
+      "description": "The same states retaken after review: failed, Settings, Activity log, seen, server pause, failed again after a relaunch, new failure, Try Again",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-signed-out-keeps-unseen.png",
+      "platform": "mobile-ios",
+      "description": "Activity log left open: recording below the fold, then signed out with the recording on screen (nothing saved as seen), then signed in again (saved as seen), then Home without the dot",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

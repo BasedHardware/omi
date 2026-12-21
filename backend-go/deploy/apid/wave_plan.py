@@ -105,6 +105,10 @@ def route_key(route: dict) -> str:
 def url_path(route: dict) -> str:
     """The URL-map path for a route: the exact pattern, or a reviewed `prefix/*` for a templated one."""
     path = route.get('urlPath', route['pattern'])
+    if route.get('unit') == 'synchttp-held-manifest' and (route['method'], path) != ('GET', '/v2/sync-local-files/held-audio'):
+        raise ValueError('held-manifest requires the exact GET list path')
+    if route.get('unit') == 'developer-cards' and (route['method'], path) != ('GET', '/v1/dev/user/conversations'):
+        raise ValueError('developer cards require the exact conversation GET')
     if route.get('unit') == 'synchttp-status-poll' and (route['method'] != 'GET' or path != urlmap.STATUS_POLL):
         raise ValueError('status-poll requires the reviewed GET handle regex')
     return path
@@ -328,7 +332,7 @@ def backend_env_names(w: dict) -> list[str]:
     names = set()
     for _, pre in route_preconditions(w):
         rules = pre['backendEnv']
-        for kind in ('holdAtZeroIfSet', 'unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+        for kind in ('holdAtZeroIfSet', 'unset', 'emptyOrUnset', 'defaultOn', 'off', 'modeOff', 'sameAsApid', 'reported', 'secretRefs'):
             names.update(rules.get(kind, []))
         if 'levers' in rules:
             names.add(rules['levers']['name'])
@@ -382,6 +386,8 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
             problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
                          if n in env and env[n].strip().lower() in FALSE_WORDS]
+            problems += [f'{at}: {n} must be exactly off'
+                         for n in rules.get('modeOff', []) if env.get(n) != 'off']
             problems += [f'{at}: {n} must be set to a false word; Go runs as if it were off'
                          for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
             problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
@@ -422,8 +428,10 @@ def routed_drift(snapshot: dict, backend_env: dict) -> dict:
 
 
 def apid_compared_names(w: dict) -> list[str]:
-    """The apid env names a wave's preconditions compare with backend (sameAsApid, levers)."""
+    """Installed values that must match the plan before a forward step."""
     names = set()
+    if w['name'] == 'mcp-read-post':
+        names.add('APID_MCP_FALLBACK_ORIGIN')
     for _, pre in route_preconditions(w):
         names.update(pre['backendEnv'].get('sameAsApid', []))
         if 'levers' in pre['backendEnv']:
@@ -457,7 +465,8 @@ def apid_install_drift(w: dict, apid_manifest: str | None) -> list[str]:
 
 
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
-         python_documents: dict | None = None, backend_env: dict | None = None, apid_manifest: str | None = None) -> dict:
+         python_documents: dict | None = None, backend_env: dict | None = None, apid_manifest: str | None = None,
+         apid_timeout_seconds: int | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
     On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
@@ -477,11 +486,14 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if to_weight > from_weight and blocked:
         raise ValueError(f'wave {name} serves a blocked route: ' + '; '.join(blocked))
     if to_weight > from_weight:
+        if name == 'mcp-read-post' and (apid_timeout_seconds is None or apid_timeout_seconds < 130):
+            raise ValueError('mcp-read-post requires --apid-timeout-seconds of at least 130 from the live apid '
+                             'backend service (120s Python fallback plus 10s response grace)')
         unit_preconditions(w, python_documents)
         problems, _ = backend_drift(w, backend_env)
         problems += apid_install_drift(w, apid_manifest)
-        if name == 'sync-upload':
-            check_upload_install(apid_manifest)
+        if name in ('sync-upload', 'developer-cards'):
+            check_upload_install(apid_manifest, cards=name == 'developer-cards')
         if problems:
             raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
@@ -551,12 +563,12 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
     missing = sorted(routed - set(allowlist))
     if missing:
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
-    if 'synchttp-upload' in routed:
-        check_upload_install(manifest)
+    if {'synchttp-upload', 'developer-cards'} & routed:
+        check_upload_install(manifest, cards='developer-cards' in routed)
     return {'routed': sorted(routed), 'allowlist': allowlist}
 
 
-def check_upload_install(manifest: str | None) -> None:
+def check_upload_install(manifest: str | None, *, cards: bool = False) -> None:
     """Validate what the pod actually mounts, including the source ConfigMap."""
     import yaml
 
@@ -569,10 +581,15 @@ def check_upload_install(manifest: str | None) -> None:
     mounts = {m['mountPath']: m['name'] for m in container.get('volumeMounts', [])}
     volumes = {v['name']: v for v in pod.get('volumes', [])}
     source = volumes.get(mounts.get('/etc/apid'), {}).get('configMap', {})
-    filename = 'sync-upload.txt'
+    installed_cards = 'developer-cards' in manifest_allowlist(manifest)
+    if cards and not installed_cards:
+        raise ValueError('developer cards require the installed GET stamp route')
+    filename = 'developer-cards.txt' if installed_cards else 'sync-upload.txt'
     config = [d['data'].get(filename, '') for d in docs if d.get('kind') == 'ConfigMap'
               and d['metadata']['name'] == source.get('name')]
     expected = ['POST /v1/users/migration/batch-requests', 'POST /v2/sync-local-files']
+    if installed_cards:
+        expected.append('GET /v1/dev/user/conversations')
     if ([a for a in args if a.startswith('--mode=')] != ['--mode=routes']
             or [a for a in args if a.startswith('--routes=')] != ['--routes=/etc/apid/' + filename]
             or source.get('items') != [{'key': filename, 'path': filename}]
@@ -846,15 +863,21 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     mountable = {(r['method'], r['path']): r for r in apid_routes if r['mountable_in_mode']}
     writable = {(r['unit'], r['method'], r['path']) for r in apid_routes if r.get('writable')}
     expected_writes = {('user-migration', 'POST', '/v1/users/migration/batch-requests'),
-                       ('synchttp-upload', 'POST', '/v2/sync-local-files')}
+                       ('synchttp-upload', 'POST', '/v2/sync-local-files'),
+                       ('developer-cards', 'GET', '/v1/dev/user/conversations')}
     if writable != expected_writes:
-        problems.append('expected exactly the migration and sync upload POST routes writable')
+        problems.append('expected exactly migration and sync upload POSTs and the developer card GET stamp writable')
     readable_units = {r['unit'] for r in mountable.values()}
     served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}
     earlier: set[tuple[str, str]] = set()
     for w in CONTRACT['waves']:
         name = w['name']
+        if name == 'mcp-read-post':
+            if routes(w) != [('POST', '/v1/mcp', {}), ('POST', '/v1/mcp/sse', {})]:
+                problems.append(f'{name}: require only the two exact hosted POST routes')
+            if incumbent(w) != canary.ROOT + 'prod-omi-backend-integration':
+                problems.append(f'{name}: require the backend-integration incumbent')
         for unit in w['allowlist']:
             if unit not in readable_units:
                 problems.append(f'{name}: unit {unit} has no read-only route')
@@ -871,7 +894,8 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: OPTIONS stays on backend')
         for p in paths(w):
             # D1 catches only the non-poll remainder below P2 and the status_poll guard.
-            if p in seen and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
+            mcp_post = (seen.get(p), name) == ('mcp-hosted', 'mcp-read-post') and p in ('/v1/mcp', '/v1/mcp/sse')
+            if p in seen and not mcp_post and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name
             if p == canary.PATH or (p.endswith('*') and canary.PATH.startswith(p[:-1])):
@@ -930,6 +954,8 @@ def main(argv: list[str]) -> int:
                    help='{revision: [{name, value}]} of backend-env-names on every serving backend revision')
     p.add_argument('--apid-manifest', type=Path, metavar='MANIFEST.yaml',
                    help='the installed apid release (`helm get manifest apid`), for a wave compared with apid')
+    p.add_argument('--apid-timeout-seconds', type=int,
+                   help='observed apid backend service timeoutSec, required for mcp-read-post forward plans')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
@@ -991,7 +1017,7 @@ def main(argv: list[str]) -> int:
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
                           args.accept_low_traffic,
                           json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env,
-                          args.apid_manifest.read_text() if args.apid_manifest else None)
+                          args.apid_manifest.read_text() if args.apid_manifest else None, args.apid_timeout_seconds)
             if args.to_weight > args.from_weight:
                 for note in backend_drift(wave(args.wave), backend_env)[1]:
                     print(note, file=sys.stderr)

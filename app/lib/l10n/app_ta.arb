@@ -12181,6 +12181,10 @@
     "playManageSubscription": "சந்தாவை நிர்வகி",
     "playBilledByGoogle": "Google Play மூலம் கட்டணம் வசூலிக்கப்படும்",
     "playPurchasePending": "உங்கள் கட்டணம் நிலுவையில் உள்ளது. Google Play உறுதிசெய்ததும் Omi Pro தொடங்கும்.",
+    "playRestoreOtherSignIn": "உங்கள் Omi Pro வேறொரு கணக்கில் உள்ளது. வாங்கப் பயன்படுத்திய கணக்கில் உள்நுழையவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.",
+    "playRestoreUnavailable": "வாங்கியதைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயலவும் அல்லது ஆதரவுக் குழுவைத் தொடர்புகொள்ளவும்.",
+    "playRestoreSwitch": "கணக்கை மாற்று",
+    "playRestoreSupport": "ஆதரவைத் தொடர்புகொள்",
     "playPurchaseOtherAccount": "இந்த Google Play வாங்குதல் வேறொரு Omi கணக்கைச் சேர்ந்தது.",
     "playPurchaseNotConfirmed": "உங்கள் வாங்குதலை இன்னும் உறுதிசெய்ய முடியவில்லை. தானாக மீண்டும் முயல்வோம்.",
     "playRenewalTerms": "நீங்கள் ரத்து செய்யும் வரை காட்டப்பட்ட விலையில் தானாகப் புதுப்பிக்கப்படும். Google Play இல் எப்போது வேண்டுமானாலும் நிர்வகிக்கலாம் அல்லது ரத்து செய்யலாம்.",
@@ -12713,5 +12717,7 @@
     "shopifyClaimRevoked": "இந்தச் சலுகை இனி கிடைக்காது.",
     "shopifyClaimInvalid": "இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
     "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
-    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது."
+    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது.",
+    "playRestoreOtherSignInTitle": "உங்கள் Omi Pro கிடைத்தது",
+    "playRestoreUnavailableTitle": "மீட்டமைப்பு முடிக்கப்படவில்லை"
 }

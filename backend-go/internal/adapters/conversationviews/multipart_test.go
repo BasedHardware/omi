@@ -65,7 +65,8 @@ func TestMultipartParentAndRetiredPartUseSameSnapshot(t *testing.T) {
 		if !ok {
 			t.Fatalf("invalid fixture manifest %T", row.Transcript)
 		}
-		parts, err := readMultipart(tx, ownerID, id, manifest, crypt.New(""))
+		transcript, err := readMultipart(tx, ownerID, id, manifest, crypt.New(""))
+		parts := transcript.Segments
 		if err != nil {
 			return err
 		}

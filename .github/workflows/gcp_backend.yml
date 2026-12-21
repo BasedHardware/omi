@@ -11,6 +11,7 @@
 #                        in the same GitHub Environment as deploy, so the prod
 #                        registry keeps the prod approval and WIF binding.
 #   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
+#   workerd-summary-cohort  Release only. Observe one mature UTC window on the serving digest.
 #   workerd-image-only  Publish only the admitted prod workerd image.
 #   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
@@ -24,6 +25,10 @@
 #                       file (enabled: true) that release-identity.sh also receives.
 #   pushd-install       One isolated shadow replica using the exact admitted workerd digest.
 #   pushd-rollback      Reset the dark release to zero replicas at a verified digest.
+#   pushd-mirror        Authenticated shadow endpoint only.
+#   pushd-mirror-stop   Remove the endpoint and restore the isolated replica.
+#   pushd-serve         Verify live writers before opening a measured new-session cohort.
+#   pushd-python        Close the cohort without interrupting latched sessions.
 #   apid-image-only     Publish only the admitted linux/amd64 apid image (Dockerfile.apid).
 #   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
 #                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
@@ -91,7 +96,7 @@ on:
         required: false
         default: ''
       release_version:
-        description: 'Release version (optional). db-resize: <instance>:<tier>, e.g. prod-jobs:db-custom-4-16384'
+        description: 'workerd-summary-cohort: UTC start YYYY-MM-DDTHH:MM:SSZ. db-resize: <instance>:<tier>. pushd-serve: approved new-session percent (1-100). Otherwise optional.'
         required: false
         default: ''
       mode:
@@ -104,6 +109,7 @@ on:
           - build-only
           - listend-image-only
           - workerd-image-only
+          - workerd-summary-cohort
           - workerd-install
           - workerd-rollback
           - workerd-install-batchshadow
@@ -113,6 +119,10 @@ on:
           - apid-rollback
           - pushd-install
           - pushd-rollback
+          - pushd-mirror
+          - pushd-mirror-stop
+          - pushd-serve
+          - pushd-python
           - repair-traffic-only
           - operator-qualify-publish
           - recover-split
@@ -132,11 +142,11 @@ on:
           - all
           - cloud-run-only
       cloud_run_service:
-        description: 'Cloud Run deploy target; all retains the existing four-service path'
+        description: 'Cloud Run deploy target (all deploys backend, backend-sync and backend-integration)'
         required: false
         default: 'all'
         type: choice
-        options: [all, backend, backend-sync, backend-sync-backfill, backend-integration]
+        options: [all, backend, backend-sync, backend-integration]
       # Named standard Integration and Sync dispatches may append ` max=<n>` to the revision.
       selected_rollback_revision:
         description: 'Named standard deploy only. Exact revision admitted at 100% serving before dispatch.'
@@ -173,7 +183,7 @@ on:
         required: false
         default: ''
       workerd_digest:
-        description: 'workerd-install only. sha256 digest of gcr.io/based-hardware/workerd to install.'
+        description: 'workerd sha256 digest to install, or pinned serving digest for workerd-summary-cohort.'
         required: false
         default: ''
       workerd_identity:
@@ -185,7 +195,7 @@ on:
         required: false
         default: ''
       pushd_digest:
-        description: 'pushd-install/rollback only. Exact workerd sha256 digest built from release_sha.'
+        description: 'pushd modes only. Exact workerd sha256 digest built from release_sha.'
         required: false
         default: ''
       apid_digest:
@@ -362,6 +372,94 @@ jobs:
               .ttlConfig.state == "ACTIVE"
             ) | [.name, .ttlConfig.state] | @tsv' | tee -a "$GITHUB_STEP_SUMMARY"
 
+  workerd-summary-cohort:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BasedHardware/omi' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'workerd-summary-cohort' &&
+      inputs.environment == 'prod' &&
+      !inputs.break_glass_lock && !inputs.skip_eligibility_proof
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    env:
+      START: ${{ inputs.release_version }}
+      DIGEST: ${{ inputs.workerd_digest }}
+    steps:
+      - name: Validate a single mature window before auth
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          jq -e '.inputs |
+            .environment == "prod" and .deploy_targets == "cloud-run-only" and .cloud_run_service == "all" and
+            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and .deploy_gateway == "false" and
+            (.requested_by | test("[^[:space:]]")) and
+            (del(.mode,.environment,.deploy_targets,.cloud_run_service,.break_glass_lock,.skip_eligibility_proof,
+              .deploy_gateway,.requested_by,.release_version,.workerd_digest) | all(. == "" or . == null))
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$START" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+          epoch="$(date -u -d "$START" +%s 2>/dev/null)"
+          (( $(date +%s) >= epoch + 1080 ))
+      - name: Authenticate existing production workflow identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - name: Observe once with the serving runtime account (coverage unknown until erasure check)
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::Cohort unknown. Stop without retry." >&2' ERR
+          # Only the enabled #29311 chart projects summary-cohort. Release
+          # verifies manual 015 separately before enabling that deployment.
+          # Create only. Retain the unique window name as a replay fence.
+          job="workerd-cohort-$(date -u -d "$START" +%s)"
+          k=(kubectl -n prod-omi-backend)
+          "${k[@]}" get deployment/prod-omi-workerd -o json 2>/dev/null |
+            jq -e --arg job "$job" --arg start "$START" --arg image "gcr.io/based-hardware/workerd@$DIGEST" '
+              select(.status.observedGeneration == .metadata.generation and .spec.replicas > 0 and
+                .status.replicas == .spec.replicas and .status.updatedReplicas == .spec.replicas and
+                .status.readyReplicas == .spec.replicas) |
+              .spec.template.spec |
+              select(.serviceAccountName == "prod-omi-workerd" and .automountServiceAccountToken == false and
+                (.initContainers | length) == 0 and (.containers | length) == 1 and
+                any(.volumes[]; .name == "summary-cohort" and .downwardAPI != null)) |
+              .containers[0] as $c |
+              select($c.name == "workerd" and $c.image == $image and ($c.command | length) == 0) |
+              [$c.env[] | select(.name == "DATABASE_URL")] as $db |
+              select($db == [{name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}}]) |
+              # Keep only the database reference. No serving labels, TLS volumes or other credentials.
+              del(.volumes) | .containers[0] |=
+                (.args=["summary-cohort",$start] | .env=$db |
+                 del(.envFrom,.volumeMounts,.readinessProbe,.startupProbe,.livenessProbe,.ports,.lifecycle)) |
+              {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job},spec:{
+                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never")}}}
+            ' 2>/dev/null | "${k[@]}" create -f - >/dev/null 2>&1
+          "${k[@]}" wait --for=condition=complete "job/$job" --timeout=130s >/dev/null 2>&1
+          # Never stream raw logs or diagnostics into Actions or the summary.
+          report="$("${k[@]}" logs "job/$job" -c workerd 2>/dev/null | jq -ecs '
+            select(length == 1) | .[0] | select(type == "array" and length > 0 and all(.[];
+              (.deletion_check_passed == true) and
+              (keys == ["committed_attempts","committed_retries","cutoff","deletion_check_passed","delivery_seconds_p50_p90",
+                "eligible","kind","late","on_time","pending","revision","terminal","unobserved"]) and
+              (.cutoff | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([.][0-9]+)?Z\\z")) and
+              (.kind == "external_upload" or .kind == "native_record" or .kind == "wal") and
+              (.revision == null or (.revision | test("^[0-9a-f]{40}\\z"))) and
+              ([.eligible,.on_time,.late,.pending,.terminal,.unobserved,.committed_attempts,.committed_retries]
+                | all(type == "number")) and
+              (.delivery_seconds_p50_p90 | . == null or (type == "array" and length == 2 and all(type == "number")))))
+          ' 2>/dev/null)"
+          printf '    %s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+
   db-resize:
     # Inputs are capped at 25, so the target rides release_version as <instance>:<tier>.
     if: >-
@@ -443,7 +541,11 @@ jobs:
       github.event.inputs.mode == 'apid-install' ||
       github.event.inputs.mode == 'apid-rollback' ||
       github.event.inputs.mode == 'pushd-install' ||
-      github.event.inputs.mode == 'pushd-rollback'
+      github.event.inputs.mode == 'pushd-rollback' ||
+      github.event.inputs.mode == 'pushd-mirror' ||
+      github.event.inputs.mode == 'pushd-mirror-stop' ||
+      github.event.inputs.mode == 'pushd-serve' ||
+      github.event.inputs.mode == 'pushd-python'
     runs-on: ubuntu-latest
     steps:
       - name: Reject unsupported production deployment boundary before side effects
@@ -484,7 +586,7 @@ jobs:
                   "$CLOUD_RUN_SERVICE" != all || "$SERVICE" != backend || "$DEPLOY_GATEWAY" != false ||
                   -n "$SERVICE_IMAGES" || -n "${SELECTED_ROLLBACK_REVISION:-}" ||
                   "$SKIP_ELIGIBILITY" != false || "$BREAK_GLASS_LOCK" != false ]]; then
-              echo '::error::Digest promotion requires the four-service Cloud Run scope and normal admission.' >&2
+              echo '::error::Digest promotion requires the full Cloud Run scope and normal admission.' >&2
               exit 1
             fi
           fi
@@ -494,7 +596,7 @@ jobs:
           fi
           CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-all}"
           SELECTED_ROLLBACK_REVISION="${SELECTED_ROLLBACK_REVISION:-}"
-          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration) ;; *) exit 1 ;; esac
+          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-integration) ;; *) exit 1 ;; esac
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
@@ -740,7 +842,6 @@ jobs:
             --include-cloud-run \
             --cloud-run-service backend \
             --cloud-run-service backend-sync \
-            --cloud-run-service backend-sync-backfill \
             --cloud-run-service backend-integration || true
 
   # Source admission is shared by deploy and image-only modes so they enforce the
@@ -749,7 +850,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -900,7 +1001,9 @@ jobs:
             backend/database
             backend/deploy
 
+      # Closing the cohort only writes route=off. Keep source admission above.
       - name: Verify serving Firestore indexes
+        if: inputs.mode != 'pushd-python'
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
@@ -1084,7 +1187,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ needs.firestore_readiness.outputs.admitted_sha }}
           # Read the shared cache but never write it: build-only moves no mutable tag.
-          cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
+          cache-from: type=gha,scope=backend-runtime
 
       - name: Verify built runtime image before publish
         if: steps.image-tag.outputs.exists == 'false'
@@ -1818,11 +1921,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   pushd-helm:
-    name: Install or roll back prod pushd in shadow mode
+    name: Install or route prod pushd
     needs: [validate-production-boundary, firestore_readiness]
     if: >-
       github.ref == 'refs/heads/main' &&
-      (inputs.mode == 'pushd-install' || inputs.mode == 'pushd-rollback') &&
+      (inputs.mode == 'pushd-install' || inputs.mode == 'pushd-rollback' || inputs.mode == 'pushd-mirror' || inputs.mode == 'pushd-mirror-stop' || inputs.mode == 'pushd-serve' || inputs.mode == 'pushd-python') &&
       inputs.environment == 'prod' &&
       needs.firestore_readiness.outputs.break_glass == 'false'
     environment: prod
@@ -1846,11 +1949,13 @@ jobs:
           persist-credentials: false
 
       - name: Install Helm
+        if: inputs.mode != 'pushd-python'
         uses: azure/setup-helm@v5
         with:
           version: v4.2.4
 
       - name: Check shadow defaults and chart refusals
+        if: inputs.mode != 'pushd-python'
         run: bash "$CHART/test-render.sh"
 
       - name: Google Auth (WIF)
@@ -1865,9 +1970,11 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Configure Docker for GCR
+        if: inputs.mode != 'pushd-python'
         run: gcloud auth configure-docker --quiet
 
       - name: Bind the workerd digest to the requested revision and tree
+        if: inputs.mode != 'pushd-python'
         env:
           REQUESTED_SHA: ${{ inputs.release_sha }}
         run: |
@@ -1889,29 +1996,91 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
-      - name: Apply and verify the isolated shadow release
+      - name: Check mirror settings and required Secret keys
+        if: inputs.mode == 'pushd-mirror' || inputs.mode == 'pushd-serve'
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" get configmap prod-omi-backend-config -o name
+          kubectl -n "$NAMESPACE" wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret --timeout=120s
+          kubectl -n "$NAMESPACE" get secret prod-omi-backend-secrets -o json |
+            jq -ce 'select(.data | [.PUSHER_SHARED_SECRET, .REDIS_DB_PASSWORD] | all(type == "string" and length > 0))' |
+            python3 backend/scripts/verify_k8s_secret_keys.py backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml
+
+      - name: Route new sessions without interrupting existing writers
+        if: inputs.mode == 'pushd-serve' || inputs.mode == 'pushd-python'
+        env:
+          PUSHD_PERCENT: ${{ inputs.release_version }}
+          PUSHD_SERVE_APPROVAL: ${{ vars.PUSHD_SERVE_APPROVAL }}
+        run: python3 .github/scripts/pushd_release.py
+
+      - name: Refuse dark operations on a serving or draining writer
+        if: inputs.mode != 'pushd-serve' && inputs.mode != 'pushd-python'
+        id: dark_guard
+        env:
+          PUSHD_SERVE_APPROVAL: ${{ vars.PUSHD_SERVE_APPROVAL }}
+        run: python3 .github/scripts/pushd_release.py
+
+      - name: Apply and verify the shadow release
+        if: inputs.mode != 'pushd-serve' && inputs.mode != 'pushd-python'
+        env:
+          DRAINED: ${{ steps.dark_guard.outputs.drained }}
         run: |
           set -euo pipefail
           case "$MODE" in
             pushd-install) replicas=1; install=(--install) ;;
             pushd-rollback) replicas=0; install=() ;;
+            pushd-mirror|pushd-mirror-stop) replicas=1; install=() ;;
             *) exit 1 ;;
           esac
           k=(kubectl -n "$NAMESPACE")
           # A differently named Service can target any subset of the pod labels.
           check_isolation() {
-            local labels pods
-            labels="$(jq -ce '.spec.template.metadata.labels | select(type == "object" and length > 0)')"
+            local labels pods allow=false
+            if [[ "$MODE" == pushd-mirror || ( "$MODE" == pushd-mirror-stop && "$1" == before ) ]]; then
+              allow=true
+            fi
+            labels="$(jq -ce --arg mode "$MODE" --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" '
+              if $mode == "pushd-mirror" then
+                select(.spec.replicas == 1 and .spec.template.metadata.labels["pushd-mirror"] == "true") |
+                select(.spec.template.spec.serviceAccountName == "prod-omi-pushd-mirror" and
+                  .spec.template.spec.automountServiceAccountToken == false) |
+                select(.spec.template.spec.containers | length == 1 and
+                  (.[0] | .image == $image and .command == ["/pushd"] and
+                    (.env | map({key:.name,value:(.value // .valueFrom.secretKeyRef)}) | from_entries |
+                      .PUSHD_MODE == "mirror" and .PUSHD_SETTINGS == "live" and
+                      .PUSHD_CUSTODY == "off" and .PUSHD_APP_INTEGRATIONS == "off" and
+                      .PUSHD_MAX_SESSIONS == "13" and .FIRESTORE_DATABASE_ID == "omi-uc1" and
+                      .PUSHER_SHARED_SECRET.name == "prod-omi-backend-secrets" and
+                      .PUSHER_SHARED_SECRET.key == "PUSHER_SHARED_SECRET" and
+                      .PUSHER_SHARED_SECRET.optional != true)))
+              else . end |
+              .spec.template.metadata.labels | select(type == "object" and length > 0)')"
             # The ReplicaSet hash is unknown before rollout. Treat every hash as
             # possible on the template and also inspect labels on existing Pods.
             pods="$("${k[@]}" get pods -l "app.kubernetes.io/instance=$RELEASE" -o json |
               jq -ce '.items | select(type == "array") | map(.metadata.labels)')"
             "${k[@]}" get services -o json |
-              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" '
+              jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" \
+                --arg drained "${DRAINED:-}" --argjson allow "$allow" --arg phase "$1" --arg ns "$NAMESPACE" '
                 .items | select(type == "array") |
+                (if $allow and $phase == "after" then any(.[]; .metadata.name == $release) else true end) and
                 all(.[];
                   (.spec.selector // {} | to_entries) as $selector |
-                  if .metadata.name == $release or
+                  if $drained == "true" and $phase == "before" and .metadata.name == ($release + "-serve") and
+                    .metadata.annotations["meta.helm.sh/release-name"] == $release and
+                    .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
+                    .spec.selector == {"app.kubernetes.io/instance":$release,"app.kubernetes.io/name":"pushd","pushd-serve":"true"}
+                  then true
+                  elif $allow and .metadata.name == $release and
+                    .metadata.annotations["meta.helm.sh/release-name"] == $release and
+                    .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
+                    .spec.type == "ClusterIP" and (.spec.externalIPs // [] | length) == 0 and
+                    (.spec.publishNotReadyAddresses // false) == false and
+                    .spec.selector == {"app.kubernetes.io/instance":$release,"app.kubernetes.io/name":"pushd","pushd-mirror":"true"} and
+                    (.spec.ports | length) == 1 and
+                    (.spec.ports[0] | .port == 8080 and .targetPort == "http" and .protocol == "TCP")
+                  then true
+                  elif .metadata.name == $release or .metadata.name == ($release + "-serve") or
                     (($selector | length) > 0 and
                       (all($selector[]; .key == "pod-template-hash" or $labels[.key] == .value) or
                        any($pods[]; . as $pod | all($selector[]; $pod[.key] == .value))))
@@ -1924,24 +2093,38 @@ jobs:
             --set "enabled=true,replicas=$replicas,service.enabled=false,shadowSettings.audioApps=false"
             --set-string "mode=shadow,settings=fixed,custody=off,appIntegrations.mode=off,sharedSecretName="
           )
+          if [[ "$MODE" == pushd-mirror ]]; then
+            values=(-f "$CHART/values-prod.yaml" -f "$CHART/values-prod-mirror.yaml"
+              --set-string "image.digest=$PUSHD_DIGEST,mode=mirror")
+          fi
           helm template "$RELEASE" "$CHART" -n "$NAMESPACE" "${values[@]}" --show-only templates/deployment.yaml |
-            "${k[@]}" create --dry-run=client -f - -o json | check_isolation
+            "${k[@]}" create --dry-run=client -f - -o json | check_isolation before
           helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
             --wait --timeout 10m
           "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
+          if [[ "$MODE" == pushd-mirror ]]; then
+            "${k[@]}" get serviceaccount prod-omi-pushd-mirror -o json |
+              jq -e '.automountServiceAccountToken == false and
+                .metadata.annotations["iam.gke.io/gcp-service-account"] == "omi-pushd@based-hardware.iam.gserviceaccount.com"'
+          fi
           "${k[@]}" get deployment "$RELEASE" -o json |
             jq -e --arg image "gcr.io/based-hardware/workerd@$PUSHD_DIGEST" --argjson count "$replicas" '
               .spec.replicas == $count and (.status.readyReplicas // 0) == $count and
               (.spec.template.spec.containers | map(select(.name == "pushd").image) == [$image])
             '
           helm get values "$RELEASE" -n "$NAMESPACE" --all -o json |
-            jq -e --arg digest "$PUSHD_DIGEST" --argjson count "$replicas" '
+            jq -e --arg digest "$PUSHD_DIGEST" --argjson count "$replicas" --arg mode "$MODE" '
               .enabled == true and .replicas == $count and .image.digest == $digest and
-              .mode == "shadow" and .settings == "fixed" and .custody == "off" and
+              .custody == "off" and .devWebhooks == "shadow" and .fcm == "shadow" and .speakerLearning.mode == "shadow" and
               .appIntegrations.mode == "off" and .shadowSettings.audioApps == false and
-              .service.enabled == false and .sharedSecretName == ""
+              (if $mode == "pushd-mirror" then
+                .mode == "mirror" and .settings == "live" and .firestoreDatabaseId == "omi-uc1" and
+                .maxSessions == 13 and .service.enabled == true and .sharedSecretName == "prod-omi-backend-secrets"
+              else
+                .mode == "shadow" and .settings == "fixed" and .service.enabled == false and .sharedSecretName == ""
+              end)
             '
-          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation
+          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation after
 
   # SCA-9016: the apid image, published like workerd's. The build context is backend-go/ only,
   # so its git tree identifies the image and a later admitted SHA with the same tree reuses

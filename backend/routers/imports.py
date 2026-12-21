@@ -96,7 +96,7 @@ class DeleteLimitlessConversationsResponse(BaseModel):
 async def import_limitless_data(
     file: UploadFile = File(...),
     language: str = 'en',
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'import:upload', fail_closed=True)),
 ):
     """
     Start a Limitless data import from a ZIP file export.
@@ -111,7 +111,7 @@ async def import_limitless_data(
         ImportJobResponse with job_id and initial status
     """
     filename = os.path.basename((file.filename or '').replace('\\', '/'))
-    if not filename.lower().endswith('.zip'):
+    if not filename.lower().endswith('.zip') or '\x00' in filename:
         raise HTTPException(status_code=400, detail="File must be a ZIP archive")
 
     job = await run_blocking(db_executor, create_import_job, uid, ImportSourceType.limitless, language_code=language)
@@ -121,7 +121,7 @@ async def import_limitless_data(
     zip_path = os.path.join(TEMP_DIR, f"{job.id}.zip")
 
     try:
-        f = await run_blocking(storage_executor, open, zip_path, 'wb')
+        f = await run_blocking(storage_executor, open, zip_path, 'xb')
         try:
             while contents := await file.read(1024 * 1024):
                 await run_blocking(storage_executor, f.write, contents)

@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -173,6 +173,7 @@ def validate_firestore_gate_steps(
     *,
     source_sha_binding: str,
     verify_credential_project: str | None,
+    route_stop: bool = False,
     label: str,
 ) -> None:
     """Pin the Firestore readiness gate to the shared immutable composite."""
@@ -223,6 +224,11 @@ def validate_firestore_gate_steps(
             f"verify_credential_project: '{verify_credential_project}'",
             f"{label} must verify the read-only credential project",
         )
+    if route_stop:
+        stop_guard = "        if: inputs.mode != 'pushd-python'"
+        if gate.splitlines().count(stop_guard) != 1:
+            errors.append("manual Firestore readiness may exclude only pushd-python")
+        gate = gate.replace(stop_guard, "", 1)
     if re.search(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:", gate):
         errors.append(f"{label} Firestore readiness gate must not be conditionally skipped or tolerated")
 
@@ -712,6 +718,7 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
             source_sha_binding="${{ steps.admitted_source.outputs.admitted_sha }}",
             verify_credential_project=None,
             label="manual backend source admission",
+            route_stop=True,
         )
         if "FIRESTORE_SOURCE_COMMIT" in readiness_steps:
             errors.append("manual backend deploy must bind Firestore readiness through the composite, not inline env")

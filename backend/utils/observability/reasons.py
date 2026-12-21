@@ -1305,6 +1305,7 @@ class ChatResponseFailureReason(StrEnum):
     UNKNOWN = 'unknown'
     IDLE_TIMEOUT = 'idle_timeout'
     SETUP_TIMEOUT = 'setup_timeout'
+    SETUP_FAILURE = 'setup_failure'
     TIMEOUT = 'timeout'
     PROVIDER_ERROR = 'provider_error'
     PROVIDER_REFUSAL = 'provider_refusal'
@@ -1331,6 +1332,7 @@ class ListenNoAudioCloseReason(StrEnum):
 _CHAT_STAGED_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
     'idle_timeout': ChatResponseFailureReason.IDLE_TIMEOUT,
     'setup_timeout': ChatResponseFailureReason.SETUP_TIMEOUT,
+    'setup_failure': ChatResponseFailureReason.SETUP_FAILURE,
     'empty_answer': ChatResponseFailureReason.EMPTY_ANSWER,
     'provider_refusal': ChatResponseFailureReason.PROVIDER_REFUSAL,
     'stream_failure': ChatResponseFailureReason.STREAM_FAILURE,
@@ -1343,6 +1345,8 @@ _CHAT_STAGED_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
 # Exception class names that reach callback_data['error'] as type(error).__name__.
 _CHAT_EXCEPTION_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
     'TimeoutError': ChatResponseFailureReason.TIMEOUT,
+    'TimeoutException': ChatResponseFailureReason.TIMEOUT,
+    'DeadlineExceeded': ChatResponseFailureReason.TIMEOUT,
     'APITimeoutError': ChatResponseFailureReason.TIMEOUT,
     'ConnectTimeout': ChatResponseFailureReason.TIMEOUT,
     'ReadTimeout': ChatResponseFailureReason.TIMEOUT,
@@ -1354,12 +1358,24 @@ _CHAT_EXCEPTION_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
     'AuthenticationError': ChatResponseFailureReason.PROVIDER_ERROR,
     'BadRequestError': ChatResponseFailureReason.PROVIDER_ERROR,
     'InternalServerError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'OverloadedError': ChatResponseFailureReason.PROVIDER_ERROR,
     'RateLimitError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'HTTPStatusError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'TransportError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'NetworkError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'ProtocolError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'ProxyError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'DecodingError': ChatResponseFailureReason.PROVIDER_ERROR,
     'ConnectError': ChatResponseFailureReason.PROVIDER_ERROR,
     'ReadError': ChatResponseFailureReason.PROVIDER_ERROR,
     'RemoteProtocolError': ChatResponseFailureReason.PROVIDER_ERROR,
     'WriteError': ChatResponseFailureReason.PROVIDER_ERROR,
 }
+_CHAT_STAGE_PREFIX_DEFAULTS: tuple[tuple[str, ChatResponseFailureReason], ...] = (
+    ('provider_', ChatResponseFailureReason.PROVIDER_ERROR),
+    ('setup_', ChatResponseFailureReason.SETUP_FAILURE),
+    ('stream_', ChatResponseFailureReason.STREAM_FAILURE),
+)
 _EXCEPTION_CLASS_NAME = re.compile(r'[A-Z][A-Za-z0-9_]{0,79}')
 
 
@@ -1369,11 +1385,15 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
         return ChatResponseFailureReason.UNKNOWN
     if staged in _CHAT_STAGED_FAILURE_REASONS:
         return _CHAT_STAGED_FAILURE_REASONS[staged]
-    # The agent runners prefix provider exception classes before staging them.
-    if staged.startswith('provider_'):
-        error_type = exception_class_name(staged)
-        if error_type is not None:
-            return _CHAT_EXCEPTION_FAILURE_REASONS.get(error_type, ChatResponseFailureReason.PROVIDER_ERROR)
+    # Stage-prefixed exception classes preserve the stage reason when not a known timeout/provider class.
+    for prefix, stage_default in _CHAT_STAGE_PREFIX_DEFAULTS:
+        if staged.startswith(prefix):
+            error_type = exception_class_name(staged)
+            if error_type is not None:
+                mapped = _CHAT_EXCEPTION_FAILURE_REASONS.get(error_type)
+                if prefix == 'setup_' and mapped is ChatResponseFailureReason.TIMEOUT:
+                    return ChatResponseFailureReason.SETUP_TIMEOUT
+                return mapped or stage_default
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
 
 
@@ -1456,10 +1476,22 @@ class SpeakerLabelRerunOutcome(StrEnum):
     SKIPPED_SPLIT_BY_FINAL_PASS = 'skipped_split_by_final_pass'
 
 
+class ChatBudgetSynthesisReason(StrEnum):
+    """``omi_chat_budget_synthesis_total{reason,outcome}``: why bounded final synthesis ran (SCA-7928)."""
+
+    UNKNOWN = 'unknown'
+    TURN_BUDGET = 'turn_budget'
+    TOOL_BUDGET = 'tool_budget'
+
+
 def exception_class_name(value: object) -> str | None:
-    """Extract the exception class from a bare or provider-prefixed chat error."""
+    """Extract the exception class from a bare or stage-prefixed chat error."""
     if isinstance(value, str):
-        error_type = value.removeprefix('provider_')
+        error_type = value
+        for prefix, _ in _CHAT_STAGE_PREFIX_DEFAULTS:
+            if error_type.startswith(prefix):
+                error_type = error_type.removeprefix(prefix)
+                break
         if _EXCEPTION_CLASS_NAME.fullmatch(error_type):
             return error_type
     return None
