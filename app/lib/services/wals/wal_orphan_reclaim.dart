@@ -133,6 +133,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           captureRecordingCensus(
               documents: documents.path,
               memoryBuckets: recordingInventorySnapshot,
+              workerReads: walWorkerEnabled(_workerMutationsOff),
               phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
               currentOwner: uid,
               frameCache: _orphanFrameCache,

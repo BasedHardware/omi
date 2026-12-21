@@ -4,6 +4,7 @@
 // rows ("cold" history) stay in SQLite and are read through these queries, run
 // on the read-only SQLite worker (WalFileManager) so they never delay a commit. See CUSTODY.md, "Working set".
 import 'package:omi/services/wals/wal.dart';
+import 'wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_index_row.dart';
@@ -55,6 +56,7 @@ class WalColdQuery {
     this.syncedOnly = false,
     this.conversationId,
     this.overlap,
+    this.unstampedOverlapOnly = false,
     this.after,
     this.limit,
   });
@@ -78,6 +80,10 @@ class WalColdQuery {
   /// Stamped with this conversation, or (with [overlap]) overlapping its window.
   final String? conversationId;
   final ({int start, int end})? overlap;
+
+  /// Playback admits time matches only for unstamped rows. On-device
+  /// conversation results are always resident (WalSqliteStore.residentRow).
+  final bool unstampedOverlapOnly;
 
   final WalColdCursor? after;
   final int? limit;
@@ -130,7 +136,8 @@ class WalColdQuery {
         args.add(conversationId);
       }
       if (overlap != null) {
-        terms.add('(timer_start < ? AND timer_start + seconds > ?)');
+        final guard = unstampedOverlapOnly ? 'conversation_id IS NULL AND ' : '';
+        terms.add('(${guard}timer_start < ? AND timer_start + seconds > ?)');
         args.addAll([overlap.end, overlap.start]);
       }
       clauses.add(terms.join(' OR '));
@@ -169,27 +176,38 @@ WalColdRead walColdRowsWhereSync(
       final raw = store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude);
       final rows = <(String, Wal)>[];
       for (final (key, row) in raw) {
-        if (dropOwnerless &&
-            row['owner_uid'] == null &&
-            !'${row['file_path']}'.split('/').last.startsWith('audio_omibatch')) {
-          continue;
-        }
-        try {
-          final wal = decodeWalIndexRow(row);
-          walRowKey(wal); // Built here, off the UI isolate.
-          rows.add((key, wal));
-        } catch (_) {
-          // Never written by this store's writers; it stays stored, as at load.
-        }
+        final wal = decodeColdRow(row, dropOwnerless: dropOwnerless);
+        if (wal == null) continue;
+        walRowKey(wal);
+        rows.add((key, wal));
       }
       final last =
           raw.isEmpty ? null : (timerStart: (raw.last.$2['timer_start'] as num?)?.toInt() ?? 0, rowKey: raw.last.$1);
       return (rows: rows, scanned: raw.length, last: last);
     });
 
-/// One page of Offline Sync history from SQLite.
+Wal? decodeColdRow(Map<String, dynamic> row, {required bool dropOwnerless}) {
+  if (dropOwnerless &&
+      row['owner_uid'] == null &&
+      !'${row['file_path']}'.split('/').last.startsWith('audio_omibatch')) {
+    return null;
+  }
+  try {
+    return decodeWalIndexRow(row);
+  } catch (_) {
+    // As at load, an unreadable row stays stored.
+    return null;
+  }
+}
+
+/// Unresolved native receipts are invisible until intake establishes ownership.
+bool walNeedsBatchOwner(Wal wal) =>
+    (wal.ownerUid == null || wal.ownerUid!.isEmpty || wal.ownerUid == 'legacy') &&
+    (wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false);
+
+/// Detached rows in a read-only snapshot. Mutations re-resolve their durable keys.
 class WalColdPage {
-  const WalColdPage(this.rows, {required this.next});
+  WalColdPage(Iterable<Wal> rows, {required this.next}) : rows = List.unmodifiable(rows);
   final List<Wal> rows;
 
   /// Null when this was the last page.
@@ -209,6 +227,6 @@ abstract interface class WalColdHistory {
   /// The next page of this session's cold rows, newest first.
   Future<WalColdPage> coldHistoryPage({WalColdCursor? after, int limit = walColdHistoryPageSize});
 
-  /// [summarize] runs off the UI isolate over every cold row of this session.
-  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize);
+  /// Grouped totals over every cold row of this session.
+  Future<ColdHistorySummary> coldHistorySummary();
 }
