@@ -5,7 +5,7 @@ import json
 import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -54,18 +54,36 @@ def test_new_wait_reasons_require_an_explicit_exit_policy():
     }
 
 
+async def test_only_fresh_admission_without_recorded_policy_resolves_policy(monkeypatch):
+    resolve = Mock(return_value=object())
+    route = AsyncMock(return_value=None)
+    monkeypatch.setattr(live, 'resolve_batch_policy', resolve)
+    monkeypatch.setattr(live, '_registered_record_response', route)
+
+    recorded = object()
+    await live.registered_record_response(uid='owner', policy=recorded)
+    assert route.await_args.kwargs['policy'] is recorded
+    await live.registered_record_response(uid='owner', replay_pin=object())
+    assert route.await_args.kwargs['policy'] is None
+    resolve.assert_not_called()
+
+    await live.registered_record_response(uid='owner')
+    resolve.assert_called_once_with('owner')
+    assert route.await_args.kwargs['policy'] is resolve.return_value
+
+
 @pytest.mark.parametrize('reason', sorted(live._BOUNDED_WAITS))
 async def test_every_stale_mismatch_exits_without_automatic_reownership(monkeypatch, reason):
     monkeypatch.setattr(live, '_registered_record_response', AsyncMock(return_value=live._pending(reason)))
     now = time.time()
     monkeypatch.setattr(live, 'time', lambda: now)
     for end in (None, 0, float('nan'), now + 100, now - 3599):
-        response = await live.registered_record_response(audio_end_seconds=end)
+        response = await live.registered_record_response(uid='owner', policy=object(), audio_end_seconds=end)
         assert response.status_code == 503
         header = response.headers['Retry-After']
         assert not header.isdecimal()  # legacy account-wide cooldown parser
         assert 25 < parsedate_to_datetime(header).timestamp() - time.time() <= 30
-    response = await live.registered_record_response(audio_end_seconds=now - 3600)
+    response = await live.registered_record_response(uid='owner', policy=object(), audio_end_seconds=now - 3600)
     assert response.status_code == 409 and json.loads(response.body)['retryable'] is False
 
 

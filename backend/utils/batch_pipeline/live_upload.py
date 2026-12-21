@@ -676,9 +676,16 @@ def _custody_conflict():
     )
 
 
-async def registered_record_response(*, audio_end_seconds=None, **kwargs) -> JSONResponse | RecordUploadRoute | None:
+async def registered_record_response(
+    *, uid, policy=None, replay_pin=None, audio_end_seconds=None, **kwargs
+) -> JSONResponse | RecordUploadRoute | None:
     expired = record_wait_expired(audio_end_seconds)
-    response = await _registered_record_response(expired=expired, **kwargs)
+    # Only fresh admission may resolve policy. Pinned replay follows its existing owner.
+    if policy is None and replay_pin is None:
+        policy = resolve_batch_policy(uid)
+    response = await _registered_record_response(
+        uid=uid, policy=policy, replay_pin=replay_pin, expired=expired, **kwargs
+    )
     if expired and isinstance(response, _WaitResponse) and response.wait_reason in _BOUNDED_WAITS:
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
@@ -697,7 +704,7 @@ async def _registered_record_response(
     byok_enabled=False,
     recording_session_id=None,
     loaded_conversation=None,
-    policy=None,
+    policy,
     legacy_mode=None,
     evidence: IntakeRouteEvidence | None = None,
     before_coverage=None,
@@ -744,7 +751,6 @@ async def _registered_record_response(
             go_session_intake.count_record_refusal(owner)
         return response
 
-    policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
         return None
     # No owner-discovery read while dark. Callers can supply ownership from a
