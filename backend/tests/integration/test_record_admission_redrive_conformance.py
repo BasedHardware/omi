@@ -34,6 +34,7 @@ def test_pl1231_record_admission_redrive_preserves_repair_evidence(store_backend
         **before,
         'state': 'record_pending',
         'available_at': due,
+        'merge_pending': False,
         'dead_letter_reason': None,
         'record_dead_letter_at': None,
         'record_dead_letter_deadline_at': None,

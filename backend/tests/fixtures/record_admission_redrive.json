@@ -4,7 +4,7 @@
     "state": "dead",
     "enqueued_at": 1799740800,
     "available_at": 1799996400,
-    "merge_pending": false,
+    "merge_pending": true,
     "audio_uri": "gs://synthetic-retained/record#17",
     "record_snapshot": {
       "record_audio_closed": true,

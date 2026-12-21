@@ -52,6 +52,7 @@ func TestPL1231RecordAdmissionRedrivePreservesRepairEvidence(t *testing.T) {
 
 	want["state"] = "record_pending"
 	want["available_at"] = float64(scenario.RedriveAt)
+	want["merge_pending"] = false
 	want["dead_letter_reason"] = nil
 	want["record_dead_letter_at"] = nil
 	want["record_dead_letter_deadline_at"] = nil
