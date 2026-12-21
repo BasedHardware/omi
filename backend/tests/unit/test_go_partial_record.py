@@ -20,8 +20,7 @@ def observed(outcome):
 def edge(source, monkeypatch):
     posts = []
     status = {}
-    monkeypatch.setenv('GO_BATCH_PARTIAL_RECORD_ROUTE', 'on')
-    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on_with_partial')
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
     monkeypatch.setattr(go_batch, 'external_session_cohort_contains', lambda uid: True)
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
@@ -49,6 +48,16 @@ def edge(source, monkeypatch):
     return posts, status
 
 
+@pytest.mark.parametrize('mode', [None, 'off', 'invalid', 'on', 'on_with_partial'])
+def test_external_record_modes(edge, monkeypatch, mode):
+    if mode is None:
+        monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    else:
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', mode)
+    assert go_batch.external_native_record_candidate('synthetic') == (mode in ('on', 'on_with_partial'))
+    assert go_batch.partial_native_record_enabled() == (mode == 'on_with_partial')
+
+
 async def start(source, audio):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -74,7 +83,7 @@ async def test_partial_page_and_late_uncovered_audio(source, audio, edge, monkey
     assert wire['lane'] == 'backfill'
     assert wire['chunks'][0]['meta']['partial_content'] == content
     assert not receipt(source, pending(source)['record_content_id'])
-    monkeypatch.delenv('GO_BATCH_PARTIAL_RECORD_ROUTE')
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     await audio.drain(NOW + 900)
     assert pending(source)['partial_run']['coverage'] == []
     status.update(
@@ -95,7 +104,7 @@ async def test_partial_page_and_late_uncovered_audio(source, audio, edge, monkey
     assert job['partial_run']['coverage'] == [{'start': 1600000, 'end': 1616000}]
     assert source[1].rows[ROW]['record_audio_partial']['applied_generation'] == 1
     audio.add(102)
-    monkeypatch.setenv('GO_BATCH_PARTIAL_RECORD_ROUTE', 'on')
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on_with_partial')
     await audio.drain(NOW + 3601)
     await audio.drain(NOW + 3602)
     assert pending(source)['partial_run']['generation'] == 2
@@ -107,7 +116,7 @@ async def test_partial_page_and_late_uncovered_audio(source, audio, edge, monkey
 async def test_python_fallback_keeps_original_indices(source, audio, edge, monkeypatch, mode):
     posts, status = edge
     if mode == 'off':
-        monkeypatch.delenv('GO_BATCH_PARTIAL_RECORD_ROUTE')
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     elif mode == 'refused':
         status['fault'] = GoAdmissionRefused('refused')
     else:

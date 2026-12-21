@@ -248,12 +248,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil {
 		return err
 	}
-	if err = markFillsPublished(ctx, tx, a.Tenant(), fills); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
-		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-	if err != nil {
+	if err = markRevisionPublished(ctx, tx, a.Tenant(), id, fills); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
@@ -301,7 +296,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	return tx.Commit(ctx)
 }
 
-func markFillsPublished(ctx context.Context, tx pgx.Tx, uid string, fills []string) error {
+func markRevisionPublished(ctx context.Context, tx pgx.Tx, uid, id string, fills []string) error {
 	// Once a fill is visible, rebuilding a later revision must never
 	// reinsert it over a subsequent user edit or complete replacement.
 	if len(fills) > 0 {
@@ -310,7 +305,9 @@ func markFillsPublished(ctx context.Context, tx pgx.Tx, uid string, fills []stri
 			return err
 		}
 	}
-	return nil
+	_, err := tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
+		WHERE uid=$1 AND session_id=$2`, uid, id)
+	return err
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

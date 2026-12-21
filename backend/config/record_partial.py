@@ -41,4 +41,6 @@ def repair_due(row, now):
 
 
 def workerd_enabled():
-    return os.getenv('GO_BATCH_PARTIAL_RECORD_ROUTE') == 'on'
+    from config.go_batch import partial_native_record_enabled
+
+    return partial_native_record_enabled()

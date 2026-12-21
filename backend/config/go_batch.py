@@ -116,10 +116,14 @@ def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
 
 
+def partial_native_record_enabled() -> bool:
+    return os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on_with_partial'
+
+
 def external_native_record_candidate(uid: str) -> bool:
     """Static prerequisites only. A current runtime bucket grant is still required."""
     return (
-        os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
+        os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') in ('on', 'on_with_partial')
         and not step0_session_cohort_contains(uid)
         and production_session_cohort()
         and valid_uid(uid)
