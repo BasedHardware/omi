@@ -382,10 +382,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	if slices.Contains(names, "mcp-hosted") {
-		verifier := b.mcpVerifier()
-		auth[apix.AuthMCPKey], auth[apix.AuthMCPOAuth] = verifier, verifier
-	}
+	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)
 }
 

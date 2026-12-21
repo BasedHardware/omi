@@ -49,6 +49,13 @@ type mcpAuth struct {
 	issuer, resource string
 }
 
+func (b *batch) configureMCPAuth(auth apix.Authenticators, names []string) {
+	if slices.Contains(names, "mcp-hosted") {
+		verifier := b.mcpVerifier()
+		auth[apix.AuthMCPKey], auth[apix.AuthMCPOAuth] = verifier, verifier
+	}
+}
+
 func (b *batch) mcpVerifier() mcpAuth {
 	issuer, resource := os.Getenv("MCP_AUTHORIZATION_SERVER_URL"), os.Getenv("MCP_RESOURCE_URL")
 	if issuer == "" {
