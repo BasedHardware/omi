@@ -70,6 +70,7 @@ def main():
         'tests/promql/oldest_finalization_job.py',
         'tests/promql/queue_flow.py',
         'tests/promql/batch_gpu_stage_busy.py',
+        'tests/promql/pusher_http.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

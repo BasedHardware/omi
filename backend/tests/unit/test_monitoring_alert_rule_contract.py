@@ -136,9 +136,6 @@ COUNTER_FN_ON_GAUGE_DEBT = {
     # empirically against the wrong values, so a mechanical rewrite would silently
     # re-tune 12 rules, 5 of which page. That needs its own change with a human
     # deciding each threshold. This set is a RATCHET: it may shrink, never grow.
-    "cew923rcn3ncwb",
-    "aew926uoh6o00c",  # critical, pages
-    "dew91uem0dnggb",
     "dew9ala448r9cc",
     "few9anlyv16v4a",  # critical, pages
     "bew9aeqgx2w3kf",
@@ -421,9 +418,38 @@ def test_pusher_degradation_uses_listener_emitter_metrics():
     assert 'backend_listen_active_ws_connections{job="backend-listen-metrics"}' in expr
     assert 'job="pusher-metrics"' not in expr
 
-    pusher_5xx = _rules(ALERT_SOURCES / "pusher.json")["aew926uoh6o00c"]
-    assert pusher_5xx["noDataState"] == "OK"
-    assert "or vector(0)" in pusher_5xx["data"][0]["model"]["expr"]
+
+def test_pusher_app_rates_and_coverage_use_the_same_queries_on_the_dashboard():
+    rules = _rules(ALERT_SOURCES / "pusher.json")
+    dashboard = json.loads((MONITORING / "dashboards/gke/pusher.json").read_text())
+    panels = {panel["id"]: panel for panel in dashboard["panels"]}
+    loss = "omi-pusher-http-telemetry-missing"
+    for uid, panel_id, target, threshold, duration in [
+        ("cew923rcn3ncwb", 3, 0, 1, "5m"),
+        ("aew926uoh6o00c", 3, 1, 1, "3m"),
+        ("dew91uem0dnggb", 1, 0, 10, "5m"),
+        (loss, 19, 0, 0, "3m"),
+    ]:
+        rule = rules[uid]
+        query, _, condition = rule["data"]
+        assert condition["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [threshold]}
+        assert rule["for"] == duration and not rule["isPaused"]
+        assert rule["noDataState"] == ("Alerting" if uid == loss else "KeepLast")
+        assert rule["notification_settings"]["receiver"] == "Omi - Services Alerting (Telegram)"
+        assert rule["labels"]["tier"] == ("page" if uid == loss else "agent")
+        assert rule["annotations"]["__dashboardUid__"] == dashboard["uid"]
+        assert rule["annotations"]["__panelId__"] == str(panel_id)
+        panel = panels[panel_id]
+        series = panel["targets"][target]
+        assert query["datasourceUid"] == panel["datasource"]["uid"] == series["datasource"]["uid"] == "prometheus"
+        assert series["expr"] == query["model"]["expr"]
+        assert "or vector(0)" not in series["expr"]
+        assert not panel["fieldConfig"]["defaults"]["custom"]["spanNulls"]
+
+    assert "Ingress only" in panels[4]["title"]
+    assert panels[2]["targets"][0]["expr"] == panels[1]["targets"][0]["expr"].replace(
+        "sum (", "sum by (status_class) (", 1
+    )
 
 
 def test_llm_gateway_alerts_cover_client_black_holes_and_ready_endpoints():
