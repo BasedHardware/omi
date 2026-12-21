@@ -31,7 +31,7 @@ the text barrier, refusal fallback, and drain against an HTTP/WebSocket peer.
 
 ## Batch-only session engine
 
-`Batch.Run` owns one authenticated mobile batch reconnect. The
+`Batch.Run` owns one authenticated fresh or resumed mobile batch session. The
 [producer and archive](../../adapters/listenbatch/README.md) bind the
 recording and return verified audio receipts through the session's
 single client writer. A matching seal releases the producer. The

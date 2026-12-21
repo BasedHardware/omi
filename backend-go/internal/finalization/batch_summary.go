@@ -23,9 +23,17 @@ type BatchWake struct {
 // BatchSummaryKind identifies the session producer, separate from sync admission.
 const BatchSummaryKind = "batch_session_summary"
 
+// BatchNotDueError yields an early, unreserved SQL delivery without
+// consuming its attempt budget or generating another Cloud Task.
+type BatchNotDueError struct{ Delay time.Duration }
+
+func (*BatchNotDueError) Error() string { return "batch summary not due" }
+
+const causeBatchNotDue queue.Cause = "batch_not_due"
+
 // BatchDeclaration describes the single managed turn.
 func BatchDeclaration() queue.Kind {
-	return queue.Kind{Name: BatchSummaryKind, PaidProcessing: true, Formats: []int{1}, Steps: []string{StepNotes}, Causes: []queue.Cause{CauseInvalid, CauseStale, CauseStore}}
+	return queue.Kind{Name: BatchSummaryKind, PaidProcessing: true, Formats: []int{1}, Steps: []string{StepNotes}, Causes: []queue.Cause{CauseInvalid, CauseStale, CauseStore, causeBatchNotDue}}
 }
 
 // Job binds one SQL delivery to a specific outbox generation.
@@ -66,6 +74,9 @@ func (h BatchHandler) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	err = run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		return h.Delivery.DeliverBatchSummary(ctx, g, claim, wake, job.CreatedAt)
 	})
+	if early, ok := errors.AsType[*BatchNotDueError](err); ok {
+		return queue.Yield(causeBatchNotDue, early.Delay)
+	}
 	switch {
 	case err == nil:
 		return queue.Done()

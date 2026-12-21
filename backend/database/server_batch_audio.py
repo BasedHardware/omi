@@ -70,17 +70,28 @@ def note_server_batch_audio(
                 return False
         first = min(start, row.get('server_batch_audio_start', start))
         last = max(end, row.get('server_batch_audio_end', end))
-        transaction.update(
-            ref,
-            {
-                'server_batch_audio_start': first,
-                'server_batch_audio_end': last,
-                'started_at': datetime.fromtimestamp(first, timezone.utc),
-                'finished_at': datetime.fromtimestamp(last, timezone.utc),
-                'has_content': True,
-                'server_batch_audio_received': True,
-            },
+        started_at, finished_at = datetime.fromtimestamp(first, timezone.utc), datetime.fromtimestamp(
+            last, timezone.utc
         )
+        patch = {
+            'server_batch_audio_start': first,
+            'server_batch_audio_end': last,
+            'started_at': started_at,
+            'finished_at': finished_at,
+            'has_content': True,
+            'server_batch_audio_received': True,
+        }
+        # A Python producer can resume a Go-created frame clock after rollback.
+        # Extend only the exact committed span, never a speech or device clock.
+        if (
+            producer_token
+            and row.get('clock') == 'frame'
+            and has_retained_audio(row)
+            and row.get('recorded_start') == datetime.fromtimestamp(row['server_batch_audio_start'], timezone.utc)
+            and row.get('recorded_end') == datetime.fromtimestamp(row['server_batch_audio_end'], timezone.utc)
+        ):
+            patch.update(recorded_start=started_at, recorded_end=finished_at)
+        transaction.update(ref, patch)
         return True
 
     return run_transactional(client, note)

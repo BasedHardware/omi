@@ -527,6 +527,7 @@ class FirestoreEnrichmentOutbox:
         if not _DOCUMENT_ID.fullmatch(row_id or '') or not _TOKEN.fullmatch(wake_token or ''):
             return Outcome.STALE  # No row can hold this binding (invariant 2: unknown rows are stale).
         from utils.conversations.demand_processing import admit
+        from utils.observability import enrichment_route
         from config.demand_processing import enabled
 
         from utils.enrichment import age_gate
@@ -551,6 +552,7 @@ class FirestoreEnrichmentOutbox:
             if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client, allow_pilot=False):
                 return Outcome.STALE
             if not admit(row_id, now=now, token=wake_token):
+                enrichment_route.demand_parked()
                 return Outcome.DEFERRED  # Demand processing owns this row's next wake.
         owner = uuid.uuid4().hex
         cache: dict[str, Any] = {}
@@ -560,6 +562,7 @@ class FirestoreEnrichmentOutbox:
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
         held_source = None
+        early = False
         held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
 
         def claim(
@@ -568,8 +571,9 @@ class FirestoreEnrichmentOutbox:
             source_snapshot: DocumentSnapshot | None = None,
             transaction: firestore.Transaction | None = None,
         ):
-            nonlocal held_source
+            nonlocal held_source, early
             held_source = None
+            early = False
             held_decision[0] = None
             expired_sources.clear()
             claim_owner.clear()
@@ -592,6 +596,7 @@ class FirestoreEnrichmentOutbox:
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
                 row['due_at'] = now
             if row['due_at'] > now and (not outbox.effects_may_run_early(row) or not enabled(row['uid'])):
+                early = True
                 row.update(task_token=uuid.uuid4().hex, task_due_at=row['due_at'])
                 return row, (Outcome.DEFERRED, row)
             if record_notes_eager_enabled() and row.get('record_notes_producers'):
@@ -683,8 +688,11 @@ class FirestoreEnrichmentOutbox:
             age_gate.record_parked()
             return outcome
         if outcome is Outcome.DEFERRED:
+            if early:
+                enrichment_route.early_wake(row)
             self._rearmed(row)
             return outcome
+        enrichment_route.claimed(row)
         return _claim(
             row,
             row_id,

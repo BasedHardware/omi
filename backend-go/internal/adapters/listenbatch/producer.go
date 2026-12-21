@@ -1,5 +1,5 @@
-// Package listenbatch resumes one already-bound mobile batch producer. It
-// never creates a conversation or admits a vendor.
+// Package listenbatch creates or resumes a fenced mobile batch recording.
+// It never admits a live vendor.
 package listenbatch
 
 import (
@@ -254,9 +254,12 @@ func (p *Producer) transaction(ctx context.Context, watched bool, apply func(*do
 // Token identifies this producer for the custody barrier. It never goes to the client.
 func (p *Producer) Token(listen.Session) string { return p.token }
 
-// Claim only resumes a drained producer. Never steal an expired active
+// Claim creates an absent binding or resumes a drained one. Never steal an expired active
 // producer: expiry alone says nothing about custody of its last frames.
 func (p *Producer) Claim(ctx context.Context, _ listen.Session) error {
+	if p.fresh() != nil {
+		return p.create(ctx)
+	}
 	return p.transaction(ctx, true, p.claim)
 }
 
@@ -267,8 +270,7 @@ func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
 	}
 	boundary := get[time.Time](s.producer, "boundary_at")
 	lease := now.Add(300 * time.Second)
-	next := row{"version": int64(1), "token": p.token, "origin_id": b.Origin, "recording_session_id": b.Recording,
-		"phase": "active", "lease_expires_at": lease, "boundary_at": boundary, "drained": false}
+	next := p.active(lease, boundary)
 	if err := tx.Update(s.conversation, row{field: next, "external_data.recording_session_id": b.Recording}); err != nil {
 		return err
 	}
@@ -373,13 +375,20 @@ func (p *Producer) Disconnect(ctx context.Context, _ listen.Session, dropped tim
 		if finish.IsZero() {
 			return listen.ErrBatchFenced
 		}
-		end := rules.DisconnectDeadline(now, dropped, finish.Add(p.binding.Timeout), get[time.Time](s.producer, "boundary_at"), p.binding.Grace, terminal, s.hasAudio())
+		boundary := p.closeBoundary(s)
+		end := rules.DisconnectDeadline(now, dropped, finish.Add(p.binding.Timeout), boundary, p.binding.Grace, terminal, s.hasAudio())
 		phase := "disconnected"
 		if !end.After(now) {
 			phase = "ended"
 		}
 		s.producer["phase"], s.producer["deadline_at"], s.producer["drained"] = phase, end, true
-		if err := tx.Update(s.conversation, row{field: s.producer}); err != nil {
+		patch := row{field: s.producer}
+		// A fresh sealed socket with no input is terminal. Only the quiet worker
+		// may retire it, after checking lease expiry and storage emptiness.
+		if p.fresh() != nil && s.noBounds() && s.capture["server_batch_audio_received"] == false {
+			patch["server_batch_audio_closed"] = true
+		}
+		if err := tx.Update(s.conversation, patch); err != nil {
 			return err
 		}
 		if err := tx.Update(s.recording, row{"lease_expires_at": now, "updated_at": now}); err != nil {
@@ -394,4 +403,20 @@ func (p *Producer) Disconnect(ctx context.Context, _ listen.Session, dropped tim
 		}
 		return tx.Update(s.job, row{"dispatch_generation": generation + 1, "due_at": end, "reconcile_after_at": end, "updated_at": now})
 	})
+}
+
+func (p *Producer) closeBoundary(s *snapshot) time.Time {
+	boundary := get[time.Time](s.producer, "boundary_at")
+	if p.fresh() != nil && s.hasAudio() {
+		// Packet start may precede the create instant. Shorten the producer
+		// window in the watched transaction, never in archive publication.
+		start := get[time.Time](s.capture, "started_at")
+		for _, capAt := range []time.Time{start.Add(4 * time.Hour), s.midnight(start)} {
+			if capAt.Before(boundary) {
+				boundary = capAt
+			}
+		}
+		s.producer["boundary_at"] = boundary
+	}
+	return boundary
 }
