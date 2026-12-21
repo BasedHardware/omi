@@ -106,7 +106,7 @@ func batchWorker(t *testing.T, db docstoretest.Bench, p *batchProof, now time.Ti
 	out := batchfollow.SessionOutbox{Docs: db.Store, Tasks: &batchfollow.NamedTasks{Client: tasks, Project: "test", Location: "region"}}
 	out.Policy.Default = batchfollow.Dispatch{Queue: "fixture", Handler: batchHandlerURL, Audience: batchHandlerURL, InvokerSA: "fixture@example.test"}
 	runtime := &sessionRuntime{writer: batchconv.SessionWriter{Docs: db.Store, Clock: clock.Fixed{T: now}}, outbox: out}
-	return runtime, batchProfile(batchFixtureProfile).bind(runtime, finalizationRuntime{gateway: client})
+	return runtime, batchProfile(batchFixtureProfile).bind(runtime, finalizationRuntime{gateway: client}, 500)
 }
 
 func batchFixtureProfile(_, _ map[string]any) (syncfinalization.TextNotes, error) {
@@ -114,7 +114,7 @@ func batchFixtureProfile(_, _ map[string]any) (syncfinalization.TextNotes, error
 }
 
 func batchSource(now time.Time, lane string) map[string]any {
-	row := map[string]any{"id": "fixture-sync", "uid": "fixture-owner", "status": "processing", "source": "omi", "language": "en", "data_protection_level": "standard",
+	row := map[string]any{"id": "fixture-sync", "uid": "fixture-owner17", "status": "processing", "source": "omi", "language": "en", "data_protection_level": "standard",
 		"started_at": now.Add(-time.Minute), "created_at": now.Add(-time.Minute), "finished_at": now, "has_content": true,
 		"private_cloud_sync_enabled": true, "sync_content_revision": int64(1), "sync_batch_session_id": "fixture-session", "sync_batch_session_revision": int64(1),
 		"summary_title_provenance": "server_minimum", "structured": map[string]any{"title": "Stand-in", "title_provenance": "server_minimum"},
@@ -129,7 +129,7 @@ func TestBatchEnrichment(t *testing.T) {
 	if (&sessionRuntime{}).summaryOutbox(nil).Submit != nil {
 		t.Fatal("installed native session route")
 	}
-	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "repair", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker", "byok", "restricted", "migrating"} {
+	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "repair", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker", "byok", "restricted", "migrating", "rotated", "early", "rollback"} {
 		t.Run(name, func(t *testing.T) { runBatchProof(t, name) })
 	}
 }
@@ -141,7 +141,7 @@ func runBatchProof(t *testing.T, name string) {
 	var reads, writes atomic.Int32
 	db := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true }, Read: func(_, _, _ string, n int) { reads.Add(int32(n)) }, Write: func(_, _, _ string) { writes.Add(1) }})
 	h := queuetest.Open(t, queuetest.Policy(), batchProfile(batchFixtureProfile).kinds()...)
-	s := session.Session{UID: "fixture-owner", ID: "fixture-session", ConversationID: "fixture-sync", Revision: 1, Flushed: 1}
+	s := session.Session{UID: "fixture-owner17", ID: "fixture-session", ConversationID: "fixture-sync", Revision: 1, Flushed: 1}
 	if name == "session" {
 		s.ConversationID = s.ID
 	}
@@ -219,6 +219,18 @@ func runBatchProof(t *testing.T, name string) {
 		t.Fatal(err)
 	}
 	switch name {
+	case "rotated", "early":
+		row := wakeDoc.Data()
+		if name == "rotated" {
+			row["task_token"] = strings.Repeat("e", 32)
+		} else {
+			row["due_at"] = now.Add(time.Minute).Unix()
+		}
+		if _, e := db.Raw.Doc(outbox).Set(ctx, row); e != nil {
+			t.Fatal(e)
+		}
+	case "rollback":
+		runtime.nativeSummary.basisPoints = 0
 	case "repair":
 		p.race = func() {
 			current, readErr := db.Raw.Doc(outbox).Get(ctx)
@@ -257,7 +269,26 @@ func runBatchProof(t *testing.T, name string) {
 	reads.Store(0)
 	writes.Store(0)
 	h.Start(handlers)
+	if name == "early" {
+		result := h.Until(job.Key, "waiting for its original deadline", func(j queue.Job) bool { return j.State == queue.StateWaiting })
+		if result.Attempts != 0 || p.posts.Load() != 0 || p.hints.Load() != 0 || reads.Load() != 2 || writes.Load() != 0 {
+			t.Fatalf("early wake spent an attempt, read content or started work: %+v", result)
+		}
+		return
+	}
 	result := h.Settled(job.Key)
+	if name == "rotated" || name == "rollback" {
+		if reads.Load() != 2 || writes.Load() != 0 || p.posts.Load() != 0 {
+			t.Fatal("unreserved wake must stop before account and content")
+		}
+		if name == "rotated" && (*result.Outcome != queue.TerminalFenced || p.hints.Load() != 0) {
+			t.Fatal("stale token was reissued")
+		}
+		if name == "rollback" && (*result.Outcome != queue.TerminalSuccess || p.hints.Load() != 1 || p.hint.Load() != fmt.Sprint(wakeDoc.Ref.ID, ":", wake.Token)) {
+			t.Fatal("rollback must reissue the original unpaid wake")
+		}
+		return
+	}
 	src, err := source.Get(ctx)
 	if err != nil {
 		t.Fatal(err)

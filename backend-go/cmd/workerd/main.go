@@ -136,7 +136,8 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	// can let them finish for SHUTDOWN_SECONDS.
 	workerCtx, cancelWorkers := workerParent(ctx)
 	defer cancelWorkers()
-	handlers := cfg.session.profile.bind(sessionLog, maintenance)
+	handlers := cfg.session.profile.bind(sessionLog, maintenance, cfg.session.summaryBasisPoints)
+	registerBatchAdmission(registry, sessionLog)
 	workers, err := queue.Start(workerCtx, store, handlers, func(err error) {
 		reportQueueError(logger, "worker", err)
 	})

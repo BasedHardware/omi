@@ -57,7 +57,7 @@ type batchSnapshot struct {
 	outbox            docstore.Ref
 }
 
-func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, now time.Time) (batchSnapshot, error) {
+func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.BatchWake, now time.Time, admit bool) (batchSnapshot, error) {
 	var b batchSnapshot
 	var err error
 	b.outbox, err = heldWakeRef(ref)
@@ -69,6 +69,9 @@ func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, now time.Time) (ba
 	}
 	if b.row["document_id"] != fmt.Sprintf("%x", sha256.Sum256([]byte(ref.Owner+"\x00"+ref.ID))) || b.row["uid"] != ref.Owner || b.row["conversation_id"] != ref.ID || b.row["dormant"] != false || !ordinarySessionSummary(b.row) {
 		return b, finalization.ErrStale
+	}
+	if err = b.preflight(w, now, admit); err != nil {
+		return b, err
 	}
 	b.generation, b.user, err = notesAccount(tx, ref.Owner, now)
 	if err != nil {
@@ -90,8 +93,13 @@ func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, now time.Time) (ba
 }
 
 func (b batchSnapshot) eligible(w finalization.BatchWake, now time.Time) bool {
+	enabled, configured := b.user["private_cloud_sync_enabled"]
+	return !b.version.IsZero() && (!configured || enabled == true) && b.sourceEligible(w, now)
+}
+
+func (b batchSnapshot) sourceEligible(w finalization.BatchWake, now time.Time) bool {
 	r := b.source
-	if r["has_photos"] == true || b.version.IsZero() || b.row["go_session_summary"] != w.Session || b.row["version"] != w.Version ||
+	if r["has_photos"] == true || b.row["go_session_summary"] != w.Session || b.row["version"] != w.Version ||
 		r["sync_batch_session_id"] != w.Session || r["sync_batch_session_revision"] != w.Revision || field[int64](r, "sync_content_revision") <= 0 {
 		return false
 	}
@@ -109,9 +117,6 @@ func (b batchSnapshot) eligible(w finalization.BatchWake, now time.Time) bool {
 			return false
 		}
 	default:
-		return false
-	}
-	if value, ok := b.user["private_cloud_sync_enabled"]; ok && value != true {
 		return false
 	}
 	return batchFirstSummary(r, b.row, now)
@@ -182,7 +187,7 @@ func (b batchSnapshot) admitUnpaid(w finalization.BatchWake, now time.Time) erro
 // ClaimBatchSummary runs only local decoding and prompt construction in prepare.
 // The claim and request digest commit together. A retry must recover that
 // exact turn before resubmitting. A rotated, unclaimed wake stays with Python.
-func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim finalization.Claim, w finalization.BatchWake, prepare func(map[string]any, map[string]any) (string, error)) (BatchLease, error) {
+func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim finalization.Claim, w finalization.BatchWake, admit bool, prepare func(map[string]any, map[string]any) (string, error)) (BatchLease, error) {
 	in := claim.Intent
 	if g.Tenant() != in.Ref.Owner || g.Operation(finalization.StepNotes) != queue.OperationID(in.JobID, finalization.StepNotes) || claim.Epoch <= 0 || in.Revision != w.Version {
 		return BatchLease{}, finalization.ErrInvalid
@@ -190,8 +195,8 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 	var lease BatchLease
 	written, err := s.Docs.FencedCommitTime(ctx, g, in.Ref.Owner, func(tx *docstore.Tx) error {
 		now := s.Clock.Now().UTC()
-		b, err := readBatchSnapshot(tx, in.Ref, now)
-		reserved := b.row["go_batch_version"] == w.Version && b.row["version"] == w.Version && b.row["go_batch_notes_key"] != nil
+		b, err := readBatchSnapshot(tx, in.Ref, w, now, admit)
+		reserved := b.reserved(w)
 		if err = b.admit(w, in.JobID, now, reserved, err); err != nil {
 			return err
 		}

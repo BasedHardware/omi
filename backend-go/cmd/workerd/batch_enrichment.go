@@ -17,8 +17,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// A single dependency controls registration and admission. The deployed
-// configuration leaves it nil, including when the gateway is configured.
+// A funded resolver enables registration. Admission also needs a cohort.
+// A configured gateway alone does not enable either one.
 type batchProfile func(user, source map[string]any) (syncfinalization.TextNotes, error)
 
 func (p batchProfile) kinds() []queue.Kind {
@@ -29,7 +29,7 @@ func (p batchProfile) kinds() []queue.Kind {
 	return kinds
 }
 
-func (p batchProfile) bind(s *sessionRuntime, m finalizationRuntime) map[string]queue.Handler {
+func (p batchProfile) bind(s *sessionRuntime, m finalizationRuntime, basisPoints int) map[string]queue.Handler {
 	handlers := workerdHandlers(m.family)
 	if p == nil || s == nil || m.gateway == nil || s.outbox.Tasks == nil || s.outbox.Tasks.Client == nil || s.writer.Docs == nil {
 		return handlers
@@ -39,7 +39,7 @@ func (p batchProfile) bind(s *sessionRuntime, m finalizationRuntime) map[string]
 	}
 	s.nativeSummary = &batchEnrichment{
 		docs:    finalizationdocs.Store{Docs: s.writer.Docs, Clock: s.writer.Clock, Codec: s.writer.Codec},
-		gateway: finalizationGateway{client: m.gateway}, outbox: s.outbox, resolve: p,
+		gateway: finalizationGateway{client: m.gateway}, outbox: s.outbox, resolve: p, basisPoints: basisPoints,
 	}
 	handlers[finalization.BatchSummaryKind] = finalization.BatchHandler{Delivery: s.nativeSummary}
 	return handlers
@@ -49,14 +49,17 @@ func (p batchProfile) bind(s *sessionRuntime, m finalizationRuntime) map[string]
 // The resolver supplies only already-funded managed mobile text work. It runs
 // on snapshots inside the claim transaction, with no network access.
 type batchEnrichment struct {
-	docs    finalizationdocs.Store
-	gateway finalizationGateway
-	outbox  batchfollow.SessionOutbox
-	resolve batchProfile
+	docs         finalizationdocs.Store
+	gateway      finalizationGateway
+	outbox       batchfollow.SessionOutbox
+	resolve      batchProfile
+	basisPoints  int
+	observeClaim func(bool, error)
 }
 
 func (b batchEnrichment) producer(enqueue func(queue.NewJob) (queue.Job, error)) batchfollow.SessionOutbox {
 	out := b.outbox
+	out.Admit = b.admit
 	out.Submit = func(s session.Session, token string, version int64) error {
 		wake := finalization.BatchWake{Session: s.ID, Revision: s.Revision, Token: token, Version: version}
 		job, err := wake.Job(finalization.Ref{Owner: s.UID, ID: s.ConversationID})
@@ -133,12 +136,15 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 		return finalization.ErrInvalid
 	}
 	var turn batchTurn
-	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, func(source, user map[string]any) (string, error) {
+	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, b.admit(claim.Intent.Ref.Owner), func(source, user map[string]any) (string, error) {
 		var hash string
 		var prepareErr error
 		turn, hash, prepareErr = b.prepare(claim, source, user)
 		return hash, prepareErr
 	})
+	if b.observeClaim != nil {
+		b.observeClaim(lease.Recover, err)
+	}
 	if back, ok := errors.AsType[*finalizationdocs.SessionHandbackError](err); ok {
 		ref := claim.Intent.Ref
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(ref.Owner+"\x00"+ref.ID)))
