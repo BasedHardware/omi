@@ -28,6 +28,7 @@ from llm_gateway.gateway.accounting import (
     image_usage,
     openai_usage_from_response,
     rate_card_for,
+    selfheal_pilot_fields,
     vertex_usage_from_response,
 )
 
@@ -808,6 +809,52 @@ async def test_accounting_sink_records_delivery_failure_without_failing_the_requ
 
 
 @pytest.mark.asyncio
+async def test_pilot_accounting_write_failure_halts_the_spend_meter(monkeypatch) -> None:
+    from config.selfheal_pilot import PILOT_ID
+
+    monkeypatch.setenv(accounting_sink.ACCOUNTING_ENABLED_ENV_VAR, 'true')
+    context = AccountingContext(
+        invocation_id='pilot-invocation',
+        request_id='pilot-request',
+        caller='backend',
+        user_uid='user-123',
+        feature='conversation_notes_agent',
+        api_surface='openai_chat_completions',
+        payer='omi',
+        selfheal_pilot_id=PILOT_ID,
+        selfheal_pilot_conversation_id='conversation-123',
+    )
+    trace = AttemptTrace()
+    trace.record(
+        provider='openai',
+        configured_model='gpt-5.4-nano',
+        route_artifact_id='route.test.001',
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(usage=ProviderUsage(prompt_tokens=10, uncached_input_tokens=10)),
+    )
+    deliveries: list[str] = []
+    halts: list[dict[str, Any]] = []
+
+    async def run_blocking(_executor, function, *args, **kwargs):
+        if function is record_llm_gateway_attempt:
+            raise RuntimeError('firestore unavailable')
+        halts.append(args[0])
+
+    monkeypatch.setattr(accounting_sink, 'run_blocking', run_blocking)
+    monkeypatch.setattr(
+        accounting_sink, 'observe_accounting_event', lambda _event, *, delivery: deliveries.append(delivery)
+    )
+
+    await accounting_sink.persist_attempt_trace(context, trace)
+
+    assert deliveries == ['failed']
+    assert halts[0]['selfheal_pilot_id'] == PILOT_ID
+
+
+@pytest.mark.asyncio
 async def test_accounting_sink_schedules_writes_without_waiting_for_firestore(monkeypatch) -> None:
     monkeypatch.setenv(accounting_sink.ACCOUNTING_ENABLED_ENV_VAR, 'true')
     started = asyncio.Event()
@@ -1090,6 +1137,41 @@ def test_app_platform_is_recorded_on_the_accounting_event() -> None:
     assert event.as_dict()['app_platform'] == 'desktop'
 
 
+def test_selfheal_pilot_attribution_is_backend_only_and_survives_accounting():
+    from types import SimpleNamespace
+
+    from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
+
+    request = SimpleNamespace(
+        headers={
+            PILOT_ID_HEADER: PILOT_ID,
+            PILOT_CONVERSATION_HEADER: 'conversation-123',
+        }
+    )
+    backend = SimpleNamespace(name='backend', user_uid='user-123')
+    assert selfheal_pilot_fields(request, backend) == {
+        'selfheal_pilot_id': PILOT_ID,
+        'selfheal_pilot_conversation_id': 'conversation-123',
+    }
+    assert selfheal_pilot_fields(request, SimpleNamespace(name='mobile', user_uid='user-123')) == {}
+    request.headers[PILOT_CONVERSATION_HEADER] = 'invalid/conversation'
+    assert selfheal_pilot_fields(request, backend) == {}
+
+    context = AccountingContext.create(
+        request_id='request-pilot',
+        caller='backend',
+        user_uid='user-123',
+        feature='conversation_notes_agent',
+        api_surface='openai_chat_completions',
+        payer='omi',
+        selfheal_pilot_id=PILOT_ID,
+        selfheal_pilot_conversation_id='conversation-123',
+    )
+    event = build_accounting_event(context, _platform_attempt())
+    assert event.as_dict()['selfheal_pilot_id'] == PILOT_ID
+    assert event.as_dict()['selfheal_pilot_conversation_id'] == 'conversation-123'
+
+
 def test_unknown_app_platform_is_persisted_as_unattributed() -> None:
     event = build_accounting_event(_context(), _platform_attempt())
 
@@ -1238,3 +1320,39 @@ def test_vertex_2_5_flash_one_million_token_estimates(usage: ProviderUsage, expe
     )
     assert status == CostStatus.ESTIMATED
     assert cost == expected_micro_usd
+
+
+def test_pilot_dispatch_bound_requires_priced_bounded_text():
+    from llm_gateway.gateway.errors import GatewayInvalidRequestError
+    from llm_gateway.gateway.pilot_budget import dispatch_bound
+
+    body = {'messages': [{'role': 'user', 'content': 'hello'}], 'max_completion_tokens': 10}
+    bound = dispatch_bound('openai', LUNA_MODEL, body)
+    assert bound > 0
+    assert dispatch_bound('openai', LUNA_MODEL, dict(body, max_completion_tokens=1000)) > bound
+    for unbounded in ({'messages': body['messages']}, dict(body, tools=[{'type': 'web_search'}])):
+        with pytest.raises(GatewayInvalidRequestError):
+            dispatch_bound('openai', LUNA_MODEL, unbounded)
+    with pytest.raises(GatewayInvalidRequestError):
+        dispatch_bound('unknown', 'unpriced', body)
+
+
+def test_keyed_notes_settle_original_pilot_attempt_not_receipt_id(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from config.selfheal_pilot import PILOT_ID
+    from llm_gateway.gateway import notes_operation_store as notes
+
+    store = MagicMock()
+    store.deadline = datetime.now(timezone.utc) + timedelta(minutes=5)
+    store.claim.id = 'receipt-id'
+    receipt = MagicMock()
+    receipt.as_dict.return_value = {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID}
+    settle = MagicMock()
+    monkeypatch.setattr(notes.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(notes, 'record_selfheal_pilot_cost', settle)
+    monkeypatch.setattr(notes, 'gateway_shadow', lambda data: ({'rate_card_version': 'test'}, {}))
+    monkeypatch.setattr(notes, 'user_day_update', lambda *_: None)
+    notes.NotesOperationStore.finish(store, None, receipt)
+    assert store.client.transaction.return_value.update.call_args.args[1]['attempt_id'] == 'receipt-id'
+    settle.assert_called_once_with(store.client, {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID})

@@ -42,6 +42,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: root))
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     outbox = MagicMock()
 
     def data_plane_collection(name):
@@ -75,6 +76,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         lambda uid, client: retirements.append((uid, client)),
     )
     monkeypatch.setattr(user_data_deletion, 'purge_keyed_notes_attempts', lambda uid, data_plane: None)
+    monkeypatch.setattr(user_data_deletion, 'purge_selfheal_pilot_rows', lambda uid, client: None)
     assert user_data_deletion.purge_user_subtree('owner', client, recursive)['status'] == 'ok'
     assert retirements == [('owner', client)]
     assert all(not values for values in rows.values())

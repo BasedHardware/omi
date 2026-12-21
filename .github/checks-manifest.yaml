@@ -19,6 +19,11 @@ checks:
     triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verify the import check against a copied endpoint and real backend tests"
+  - id: pr-branch-owner-guard-tests
+    command: ["python3", "scripts/test_check_pr_branch_owner.py"]
+    triggers: ["scripts/check_pr_branch_owner.py", "scripts/test_check_pr_branch_owner.py", "scripts/pre-push-singleflight", "scripts/install-git-hooks.sh", ".githooks/pre-push", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "event:ev-23cc5cb9c1750350fd06: the pre-push one-owner-per-PR guard refuses queued, frozen and foreign-owned PR branches, takes only a reasoned override and fails open without GitHub"
   - id: openai-gateway-boundary
     command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
     triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
@@ -118,7 +123,7 @@ checks:
     reason: "SCA-9559: a probe handler left on the live Deployment outside the release makes every listen upgrade invalid (redeploy stuck 2026-12-17); prove the pre-upgrade reconcile reads the deploy argv, matches the container by name, and patches only a drifted probe in one atomic patch"
   - id: listend-live-edge-tests
     command: ["python3", ".github/scripts/test_listend_edge.py"]
-    triggers: [".github/workflows/repo-checks.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/listend_edge.py", ".github/scripts/test_listend_edge.py", "backend-go/deploy/listend/**", "backend/scripts/listen_canary_routes.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/repo-checks.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/listend_edge.py", ".github/scripts/listend_edge_guard.py", ".github/scripts/test_listend_edge.py", "backend/scripts/listen_canary_preflight.py", "backend-go/deploy/listend/**", "backend/scripts/listen_canary_routes.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Reject unrelated live listend Helm changes, stale revisions and unsafe LEP1 admission offline."
   - id: listend-dark-release-tests
@@ -244,6 +249,18 @@ checks:
     triggers: [".github/scripts/check_issue_pr_duplicates.py", ".github/scripts/test_check_issue_pr_duplicates.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, a replacement passing only once the old PR is closed, ISSUE_PR_SPLIT and the cutoff"
+  - id: pr-file-overlap-guard
+    command: ["python3", ".github/scripts/check_pr_file_overlap.py", "--changed-files", "{changed_files}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.2
+    reason: "Advisory Hygiene warning when another open non-draft PR touches >=3 identical non-generated files or shares an SCA-NNNN ticket ID (fails open on API errors)"
+  - id: pr-file-overlap-guard-tests
+    command: ["python3", ".github/scripts/test_check_pr_file_overlap.py"]
+    triggers: [".github/scripts/check_pr_file_overlap.py", ".github/scripts/test_check_pr_file_overlap.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify PR file-overlap threshold, generated-file exclusion, draft skipping, SCA ticket collision, and API fail-open behavior"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -1469,6 +1486,16 @@ checks:
     triggers: [".github/scripts/check_firestore_collection_budget.py", ".github/scripts/test_check_firestore_collection_budget.py", ".github/firestore-collection-budgets.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "offline fixtures pin both directions on both surfaces: an unbudgeted new queue/job/lease collection fails, a budgeted one passes, an existing collection is grandfathered, and a computed name fails until its family budget is declared"
+  - id: storage-retention-registry
+    command: ["python3", ".github/scripts/check_storage_retention_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
+    triggers: ["backend/database/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Require every new Firestore collection literal in backend/database/ and every new GCS prefix in backend/deploy/storage-lifecycle/ to declare a retention_class (user_data | internal_ttl:<Nd> | coldline:<Nd>) in backend/config/storage_retention_registry.yaml"
+  - id: storage-retention-registry-tests
+    command: ["python3", ".github/scripts/test_check_storage_retention_registry.py"]
+    triggers: [".github/scripts/check_storage_retention_registry.py", ".github/scripts/test_check_storage_retention_registry.py", "backend/config/storage_retention_registry.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify diff-scoped storage retention registry guard for new Firestore collections, GCS prefixes, and retention_class validation"
   - id: lifecycle-header-checker-tests
     command: ["python3", ".github/scripts/test_check_lifecycle_headers.py"]
     triggers: [".github/scripts/check_lifecycle_headers.py", ".github/scripts/test_check_lifecycle_headers.py", ".github/checks-manifest.yaml"]
@@ -1495,7 +1522,9 @@ checks:
     command: ["python3", ".github/scripts/check_pipeline_docs.py"]
     triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+    local: fast
+    ci_p90_s: 2.8
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
@@ -2033,6 +2062,17 @@ checks:
     triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
+  - id: backend-go-migrations-additive
+    command: ["python3", "backend-go/scripts/migrations_additive.py", "{base}"]
+    triggers: ["backend-go/**/migrations/*.sql", "backend-go/scripts/migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "David's ruling ANX ev_e278407d08dca124e343212db88251e8 (2026-12-20, amends R-20261202-01): a Go migration merges with no per-change approval only when a fail-closed classifier proves it additive (a nullable built-in ADD COLUMN the workerd installer applies on its own) and its name sorts after every applied migration in its directory (a new 015 below applied 016/017, as in #29332, is not); anything else needs deploy-approved, which approves its content hash"
+  - id: backend-go-migrations-additive-tests
+    command: ["python3", "backend-go/scripts/test_migrations_additive.py"]
+    triggers: ["backend-go/scripts/migrations_additive.py", "backend-go/scripts/test_migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Fixture tests for the additive-migration check: the allow-list, the sort-after-applied rule (#29332), the deploy-approved label and the push and merge-queue skip"
   - id: go-batch-step0-runner-fixtures
     command: ["python3", ".github/scripts/test_run_go_batch_step0.py"]
     triggers: [".github/scripts/run_go_batch_step0.sh", ".github/scripts/test_run_go_batch_step0.py", ".github/workflows/gcp_backend.yml", ".github/checks-manifest.yaml"]

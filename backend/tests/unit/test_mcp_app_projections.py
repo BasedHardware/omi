@@ -473,6 +473,7 @@ _OWNER_ONLY = {
     'email': 'owner@example.test',
     'memory_prompt': 'memory prompt',
     'money_made': 12.5,
+    'usage_count': 42,
     'payment_product_id': 'prod_fixture',
     'payment_price_id': 'price_fixture',
     'payment_link_id': 'plink_fixture',
@@ -597,3 +598,77 @@ def test_twitter_verification_only_links_the_callers_persona(monkeypatch, person
     else:
         verify.assert_not_awaited()
         add.assert_not_awaited()
+
+
+def test_app_details_projects_reviewer_uids_by_viewer(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc['reviews'] = [
+        {'uid': 'reviewer-1', 'rated_at': '2026-12-01T00:00:00Z', 'score': 5, 'review': 'Great', 'username': 'Alice'},
+        {'uid': 'reviewer-2', 'rated_at': '2026-12-02T00:00:00Z', 'score': 4, 'review': 'Nice', 'username': 'Carol'},
+        {'uid': 'other', 'rated_at': '2026-12-03T00:00:00Z', 'score': 4, 'review': 'Mine', 'username': 'Bob'},
+    ]
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id_with_reviews', lambda app_id, uid: copy.deepcopy(app_doc))
+
+    client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'other'
+    other_reviews = client.get('/v1/apps/app-1').json()['reviews']
+    assert other_reviews[0]['uid'].startswith('anon_')
+    assert other_reviews[1]['uid'].startswith('anon_')
+    assert other_reviews[0]['uid'] != other_reviews[1]['uid']
+    assert other_reviews[2]['uid'] == 'other'
+
+    client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'owner'
+    owner_reviews = client.get('/v1/apps/app-1').json()['reviews']
+    assert [r['uid'] for r in owner_reviews] == ['reviewer-1', 'reviewer-2', 'other']
+
+
+def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True, approved=True)
+    deleted, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+    monkeypatch.setattr(apps_router, 'delete_app_from_db', deleted)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+
+    response = client.delete('/v1/apps/app-1')
+
+    assert response.status_code == 200
+    deleted.assert_called_once_with('app-1')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()
+    detail.assert_called_once_with('app-1')
+
+
+def test_oauth_completion_re_reviews_legacy_public_app_with_private_none():
+    current = {
+        'id': 'app-1',
+        'uid': 'owner',
+        'approved': True,
+        'chat_tools': [{'name': 'old_tool', 'description': 'Old', 'endpoint': 'https://mcp.example.test/old'}],
+    }
+    new_tools = [{'name': 'new_tool', 'description': 'New', 'endpoint': 'https://mcp.example.test/new'}]
+
+    assert apps_db._oauth_completion_status(current, new_tools) == {'approved': False, 'status': 'under-review'}
+    assert apps_db._oauth_completion_status(current, current['chat_tools']) == {}
+
+
+def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
+    from database import webhook_health
+
+    updated = Mock()
+    doc_ref = SimpleNamespace(update=updated)
+    monkeypatch.setattr(
+        webhook_health, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda aid: doc_ref))
+    )
+    detail, approved, popular = Mock(), Mock(), Mock()
+    monkeypatch.setattr('database.redis_db.delete_app_cache_by_id', detail)
+    monkeypatch.setattr(apps_db, 'invalidate_public_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_db, 'invalidate_popular_apps_cache_db', popular)
+
+    webhook_health.disable_app_in_firestore('app-1', 'timeout', 72)
+
+    updated.assert_called_once()
+    detail.assert_called_once_with('app-1')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()

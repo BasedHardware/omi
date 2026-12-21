@@ -11,7 +11,7 @@ import pytest
 
 from config import record_partial, record_seal_repair as config
 from config.record_audio import record_identity
-from database.record_pending_repair import cancel_missing
+from database.record_pending_repair import cancel_deleted, cancel_missing
 from tests.unit.test_record_seal_cluster_repair import FakeProcess, proof, settle
 from tests.unit.test_record_seal_nojob import source, PATH, JOB_PATH, SERVER, SCOPE
 from tests.unit.test_record_partial import source as partial_source, finish, pending, ROW, FLAGS, NOW
@@ -226,6 +226,51 @@ def test_missing_cancel_rechecks_state(source, proof, change):
     assert source[1].rows == before
 
 
+@pytest.mark.parametrize('mode', ['apply', 'plan'])
+def test_deleted_conversation_retires_its_pending_record_once(source, proof, mode):
+    assert settle(source, proof) == 'sealed_registered'
+    source[1].rows[PATH].update(deleted=True, record_audio_closed=False)
+    before = deepcopy(source[1].rows)
+    result = settle(source, proof, mode=mode)
+    if mode == 'plan':
+        assert result == 'deleted_cancel_eligible' and source[1].rows == before
+        return
+    assert result == 'deleted_cancelled'
+    assert source[1].transactions[-1].updates == [(JOB_PATH, {'state': 'cancelled', 'merge_pending': False})]
+    assert source[1].rows[PATH] == before[PATH]  # Conversation and audio stay with erasure.
+    assert 'owner_cancelled_at' not in source[1].rows[JOB_PATH]
+    # The job left record_pending, so the next pass writes nothing.
+    after = deepcopy(source[1].rows)
+    assert settle(source, proof) == 'not_pending'
+    assert source[1].rows == after
+
+
+@pytest.mark.parametrize('change', ['restored', 'job_advances', 'identity_changes', 'row_gone'])
+def test_deleted_cancel_rechecks_state(source, proof, change):
+    assert settle(source, proof) == 'sealed_registered'
+    source[1].rows[PATH]['deleted'] = True
+    if change == 'restored':
+        source[1].rows[PATH]['deleted'] = False
+    elif change == 'job_advances':
+        source[1].rows[JOB_PATH]['state'] = 'ready'
+    elif change == 'identity_changes':
+        source[1].rows[JOB_PATH]['owner_id'] = 'other'
+    else:
+        source[1].rows.pop(PATH)
+    before = deepcopy(source[1].rows)
+    assert cancel_deleted(source[0], 'synthetic', 'capture') == 'state_changed'
+    assert source[1].rows == before
+
+
+@pytest.mark.parametrize('change', [{'private_cloud_sync_enabled': False}, {'discarded': True}])
+def test_reversible_privacy_refusals_keep_the_pending_record(source, proof, change):
+    assert settle(source, proof) == 'sealed_registered'
+    source[1].rows[PATH].update(record_audio_closed=False, **change)
+    before = deepcopy(source[1].rows)
+    assert settle(source, proof) == 'privacy_refused'
+    assert source[1].rows == before
+
+
 class JobsClient:
     def __init__(self, documents):
         self.documents, self.offset, self.cap, self.filters = documents, 0, None, []
@@ -406,7 +451,7 @@ def test_both_discovery_legs_share_worker_budget_and_checkpoint_only_attempts(so
                 [
                     SimpleNamespace(
                         reference=SimpleNamespace(path=f'users/synthetic/conversations/legacy-{i}'),
-                        to_dict=lambda: {'finished_at': stamp},
+                        to_dict=lambda: {'finished_at': stamp, 'private_cloud_sync_enabled': True},
                     )
                     for i in range(6)
                 ]
@@ -485,7 +530,8 @@ def test_no_initial_conversation_slots_preserve_unattempted_frontier():
     stamp = datetime.fromtimestamp(100, timezone.utc)
     docs = [
         SimpleNamespace(
-            reference=SimpleNamespace(path=f'users/synthetic/conversations/{i}'), to_dict=lambda: {'finished_at': stamp}
+            reference=SimpleNamespace(path=f'users/synthetic/conversations/{i}'),
+            to_dict=lambda: {'finished_at': stamp, 'private_cloud_sync_enabled': True},
         )
         for i in range(4)
     ]

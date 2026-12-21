@@ -439,6 +439,16 @@ def base_read_keys(root: Path, base_sha: str, candidates: set[str], known: set[s
     return found & candidates
 
 
+# Count each live spelling once, including aliases and grandfathered code-only reads.
+GO_BATCH_CAP = 12
+
+
+def check_go_batch_cap(keys: set[str], errors: list[str]) -> None:
+    count = sum(key.startswith("GO_BATCH_") for key in keys)
+    if count > GO_BATCH_CAP:
+        errors.append(f"GO_BATCH_* flag cap exceeded ({count}/{GO_BATCH_CAP}): retire an existing flag and its reads")
+
+
 def known_keys(registry: dict[str, Any]) -> set[str]:
     return (
         {entry["key"] for entry in registry["flags"]}
@@ -544,6 +554,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    check_go_batch_cap(set(flags) | set(alias_to_key) | present, errors)
     # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
     # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
     for key in sorted(baseline.keys() - flags.keys()):

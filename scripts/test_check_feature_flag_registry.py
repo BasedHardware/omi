@@ -21,6 +21,7 @@ from check_feature_flag_registry import (
     RULINGS_PATH,
     check,
     check_fast,
+    check_go_batch_cap,
     normalize_owner,
     owner_backlog,
     owner_tokens,
@@ -88,6 +89,16 @@ def extension(**overrides: object) -> dict[str, object]:
     }
     fields.update(overrides)
     return fields
+
+
+class GoBatchCap(unittest.TestCase):
+    def test_one_in_one_out(self):
+        keys = {f"GO_BATCH_{i}" for i in range(12)} | {"OTHER"}
+        errors = []
+        check_go_batch_cap(keys, errors)
+        self.assertEqual(errors, [])
+        check_go_batch_cap(keys | {"GO_BATCH_NEW"}, errors)
+        self.assertIn("13/12", errors[0])
 
 
 class RegistryFixture(unittest.TestCase):

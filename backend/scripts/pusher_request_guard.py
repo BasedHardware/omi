@@ -23,10 +23,12 @@ SETTLE_SECONDS = 120
 MAX_5XX_PER_SECOND = 1  # Existing production Pusher 5xx alert limit.
 P95_RELATIVE_INCREASE = 0.25
 P95_ABSOLUTE_INCREASE_MS = 50
-# The primary PodMonitoring scrapes every 15s. Allow two boundary samples
-# for scrape jitter while requiring the rest of the window to be represented.
-MIN_WINDOW_SAMPLES = WINDOW_SECONDS // 15 - 2
-MAX_SAMPLE_AGE_SECONDS = 45
+# Production GMP primary interval in charts/pusher/prod_omi_pusher_values.yaml.
+# Allow one boundary sample for jitter and 15s of scheduling slack. The
+# in-cluster Prometheus scrape has its own cadence and is not queried here.
+SCRAPE_INTERVAL_SECONDS = 60
+MIN_WINDOW_SAMPLES = WINDOW_SECONDS // SCRAPE_INTERVAL_SECONDS - 1
+MAX_SAMPLE_AGE_SECONDS = SCRAPE_INTERVAL_SECONDS + 15
 
 
 class PodCohortError(ValueError):
@@ -71,8 +73,12 @@ def selector_for(pods):
 
 
 def covered_increase(metric, selector):
-    window = f"{metric}{{{selector}}}[{WINDOW_MINUTES}m]"
-    return f"increase({window}) and (count_over_time({window}) >= {MIN_WINDOW_SAMPLES})"
+    target = f"{metric}{{{selector}}}"
+    window = f"{target}[{WINDOW_MINUTES}m]"
+    return (
+        f"increase({window}) and (count_over_time({window}) >= {MIN_WINDOW_SAMPLES}) "
+        f"and (time() - timestamp({target}) <= {MAX_SAMPLE_AGE_SECONDS})"
+    )
 
 
 def http_query(selector):

@@ -177,7 +177,7 @@ def test_out_of_range_percent_refuses_to_render():
     assert result.returncode != 0 and '[0, 100]' in result.stderr
 
 
-def test_prod_step_one_serves_every_caller_from_l4_with_the_t4_still_up():
+def test_prod_step_two_serves_every_caller_from_l4_with_the_t4_stopped():
     docs = documents(
         render(
             DIARIZER, 'prod-omi-diarizer', DIARIZER / 'prod_omi_diarizer_values.yaml', '--set', 'image.tag=synthetic'
@@ -188,11 +188,29 @@ def test_prod_step_one_serves_every_caller_from_l4_with_the_t4_still_up():
         (f'{BATCH_RELEASE}-live-embedding', 100)
     ]
     assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['omi.ai/live-embedding'] == BATCH_RELEASE
-    # The T4 stops only in a later values change, after 100 holds clean (step 2).
-    assert 'replicas' not in by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']
-    assert by_kind(docs, 'HorizontalPodAutoscaler')['prod-omi-diarizer']['spec']['minReplicas'] >= 1
+    # Step 2 (step 1 served 2026-12-20 04:02Z): the T4 is at zero with no HPA, since a kept
+    # HPA would scale the zero back to its minimum. The Deployment stays for rollback.
+    assert by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']['replicas'] == 0
+    assert 'prod-omi-diarizer' not in by_kind(docs, 'HorizontalPodAutoscaler')
     # Every other path still routes to the T4 Gateway Service: 0 requests in 7 days (2026-12-19).
     assert default['backendRefs'][0]['name'] == 'prod-omi-diarizer-gw'
+
+
+def test_prod_step_two_rollback_renders_the_t4_back_in_one_values_change():
+    docs = documents(
+        render(
+            DIARIZER,
+            'prod-omi-diarizer',
+            DIARIZER / 'prod_omi_diarizer_values.yaml',
+            '--set',
+            'image.tag=synthetic,replicaCount=1,autoscaling.enabled=true,liveEmbeddingL4.percent=0',
+        )
+    )
+    (rule,) = route_rules(docs)
+    assert [ref['name'] for ref in rule['backendRefs']] == ['prod-omi-diarizer-gw']
+    assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['app.kubernetes.io/name'] == 'diarizer'
+    assert 'replicas' not in by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']
+    assert by_kind(docs, 'HorizontalPodAutoscaler')['prod-omi-diarizer']['spec']['minReplicas'] >= 1
 
 
 def test_diarizer_batch_release_never_takes_the_live_switch():

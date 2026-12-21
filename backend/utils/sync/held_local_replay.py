@@ -31,6 +31,7 @@ from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
+from database.batch_pipeline_recovery import deleted_head_update
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
 from models.structured import Structured
@@ -393,6 +394,15 @@ def default_persist_create(
     }
 
 
+def replay_conversation_visible(uid: str, conversation_id: str) -> bool:
+    """Whether a recorded replay target still exists and is not soft-deleted."""
+    saved = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['deleted'])
+    if saved is None or conversations_db.is_soft_deleted(saved):
+        return False
+    # A non-cascade delete writes only the tombstone before it purges audio.
+    return not conversation_tombstones.is_deleted(uid, conversation_id)
+
+
 def _invalidate_held_summary_cache(uid: str) -> None:
     try:
         redis_db.delete_generic_cache(f'batch_held_audio_summary:{uid}')
@@ -415,6 +425,51 @@ class HeldLocalCommitOutcome:
     rejoined_existing: bool
     home_visible: bool
     segment_count: int | None = None
+
+
+def _retire_deleted_target_units(
+    store: Any,
+    uid: str,
+    target_conversation_id: str,
+    unit_ids: tuple[str, ...],
+    invalidate_fn: Callable[[str], None],
+    now: float | None,
+) -> int:
+    """Fence held live-lane units whose owner deleted their conversation.
+
+    Nothing else releases such a hold, so without this the units stay
+    ``allowance_held`` forever. They become ``conversation_deleted`` dead heads,
+    never owner-cancelled and never linked to a replay conversation.
+    """
+    retired_at = time.time() if now is None else now
+    key = owner_key_for(uid)
+
+    def _retire(tx: Any) -> int:
+        retired = 0
+        for seg_id in unit_ids:
+            current = tx.get('jobs', seg_id)
+            if (
+                not current
+                or current.get('owner_id') != uid
+                or current.get('state') != ALLOWANCE_HELD
+                or current.get('local_replay_conversation_id')
+                or not _job_record_origin(current)
+                or current.get('conversation_id') != target_conversation_id
+            ):
+                continue
+            tx.put('jobs', seg_id, {**current, **deleted_head_update(retired_at)})
+            retired += 1
+        hold = tx.get(ALLOWANCE_OWNERS, key) if retired else None
+        if hold:
+            hold['held_count'] = max(0, int(hold.get('held_count') or 0) - retired)
+            hold['active'] = hold['held_count'] > 0
+            tx.put(ALLOWANCE_OWNERS, key, hold)
+        return retired
+
+    retired = store.run(_retire)
+    if retired:
+        invalidate_fn(uid)
+    return retired
 
 
 def commit_held_local_transcript(
@@ -464,6 +519,10 @@ def commit_held_local_transcript(
     if len(existing_replay_cids) == 1:
         replayed_cid = next(iter(existing_replay_cids))
         if isinstance(replayed_cid, str) and replayed_cid:
+            # The fence is only an acknowledgement while the conversation it
+            # points at is still visible; never report a deleted row as committed.
+            if not replay_conversation_visible(uid, replayed_cid):
+                raise HeldUnitNotFound('target_conversation_not_found')
             return HeldLocalCommitOutcome(
                 conversation_id=replayed_cid,
                 outcome='already_committed',
@@ -515,15 +574,20 @@ def commit_held_local_transcript(
     create_fn = persist_create or default_persist_create
     invalidate_fn = invalidate_cache or _invalidate_held_summary_cache
     if effective_target:
-        persisted = rejoin_fn(
-            uid,
-            effective_target,
-            normalized_segments,
-            unique_ids,
-            language=language,
-            started_at=effective_start,
-            finished_at=effective_end,
-        )
+        try:
+            persisted = rejoin_fn(
+                uid,
+                effective_target,
+                normalized_segments,
+                unique_ids,
+                language=language,
+                started_at=effective_start,
+                finished_at=effective_end,
+            )
+        except HeldUnitNotFound as exc:
+            if inferred_target and exc.code == 'target_conversation_not_found':
+                _retire_deleted_target_units(store, uid, inferred_target, unique_ids, invalidate_fn, now)
+            raise
         rejoined_existing = True
     else:
         persisted = create_fn(

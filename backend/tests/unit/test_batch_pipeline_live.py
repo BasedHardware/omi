@@ -1214,7 +1214,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
             'evidence': evidence,
         }
     # A slow raw-archive listing must raise and retry, never admit a short capture.
-    assert listings == [{'max_count': 4096, 'require_archive': True, 'source_metadata': True}]
+    assert listings == [{'max_count': 4096, 'require_archive': True, 'source_metadata': True, 'strict_raw': True}]
 
 
 @pytest.mark.parametrize('setting', [None, 'false', 'typo'])
