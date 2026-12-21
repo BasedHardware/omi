@@ -25,3 +25,25 @@ this receipt and the separate Go gateway and webhook reservations.
 Keep the cohort closed. The ordinary-sync replay checks the active enrichment
 callback and the workerd handler against the same stored inputs. Full relevance
 and effects parity remain open, along with the read budget and drain gates.
+
+## Managed text-only enrichment notes
+
+`TextNotes` implements the worker's `NotesPrompt` port for a resolved,
+single-source mobile turn. The supported profile uses the general title
+rules, legacy packet, open-loop parser, no screen bindings, and no task
+intelligence capture. The caller must have already selected managed one-shot
+notes, resolved language and contextual evidence, and excluded agentic,
+rich, v3, held-budget and BYOK work. Supply the same evidence on replay.
+The renderer has no storage access. Nonempty model actions block persistence
+until their validator is available.
+
+Python remains the sole owner of `/v2/enrichment/run`. Only the seeded
+workerd test wires this adapter. The former ordinary-sync Python reference
+receiver was removed in Wave B2. Do not enable that receiver to use this port.
+
+From `backend-go`, check the embedded instructions and user messages with
+`../backend/.venv/bin/python scripts/parity/enrichment_notes_oracle.py`.
+The oracle checks the serving one-shot model input against the render-only
+helper. Regenerate with `--write` only when intentionally following a serving
+change. Verify `TestEnrichmentManagedNotesRecovery` with Postgres and the
+Firestore emulator before changing the worker binding.
