@@ -49,6 +49,34 @@
       "description": "Round 2. Largest accessibility text, list scrolled to its end: the whole parked row and its three-line label are on screen, with a chevron and no Try Again (both builds carry the round 1 row change).",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-sync-auto-off-sole-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 3, Auto-Sync off, one recording whose only file is parked. eedc0c4 (left) shows Automatic upload is off, Sync sends these recordings, with nothing Sync can send. This change (right) drops that line and keeps Needs attention, 1 recording, with no action.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-sync-auto-off-waiting-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 3, Auto-Sync off, the parked recording plus a separate healthy recording waiting. eedc0c4 (left) shows Needs attention with no action, so the healthy minute cannot be sent. This change (right) shows 1m ready to sync with Sync; the lane backend logged the tap sending only the healthy file.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "010-mobile-ios-sync-after-retry-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 3, Auto-Sync on, after the card Try Again on a parked recording plus a spent healthy one. eedc0c4 (left) shows Needs attention with no action while the healthy file waits; this change (right) shows 1m ready to sync with Sync.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "011-mobile-ios-sync-ax5-auto-off-waiting.png",
+      "platform": "mobile-ios",
+      "description": "Round 3, this change only, largest accessibility text, Auto-Sync off: the card with Sync (left) and the list scrolled to its end (right) with the healthy row and the whole parked row.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
