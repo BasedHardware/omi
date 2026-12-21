@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-offline-sync-parked-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync after a synthetic park (typed 409 state) on recording A and one file of mixed recording B. Main (left) offers Try Again on A; this branch (right) says Couldn't upload, Only on this phone, keeps Try Again for B.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-offline-sync-relaunch-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same list after Try Again taps and a relaunch. Main (left) shows both recordings as Waiting to sync, which never happens for parked files; this branch (right) keeps the parked label and B's retry.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-offline-sync-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text: the parked row's label wraps in full and offers no Try Again (right); main (left) offers Try Again.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
