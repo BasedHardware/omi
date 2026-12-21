@@ -111,7 +111,7 @@ func assertMCPMetrics(t *testing.T, metrics *prometheus.Registry) {
 	}
 	want := map[string]float64{"fallback/create_memory/batch_python_tool": 1, "native/tools/list/protocol": 3, "native/get_goals/read": 1, "fallback/create_memory/python_tool": 1, "fallback/unknown/unknown_method": 1}
 	for _, family := range families {
-		if family.GetName() != "apid_mcp_post_dispatch_total" {
+		if family.GetName() != "omi_apid_mcp_post_dispatch_total" {
 			continue
 		}
 		for _, m := range family.Metric {

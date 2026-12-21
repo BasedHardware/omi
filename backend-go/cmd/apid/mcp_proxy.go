@@ -35,7 +35,7 @@ func configureMCPProxy(cfg *apix.Config, opt options, registry prometheus.Regist
 		return err
 	}
 	decisions := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "apid_mcp_post_dispatch_total",
+		Name: "omi_apid_mcp_post_dispatch_total",
 		Help: "Hosted MCP POST routing decisions before admission, one per request. Batches use the first fallback reason.",
 	}, []string{"destination", "tool", "reason"})
 	if err = registry.Register(decisions); err != nil {

@@ -712,7 +712,7 @@ sending any POST traffic. Read `timeoutSec` from the global backend service
 A missing value or anything below 130 seconds (120 seconds plus 10 seconds
 for response writes) blocks the step. Rollback to zero needs no observation.
 
-`apid_mcp_post_dispatch_total` counts one decision per POST by destination,
+`omi_apid_mcp_post_dispatch_total` counts one decision per POST by destination,
 known tool or protocol method, and reason. A mixed batch reports its first
 fallback reason. These counts include requests later denied at admission.
 
