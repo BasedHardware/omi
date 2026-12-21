@@ -30,27 +30,36 @@ and effects parity remain open, along with the read budget and drain gates.
 
 `TextNotes` implements the worker's `NotesPrompt` port for a resolved,
 single-source mobile turn. The supported profile uses the general title
-rules, legacy packet, open-loop parser, no screen bindings, and no task
-intelligence capture. The caller must have already selected managed one-shot
+rules, legacy packet and open-loop parser without screen bindings. The caller must have already selected managed one-shot
 notes, resolved language and contextual evidence, and excluded agentic,
 rich, v3, held-budget and BYOK work. Supply the same evidence on replay.
 The resolver reads only the guarded transcript and bound metadata. It supports
 one scope with up to eight unnamed numeric speakers. It escapes spoken wake
 markers, marks invocations, renders the local capture clock, and counts words
-on the full shaped context. Named speakers, mixed scopes and reminder intents
-require more evidence or policy and fail closed.
+on the full shaped context. Named speakers and mixed scopes fail closed.
+Task capture requires the separate, resolved Python reminder gate to include
+reminder instructions or admit claims. The enabled profile
+requires unbound speakers, direct citations and segment offsets. Unknown
+owners remain review candidates. The recorded clock, captured timezone and
+speaker evidence are part of the retry fingerprint.
 
 The ordinary action validator drops invalid items independently, filters
 citations against stored IDs, and normalizes due dates with the captured user
 timezone and extraction clock. The provider cannot supply completion state.
-The Go session receipt combines Python's successful record and ack only for
-an unchanged first-summary lease. A rotated wake can still settle. A replaced
-lease, newer version or hold must keep its obligation.
+The Go session receipt combines Python's successful record and ack for the
+current first-summary lease. A newer version under the same lease gets a
+fresh wake. Replaced leases and holds cannot settle. For lazy effects the
+transaction also stages the Python effects row, preserving an existing lease.
+The caller is responsible for dispatching the post-commit wake hints.
 
 Python remains the sole owner of `/v2/enrichment/run`. No live caller binds
 these adapters. Do not enable the retired ordinary-sync reference receiver.
-Admission, privacy and payment gates, supersession/rearm, effects, and a
-matched end-to-end Firestore budget remain prerequisites for activation.
+The intake deployment binds the existing gateway transport. It still sends
+summary tasks to Python. Folded sync admission needs a producer-authorized
+pending row and refuses batch-owned sources. The worker checks deletion,
+source, generation and BYOK again before the paid call. A batch authority
+handoff, eligibility and payment gates, eager effects and a matched full-route
+Firestore budget remain prerequisites for activation.
 
 From `backend-go`, run the following synthetic oracles with the backend
 virtual environment. Add `--write` to regenerate fixtures.
@@ -58,7 +67,9 @@ virtual environment. Add `--write` to regenerate fixtures.
 ```sh
 ../backend/.venv/bin/python scripts/parity/enrichment_notes_oracle.py
 ../backend/.venv/bin/python scripts/parity/enrichment_source_oracle.py
+../backend/.venv/bin/python scripts/parity/enrichment_reminder_oracle.py
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_receipt_oracle.py
+scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_gateway_oracle.py
 ```
 
 `TestEnrichmentResolvedPythonParity` compares prompt bytes and action fields.
@@ -67,3 +78,11 @@ counts document operations including the deletion fence. The independent
 `TestEnrichmentManagedNotesRecovery` exercises Postgres, Firestore, and a
 mocked keyed gateway. Its worker counts exclude the gateway's own claim and
 result storage described in [the gateway contract](../../../../backend/docs/llm_gateway.mdx).
+
+`TestEnrichmentGatewayHandoffBudget` combines the Python gateway emulator
+measurements with the actual settlement transaction for the same synthetic
+owner, conversation, operation and response. This covers gateway accounting,
+daily usage, supersession and lazy effects handoff. It excludes upstream claim,
+source loading, admission, notes persistence and downstream execution.
+`TestEnrichmentManagedNotesRecovery` meters the worker separately with
+synthetic downstream ports. Neither test measures the entire Python route.

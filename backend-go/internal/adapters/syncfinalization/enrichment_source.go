@@ -64,7 +64,7 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(header); err != nil {
+	if err = enc.Encode(header); err != nil {
 		return TextEvidence{}, nil, err
 	}
 	context := pythonSpacing(buf.String()) + "FULL TRANSCRIPT\n" + body
@@ -74,6 +74,13 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 		WriterRules: n.WriterRules, OpenTasks: n.OpenTasks, MeetingContext: n.MeetingContext}
 	if name != "" {
 		e.OwnerNames = []string{name}
+	}
+	e.taskCapture = n.TaskCapture
+	if n.TaskCapture && n.ExplicitReminders {
+		e.reminders, err = n.reminderSource(raw, segments)
+		if err != nil {
+			return TextEvidence{}, nil, err
+		}
 	}
 	return e, ids, nil
 }

@@ -221,6 +221,9 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if err != nil {
 		return CompletionRequest{}, "", nil, err
 	}
+	if plan.ReminderEvidence != "" {
+		body = append(append(body, 0), plan.ReminderEvidence...)
+	}
 	hash := digest(body)
 	return CompletionRequest{
 		Step: StepNotes + ":serving-text-v1:" + hash, Feature: notesFeature,
