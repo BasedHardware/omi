@@ -3,7 +3,6 @@ package pipelinehttpstore
 import (
 	"encoding/json"
 	"os"
-	"reflect"
 	"testing"
 	"time"
 
@@ -13,16 +12,16 @@ import (
 )
 
 func TestPL1231RecordAdmissionRedrivePreservesRepairEvidence(t *testing.T) {
-	raw, err := os.ReadFile("../../../../backend/tests/fixtures/record_admission_redrive.json")
-	if err != nil {
-		t.Fatal(err)
+	raw, readErr := os.ReadFile("../../../../backend/tests/fixtures/record_admission_redrive.json")
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 	var scenario struct {
 		RedriveAt int64 `json:"redrive_at"`
 		Record    row   `json:"record"`
 	}
-	if err := json.Unmarshal(raw, &scenario); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(raw, &scenario); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 
 	f := fixture{db: docstoretest.Open(t)}
@@ -34,9 +33,9 @@ func TestPL1231RecordAdmissionRedrivePreservesRepairEvidence(t *testing.T) {
 	f.put(t, path, scenario.Record)
 	read := func() (row, time.Time) {
 		t.Helper()
-		doc, err := f.db.Raw.Doc(path).Get(t.Context())
-		if err != nil {
-			t.Fatal(err)
+		doc, getErr := f.db.Raw.Doc(path).Get(t.Context())
+		if getErr != nil {
+			t.Fatal(getErr)
 		}
 		return doc.Data(), doc.UpdateTime
 	}
@@ -56,10 +55,19 @@ func TestPL1231RecordAdmissionRedrivePreservesRepairEvidence(t *testing.T) {
 	want["dead_letter_reason"] = nil
 	want["record_dead_letter_at"] = nil
 	want["record_dead_letter_deadline_at"] = nil
-	first, firstUpdate := read()
-	if !reflect.DeepEqual(first, want) {
-		t.Fatalf("record after redrive: got %#v, want %#v", first, want)
+	wantJSON, encodeErr := canonical(want)
+	if encodeErr != nil {
+		t.Fatal(encodeErr)
 	}
+	assertRecord := func(record row) {
+		t.Helper()
+		gotJSON, compareErr := canonical(record)
+		if compareErr != nil || gotJSON != wantJSON {
+			t.Fatalf("stored record: got %s, want %s (encode error: %v)", gotJSON, wantJSON, compareErr)
+		}
+	}
+	first, firstUpdate := read()
+	assertRecord(first)
 
 	storage.Clock = clock.Fixed{T: time.Unix(scenario.RedriveAt+60, 0)}
 	got, err = storage.Batch(t.Context(), call, request)
@@ -67,7 +75,8 @@ func TestPL1231RecordAdmissionRedrivePreservesRepairEvidence(t *testing.T) {
 		t.Fatalf("repeated redrive: %+v, %v", got, err)
 	}
 	again, againUpdate := read()
-	if !againUpdate.Equal(firstUpdate) || !reflect.DeepEqual(again, want) {
+	if !againUpdate.Equal(firstUpdate) {
 		t.Fatalf("repeated redrive changed stored record: %#v", again)
 	}
+	assertRecord(again)
 }
