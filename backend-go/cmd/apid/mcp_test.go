@@ -114,7 +114,7 @@ func TestMCPHostedHTTP(t *testing.T) {
 		}
 		want(run(ctx, "HEAD", path, key), 200)
 		want(run(ctx, "DELETE", path, key), 204)
-		want(run(ctx, "POST", path, key), 405)
+		want(run(ctx, "POST", path, key), 400)
 		got = run(ctx, "HEAD", path, "")
 		want(got, 401)
 		if !strings.Contains(got.Header().Get("WWW-Authenticate"), "oauth-protected-resource"+strings.TrimSuffix(path, "/")+"\"") {

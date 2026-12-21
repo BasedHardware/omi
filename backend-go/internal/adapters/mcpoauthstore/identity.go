@@ -182,3 +182,15 @@ func (s Store) MemoryAccess(credentialID string, oauth, write bool) (bool, error
 	})
 	return allowed, err
 }
+
+// AllowsMemoryRead checks the owner-scoped grant for an already verified MCP
+// credential. API keys and OAuth grants use the same per-app document.
+func AllowsMemoryRead(state Doc, who Identity) bool {
+	entry := grantEntry(state, who.App, who.Key)
+	scopes := list(entry["scopes"])
+	if raw, ok := entry["scopes"].([]any); ok && len(raw) != len(scopes) {
+		return false
+	}
+	return who.UID != "" && who.App != "" && who.Key != "" && slices.Contains(who.Scopes, "memories.read") &&
+		entry["enabled"] == true && entry["default_read"] == true && !slices.Contains(scopes, "") && slices.Contains(scopes, "memories.read")
+}

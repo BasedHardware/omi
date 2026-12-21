@@ -137,6 +137,8 @@
 {"unit":"mcp-hosted","method":"GET","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-hosted","method":"HEAD","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-hosted","method":"HEAD","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"POST","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"POST","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-authorization-server","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
