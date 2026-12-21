@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api_result.dart';
@@ -94,6 +95,16 @@ String? syncUploadServerWaitReasonCode(http.Response response) {
   return null;
 }
 
+/// Only these explicit ownership and privacy conflicts permanently retain a WAL.
+bool syncUploadRetainsLocalAudio(http.Response response) =>
+    response.statusCode == 409 &&
+    const {
+      'record_capture_privacy_blocked',
+      'sync_batch_privacy_blocked',
+      'record_capture_conflict',
+      'record_capture_byok_conflict',
+    }.contains(syncUploadServerWaitReasonCode(response));
+
 /// The server's per-recording pacing for a recording-scoped 5xx wait, else null.
 int? syncUploadServerWaitSeconds(http.Response response) {
   try {
@@ -106,12 +117,20 @@ int? syncUploadServerWaitSeconds(http.Response response) {
   return null;
 }
 
-/// Parse a Retry-After header expressed in delta-seconds. Returns null for an
-/// absent or non-integer (HTTP-date) value; the caller falls back to a default.
+/// Retry-After can carry delta seconds or an HTTP date.
 int? syncRetryAfterSeconds(http.Response response) {
   final raw = response.headers['retry-after'];
   if (raw == null) return null;
-  return int.tryParse(raw.trim());
+  final seconds = int.tryParse(raw.trim());
+  if (seconds != null) return seconds;
+  try {
+    final delay = HttpDate.parse(raw.trim()).difference(DateTime.now()).inMilliseconds;
+    return delay <= 0 ? null : (delay / 1000).ceil();
+  } on HttpException {
+    return null;
+  } on FormatException {
+    return null;
+  }
 }
 
 /// Every body code the upload routes answer with: `BODY_CODES` in
@@ -168,12 +187,15 @@ class SyncUploadHttpException implements Exception {
   /// Body pacing for one recording's wait; never an account cooldown.
   final int? recordingWaitSeconds;
 
+  /// The coverage precheck can decline locally without an HTTP refusal.
+  final bool localWait;
+
   /// The body code of a 4xx refusal ([SyncUploadRefusalBody.serverCode]). Analytics only;
   /// [reasonCode] stays the closed token the ledger and the cooldown read.
   final String? serverCode;
 
   const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode});
+      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode, this.localWait = false});
 
   factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
         response.statusCode,

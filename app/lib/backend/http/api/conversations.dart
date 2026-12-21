@@ -1251,13 +1251,14 @@ Future<String?> _probeWalCoverage(
       503,
       'Recording custody is pending',
       reasonCode: recordCapturePending,
+      localWait: true,
       recordingWaitSeconds: max(1, (retryAt - nowMs) ~/ 1000),
     );
   }
   final recovering = recoveryAt <= nowMs;
   if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
     throw const SyncUploadHttpException(503, 'Recording recovery is pending',
-        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+        reasonCode: recordCapturePending, localWait: true, recordingWaitSeconds: 30);
   }
   final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
   if (!recovering && ticket == null) return null;
@@ -1304,6 +1305,7 @@ Future<String?> _probeWalCoverage(
     'Recording custody is pending',
     reasonCode: recordCapturePending,
     recordingWaitSeconds: delay,
+    retryAfterSeconds: syncRetryAfterSeconds(probe),
   );
 }
 
@@ -1351,6 +1353,7 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
         'Recording custody is pending',
         reasonCode: recordCapturePending,
         recordingWaitSeconds: syncUploadServerWaitSeconds(probe!),
+        retryAfterSeconds: syncRetryAfterSeconds(probe),
       );
     }
   }
@@ -1720,6 +1723,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     throw SyncUploadHttpException(
       response.statusCode,
       'Upload failed unexpectedly',
+      reasonCode: syncUploadRetainsLocalAudio(response) ? 'retain_local_audio' : null,
       serverCode: syncUploadRefusalServerCode(response),
     );
   } finally {

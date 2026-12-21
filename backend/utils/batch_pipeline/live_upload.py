@@ -112,7 +112,6 @@ class ReplayMismatch(StrEnum):
     MERGED = 'merged'
     SOURCE = 'source'
     DEVICE = 'device'
-    SESSION = 'session'
     ATTESTATION_STALE = 'attestation_stale'
     BIND_RACED = 'bind_raced'
     PROOF_RACED = 'proof_raced'
@@ -225,8 +224,14 @@ def _privacy_blocked():
     )
 
 
-def _replay_context_mismatch(row, owner, user, pin, source, device, session) -> ReplayMismatch | None:
+def _replay_context_mismatch(row, owner, user, pin, source, device) -> ReplayMismatch | None:
     """First failed replay predicate, aligned with the Python record path's context check.
+
+    Like that path, the client's recording session is not compared with
+    ``external_data.recording_session_id``: most live rows never set it, and a
+    reconnect continuation can rotate it. The target is the request's explicit
+    conversation, and every proof after this binds ``(uid, cid)`` and the WAL bytes
+    (a duplicate receipt replay still checks the session itself).
 
     Custom STT and a private-cloud-sync opt-out (unset included) on a batch_live_v1
     row never reach here: the privacy walk refuses them first (``recording_policy_denies``)
@@ -243,10 +248,6 @@ def _replay_context_mismatch(row, owner, user, pin, source, device, session) -> 
         (row.get('source') != source, ReplayMismatch.SOURCE),
         # Both unset is the same device, as on the Python path.
         (row.get('client_device_id') != device, ReplayMismatch.DEVICE),
-        (
-            session and (row.get('external_data') or {}).get('recording_session_id') != session,
-            ReplayMismatch.SESSION,
-        ),
     )
     return next((cause for failed, cause in checks if failed), None)
 
@@ -486,7 +487,7 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         )
         row = snapshots['conversations'][cid]
         owner = tx.get('owners', privacy_owner_key(uid))
-        cause = _replay_context_mismatch(row, owner, snapshots['user'], pin, source, device, session)
+        cause = _replay_context_mismatch(row, owner, snapshots['user'], pin, source, device)
         if cause is not None:
             raise _Mismatch(cause)
         prior = tx.get('content', f'{uid}/{content_id}')
