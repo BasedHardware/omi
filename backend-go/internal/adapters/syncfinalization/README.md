@@ -57,9 +57,29 @@ these adapters. Do not enable the retired ordinary-sync reference receiver.
 The intake deployment binds the existing gateway transport. It still sends
 summary tasks to Python. Folded sync admission needs a producer-authorized
 pending row and refuses batch-owned sources. The worker checks deletion,
-source, generation and BYOK again before the paid call. A batch authority
-handoff, eligibility and payment gates, eager effects and a matched full-route
-Firestore budget remain prerequisites for activation.
+source, generation and BYOK again before the paid call. The separate batch path uses the session binding and its own paid queue kind.
+The profile resolver is unbound in deployed configuration. Registering the
+gateway alone cannot change routing.
+
+## Batch session delivery
+
+For eligible mobile text, the session poller stages its usual durable outbox
+row before enqueueing a content-free job through the tenant scope. A keyed
+gateway reservation takes the existing Firestore lease. Account authority,
+privacy generation and the tombstone are checked before submission and again
+at publication. Source and lease update times guard the single commit of notes,
+Home invalidation, the summary receipt and a versioned immediate effects wake.
+Unresolved paid work is reserved for keyed recovery. A new outbox version
+can advance independently. Unsupported profiles can hand back the original
+wake before a reservation.
+
+The existing Python effects-only queue performs apps, memories, tasks, goals
+and profile refresh on the settled revision. The app output and transcript
+checkpoint commit under the source update time. A newer producer version or
+heartbeat invalidates the fast acknowledgement and uses normal reconciliation.
+As with Python eager delivery, a crash between a downstream call and its
+checkpoint can redeliver that call. Rollback requires draining reserved turns
+and the effects consumer before removing their handlers.
 
 From `backend-go`, run the following synthetic oracles with the backend
 virtual environment. Add `--write` to regenerate fixtures.
@@ -70,6 +90,7 @@ virtual environment. Add `--write` to regenerate fixtures.
 ../backend/.venv/bin/python scripts/parity/enrichment_reminder_oracle.py
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_receipt_oracle.py
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_gateway_oracle.py
+scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_batch_oracle.py
 ```
 
 `TestEnrichmentResolvedPythonParity` compares prompt bytes and action fields.
@@ -86,3 +107,14 @@ daily usage, supersession and lazy effects handoff. It excludes upstream claim,
 source loading, admission, notes persistence and downstream execution.
 `TestEnrichmentManagedNotesRecovery` meters the worker separately with
 synthetic downstream ports. Neither test measures the entire Python route.
+
+`TestBatchEnrichment` exercises the session producer, Postgres worker, v2
+transport and Firestore transactions. The paired HTTP oracle covers the age
+preflight, claim, source, processing, settlement and effects-only route. It
+counts empty queries and committed Home writes. Model output, meeting and
+speaker resolution, external effect implementations and telemetry are synthetic.
+On a fresh first summary without contention, the Go worker uses 11 reads and
+6 writes, v2 uses 3 and 4, and the queued effects route uses 11 and 5. The
+Python route uses 21 and 14 plus 4 and 3 at the gateway. Both total 25 reads.
+Go uses 15 writes versus 17. These exclude shared intake and retries. The
+oracles measure the eligible fixture only. No live coverage is implied.

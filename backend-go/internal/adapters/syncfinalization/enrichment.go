@@ -84,11 +84,20 @@ func (n TextNotes) PrepareNotes(ctx context.Context, g queue.Guarded, claim fina
 	if err := n.check(ctx, g, claim, row); err != nil {
 		return finalization.NotesPlan{}, err
 	}
-	evidence, _, err := n.resolve(row.Transcript)
+	plan, err := n.InlinePlan(row)
 	if err != nil {
 		return finalization.NotesPlan{}, err
 	}
-	if err := n.check(ctx, g, claim, row); err != nil {
+	return plan, n.check(ctx, g, claim, row)
+}
+
+// InlinePlan is the pure rendering step for a transaction-local, fenced snapshot.
+func (n TextNotes) InlinePlan(row finalization.Conversation) (finalization.NotesPlan, error) {
+	if n.Profile != TextProfile || row.AppPlatform == "desktop" || row.Discarded || n.Clock == nil || n.SyncRevision <= 0 || n.SyncRevision != row.SyncRevision {
+		return finalization.NotesPlan{}, finalization.ErrInvalid
+	}
+	evidence, _, err := n.resolve(row.Transcript)
+	if err != nil {
 		return finalization.NotesPlan{}, err
 	}
 	return evidence.plan()
