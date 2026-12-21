@@ -2373,21 +2373,29 @@ test('waivers fail closed on incomplete, stale, rejected or visual work',async (
     assert.equal(f.statuses.at(-1).state,'failure',String(change));
   }
 });
-test('review and test completion wake the current head only, with no premature human request',async () => {
-  for (const eventName of ['workflow_run','status']) {
-    const f = plumbingFixture();
-    f.panel.state = 'pending';
+test('rerun after late evidence checks the current head without a premature approval request',async () => {
+  const f = plumbingFixture();
+  f.panel.state = 'pending';
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.match(f.statuses.at(-1).description,/Panel SHIP/);
+  assert.deepEqual(f.comments[1],[]);
+  const retry = head_sha => run.evaluateDispatch({github:f.github,context:{...f.context,
+    payload:{inputs:{pull_number:'1',head_sha}}}});
+  f.panel.state = 'success';
+  await retry('b'.repeat(40));
+  assert.equal(f.statuses.at(-1).state,'failure');
+  await retry(f.p.head.sha);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
+test('the same PR may not change what the platform test step executes',async () => {
+  for (const [web,filename] of [[false,'app/test.sh'],[false,'app/test/paging_test.dart'],
+    [true,'scripts/run-web-frontend-tests.sh'],[true,'web/frontend/package.json']]) {
+    const f = plumbingFixture(web);
+    f.files.push({filename,status:'modified'});
     await run(f);
     assert.equal(f.statuses.at(-1).state,'failure');
-    assert.match(f.statuses.at(-1).description,/Panel SHIP/);
-    assert.deepEqual(f.comments[1],[]);
-    const dispatched = [];
-    f.github.rest.actions.createWorkflowDispatch = async ({inputs}) => dispatched.push(inputs.head_sha);
-    const wake = sha => run.requestEvaluation({github:f.github,context:{...f.context,eventName,
-      payload:eventName === 'status' ? {sha} : {workflow_run:{head_sha:sha}}}});
-    assert.equal(await wake('b'.repeat(40)),0);
-    assert.equal(await wake(f.p.head.sha),1);
-    assert.deepEqual(dispatched,[f.p.head.sha]);
+    assert.equal(f.comments[1].length,1);
   }
 });
 test('a complete patch changing rendered copy still needs UI approval',async () => {

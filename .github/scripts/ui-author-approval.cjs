@@ -1040,9 +1040,10 @@ function pagingOnly(file, before, after, mobile) {
 }
 
 async function reviewedPlumbing(github, repo, pr, files, mergeBase) {
-  if (!mergeBase || !noScreenshots(pr.body) || pr.base.ref !== 'main' || pr.head.repo?.id !== 776121034
-      || files.some(f => [f.filename,f.previous_filename].some(p => p?.startsWith('.github/')))) return false;
+  if (!mergeBase || !noScreenshots(pr.body) || pr.base.ref !== 'main' || pr.head.repo?.id !== 776121034) return false;
+  // The candidate cannot change its test harness, test selection or workflows.
   const touched = uiFiles(files);
+  if (touched.length !== files.length) return false;
   const mobile = touched.every(f => /^app\/lib\/pages\/.*\.dart$/.test(f.filename));
   if (!touched.length || (!mobile && !touched.every(f => /^web\/frontend\/src\/.*\.[jt]sx$/.test(f.filename)))) return false;
   const sha = pr.head.sha;
@@ -1357,6 +1358,7 @@ async function evaluateMergeGroup({github, context}) {
   });
 }
 
+const WAITING_FOR_PROOF = 'Re-run UI approval after Panel SHIP and passing tests on this head';
 const WAITING = 'Waiting for UI approval (David, Nik, or Aryan) on affected same-head PRs';
 // Judges every PR on one head. The request job's inline pass stops with null at
 // the first PR that needs approval: approvals, carry and the approval request
@@ -1392,7 +1394,7 @@ async function judgeHead(github, repo, sha, candidates, trigger, {inline = false
   const latest = await sameHeadCandidates(github,repo,sha,trigger);
   const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
   if (signature(latest) !== signature(candidates)) throw new Error('PR set moved during verification');
-  if (!allowed) return {allowed, description:waitingForProof ? 'Waiting for Panel SHIP and passing tests on this head' : WAITING};
+  if (!allowed) return {allowed, description:waitingForProof ? WAITING_FOR_PROOF : WAITING};
   if (inline) {
     return {allowed, description:stack ? 'UI approval not required for stacked PR compared with its base'
       : 'UI approval not required on any same-head PR'};
@@ -1436,15 +1438,6 @@ async function evaluateHead({github, context, headSha, requestId}) {
 }
 async function requestEvaluation({github, context}) {
   const event = context.payload;
-  // Panel and test results arrive in either order. The event is a wake-up only.
-  if (context.eventName === 'status' || context.eventName === 'workflow_run') {
-    const sha = event.workflow_run?.head_sha || event.sha;
-    if (!FULL_SHA.test(sha)) throw new Error('Invalid evidence head');
-    const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
-      {...context.repo,commit_sha:sha,per_page:100});
-    const open = prs.find(p => p.state === 'open' && p.head.sha === sha && noScreenshots(p.body));
-    return open && await requestHead({github,context,pr:open,sha}) ? 1 : 0;
-  }
   const pr = event.pull_request || await resolveCommentPR(github,context,event.issue.number);
   const heads = new Set([pr.head?.sha]);
   // Synchronize changes membership for both the event head and its predecessor.
@@ -1561,7 +1554,10 @@ async function evaluateDispatch({github, context}) {
     throw new Error('Invalid UI approval evaluation inputs');
   }
   const latest = await withStatusLock(github,context,headSha,() => latestStatus(github,context.repo,headSha));
-  if (latest?.state !== 'pending' || latest.description !== READY || !latest.node_id) return;
+  // Re-running the existing worker after evidence arrives is safe only for
+  // the matching wait status. The final write still compares its node ID.
+  const retry = latest?.state === 'failure' && latest.description === WAITING_FOR_PROOF;
+  if (!latest?.node_id || (!retry && (latest.state !== 'pending' || latest.description !== READY))) return;
   return evaluateHead({github,context,headSha,requestId:latest.node_id});
 }
 

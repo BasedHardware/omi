@@ -4,10 +4,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited, closed]
   merge_group:
     types: [checks_requested]
-  status:
-  workflow_run:
-    workflows: [Mobile PR Checks, Web Checks]
-    types: [completed]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -63,10 +59,7 @@ jobs:
     # definition with write access.
     if: >-
       !cancelled() && (github.event_name == 'merge_group'
-      || (github.event_name == 'status' && github.event.context == 'Panel review')
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
-      || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref
-          || contains(github.event.changes.body.from, 'UI-Evidence: none') || contains(github.event.pull_request.body, 'UI-Evidence: none')))
+      || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request
           && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)
           && github.event.comment.user.type != 'Bot'
