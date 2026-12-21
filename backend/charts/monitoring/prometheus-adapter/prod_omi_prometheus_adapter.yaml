@@ -24,6 +24,8 @@ rules:
   #   - omi_batch_pipeline_gpu_chain_busy_seconds per-pod sampler heartbeat (SCA-6428)
   # Pinned addition (scripts/diff_prod_adapter.py): omi_batch_pipeline_gpu_stage_busy_seconds
   # (SCA-5987); no live HPA reads it until batch-pipeline-worker sets useGpuStageBusy.
+  # Pinned addition: omi_batch_pipeline_scheduled_floor_replicas (SCA-5987); read only
+  # when batch-pipeline-worker sets autoscaling.scheduledFloor.
   external:
     - name:
         as: "backend_listen_active_ws_connections_per_pod"
@@ -393,6 +395,28 @@ rules:
           (
             (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
             and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+          )
+        )
+    # Scheduled floor (SCA-5987, David 2026-12-19): 10 workers in the weekday US
+    # day (Mon-Fri 08:00Z to Tue-Sat 04:00Z = 03:00-23:00 EST), 6 otherwise. A zonal
+    # L4 stockout can last all day and a node lands about once an hour while short, so
+    # the weekday fleet is held before the peak instead of bought on demand. The batch
+    # HPA reads it with target 1 when autoscaling.scheduledFloor is true.
+    - seriesQuery: 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        matches: '^omi_batch_pipeline_claimable_refreshed_at_seconds$'
+        as: omi_batch_pipeline_scheduled_floor_replicas
+      metricsQuery: |-
+        max by (namespace, worker_release) (
+          0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+        )
+        + scalar(
+          6 + 4 * (
+            (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+            + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
           )
         )
   custom:

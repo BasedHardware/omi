@@ -318,6 +318,28 @@ def test_accepting_task_candidates_invalidates_cached_task_list_pages(fake_db, m
     assert action_items_cache.read_cached_list(cached_page_key()) is None
 
 
+@pytest.mark.parametrize(
+    ('unavailable_field', 'error'),
+    [('is_locked', candidates_db.CandidateConflictError), ('deleted', candidates_db.CandidateNotFoundError)],
+)
+def test_candidate_resolution_preserves_unavailable_task(fake_db, unavailable_field, error):
+    task = {'id': 'task-1', 'description': 'Synthetic task', 'status': 'active', unavailable_field: True}
+    task_path = ('users', 'user-1', 'action_items', 'task-1')
+    fake_db.rows[task_path] = dict(task)
+    candidate = candidates_db.create_candidate(
+        'user-1',
+        task_create_proposal(proposed_action='complete', task_id='task-1', task_change={'status': 'completed'}),
+        idempotency_key='synthetic-completion',
+        account_generation=3,
+    )
+
+    with pytest.raises(error):
+        candidates_db.resolve_task_candidate('user-1', candidate.candidate_id, account_generation=3)
+
+    assert fake_db.rows[task_path] == task
+    assert candidates_db.get_candidate('user-1', candidate.candidate_id).status == CandidateStatus.pending
+
+
 def test_candidate_idempotency_key_rejects_a_different_proposal(fake_db):
     create_record(fake_db)
 

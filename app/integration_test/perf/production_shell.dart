@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 6761555a11cef59d5978ba008bd155c56580a1729c8b829f75e5ff6bc03ef1d6
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 64a5159c7da696e9e564d097f27ba90c217879aaacfae11fb460037514a0c67e
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
@@ -111,6 +111,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';

@@ -494,9 +494,12 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         )
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         _persist_message(uid, ai_message.model_dump())
+        if chat_session:
+            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
         for receipt in callback_data.get('action_receipts', ()):
             if receipt.reversible:
                 # Receipt persistence is loaded only for a write turn; read-only
@@ -556,13 +559,13 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             if journey_attempt is not None and not journey_attempt.finished:
                 journey_attempt.finish(
                     'failure',
-                    failure_reason=chat_response_failure_reason(type(error).__name__),
+                    failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                     error_type=type(error).__name__,
                 )
             raise
         finally:
             if journey_attempt is not None and not journey_attempt.finished:
-                journey_attempt.finish('failure')
+                journey_attempt.finish('failure', failure_reason=ChatResponseFailureReason.STREAM_FAILURE)
 
     async def generate_stream_body(journey_attempt):
         callback_data = {}
@@ -606,7 +609,16 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 ask_for_nps = False
             if app_store is not None:
                 assert chat_session is not None
-                await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                try:
+                    await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                except Exception as record_exc:
+                    # Best-effort bookkeeping: the answer is already persisted,
+                    # so the client must still receive its done: frame.
+                    logger.warning(
+                        'chat stream app awareness record failed for uid=%s: %s',
+                        uid,
+                        type(record_exc).__name__,
+                    )
             response_message = ResponseMessage(**ai_message.model_dump())
             response_message.ask_for_nps = ask_for_nps
             encoded_response = base64.b64encode(bytes(response_message.model_dump_json(), 'utf-8')).decode('utf-8')
@@ -644,9 +656,18 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
 
         try:
             if data.time_zone:
-                chat_tz = await run_blocking(
-                    db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-                )
+                try:
+                    chat_tz = await run_blocking(
+                        db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
+                    )
+                except Exception as tz_exc:
+                    # Timezone sync is non-critical; keep the existing chat_tz
+                    # fallback rather than aborting an already-open stream.
+                    logger.warning(
+                        'chat stream time zone sync failed for uid=%s: %s',
+                        uid,
+                        type(tz_exc).__name__,
+                    )
             if runtime is None and chat_session is not None and cohort_enabled(uid):
                 app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
                 if app_runtime is not None:
@@ -722,7 +743,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         except Exception as error:
             journey_attempt.finish(
                 'failure',
-                failure_reason=chat_response_failure_reason(type(error).__name__),
+                failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                 error_type=type(error).__name__,
             )
             await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)

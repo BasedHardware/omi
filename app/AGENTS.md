@@ -101,7 +101,7 @@ Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/REA
 Scale (`N=20` vs `6,800`) & main-thread guards: `test/unit/mobile_main_thread_guard_test.dart`.
 
 ### Battery
-The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; `mobile-battery-lint` checks isolate closures, UI sync I/O (incl. `services/wals`, `services/capture`), `sqlite3` imports, proxy-hook allowances, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
+The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
 
 ### Test Patterns
 - Mock singletons (SharedPreferencesUtil, AuthService, FirebaseAuth) since they aren't injectable
@@ -118,7 +118,7 @@ The UI isolate never scans, deletes or hydrates history; persistence, indexing a
 
 - All user-facing strings use `context.l10n.keyName`. Template: `lib/l10n/app_en.arb`. Never hardcode a locale count; `python3 scripts/l10n.py template` lists every locale the tree has.
 - Add/change/remove a key with `scripts/l10n.py` (`add`/`set`/`remove`). Do not edit ARB files by hand or with `jq`. The caller supplies translations (no network); the tool writes every locale, runs `flutter gen-l10n`, formats generated Dart, and refuses a partial or placeholder-mismatched change.
-- `python3 scripts/l10n.py check` is the fast consistency gate (parse, key-set, placeholders, generated freshness). Ready for a pre-push hook; not wired in this package.
+- `python3 scripts/l10n.py check` is the fast consistency gate (parse, key-set, placeholders, generated freshness).
 
 ## Auth & Security
 

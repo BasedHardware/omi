@@ -69,7 +69,7 @@ def test_live_manifest_and_probe_recheck_state_independently(poll_client, monkey
     assert manifest.headers['x-omi-wal-retry'] == 'check'
     wait = poll_client.put(URL, json=payload, headers=headers)
     assert wait.status_code == 503 and wait.json()['code'] == 'record_capture_pending'
-    assert 'retry-after' not in wait.headers and 'x-omi-wal-retry' not in wait.headers
+    assert wait.headers['retry-after'].endswith(' GMT') and 'x-omi-wal-retry' not in wait.headers
     has_receipts = True
     assert poll_client.put(URL, json=payload, headers=headers).status_code == 204
     has_receipts = False
@@ -215,7 +215,8 @@ def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_cl
     before = [counter._value.get() for counter in counters]
     response = poll_client.post(URL + '?conversation_id=target', headers=headers, files=[('files', (name, audio))])
     assert response.status_code == (202 if case == 'receipt' else 503), response.text
-    assert 'retry-after' not in response.headers and 'x-omi-wal-retry' not in response.headers
+    assert ('retry-after' in response.headers) == (case != 'receipt')
+    assert 'x-omi-wal-retry' not in response.headers
     ticket = response.headers.get('x-omi-wal-coverage')
     archive.assert_called_once()
     delta = [counter._value.get() - value for counter, value in zip(counters, before)]
@@ -309,7 +310,7 @@ def test_coverage_put_reads_one_exact_memo_and_keeps_upload_metrics_separate(pol
     assert response.status_code == 503
     assert response.json()['code'] == 'record_capture_pending'
     assert 0 < response.json()['retry_after_seconds'] <= 900
-    assert 'retry-after' not in response.headers
+    assert int(response.headers['retry-after']) == response.json()['retry_after_seconds']
     assert response.headers['x-omi-wal-coverage'] == 'wait'
     assert reads == [key]
     assert sync.OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL._value.get() == before + 437000
@@ -365,13 +366,19 @@ def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monke
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
     owner = ('users', 'owner')
     row = {
         'record_lane_owner': live_upload.OWNER,
         'source': 'omi',
         'client_device_id': DEVICE,
         'private_cloud_sync_enabled': True,
+        'record_audio_closed': True,
     }
+    from config.record_audio import record_identity
+
+    intake_a = 'bp_' + record_identity('owner', 'target-a')[0]
+    intake_b = 'bp_' + record_identity('owner', 'target-b')[0]
     firestore = StrictFirestore(
         {
             owner: {'private_cloud_sync_enabled': True},
@@ -379,6 +386,10 @@ def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monke
             (*owner, 'recording_sessions', 'session-b'): {'conversation_id': 'target-b'},
             (*owner, 'conversations', 'target-a'): row,
             (*owner, 'conversations', 'target-b'): row,
+            ('batch_pipeline_dev_intakes', intake_a): {'segment_ids': ['seg-a']},
+            ('batch_pipeline_dev_intakes', intake_b): {'segment_ids': ['seg-b']},
+            ('batch_pipeline_dev_jobs', 'seg-a'): {'state': 'committed'},
+            ('batch_pipeline_dev_jobs', 'seg-b'): {'state': 'committed'},
         }
     )
     store = FirestoreStore('batch_pipeline_dev', firestore_client=firestore)

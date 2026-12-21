@@ -312,10 +312,12 @@ def perform_merge_async(
         # generation per object per run (the 10-16..19 CloneObject burst).
         # The bridge copy skips a destination already holding the same bytes
         # and preconditions concurrent writers on the destination generation.
+        # strict: step 9 deletes every source's audio, so a failure to build the
+        # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
         copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
         merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, skip_existing=True)
+            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
             if copy_sources
             else []
         )
@@ -792,6 +794,11 @@ def _copy_audio_chunks_for_merge(
             if canonical_bucket and chunk.get('bucket') == canonical_bucket:
                 _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
                 continue
+            # A primary-bucket raw-live chunk is named by its digest, not a timestamp: a plain copy
+            # would land under a name audio_chunk_entry cannot parse, so decode it like a regional one.
+            if str(chunk.get('path', '')).startswith(f'raw-live/{uid}/'):
+                _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
+                continue
 
             # Preserve original filename (handles both single and batch blob naming)
             original_filename = chunk["path"].split("/")[-1]
@@ -808,15 +815,19 @@ def _copy_audio_chunks_for_merge(
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
 
     # Create AudioFile records from copied chunks
+    files: List[AudioFile] = []
     if has_chunks:
         try:
-            return conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
+            files = conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
         except Exception as e:
             logger.error(f"Error creating audio files: {e}")
             if strict:
                 raise
-
-    return []
+        # Copied audio that yields no AudioFile is unplayable; a strict caller deletes the
+        # sources next, so abort here instead of destroying the only playable copy.
+        if strict and not files:
+            raise RuntimeError('merge copied audio but produced no playable AudioFile')
+    return files
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:

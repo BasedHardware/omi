@@ -192,7 +192,8 @@ func stampSummary(fields, structured map[string]any, now time.Time, lane string)
 func summaryWaived(fields map[string]any) bool {
 	blocked := value[string](fields, "summary_blocked_reason")
 	return fields["processing_tier"] == "historical" || blocked == "empty_output_exhausted" ||
-		blocked == "empty_output_lifetime_exhausted" || truthy(fields["discarded"])
+		blocked == "empty_output_lifetime_exhausted" || truthy(fields["discarded"]) ||
+		isPrePairingQuarantined(fields) || truthy(fields["terminal_no_derived_effects"])
 }
 
 func setDefault(fields map[string]any, key string, value any) {

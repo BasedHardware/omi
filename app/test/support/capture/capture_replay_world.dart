@@ -455,10 +455,10 @@ class CaptureReplayWorld {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
-        return null;
-      },
+      (MethodCall call) async =>
+          const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+              ? tempDir.path
+              : null,
     );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.omi/live_wal_receipt_durability'),
@@ -476,6 +476,8 @@ class CaptureReplayWorld {
       phoneUploadGate: uploads.buildGate(),
       phoneNow: clock.now,
       phonePeriodic: scheduler.periodic,
+      // Preserve the callback Future so settle awaits the protected tail write.
+      phoneOnce: scheduler.once,
       phoneJobStatusFetcher: (jobId) async {
         jobPolls.add((jobId: jobId, at: clock.now()));
         return jobStatuses[jobId] ?? const SyncJobFetch(SyncJobFetchOutcome.notFound);

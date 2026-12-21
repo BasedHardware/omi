@@ -36,9 +36,9 @@ router = APIRouter()
 _OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech"
 _OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 _MAX_TTS_CHARS = 4096
+_MAX_TTS_INSTRUCTION_CHARS = 1024
 _TTS_BURST_PER_MINUTE = 20
 _TTS_DAILY_CHARS = 50_000
-_TTS_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 _OPENAI_VOICES = frozenset(
     {"alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"}
 )
@@ -168,23 +168,19 @@ def _promote_release(doc_id: str) -> tuple[str, str]:
 
 def _release_authorized(secret: str | None) -> bool:
     expected = os.getenv("RELEASE_SECRET", "")
-    return bool(expected) and bool(secret) and hmac.compare_digest(secret, expected)
+    if not expected or not secret:
+        return False
+    return hmac.compare_digest(secret.encode('utf-8'), expected.encode('utf-8'))
 
 
 async def _openai_tts(payload: dict[str, str], api_key: str) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        for attempt in range(3):
-            try:
-                response = await client.post(
-                    _OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload
-                )
-            except httpx.HTTPError as exc:
-                if attempt == 2:
-                    raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
-            else:
-                if response.status_code not in _TTS_RETRY_STATUSES or attempt == 2:
-                    return response
-        raise HTTPException(status_code=502, detail="OpenAI TTS request failed")
+    # A failed response or a lost connection does not prove the provider did no work.
+    # Each synthesis request can spend on at most one upstream attempt.
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            return await client.post(_OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
 
 
 @router.post(
@@ -203,6 +199,9 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TTS_CHARS:
         raise HTTPException(status_code=400, detail="text is too long")
+    if request.instructions is not None and len(request.instructions) > _MAX_TTS_INSTRUCTION_CHARS:
+        raise HTTPException(status_code=400, detail="instructions are too long")
+    instructions = (request.instructions or '').strip()
     voice_id = (request.voice_id or '').strip()
     try:
         provider = get_tts_provider()
@@ -233,7 +232,7 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
             critical_executor,
             redis_db.check_tts_rate_limit_for_user,
             uid,
-            char_count=len(text),
+            char_count=len(text) + len(instructions),
             burst_limit=_TTS_BURST_PER_MINUTE,
             daily_char_limit=_TTS_DAILY_CHARS,
         )
@@ -250,7 +249,7 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
                 text=text,
                 voice_id=voice_id,
                 client='desktop',
-                style=request.instructions,
+                style=instructions or None,
             )
         except TtsConfigurationError as exc:
             raise HTTPException(status_code=503, detail="TTS service is not configured") from exc
@@ -270,8 +269,8 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
         metrics.finish('not_configured')
         raise HTTPException(status_code=503, detail="OpenAI TTS is not configured")
     payload = {"model": _OPENAI_TTS_MODEL, "input": text, "voice": voice_id, "response_format": "mp3"}
-    if request.instructions and request.instructions.strip():
-        payload["instructions"] = request.instructions.strip()
+    if instructions:
+        payload["instructions"] = instructions
     try:
         upstream = await _openai_tts(payload, api_key)
     except HTTPException:

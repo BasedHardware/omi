@@ -284,6 +284,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(developer),
     Mount(developer_key),
     Mount(imports),
+    Mount(imports, attr='worker_router', roles=API_WORKERS),  # Cloud Tasks /v2/internal/imports/limitless/run
     Mount(wrapped),
     Mount(folders),
     Mount(search),

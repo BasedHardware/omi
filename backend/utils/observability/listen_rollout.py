@@ -116,6 +116,10 @@ redis.call('ZADD', revisions, now, current)
 for _, row in ipairs(redis.call('ZRANGEBYSCORE', pending, '-inf', now, 'LIMIT', 0, tonumber(limit))) do
     local identity, outcome = string.match(row, '^[^:]+:(.*):([^:]+)$')
     redis.call('HINCRBY', ends .. identity, outcome, 1)
+    -- Tag the original socket nonce, preserving the shared member and identity formats.
+    if string.sub(row, 1, 5) == 'lep1-' then
+        redis.call('HINCRBY', ends .. identity, 'lep1_' .. outcome, 1)
+    end
     redis.call('EXPIRE', ends .. identity, 86400)
     redis.call('ZADD', revisions, now, identity)
     redis.call('ZREM', pending, row)
@@ -138,6 +142,7 @@ class Snapshot(Collector):
     def describe(self) -> Iterable[Metric]:
         return [
             CounterMetricFamily('omi_listen_rollout_socket_ends', '', labels=['backend', 'revision', 'outcome']),
+            CounterMetricFamily('omi_listen_edge_socket_ends', '', labels=['backend', 'revision', 'outcome']),
             GaugeMetricFamily(FRESHNESS_METRIC, '', labels=['backend', 'revision']),
         ]
 
@@ -145,6 +150,11 @@ class Snapshot(Collector):
         counter = CounterMetricFamily(
             'omi_listen_rollout_socket_ends',
             'Settled socket ends by original socket slot and revision, replicated across exporters',
+            labels=['backend', 'revision', 'outcome'],
+        )
+        edge = CounterMetricFamily(
+            'omi_listen_edge_socket_ends',
+            'Settled ends originating on LEP1, replicated across exporters',
             labels=['backend', 'revision', 'outcome'],
         )
         refreshed = GaugeMetricFamily(
@@ -155,8 +165,10 @@ class Snapshot(Collector):
             backend, revision = identity.split(':')
             for outcome in END_OUTCOMES:
                 counter.add_metric([backend, revision, outcome], int(counts.get(outcome, 0)))
+                edge.add_metric([backend, revision, outcome], int(counts.get('lep1_' + outcome, 0)))
         refreshed.add_metric([BACKEND, REVISION], timestamp)
         yield counter
+        yield edge
         yield refreshed
 
 
@@ -201,6 +213,7 @@ async def refresh_forever() -> None:
 class Socket:
     def __init__(self) -> None:
         self.nonce = uuid4().hex
+        self.listen_edge = False
         self.capture: str | None = None
         self.writes: list[asyncio.Task[None]] = []
         self.upgrade: str | None = None
@@ -221,10 +234,11 @@ class Socket:
 
     async def _write(self, event: str, at: int, outcome: str) -> None:
         try:
+            member = ('lep1-' if self.listen_edge else '') + self.nonce
             await _redis(
                 _RECORD,
                 [_PREFIX + 'capture:' + (self.capture or self.nonce), _PENDING],
-                [event, self.nonce, at, f'{self.nonce}:{_IDENTITY}:', outcome, '1' if self.capture else '0'],
+                [event, self.nonce, at, f'{member}:{_IDENTITY}:', outcome, '1' if self.capture else '0'],
             )
         except Exception:
             _ERRORS.labels(BACKEND, REVISION).inc()

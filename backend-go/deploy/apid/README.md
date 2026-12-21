@@ -403,6 +403,11 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | D1 | none | 1 | plain conversation detail reads below P2, with Python guards (#28744) |
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
+| sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
+| mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
+| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
+| mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -610,6 +615,7 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+| sync-upload | receipts-wait, plus `apid-upload-grants.sql` applied for the same user after `apid-reader-grants.sql` and before `apid-install` (applied 2026-12-20T16:12:53Z as `workerd_migrator`, David-approved, SCA-4373), and GCS access to `based-hardware-batch-pipeline-staging` (applied) | the wave's `env` and `secretEnv` in `waves.json` | `synchttp-upload` admits uploads into the Go Batch session log. Startup (`openUploads`) reads `session_privacy_refresh`, and admission inserts receipts, staged parts, chunks, sessions and the free-allowance reservation, deletes the staged parts it commits, and seals the epoch on handback. The file grants only that: `UPDATE` per column, `DELETE` only on `session_external_parts`, no sequence, no `TRUNCATE`. `cmd/apid` `TestUploadGrants` runs the unit as a login holding only the two files, and refuses each write the path never makes. Without the file the install fails readiness and rolls back. |
 
 **2A was read to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
 store call and compared. Its clearance with U1 as a watched departure was withdrawn at 18:18Z: a
@@ -664,15 +670,119 @@ the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. T
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
 
+### Held replay manifest
+
+The cumulative release includes the `held-manifest` wave at weight zero.
+Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
+poll regex matches a different set of handles. Return this wave to zero independently
+to restore Python. WAV downloads, commit, preflight and all other methods stay there.
+
+Check the prod batch namespace and index, shared Redis UID counter and boost, deletion
+marker cache, CORS and activity coverage before shifting traffic. The read-only snapshot
+projects N matching jobs and checks the deletion marker once for nonempty pages,
+versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
+and share admission. The manifest writes no documents and never opens audio objects.
+
+### Developer conversation cards
+
+`wave_plan.py values --wave developer-cards` loads the exact GET under routed-write
+mode. The mounted `developer-cards.txt` preserves both previous POSTs. Supply the
+rendered manifest to the forward planner with `--apid-manifest`. Python keeps all
+other methods and paths and any query containing `include_transcript`, `folder_id`,
+`starred` or `offset`, including empty, false and zero values. A misrouted query
+fails closed. The inverse removes only this wave's rules.
+
+The planner blocks traffic above zero pending a read-budget decision. With six
+matching documents and no folders, `TestDeveloperCardBudget` measures these Go
+Firestore RPC document counts against the Python source contract.
+
+| Credential cache | Deletion cache | Python reads / writes | Go reads / writes |
+| --- | --- | --- | --- |
+| Cold | Cold | 8 / 1 | 10 / 1 |
+| Cold | Warm | 7 / 1 | 9 / 1 |
+| Warm | Cold | 7 / 0 | 8 / 0 |
+| Warm | Warm | 6 / 0 | 7 / 0 |
+
+The extra marker reads fence the page snapshot and the cold credential update.
+Each page scans at most 500 card documents and fetches folder names only for
+referenced folders via the shared folder list. Confirm the backend environment,
+shared Redis, rate boosts and list-cache assumptions in `waves.json` before routing.
+
+### Hosted MCP
+
+The `mcp-hosted` wave is included in the cumulative installation at weight zero. It adds
+only the read unit to the previous wave. Before a URL-map change, check the installed
+allowlist, the backend-integration revision against the wave preconditions and the
+wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 seconds on
+backend-integration while the apid backend timeout is 30 seconds. Returning this wave
+to zero sends all seven routes back independently of the POST wave.
+
+The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
+`/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
+JSON body selects the destination before admission. Go serves discovery and
+18 reads. Python handles any request containing another tool, an unknown
+method, or a search that needs vectors. A batch always has one owner for
+authentication, revocation, rate limits, activity and execution.
+
+The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
+HTTPS origin of backend-integration. A fresh direct connection avoids the
+public URL map. Forward the original body and caller credential once, stream
+SSE responses and refuse redirects. Native reads retain their 24-second
+handler deadline. Python fallback retains the 120-second HTTP budget, including
+time spent reading the request. For example, `create_memories` can take 45 seconds.
+
+Release must confirm or raise the apid load-balancer backend timeout before
+sending any POST traffic. Read `timeoutSec` from the global backend service
+`custom-domains-api-omi-me-apid-49a4-be` and pass the observed value to
+`wave_plan.py plan --apid-timeout-seconds SECONDS` at every forward step.
+A missing value or anything below 130 seconds (120 seconds plus 10 seconds
+for response writes) blocks the step. Rollback to zero needs no observation.
+
+`omi_apid_mcp_post_dispatch_total` counts one decision per POST by destination,
+known tool or protocol method, and reason. A mixed batch reports its first
+fallback reason. These counts include requests later denied at admission.
+
+Before routing, check the backend-integration revisions for matching vector
+mode, disabled demand processing, matching Typesense and key references,
+cursor TTLs, memory visibility and index-window settings. Verify direct
+ingress with the caller credential. See the [hosted registry](../../internal/api/mcpoauth/README.md)
+for Python tools and cursor interoperability. Roll back POST independently
+by setting this wave to zero. Never apply a path-only rule to either shared path.
+
+### Sync upload
+
+David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
+`#28956`). The cumulative allowlist includes `sync-upload`,
+and `backend/deploy/runtime_env/prod.overlay.yaml` sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
+on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
+leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
+headers and unknown or large bodies to the direct incumbent. It considers only ordinary
+targetless requests up to 64 MiB from established external owners. An unlinked scratch
+file preserves the wire for a single handoff before staging. No retry to Python follows
+a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
+
+Rollout order (Release; verify before queueing/merging this PR — do NOT set `DEPLOY_AFTER: workerd` on a PR with no `workerd` files, or `omi-deployer` holds `backend-sync` waiting for `workerd` to serve a SHA it never builds):
+1. Verify `SERVING: prod-omi-workerd` already includes `#28956` (`POST /internal/batch/session-receipt` live) before merging/deploying `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`.
+2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so existing Secret Manager key `go-batch-session-uid-allowlist` is mapped to `GO_BATCH_SESSION_UID_ALLOWLIST` in `prod-omi-backend-secrets` before `apid-install`.
+3. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
+4. Apply `sql/apid-upload-grants.sql` for `apid-runtime@based-hardware.iam` as `workerd_migrator`
+   (applied 2026-12-20T16:12:53Z, SCA-4373; [prerequisites](#prerequisites-per-wave)). Verify direct origin reachability, staging bucket lifecycle/permissions,
+   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
+   `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
+5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+   Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
+   `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
+
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/developer-cards.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
    Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
    It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
-2. `values-prod.yaml` loads through `2E` (`python3 wave_plan.py values --wave 2E`),
+2. `values-prod.yaml` loads through `developer-cards` (`python3 wave_plan.py values --wave developer-cards`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
    placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The

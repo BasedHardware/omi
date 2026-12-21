@@ -17,11 +17,22 @@ type Admission struct {
 	CheckpointOwner                                       string
 }
 
+// RefusedError is a policy refusal that an intake found while it held its custody
+// barriers, before it staged any byte. The edge answers it as a Preflight
+// refusal; it never changes the batch.
+type RefusedError struct{ Admission Admission }
+
+func (*RefusedError) Error() string { return "upload refused by policy" }
+
+// Refuses reports whether this admission refuses the batch.
+func (a Admission) Refuses(b Batch) bool { return policyResult(a, &b).Status != 0 }
+
 // PortError identifies an expected failure of the worker or storage boundary.
 type PortError string
 
 // Port failures have closed meanings and never expose upstream error strings.
 const (
+	ErrIncumbent      PortError = "incumbent upload"
 	ErrPrivacyBlocked PortError = "privacy blocked"
 	ErrDecodeFailed   PortError = "audio decode failed"
 	ErrUnavailable    PortError = "batch unavailable"

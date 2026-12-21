@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
@@ -73,14 +74,29 @@ def bounded_pending_enabled() -> bool:
 
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+WAKE_COALESCE_PASSES = 'passes'
+WAKE_COALESCE_ON_PERCENT_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT'
 
 
-def wake_coalesce_enabled() -> bool:
-    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
-    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
-    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
-    follow-up. Read per call, so a change applies at the next wake without a restart."""
+def pass_wakes_coalesced() -> bool:
+    """Both passes and on enable C2 and C3 for every builder pass."""
+    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+        record_evaluation(WAKE_COALESCE_ENV, True)
+        return True
     return default_off(WAKE_COALESCE_ENV)
+
+
+def wake_coalesce_cohort(cid: str) -> str | None:
+    """Select C1 owed-write names consistently across producers. Zero restores passes."""
+    if not pass_wakes_coalesced() or not cid:
+        return None
+    try:
+        percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
+    except ValueError:
+        percent = 0
+    selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+    record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
+    return 'on' if selected else WAKE_COALESCE_PASSES
 
 
 def commit_lease_renewal_enabled() -> bool:
@@ -95,6 +111,10 @@ def transcript_size_cap_enabled() -> bool:
 def multipart_backfill_bound(row: dict) -> bool:
     """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
     return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
+def conversation_headroom_enabled() -> bool:
+    return default_off('CONVERSATION_HEADROOM_WRITES')
 
 
 def multipart_transcript_write_enabled(uid: str) -> bool:

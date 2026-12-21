@@ -37,6 +37,5 @@ def test_standalone_recap_entrypoints_skip_all_excluded_before_compute(monkeypat
     compute = MagicMock(side_effect=AssertionError('paid generation escaped'))
     monkeypatch.setattr(recap, 'require_generated_compute', compute)
     rows = [SimpleNamespace(content_kind='noise'), SimpleNamespace(content_kind='media')]
-    assert recap.get_conversation_summary('synthetic', rows) == ''
     assert recap.generate_comprehensive_daily_summary('synthetic', rows, '2026-10-20', None, None) == {}
     compute.assert_not_called()

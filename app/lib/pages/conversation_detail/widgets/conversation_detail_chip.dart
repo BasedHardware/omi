@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
 /// The conversation page's inks (Omi v8 `--i80`, `--i55`, `--i14`): words at 80 % of the primary
 /// ink, labels in the tertiary ink (55 %), hairlines at 14 %.
@@ -22,6 +23,19 @@ class ConversationDetailChip extends StatelessWidget {
     this.startPadding = 13,
     this.maxLines = 1,
   });
+
+  static Widget liveStatus(BuildContext context, {required Key key, required bool paused, String length = ''}) {
+    final label = paused ? context.l10n.paused : [context.l10n.live, if (length.isNotEmpty) length].join(' · ');
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: ConversationDetailChip(
+        key: key,
+        icon: paused ? const Icon(Icons.pause_rounded) : const OmiBreathingDot(),
+        label: label,
+      ),
+    );
+  }
 
   final Widget icon;
   final String label;

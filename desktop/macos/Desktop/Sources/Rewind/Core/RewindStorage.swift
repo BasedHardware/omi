@@ -4,6 +4,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import OmiSupport
+import UniformTypeIdentifiers
 
 /// A Sendable inspection sample for a decoded video frame. This lets callers
 /// verify video readback without moving AppKit's non-Sendable `NSImage` outside
@@ -289,8 +290,10 @@ actor RewindStorage {
         videoPath: videoPath, fullPath: fullPath.path, frameOffset: frameOffset)
       let frame = RewindDecodedFrame(cgImage: cgImage)
 
-      // Cache for reuse (estimate ~4MB per frame for cost)
-      frameCache.setObject(RewindDecodedFrameBox(frame), forKey: cacheKey, cost: 4 * 1024 * 1024)
+      // Cost is the decoded bitmap's real size: a Retina frame is ~20 MB, so a flat estimate let
+      // the cache's byte limit hold several times what it was sized for.
+      frameCache.setObject(
+        RewindDecodedFrameBox(frame), forKey: cacheKey, cost: Self.frameCacheCost(for: cgImage))
 
       return frame
     } catch let error as RewindError {
@@ -442,37 +445,37 @@ actor RewindStorage {
     let tempDir = FileManager.default.temporaryDirectory
     let outputPath = tempDir.appendingPathComponent("frame_\(UUID().uuidString).jpg")
 
-    // Build ffmpeg command to extract single frame
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: ffmpegPath)
-    process.arguments = [
-      "-i", videoPath,
-      "-vf", "select=eq(n\\,\(frameOffset))",
-      "-vsync", "0",
-      "-vframes", "1",
-      "-f", "image2",
-      "-c:v", "mjpeg",
-      "-pix_fmt", "yuvj420p",  // Full-range YUV required by MJPEG
-      "-q:v", "2",  // High quality JPEG
-      "-y",  // Overwrite
-      outputPath.path,
-    ]
+    // Remove the temp JPEG on every exit path, including ffmpeg and decode failures.
+    defer { try? FileManager.default.removeItem(at: outputPath) }
 
-    // Capture stderr for error handling
-    let stderrPipe = Pipe()
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = stderrPipe
-
+    // Run ffmpeg through PipeProcessRunner so stderr drains while it runs (a full pipe can no
+    // longer stall the child, and with it this actor) and a hung decode is killed after a bound.
+    let result: PipeProcessResult
     do {
-      try process.run()
-      process.waitUntilExit()
+      result = try PipeProcessRunner.run(
+        executableURL: URL(fileURLWithPath: ffmpegPath),
+        arguments: [
+          "-i", videoPath,
+          "-vf", "select=eq(n\\,\(frameOffset))",
+          "-vsync", "0",
+          "-vframes", "1",
+          "-f", "image2",
+          "-c:v", "mjpeg",
+          "-pix_fmt", "yuvj420p",  // Full-range YUV required by MJPEG
+          "-q:v", "2",  // High quality JPEG
+          "-y",  // Overwrite
+          outputPath.path,
+        ],
+        timeoutSeconds: Self.ffmpegFrameTimeoutSeconds
+      )
+    } catch PipeProcessRunnerError.launchFailed(let message) {
+      throw RewindError.storageError("Failed to run ffmpeg: \(message)")
     } catch {
-      throw RewindError.storageError("Failed to run ffmpeg: \(error.localizedDescription)")
+      throw RewindError.storageError("FFmpeg failed: \(error.localizedDescription)")
     }
 
-    if process.terminationStatus != 0 {
-      let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-      let stderrString = String(data: stderrData, encoding: .utf8) ?? "unknown error"
+    if result.terminationStatus != 0 {
+      let stderrString = String(data: result.stderr, encoding: .utf8) ?? "unknown error"
       throw RewindError.storageError("FFmpeg failed: \(stderrString)")
     }
 
@@ -497,9 +500,6 @@ actor RewindStorage {
         "fileExists=\(fileExists), fileSize=\(fileSize), dataLoaded=\(imageData != nil), imageDecoded=false, systemMemoryMB=\(memoryMB), videoPath=\(videoPath), frameOffset=\(frameOffset)"
       throw RewindError.storageError("Failed to load extracted frame, \(detail)")
     }
-
-    // Clean up temp file
-    try? FileManager.default.removeItem(at: outputPath)
 
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
       throw RewindError.invalidImage
@@ -629,6 +629,30 @@ actor RewindStorage {
     return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
   }
 
+  /// Wall-clock bound for one ffmpeg single-frame extraction.
+  static let ffmpegFrameTimeoutSeconds: TimeInterval = 30
+
+  /// `NSCache` cost for a decoded frame: its real bitmap size in bytes.
+  nonisolated static func frameCacheCost(for cgImage: CGImage) -> Int {
+    max(cgImage.bytesPerRow * cgImage.height, 1)
+  }
+
+  /// Encode a CGImage as JPEG directly via ImageIO, draining its autoreleased scratch immediately
+  /// (callers run on the cooperative pool, which has no per-job autorelease pool).
+  nonisolated static func jpegData(from cgImage: CGImage, quality: CGFloat) -> Data? {
+    autoreleasepool {
+      let data = NSMutableData()
+      guard
+        let destination = CGImageDestinationCreateWithData(
+          data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+      else { return nil }
+      let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+      CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
+      guard CGImageDestinationFinalize(destination) else { return nil }
+      return data as Data
+    }
+  }
+
   /// Get raw image data for a screenshot (for OCR processing)
   func loadScreenshotData(for screenshot: Screenshot) async throws -> Data {
     if screenshot.usesVideoStorage,
@@ -636,12 +660,9 @@ actor RewindStorage {
       let offset = screenshot.frameOffset
     {
       do {
-        // Load frame and convert to JPEG data
-        let image = try await loadVideoFrame(videoPath: videoPath, frameOffset: offset)
-        guard let tiffData = image.tiffRepresentation,
-          let bitmap = NSBitmapImageRep(data: tiffData),
-          let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 1.0])
-        else {
+        // Encode the decoded CGImage straight to JPEG; no TIFF/bitmap intermediate copies.
+        let frame = try await videoFrame(videoPath: videoPath, frameOffset: offset)
+        guard let jpegData = Self.jpegData(from: frame.cgImage, quality: 1.0) else {
           throw RewindError.invalidImage
         }
         return jpegData

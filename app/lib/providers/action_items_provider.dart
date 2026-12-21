@@ -1044,14 +1044,24 @@ class ActionItemsProvider extends ChangeNotifier {
   Future<void> loadProjects() => _projectLoad ??= _loadProjects();
   Future<void> _loadProjects() async {
     final read = ++_projectRead;
-    final result = await review.getProjectEntities(send: projectsApi.send);
-    if (_disposed || read != _projectRead) return;
-    _projectLoad = null;
-    projectsFailed = result is! ApiSuccess<List<EntityRef>>;
-    if (result case ApiSuccess(:final data)) {
-      projects = {for (final project in data) project.entityId: project};
+    try {
+      final result = await review.getProjectEntities(send: projectsApi.send);
+      if (_disposed || read != _projectRead) return;
+      projectsFailed = result is! ApiSuccess<List<EntityRef>>;
+      if (result case ApiSuccess(:final data)) {
+        projects = {for (final project in data) project.entityId: project};
+      }
+      notifyListeners();
+    } catch (e) {
+      // An unclassified throw must surface as a retryable failure, never a forever spinner.
+      Logger.debug('Failed to load projects: $e');
+      if (_disposed || read != _projectRead) return;
+      projectsFailed = true;
+      notifyListeners();
+    } finally {
+      // Only the current read owns the single-flight slot; a failed one must release it.
+      if (read == _projectRead) _projectLoad = null;
     }
-    notifyListeners();
   }
 
   void recordProject(ProjectDetail detail) {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -24,6 +25,22 @@ func (b *batch) openRedis(selected registry) error {
 	if err != nil {
 		return err
 	}
-	b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD"), TLS: tlsOn, TLSCA: tlsCA})
+	cfg := redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD"), TLS: tlsOn, TLSCA: tlsCA}
+	b.redis, err = redisx.New(cfg)
+	if err == nil && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "mcp-hosted" }) {
+		cfg.MaxActive, cfg.CallTimeout = voiceCapacity, 52*time.Second
+		b.voiceRedis, err = redisx.New(cfg)
+	}
+	return err
+}
+
+func (b *batch) closeRedis() error {
+	var err error
+	if b.voiceRedis != nil {
+		err = b.voiceRedis.Close()
+	}
+	if b.redis != nil {
+		err = errors.Join(err, b.redis.Close())
+	}
 	return err
 }

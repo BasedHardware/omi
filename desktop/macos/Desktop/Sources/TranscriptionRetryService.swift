@@ -78,18 +78,7 @@ class TranscriptionRetryService: @unchecked Sendable {
               AnalyticsManager.shared.captureAttemptPendingOutcome(attemptId: attemptId)
             }
           }
-          // Check if session has segments - if not, delete it
-          let segmentCount = try await TranscriptionStorage.shared.getSegmentCount(sessionId: session.id!)
-          if segmentCount == 0 {
-            log("TranscriptionRetryService: Deleting empty crashed session \(session.id!)")
-            try await TranscriptionStorage.shared.deleteSession(id: session.id!)
-          } else {
-            // Mark as pending upload so it will be retried
-            log(
-              "TranscriptionRetryService: Marking crashed session \(session.id!) as pending upload (\(segmentCount) segments)"
-            )
-            try await TranscriptionStorage.shared.finishSession(id: session.id!, reason: .crashRecovery)
-          }
+          try await recoverUnfinishedRecordingSession(session, label: "crashed")
         }
       }
 
@@ -103,6 +92,52 @@ class TranscriptionRetryService: @unchecked Sendable {
 
     } catch {
       logError("TranscriptionRetryService: Recovery failed", error: error)
+    }
+  }
+
+  /// Delete an empty `recording` row, or queue one with segments for upload
+  /// with its end taken from the captured evidence (`.crashRecovery`).
+  private func recoverUnfinishedRecordingSession(_ session: TranscriptionSessionRecord, label: String) async throws {
+    guard let sessionId = session.id else { return }
+    let segmentCount = try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)
+    if segmentCount == 0 {
+      log("TranscriptionRetryService: Deleting empty \(label) session \(sessionId)")
+      try await TranscriptionStorage.shared.deleteSession(id: sessionId)
+    } else {
+      // Mark as pending upload so it will be retried
+      log(
+        "TranscriptionRetryService: Marking \(label) session \(sessionId) as pending upload (\(segmentCount) segments)"
+      )
+      try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .crashRecovery)
+    }
+  }
+
+  /// A row stays `recording` after its recording ended when the stop's
+  /// `finishSession` failed (or a stale session creation outlived its
+  /// recording). Launch recovery only sees earlier processes' rows, so without
+  /// this sweep the conversation never uploads until relaunch. The live session
+  /// is excluded by id, and anything active within `abandonedRecordingInactivityWindow`
+  /// is left alone so a stop or rotation still finishing its row is never raced.
+  static let abandonedRecordingInactivityWindow: TimeInterval = 10 * 60
+
+  func recoverAbandonedRecordingSessions(
+    activeSessionId: Int64?,
+    createdOnOrAfter: Date,
+    now: Date = Date()
+  ) async throws {
+    let abandoned = try await TranscriptionStorage.shared.getAbandonedRecordingSessions(
+      excluding: activeSessionId,
+      createdOnOrAfter: createdOnOrAfter,
+      inactiveSince: now.addingTimeInterval(-Self.abandonedRecordingInactivityWindow)
+    )
+    guard !abandoned.isEmpty else { return }
+    log("TranscriptionRetryService: Found \(abandoned.count) abandoned recording sessions")
+    for session in abandoned {
+      do {
+        try await recoverUnfinishedRecordingSession(session, label: "abandoned")
+      } catch {
+        logError("TranscriptionRetryService: Failed to recover abandoned session \(session.id ?? -1)", error: error)
+      }
     }
   }
 
@@ -134,6 +169,10 @@ class TranscriptionRetryService: @unchecked Sendable {
         isPausedForDBErrors = false
         start()
       }
+      let (activeSessionId, launchedAt) = await MainActor.run {
+        (AppState.current?.currentSessionId, CaptureLaunchContext.launchedAt)
+      }
+      try await recoverAbandonedRecordingSessions(activeSessionId: activeSessionId, createdOnOrAfter: launchedAt)
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
 
     } catch {

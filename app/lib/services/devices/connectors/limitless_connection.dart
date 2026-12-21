@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
+import 'package:omi/services/devices/connectors/limitless_fragment_assembler.dart';
 import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
@@ -41,7 +42,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   Completer<void>? _clockDriftCompleter;
 
   // Fragment reassembly: index -> {seq -> payload}
-  final Map<int, Map<int, List<int>>> _fragmentBuffer = {};
+  final LimitlessFragmentAssembler _fragmentBuffer = LimitlessFragmentAssembler();
 
   // Completed flash pages
   final List<Map<String, dynamic>> _completedFlashPages = [];
@@ -462,20 +463,8 @@ class LimitlessDeviceConnection extends DeviceConnection {
     }
 
     // Both batch and real-time mode need fragment reassembly
-    _fragmentBuffer.putIfAbsent(index, () => {});
-    _fragmentBuffer[index]![seq] = payload;
-
-    if (_fragmentBuffer[index]!.length == numFrags) {
-      final completePayload = <int>[];
-      for (int i = 0; i < numFrags; i++) {
-        final fragment = _fragmentBuffer[index]![i];
-        if (fragment != null) {
-          completePayload.addAll(fragment);
-        }
-      }
-
-      _fragmentBuffer.remove(index);
-
+    final completePayload = _fragmentBuffer.add(index: index, seq: seq, numFrags: numFrags, payload: payload);
+    if (completePayload != null) {
       // Reassembled payload: Type-8 clock lives inside wrapper field 4.
       _tryCaptureClockDrift(completePayload);
 

@@ -1,0 +1,34 @@
+{
+  "displayName": "FinOps: daily unit-cost job execution failed",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "`finops-unit-cost-job` (scheduler `finops-unit-cost-daily`, 15:30Z) finished an execution failed after its configured retry. Cloud Logging for the execution carries `FINOPS FAILED` and the failing pull or load (backend/scripts/finops/README.md). Since 2026-12-20 the day's Stripe plan book is written first, so Omi TV MRR keeps the day; unit cost and spend for the frontier stay missing until the next run's gap-fill. Before then, failed runs on 2026-12-05, 12-16 and 12-17 alerted no one. Bind the environment's notification channels before applying (the messaging cleanup alert uses the team channel). This declaration does not create resources."
+  },
+  "conditions": [
+    {
+      "displayName": "Execution failed after retries",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"finops-unit-cost-job\" AND metric.type=\"run.googleapis.com/job/completed_execution_count\" AND metric.labels.result!=\"succeeded\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  }
+}

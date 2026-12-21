@@ -12181,6 +12181,10 @@
     "playManageSubscription": "ניהול המינוי",
     "playBilledByGoogle": "החיוב דרך Google Play",
     "playPurchasePending": "התשלום ממתין. Omi Pro יתחיל ברגע ש-Google Play יאשר אותו.",
+    "playRestoreOtherSignIn": "מינוי Omi Pro שלך משויך לחשבון אחר. יש להיכנס לחשבון ששימש לרכישה או לפנות לתמיכה.",
+    "playRestoreUnavailable": "לא ניתן לאמת את הרכישה. יש לנסות שוב או לפנות לתמיכה.",
+    "playRestoreSwitch": "החלפת חשבון",
+    "playRestoreSupport": "פנייה לתמיכה",
     "playPurchaseOtherAccount": "הרכישה הזו ב-Google Play שייכת לחשבון Omi אחר.",
     "playPurchaseNotConfirmed": "עדיין לא הצלחנו לאשר את הרכישה. ננסה שוב אוטומטית.",
     "playRenewalTerms": "מתחדש אוטומטית במחיר המוצג עד שתבטלו. ניתן לנהל או לבטל בכל עת ב-Google Play.",
@@ -12713,5 +12717,7 @@
     "shopifyClaimRevoked": "ההצעה הזו אינה זמינה עוד.",
     "shopifyClaimInvalid": "הקישור הזה לא תקין. בדוק את הקישור המקורי במייל ההזמנה שלך.",
     "shopifyClaimFailed": "לא הצלחנו לממש את Omi Pro. אנא נסה שוב.",
-    "shopifyClaimSuccess": "Omi Pro פעיל עד {date}."
+    "shopifyClaimSuccess": "Omi Pro פעיל עד {date}.",
+    "playRestoreOtherSignInTitle": "מצאנו את ה־Omi Pro שלך",
+    "playRestoreUnavailableTitle": "השחזור לא הושלם"
 }

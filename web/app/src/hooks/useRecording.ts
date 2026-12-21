@@ -146,7 +146,15 @@ export function useRecording() {
           onError: (err) => {
             if (!isCurrent()) return;
             console.error('Transcription socket error:', err);
-            // Don't set error state for socket issues - just log them
+            // Socket errors mean audio is no longer reaching transcription: stop and say so
+            // instead of showing "recording" while the transcript silently drops.
+            setError(err);
+            attemptRef.current = null;
+            release(attempt);
+            setMicLevel(0);
+            setSystemLevel(0);
+            setState('idle');
+            setBatchSession(false);
           },
           onConnected: () => {
             // Socket connected

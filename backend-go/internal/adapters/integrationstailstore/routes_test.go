@@ -226,7 +226,7 @@ func TestValidation(t *testing.T) {
 }
 func (f fixture) nonce(t *testing.T) string {
 	t.Helper()
-	raw := f.send(t, "GET", "x/oauth-url?success_redirect_url=omi://return", "", 200, "S256")
+	raw := f.send(t, "GET", "x/oauth-url?success_redirect_url=omi://x/callback", "", 200, "S256")
 	var response struct {
 		URL string `json:"auth_url"`
 	}
@@ -247,7 +247,7 @@ func TestX(t *testing.T) {
 	f := open(t, true)
 	f.send(t, "GET", "x/oauth-url?success_redirect_url=javascript:bad", "", 200, "invalid_redirect_url")
 	cb := "x/oauth/callback?code=abc&state=" + f.nonce(t)
-	f.send(t, "GET", cb, "", 200, "omi://return?status=success")
+	f.send(t, "GET", cb, "", 200, "omi://x/callback?status=success")
 	f.send(t, "GET", cb, "", 200, "invalid_state")
 	if f.p.exchange.Load() != 1 || f.p.initial.Load() != 1 || !f.bench.Exists(t, "x_connector_users/"+uid) {
 		t.Fatal("expected one exchange and admission")

@@ -14,6 +14,7 @@ import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/persistent_isolate.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 
@@ -89,12 +90,16 @@ enum WalSqliteOp {
   read,
   retainedCopies,
   retentionFence,
+  cleanupPlan,
+  cleanupBatch,
+  cleanupLengths,
   commit,
   replaceAll,
   ownerStamp,
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
+  batchJournals,
   coldSummary,
   coldReferences,
   fileKnown;
@@ -144,6 +149,12 @@ Object? walSqliteWorkerHandle(Object? message) {
                 if (!store.authoritative) throw WalSqliteNotAuthoritative();
                 return (generation: store.generation, rows: store.retainedCopies(m[2] as int));
               }));
+    case WalSqliteOp.cleanupPlan:
+      return planWalCleanup(path, _strings(m[2]), _strings(m[3]), _strings(m[4]), m[5] as bool);
+    case WalSqliteOp.cleanupBatch:
+      return runWalCleanup(path, m[2] as int, m[3] as List<List<Object?>>, m[4] as Map<String, int>, m[5] as bool);
+    case WalSqliteOp.cleanupLengths:
+      return walCleanupLengths(m[2] as List<String?>, m[3] as bool);
     case WalSqliteOp.retentionFence:
       return withWalSqliteStore(path, (store) => store.authoritative && store.generation == m[2] as int);
     case WalSqliteOp.commit:
@@ -159,6 +170,8 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.ownerStamp:
       return withWalSqliteStore(
           path, (store) => store.stampOwnerlessCold(m[2] as int?, m[3] as String, exclude: _strings(m[4]).toSet()));
+    case WalSqliteOp.batchJournals:
+      return walBatchJournals(m[2] as String);
     case WalSqliteOp.coldRows:
       return _coldRows(path, m);
     case WalSqliteOp.coldSummary:

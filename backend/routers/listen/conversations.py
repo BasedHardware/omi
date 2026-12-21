@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -77,6 +78,9 @@ from routers.listen import lifecycle_epoch
 from utils.observability.listen_epoch import record_reread as record_epoch_reread
 
 logger = logging.getLogger(__name__)
+
+# A server rollover can overlap teardown for another capture on the same session.
+_background_rollover = ContextVar('listen_background_rollover', default=False)
 
 # Orphan threshold for stale in_progress recovery (#9809). Any live session
 # refreshes finished_at continuously and its lifecycle loop processes an idle
@@ -595,7 +599,10 @@ class LiveConversationController:
             if not self.host.request_conversation_processing:
                 return False
             await self.host.request_conversation_processing(
-                conversation_id, finalization['job_id'], finalization['dispatch_generation']
+                conversation_id,
+                finalization['job_id'],
+                finalization['dispatch_generation'],
+                **({'background_rollover': True} if _background_rollover.get() and not byok_keys else {}),
             )
             self.on_conversation_processing_started(conversation_id)
             return True
@@ -1276,6 +1283,7 @@ class LiveConversationController:
         goes to ``_close_oversized`` instead of being retried by every reconnect.
         """
         outcome = 'not_admitted'
+        token = _background_rollover.set(stage in {'lifecycle_rollover', 'timed_out'})
         try:
             if await finalize(conversation_id):
                 outcome = 'accepted'
@@ -1300,6 +1308,7 @@ class LiveConversationController:
                 failure.document,
             )
         finally:
+            _background_rollover.reset(token)
             if stage == 'stale_in_progress':
                 record_stale_recovery_outcome(outcome)
                 logger.info('Listen stale recovery outcome=%s conversation=%s', outcome, conversation_id)
@@ -1538,9 +1547,9 @@ class LiveConversationController:
             if sealed:
                 self._unsealed_rotations.pop(conversation_id, None)
                 self._batch_producer_tokens.pop(conversation_id, None)
-                if pending.timeout_rollover:
-                    continue
-                record_rotation('rotated')
+                # Quiet server-batch rollovers seal here even with v3 duration rotation disabled.
+                if not pending.timeout_rollover:
+                    record_rotation('rotated')
                 if (cohort := getattr(getattr(self.host, 'receiver', None), 'edge_vad_cohort', None)) is not None:
                     VAD_ROTATIONS.labels(cohort).inc()
                 continue

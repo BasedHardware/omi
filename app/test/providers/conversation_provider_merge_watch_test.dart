@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/conversation_merge_watch.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 ServerConversation row(String id, {ConversationStatus status = ConversationStatus.completed}) => ServerConversation(
       id: id,
@@ -238,6 +239,26 @@ void main() {
     });
   });
 
+  for (final status in [ConversationStatus.completed, ConversationStatus.merging]) {
+    test('a deadline reports whether the sources were still there and $status', () {
+      fakeAsync((clock) {
+        final watch = ConversationMergeWatch(
+            sourceIds: ['a', 'b'],
+            targetId: null,
+            fetch: (id) async => ApiSuccess(row(id, status: status)),
+            isCurrent: () => true,
+            onCompleted: (_) async => fail('no target'),
+            onRefresh: (_) async {},
+            interval: const Duration(seconds: 1),
+            limit: const Duration(seconds: 3),
+            recoveryLimit: const Duration(seconds: 3));
+        clock.elapse(const Duration(seconds: 10));
+        expect(watch.sourcesPresentNotMerging, status != ConversationStatus.merging);
+        watch.cancel();
+      });
+    });
+  }
+
   test('older admission response without target ID remains decodable', () {
     final response = MergeConversationsResponse.fromJson({
       'status': 'merging',
@@ -323,6 +344,70 @@ void main() {
       provider.watchMerge(['a', 'b']);
       await settled.future.timeout(const Duration(seconds: 5));
       expect((await SharedPreferencesUtil().loadCachedConversations()).map((c) => c.id), ['unrelated-undo']);
+    });
+
+    String journal() => SharedPreferencesUtil().getString('pendingConversationMerges:merge-owner');
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 500 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(done(), isTrue);
+    }
+
+    test('a merge the server rejected starts no watch and leaves no journal', () async {
+      PlatformManager.initializeForLocalHarness();
+      final provider = ConversationProvider(isSignedIn: () => true)
+        ..mergeAdmissionOverride = (_) async => (response: null, rejected: true);
+      addTearDown(provider.dispose);
+      provider.mergingConversationIds.addAll(['a', 'b']);
+      expect(await provider.initiateConversationMerge(conversationIds: ['a', 'b']), isNull);
+      expect(provider.mergingConversationIds, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(journal(), isEmpty);
+    });
+
+    test('a merge whose answer was lost is still watched', () async {
+      PlatformManager.initializeForLocalHarness();
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (id) async => ApiSuccess(row(id, status: ConversationStatus.merging)),
+      )..mergeAdmissionOverride = (_) async => (response: null, rejected: false);
+      addTearDown(provider.dispose);
+      await provider.initiateConversationMerge(conversationIds: ['a', 'b']);
+      await until(() => journal().contains('"a"'));
+    });
+
+    test('an expired watch without a target whose sources never merged drops its journal row', () async {
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (id) async => ApiSuccess(row(id)),
+        conversationListFetcher: () async => (items: [row('a'), row('b')], ok: true),
+      )
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..mergeProbeLimit = const Duration(milliseconds: 200);
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b']);
+      await until(() => journal().contains('"a"'));
+      await until(() => !journal().contains('"a"'));
+      expect(provider.mergingConversationIds, isEmpty);
+
+      final reopened = ConversationProvider(
+        isSignedIn: () => true,
+        conversationListFetcher: () async => (items: [row('a'), row('b')], ok: true),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.fetchConversations();
+      expect(reopened.mergingConversationIds, isEmpty, reason: 'a refresh does not bring back "merging"');
+    });
+
+    test('signing out forgets the pending merge journal', () async {
+      final provider = ConversationProvider(isSignedIn: () => true);
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => journal().contains('"a"'));
+      provider.clearUserData();
+      await until(() => journal().isEmpty);
     });
 
     test('another backend does not restore this backend journal', () async {
