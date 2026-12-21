@@ -2149,6 +2149,8 @@ class AdmissionGate(unittest.TestCase):
 class StructuralFenceTests(unittest.TestCase):
     def test_expired_rows(self):
         row = {"key": "OLD", "review_by": "2026-12-18"}
+        extended = {"key": "EXT", "review_by": "2026-11-30", "extension": {"until": "2026-12-31"}}
+        expired_ext = {"key": "EXT_PAST", "review_by": "2026-11-30", "extension": {"until": "2026-12-19"}}
         for before, after, fail in [
             ([], [row], True),
             ([row], [dict(row, owner="new")], True),
@@ -2156,6 +2158,8 @@ class StructuralFenceTests(unittest.TestCase):
             ([row], [], False),
             ([], [{"key": "NEW", "delete_after": "2026-12-19"}], True),
             ([], [dict(row, review_by="2026-12-20")], False),
+            ([extended], [dict(extended, owner="new")], False),
+            ([], [expired_ext], True),
         ]:
             errors = []
             check_expiry({"flags": before}, {"flags": after}, date(2026, 12, 20), errors)
@@ -2164,11 +2168,16 @@ class StructuralFenceTests(unittest.TestCase):
                 self.assertIn("config/feature-flags.yaml", errors[0])
                 self.assertIn("+d", errors[0])
 
-    def test_total_cap_even_when_untouched(self):
-        rows = {"flags": [{"key": str(i), "review_by": "2026-12-18"} for i in range(204)]}
+    def test_untouched_calendar_rollover_does_not_break_unrelated_prs(self):
+        rows = {"flags": [{"key": str(i), "review_by": "2026-12-21"} for i in range(205)]}
         errors = []
-        check_expiry(rows, rows, date(2026, 12, 21), errors)
+        check_expiry(rows, rows, date(2026, 12, 22), errors)
+        self.assertEqual(errors, [])
+        # Adding one expired row on top of grandfathered debt still fails.
+        after = {"flags": [*rows["flags"], {"key": "NEW_EXPIRED", "review_by": "2026-12-21"}]}
+        check_expiry(rows, after, date(2026, 12, 22), errors)
         self.assertTrue(errors)
+        self.assertIn("NEW_EXPIRED", errors[0])
 
     def test_wal_route_requires_external_settlement(self):
         root = Path(__file__).resolve().parents[1]

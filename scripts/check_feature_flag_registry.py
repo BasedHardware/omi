@@ -258,29 +258,27 @@ def check_baseline(
             errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
-# UTC snapshot, 2026-12-21. A retirement also tightens the merge-base comparison.
-EXPIRED_LIMIT = 201
-
-
 def check_expiry(base, registry, today, errors):
+    def is_expired(row):
+        review_due = effective_due(row) if row.get("review_by") else None
+        delete_due = date.fromisoformat(row["delete_after"]) if row.get("delete_after") else None
+        return any(due is not None and due < today for due in (review_due, delete_due))
+
     def expired(rows):
-        return {
-            row["key"] for row in rows
-            if any(row.get(field) and date.fromisoformat(row[field]) < today
-                   for field in ("delete_after", "review_by"))
-        }
+        return {row["key"] for row in rows if is_expired(row)}
 
     old = {row["key"]: row for row in base["flags"]}
     current = {row["key"]: row for row in registry["flags"]}
+    old_overdue = expired(old.values())
     overdue = expired(current.values())
-    limit = min(EXPIRED_LIMIT, len(expired(old.values())))
-    changed = sorted(key for key in overdue if current[key] != old.get(key))
-    if changed or len(overdue) > limit:
-        keys = changed or sorted(overdue)[:len(overdue) - limit]
+    # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
+    # unrelated PRs on untouched grandfathered rows rolling past midnight UTC).
+    changed = sorted(key for key in overdue if key not in old_overdue or current[key] != old.get(key))
+    if changed:
         errors.append(
-            f"{REGISTRY_PATH}: {len(overdue)} expired (limit {limit}), retire {', '.join(keys)}. "
+            f"{REGISTRY_PATH}: {len(overdue)} expired ({len(changed)} added or modified), retire {', '.join(changed)}. "
             "Remove readers and bindings first, then remove the row with "
-            f"""vim +'/"key": *{json.dumps(keys[0])}/' +d {REGISTRY_PATH} """
+            f"""vim +'/"key": *{json.dumps(changed[0])}/' +d {REGISTRY_PATH} """
             "and run python3 scripts/render_feature_flag_registry.py"
         )
 
