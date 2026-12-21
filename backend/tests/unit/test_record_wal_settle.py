@@ -317,6 +317,43 @@ async def test_expired_lost_ack_replays_only_the_exact_receipt_with_settlement_o
     covered.check.assert_not_awaited()
 
 
+async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):
+    from database import recording_sessions
+
+    bind = recording_sessions.create_or_get_recording_session
+    bind(UID, 'original', ROW_PATH[-1], firestore_client=world.client)
+    original = await world.upload(recording_session_id='original')
+    assert original.status_code == 202
+    attempts = world.bucket.attempts
+    revision = world.client.rows[ROW_PATH]['record_upload_revision']
+    reserved = capacity.sample(world.client)
+    bind(UID, 'resumed', ROW_PATH[-1], firestore_client=world.client)
+    bind(UID, 'elsewhere', 'another-record', firestore_client=world.client)
+    assert world.client.rows[ROW_PATH]['external_data']['recording_session_id'] == 'resumed'
+
+    async def retry(session):
+        return await world.upload(recording_session_id=session, audio_end_seconds=1700000060)
+
+    replay = await retry('original')
+    assert (replay.status_code, replay.body) == (202, original.body)
+    assert (await retry('elsewhere')).status_code == 409
+    # Even a stale marker claiming that session cannot override its binding.
+    world.client.rows[ROW_PATH]['external_data']['recording_session_id'] = 'elsewhere'
+    assert (await retry('elsewhere')).status_code == 409
+
+    def unavailable(*args, **kwargs):
+        raise OSError('temporary session lookup failure')
+
+    monkeypatch.setattr(recording_sessions, 'get_recording_session', unavailable)
+    failed = await retry('original')
+    assert failed.status_code == 503 and failed.headers['retry-after'].endswith(' GMT')
+    assert failed.wait_reason == 'receipt_status_read_failed'
+    assert world.bucket.attempts == attempts
+    assert world.client.rows[ROW_PATH]['record_upload_revision'] == revision
+    assert capacity.sample(world.client) == reserved
+    assert len(world.rows('wal_handoffs')) == 1
+
+
 @pytest.mark.parametrize('change', ['owner', 'device', 'privacy', 'lookup_failure'])
 async def test_expired_replay_requires_current_authority_and_readable_receipt(world, monkeypatch, change):
     assert (await world.upload()).status_code == 202

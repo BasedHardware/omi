@@ -894,12 +894,25 @@ async def _registered_record_response(
         if coverage_recovery:
             response.headers[RECOVERY_HEADER] = 'retain'
         return response
-    if (
-        expired
-        and recording_session_id
-        and (row.get('external_data') or {}).get('recording_session_id') != recording_session_id
-    ):
-        return _custody_conflict()
+    if expired and recording_session_id:
+        # A resume replaces the conversation's latest marker, but each
+        # earlier session keeps its own immutable, user-scoped binding.
+        from database import recording_sessions
+
+        try:
+            binding = await run_blocking(
+                db_executor,
+                recording_sessions.get_recording_session,
+                uid,
+                recording_session_id,
+                firestore_client=store.client,
+            )
+        except (KeyError, ValueError):
+            return _custody_conflict()
+        except Exception:
+            return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
+        if not binding or binding['conversation_id'] != conversation_id:
+            return _custody_conflict()
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict()
     position_proof = positioned and record_wal_duplicate.positions_enabled()
@@ -1239,9 +1252,9 @@ async def _answer_registered_upload(
             shadow_handle = None
         if not covered:
             if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
-                # Not a verdict on these bytes. No memo and no coverage ticket, so the
-                # phone's retry uploads and reaches the diff again.
-                coverage_key = None
+                # A PCM miss cannot resolve an interrupted packet proof. Keep
+                # retries possible after expiry, without a memo or coverage ticket.
+                return _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='coverage', memo='off')
             if coverage_key is not None:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
             return _coverage_pending(

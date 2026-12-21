@@ -3,6 +3,7 @@
 import io
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import wave
 
 import pytest
@@ -154,6 +155,24 @@ async def test_expired_record_only_returns_202_for_a_proven_durable_alias(world,
     response = await world.upload(world.good, audio_end_seconds=1700000000)
     assert response.status_code == 202
     assert json.loads(response.body)['job_id'].startswith('bp_')
+
+
+@pytest.mark.parametrize('state', sorted(live_upload.record_wal_packet_diff.RETRYABLE))
+async def test_expired_transient_packet_proof_can_retry_identical_audio(world, monkeypatch, state):
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
+    proof = AsyncMock(side_effect=[state, 'matched'])
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', proof)
+    audio = world.bad.read_bytes()
+    alias = ('content', 'synthetic-owner/' + compute_sync_content_id('synthetic-owner', [world.bad]))
+
+    response = await world.upload(audio_end_seconds=1700000000)
+    assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
+    assert response.wait_reason == 'coverage_check_failed'
+    assert response.retry_coverage is None and world.redis.writes == 0
+    assert alias not in world.store.rows and world.bad.read_bytes() == audio
+    assert (await world.upload(audio_end_seconds=1700000000)).status_code == 200
+    assert proof.await_count == 2 and world.counts['decode'] == 1
+    assert world.store.rows[alias]['record_content_id']
 
 
 async def test_different_wal_same_filename_and_conversation_can_prove_coverage(world):
