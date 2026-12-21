@@ -21,6 +21,8 @@ from check_feature_flag_registry import (
     RULINGS_PATH,
     check,
     check_fast,
+    check_expiry,
+    check_record_route,
     check_go_batch_cap,
     normalize_owner,
     owner_backlog,
@@ -2138,6 +2140,48 @@ class AdmissionGate(unittest.TestCase):
                 )
             ),
         )
+
+
+class StructuralFenceTests(unittest.TestCase):
+    def test_expired_rows(self):
+        row = {"key": "OLD", "review_by": "2026-12-18"}
+        for before, after, fail in [
+            ([], [row], True),
+            ([row], [dict(row, owner="new")], True),
+            ([row], [row], False),
+            ([row], [], False),
+            ([], [{"key": "NEW", "delete_after": "2026-12-19"}], True),
+            ([], [dict(row, review_by="2026-12-20")], False),
+        ]:
+            errors = []
+            check_expiry({"flags": before}, {"flags": after}, date(2026, 12, 20), errors)
+            self.assertEqual(bool(errors), fail, after)
+            if fail:
+                self.assertIn("config/feature-flags.yaml", errors[0])
+                self.assertIn("+d", errors[0])
+
+    def test_total_cap_even_when_untouched(self):
+        rows = {"flags": [{"key": str(i), "review_by": "2026-12-18"} for i in range(204)]}
+        errors = []
+        check_expiry(rows, rows, date(2026, 12, 21), errors)
+        self.assertTrue(errors)
+
+    def test_wal_route_requires_external_settlement(self):
+        root = Path(__file__).resolve().parents[1]
+        errors = []
+        check_record_route(root, errors)
+        self.assertEqual(errors, [])
+        # Before #29401 the route was on and the default-off settlement binding absent.
+        with mock.patch.object(Path, "read_text", return_value="""
+overlay:
+  cloud_run:
+    services:
+      backend-sync:
+        env:
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on'}
+"""):
+            check_record_route(root, errors)
+        self.assertIn("backend-sync must enable", errors[0])
 
 
 if __name__ == "__main__":

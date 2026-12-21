@@ -258,6 +258,50 @@ def check_baseline(
             errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
+# UTC snapshot, 2026-12-21. A retirement also tightens the merge-base comparison.
+EXPIRED_LIMIT = 201
+
+
+def check_expiry(base, registry, today, errors):
+    def expired(rows):
+        return {
+            row["key"] for row in rows
+            if any(row.get(field) and date.fromisoformat(row[field]) < today
+                   for field in ("delete_after", "review_by"))
+        }
+
+    old = {row["key"]: row for row in base["flags"]}
+    current = {row["key"]: row for row in registry["flags"]}
+    overdue = expired(current.values())
+    limit = min(EXPIRED_LIMIT, len(expired(old.values())))
+    changed = sorted(key for key in overdue if current[key] != old.get(key))
+    if changed or len(overdue) > limit:
+        keys = changed or sorted(overdue)[:len(overdue) - limit]
+        errors.append(
+            f"{REGISTRY_PATH}: {len(overdue)} expired (limit {limit}), retire {', '.join(keys)}. "
+            "Remove readers and bindings first, then remove the row with "
+            f"""vim +'/"key": *{json.dumps(keys[0])}/' +d {REGISTRY_PATH} """
+            "and run python3 scripts/render_feature_flag_registry.py"
+        )
+
+
+def check_record_route(root, errors):
+    import yaml
+
+    overlay = root / "backend/deploy/runtime_env/prod.overlay.yaml"
+    if not overlay.exists():
+        return
+    document = yaml.safe_load(overlay.read_text())
+    services = document.get("overlay", {}).get("cloud_run", {}).get("services", {})
+    for service, config in services.items():
+        env = config.get("env", {})
+        if env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value") == "on" and (
+            env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value") != "true"
+        ):
+            errors.append(f"{overlay}: {service} must enable GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED "
+                          "before routing Record WAL (#29267)")
+
+
 def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: list[str]) -> None:
     base_flags = {entry["key"]: entry for entry in base["flags"]}
     for entry in registry["flags"]:
@@ -482,6 +526,8 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
         return [*errors, f"cannot resolve base {base}: {error}"]
     base_content = base_file(root, base_sha, REGISTRY_PATH)
     base_registry = load_base_registry(base_content) if base_content is not None else None
+    if base_registry is not None:
+        check_expiry(base_registry, registry, current_date, errors)
     previous = load_base_admission(root, base_sha, admission, errors)
     known = known_keys(registry)
     if admission is not None:
@@ -517,6 +563,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
         return errors, []
+    check_record_route(root, errors)
     for owner, count in sorted(owner_backlog(registry, current_date).items()):
         print(f"FLAG_OWNER_BACKLOG owner={owner} unramped={count}")
     warnings: list[str] = []
@@ -584,6 +631,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             warnings.append(f"WARNING: registry diff rules and owner backlog gate skipped: {message}")
     else:
         previous_admission = load_base_admission(root, base_sha, admission, errors)
+        check_expiry(base, registry, current_date, errors)
         check_diff_rules(base, registry, errors)
         check_owner_backlog(base, registry, current_date, errors, warnings)
         old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
