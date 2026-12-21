@@ -20,7 +20,12 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = "backend/scripts/verify_pusher_promotion_evidence.py"
 PROOF_PATH = ".github/scripts/verify_backend_release_admission.py"
 MONITORING = Path("backend/charts/monitoring")
-UNRELATED_ALERTS = ("alerts/batch-record-dead-letter.json", "live-alert-gate.json", "mute-timings.json")
+UNRELATED_ALERTS = (
+    "alerts/batch-record-dead-letter.json",
+    "alerts/resilience.json",
+    "live-alert-gate.json",
+    "mute-timings.json",
+)
 
 
 def test_source_helper_and_workflows_select_admission_regressions():
@@ -138,6 +143,12 @@ def history(tmp_path_factory):
         elif kind == "chart":
             path = repository / "backend/charts/pusher/prod_omi_pusher_values.yaml"
             path.write_text("policy: changed\n")
+        elif kind == "alerts/resilience.json":
+            path = repository / alerts[kind]
+            rules = json.loads(path.read_text())
+            chat = next(rule for rule in rules if rule["uid"] == "omi-journey-chat-fail")
+            chat["annotations"]["summary"] = "Updated chat alert summary"
+            path.write_text(json.dumps(rules, indent=2, ensure_ascii=False) + "\n")
         else:
             path = repository / alerts[kind]
             path.write_bytes(path.read_bytes() + b"\n")

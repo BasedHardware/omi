@@ -107,7 +107,7 @@ CONTROL_PATHS = (
     "backend/charts/pusher",
     # Pusher mode reads only this export for the prepublish and postrollout
     # checks. The other exports, fleet gate and mute timings belong to fleet/import mode.
-    "backend/charts/monitoring/alerts/resilience.json",
+    "backend/charts/monitoring/alerts/pusher-finalization.json",
     "backend/charts/backend-listen/dev_omi_backend_listen_values.yaml",
     "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
     "backend/charts/monitoring/kube-prometheus-stack/dev_omi_monitoring_values.yaml",
