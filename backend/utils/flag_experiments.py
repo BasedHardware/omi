@@ -281,8 +281,9 @@ class Facts:
         if not isinstance(subscription, dict) or subscription.get('plan') not in PAID_PLAN_IDS:
             return 'free'
         trial_end = subscription.get('trial_end')
-        in_trial = isinstance(trial_end, (int, float)) and not isinstance(trial_end, bool)
-        return 'trial' if in_trial and trial_end > self._now.timestamp() else 'paying'
+        if isinstance(trial_end, bool) or not isinstance(trial_end, (int, float)):
+            return 'paying'
+        return 'trial' if trial_end > self._now.timestamp() else 'paying'
 
     @cached_property
     def _paired_at(self) -> Optional[datetime]:
@@ -445,8 +446,8 @@ def assignments(
                 drawn = assigned_variant(rule.key, uid, arms=config.arms)
                 record = claim(uid, rule.key, drawn, platform=platform, build=_build_number(build), now=now)
                 arm = _stored_arm(record, config)
-                if arm is None:
-                    continue
+            if arm is None or not isinstance(record, dict):
+                continue
             if record.get('exposed_at') is None:
                 # One refusal ends this request's sends: PostHog is not asked again for each key.
                 if exposure_refused or not expose(uid, rule.key, record):
