@@ -2,27 +2,21 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
-import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// The onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
-/// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`,
-/// `product/experiments/onboarding-paywall-hard-position.md`).
+/// The two onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
+/// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`).
 /// The server enrolls, splits and stores each arm; the app only shows it and records the exposure. An
 /// empty answer means the shipped terms. A failed read leaves monthly Stripe terms unknown.
 @immutable
 class OnboardingPaywallArms {
-  const OnboardingPaywallArms({this.trialTerms, this.placement, this.hardPosition});
+  const OnboardingPaywallArms({this.trialTerms, this.placement});
 
   /// Test 1: [TrialTerms.control] or [TrialTerms.yearlyOnly]; null outside the test.
   final String? trialTerms;
 
   /// Test 3: `signup`, `after_connect` or `both`; null outside the test.
   final String? placement;
-
-  /// Hard or soft, start or end: where the onboarding paywall goes and whether it can be closed;
-  /// null outside the test. The server sends no [placement] with it.
-  final OnboardingPaywallPlan? hardPosition;
 
   bool get yearlyOnly => trialTerms == TrialTerms.yearlyOnly;
 
@@ -32,11 +26,6 @@ class OnboardingPaywallArms {
     return OnboardingPaywallArms(
       trialTerms: TrialTerms.arms.contains(terms) ? terms : null,
       placement: placement != null && placement.isNotEmpty ? placement : null,
-      hardPosition: OnboardingPaywallPlan.fromWire(
-        arm: response.hardPosition,
-        position: response.paywallPosition,
-        dismissible: response.paywallDismissible,
-      ),
     );
   }
 }

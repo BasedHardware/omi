@@ -198,12 +198,10 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
-/// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
-/// it; the server assigns the hard/soft, start/end test only to builds that say so.
 Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
       headers: {},
       method: 'POST',
       body: '',

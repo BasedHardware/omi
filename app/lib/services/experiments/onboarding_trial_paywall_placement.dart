@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
-import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -39,36 +38,24 @@ abstract final class OnboardingTrialPaywallPlacement {
 
   static Object? _window;
 
-  static Future<OnboardingPaywallArms?> _readServer() => OnboardingPaywallTests.read(assign: true);
+  static Future<String?> _readServer() async => (await OnboardingPaywallTests.read(assign: true))?.placement;
 
   /// Asks the server, off the critical path, which arm [uid] is in, and hands it to [assign] when it
-  /// has one. The same read answers the hard/soft, start/end test
-  /// (`OnboardingPaywallHardPosition`): a run it enrolls goes to [assignPlan] instead, and the server
-  /// sends no placement arm with it. Returns the window to [close]; an answer that arrives after it
-  /// closed, or after a newer lookup replaced it, assigns nothing. [readArm] and [readArms] are
-  /// injectable for tests.
+  /// has one. Returns the window to [close]; an answer that arrives after it closed, or after a newer
+  /// lookup replaced it, assigns nothing. [readArm] is injectable for tests.
   static Object? lookUp(
     String uid, {
     required Future<void> Function(String uid, String arm) assign,
-    Future<void> Function(String uid, OnboardingPaywallPlan plan)? assignPlan,
     Future<String?> Function()? readArm,
-    Future<OnboardingPaywallArms?> Function()? readArms,
   }) {
     if (uid.isEmpty) return null;
     final window = _window = Object();
-    final planOverride = OnboardingPaywallHardPosition.debugOverride;
-    if (planOverride != null && assignPlan != null) {
-      unawaited(assignPlan(uid, planOverride));
-      return window;
-    }
     final override = debugOverride;
     if (override != null) {
       unawaited(assign(uid, override));
       return window;
     }
-    final read =
-        readArms ?? (readArm == null ? _readServer : () async => OnboardingPaywallArms(placement: await readArm()));
-    unawaited(_enroll(uid, window, read, assign, assignPlan));
+    unawaited(_enroll(uid, window, readArm ?? _readServer, assign));
     return window;
   }
 
@@ -82,42 +69,30 @@ abstract final class OnboardingTrialPaywallPlacement {
   static Future<void> _enroll(
     String uid,
     Object window,
-    Future<OnboardingPaywallArms?> Function() readArms,
+    Future<String?> Function() readArm,
     Future<void> Function(String uid, String arm) assign,
-    Future<void> Function(String uid, OnboardingPaywallPlan plan)? assignPlan,
   ) async {
-    OnboardingPaywallArms? answer;
+    String? arm;
     try {
-      answer = await readArms();
+      arm = await readArm();
     } catch (_) {
       return;
     }
-    if (answer == null || !identical(_window, window)) return;
-    final plan = answer.hardPosition;
-    if (plan != null && assignPlan != null) return assignPlan(uid, plan);
-    final arm = answer.placement;
-    if (arm == null || !arms.contains(arm)) return;
+    if (arm == null || !arms.contains(arm) || !identical(_window, window)) return;
     await assign(uid, arm);
   }
 
   /// Whether the server still has [uid] in [arm] (the rule is active and the stored arm is the same),
-  /// asked before an offer that was deferred past Connect: true or false as the server answered, null
-  /// when it could not be read.
-  static Future<bool?> readStillIn(String arm, {Future<String?> Function()? readArm}) async {
+  /// asked before an offer that was deferred past Connect. Switching the rule off stops those offers on
+  /// the next one. False when it cannot be read: a deferred offer is never shown on a guess.
+  static Future<bool> stillIn(String arm, {Future<String?> Function()? readArm}) async {
     if (debugOverride != null) return debugOverride == arm;
     try {
-      if (readArm != null) return await readArm() == arm;
-      final answer = await OnboardingPaywallTests.read(assign: false);
-      return answer == null ? null : answer.placement == arm;
+      return await (readArm ?? () async => (await OnboardingPaywallTests.read(assign: false))?.placement)() == arm;
     } catch (_) {
-      return null;
+      return false;
     }
   }
-
-  /// [readStillIn] for an offer the reader already had once (the `both` arm's second paywall):
-  /// switching the rule off stops it on the next one, and it is never shown on a guess.
-  static Future<bool> stillIn(String arm, {Future<String?> Function()? readArm}) async =>
-      await readStillIn(arm, readArm: readArm) == true;
 
   static final Set<String> _exposed = {};
   static ValueListenable<String?>? _exposureIdentity;
