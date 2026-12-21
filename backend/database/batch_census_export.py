@@ -30,7 +30,6 @@ from typing import Any
 
 from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1.query_profile import ExplainOptions
 
 from config.batch_census import (
     AGE_THRESHOLDS_DAYS,
@@ -344,7 +343,8 @@ def _run_count_request(
     elif read_time is not None:
         request['read_time'] = read_time
     if analyze:
-        request['explain_options'] = ExplainOptions(analyze=True)._to_dict()
+        # The SDK's ExplainOptions(analyze=True) serializes to exactly this request field.
+        request['explain_options'] = {'analyze': True}
 
     count: int | None = None
     stream_read_time = None
