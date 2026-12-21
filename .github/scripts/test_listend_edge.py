@@ -162,6 +162,20 @@ class Guards(unittest.TestCase):
                 edge.change("listend-image", NEXT, 7)
             upgrade.assert_not_called()
 
+    def test_indirect_direct_setting_refused_on_deployment_old_and_new_pods(self):
+        pod = dict(metadata=dict(uid="old"), spec=dict(containers=[dict(name="listend", image=IMAGE)]))
+        expected = {"Deployment": {"spec": {"template": deepcopy(pod)}}}
+        edge.container(pod, "listend")["envFrom"] = [{"configMapRef": {"name": "unknown"}}]
+        with patch.object(edge, "get", return_value={"spec": {"template": pod}}), self.assertRaisesRegex(
+                ValueError, "direct admission disabled"):
+            edge.check_live(expected)
+        with patch.object(edge, "get", return_value={"items": [pod]}), self.assertRaisesRegex(
+                ValueError, "direct admission disabled"):
+            edge.pod_uids({"app": "listend"})
+        with patch.object(edge, "pod_uids", return_value={"new"}), patch.object(edge, "ready_pods", return_value=[pod]), \
+                self.assertRaisesRegex(ValueError, "direct admission disabled"):
+            edge.drained({"app": "listend"}, {"old"}, IMAGE)
+
     def test_only_opposite_live_revision(self):
         for version, status in ((8, "deployed"), (7, "pending-upgrade")):
             with patch.object(edge, "read", return_value=json.dumps(dict(version=version, info=dict(status=status)))), \

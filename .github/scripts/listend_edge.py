@@ -161,7 +161,10 @@ def promotion(values, selector):
 
 
 def pod_uids(selector):
-    return {pod["metadata"]["uid"] for pod in get("pods", "-l", ",".join(f"{k}={v}" for k, v in selector.items()))["items"]}
+    pods = get("pods", "-l", ",".join(f"{k}={v}" for k, v in selector.items()))["items"]
+    for pod in pods:
+        require_proxy(container(pod, "listend"))
+    return {pod["metadata"]["uid"] for pod in pods}
 
 
 def drained(selector, old, image, timeout=240):
