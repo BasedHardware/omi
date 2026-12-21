@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import desktop_backend
-from app_roles import AppRole, mount_routers
+from app_roles import AppRole, mounts_for
 from database import vector_db
 from routers import desktop_screen_crisp
 from utils.other.endpoints import get_current_user_uid
@@ -226,10 +226,10 @@ def test_enabled_screen_sync_returns_only_device_routed_frame_metadata(monkeypat
         ],
     )
 
-    app = FastAPI()
-    mount_routers(app, AppRole.API)
-    app.dependency_overrides[desktop_screen_crisp._authorized_desktop_user] = lambda: "user-1"
-    response = TestClient(app).post(
+    # Check the production role without building every unrelated FastAPI route.
+    api_routes = {mount.key for mount in mounts_for(AppRole.API)}
+    assert {"desktop_screen_crisp.router", "frame_requests.router"} <= api_routes
+    response = make_client().post(
         "/v1/screen-activity/sync",
         json={
             "account_generation": 7,
