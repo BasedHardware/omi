@@ -2281,3 +2281,132 @@ test('the workflow publishes success for an exact revert and still asks on an ed
     }
   }
 });
+
+// The signed-in opener still needs a human for visible changes. A PR body
+// declaration, review and test step are independent evidence on the same head.
+function plumbingFixture(web = false) {
+  const f = fixture();
+  const {github,p} = f;
+  p.body = 'UI-Evidence: none -- retain storage offsets';
+  p.head = {...p.head,repo:{id:776121034}};
+  const render = web ? 'export default function List() { return <div>Day</div>; }'
+    : '  Widget build(BuildContext context) => Text("Day");';
+  const old = (web ? '  const' : '  final')+' result = await fetchPage(offset);';
+  const next = old.replace('offset)', 'offset, cursor)');
+  const file = {filename:web ? 'web/frontend/src/List.tsx' : 'app/lib/pages/list.dart',
+    status:'modified',patch:`@@ -1 +1 @@\n-${old}\n+${next}`};
+  const files = [file];
+  const source = {[p.base.sha]:old+'\n'+render,[p.head.sha]:next+'\n'+render};
+  const panel = {context:'Panel review',state:'success',creator:{login:'omi-panel-bot[bot]'},
+    description:'SHIP (review-20261221t060000-abcd)'};
+  const tests = {id:7,head_sha:p.head.sha,pull_requests:[{number:p.number}],run_attempt:2,
+    status:'completed',conclusion:'success'};
+  const step = {name:web ? 'Run Frontend Tests' : 'Run Flutter tests',conclusion:'success'};
+  const compared = github.rest.repos.compareCommitsWithBasehead;
+  github.rest.repos.compareCommitsWithBasehead = async args => {
+    const response = await compared(args);
+    if (args.basehead.endsWith(p.head.sha)) response.data.files = files;
+    return response;
+  };
+  github.rest.repos.getContent = async ({ref}) => ({data:{encoding:'base64',size:source[ref].length,
+    content:Buffer.from(source[ref]).toString('base64')}});
+  github.rest.repos.listCommitStatusesForRef = 'panel-statuses';
+  github.rest.actions = {listWorkflowRuns:async args => {
+    assert.equal(args.head_sha,p.head.sha);
+    assert.equal(args.workflow_id,web ? 'web-checks.yml' : 'mobile-pr-checks.yml');
+    return {data:{workflow_runs:[tests]}};
+  },listJobsForWorkflowRunAttempt:'jobs'};
+  const paginate = github.paginate;
+  github.paginate = Object.assign(async (method,args) => {
+    if (method === 'panel-statuses') {
+      assert.equal(args.ref,p.head.sha);
+      return [panel];
+    }
+    if (method === 'jobs') {
+      assert.equal(args.attempt_number,2);
+      assert.equal(args.run_id,7);
+      return [{conclusion:'success',steps:[step]}];
+    }
+    return paginate(method,args);
+  },{iterator:paginate.iterator});
+  return Object.assign(f,{files,source,panel,tests,step});
+}
+
+test('reviewed pagination passes on the PR and the queue with the real test step',async () => {
+  for (const web of [false,true]) {
+    const f = plumbingFixture(web);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'success');
+    assert.match(f.statuses.at(-1).description,/non-visual paging/);
+    await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f)});
+    assert.equal(f.statuses.at(-1).state,'success');
+    f.step.conclusion = 'failure';
+    await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f)});
+    assert.equal(f.statuses.at(-1).state,'failure');
+  }
+});
+test('waivers fail closed on incomplete, stale, rejected or visual work',async () => {
+  for (const change of [
+    f => f.p.body = 'quoted UI-Evidence: none',
+    f => f.p.body += '\nUI-Evidence: screenshot',
+    f => f.p.head.repo.id = 1,
+    f => f.comments[1].push({...approve,body:'/reject-ui '+f.p.head.sha}),
+    f => f.panel.state = 'failure',
+    f => f.panel.creator.login = 'other',
+    f => f.panel.description = 'SHIP (cap) (review-test)',
+    f => f.tests.head_sha = 'b'.repeat(40),
+    f => f.tests.pull_requests = [{number:2}],
+    f => f.step.conclusion = 'skipped',
+    f => f.files.push({filename:'app/lib/l10n/app_en.arb'}),
+    f => f.files.push({filename:'.github/workflows/mobile-app-checks.yml'}),
+    f => f.files[0].previous_filename = 'app/lib/pages/a.dart',
+    f => f.files[0].patch = undefined,
+    f => f.source[f.p.head.sha] += '\nText("unlisted")',
+    f => {
+      f.files[0].patch += '\n+  Text("cursor");';
+      f.source[f.p.head.sha] = f.source[f.p.head.sha].replace('\n','\n  Text("cursor");\n');
+    },
+  ]) {
+    const f = plumbingFixture();
+    change(f);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure',String(change));
+  }
+});
+test('review and test completion wake the current head only, with no premature human request',async () => {
+  for (const eventName of ['workflow_run','status']) {
+    const f = plumbingFixture();
+    f.panel.state = 'pending';
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure');
+    assert.match(f.statuses.at(-1).description,/Panel SHIP/);
+    assert.deepEqual(f.comments[1],[]);
+    const dispatched = [];
+    f.github.rest.actions.createWorkflowDispatch = async ({inputs}) => dispatched.push(inputs.head_sha);
+    const wake = sha => run.requestEvaluation({github:f.github,context:{...f.context,eventName,
+      payload:eventName === 'status' ? {sha} : {workflow_run:{head_sha:sha}}}});
+    assert.equal(await wake('b'.repeat(40)),0);
+    assert.equal(await wake(f.p.head.sha),1);
+    assert.deepEqual(dispatched,[f.p.head.sha]);
+  }
+});
+test('a complete patch changing rendered copy still needs UI approval',async () => {
+  const f = plumbingFixture();
+  const before = '  Widget build(BuildContext context) => Text("Day");';
+  const after = '  Widget build(BuildContext context) => Text("Today");';
+  f.files[0].patch = '@@ -2 +2 @@\n-'+before+'\n+'+after;
+  f.source[f.p.head.sha] = f.source[f.p.base.sha].replace(before,after);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.equal(f.comments[1].length,1);
+});
+
+test('paging bookkeeping can move from the load handler into a helper',async () => {
+  const f = plumbingFixture();
+  const old = '  _truncated = result.truncated;\n  _hasMore = !result.truncated && result.items.length >= _limit;';
+  f.files[0].patch = '@@ -1,2 +0,0 @@\n-' + old.replace('\n','\n-');
+  f.source[f.p.head.sha] = '  Widget build(BuildContext context) => Text("Day");';
+  f.source[f.p.base.sha] = old+'\n'+f.source[f.p.head.sha];
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
