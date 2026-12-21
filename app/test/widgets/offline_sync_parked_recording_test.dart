@@ -1,0 +1,247 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/ui/ui.dart';
+
+/// Offline Sync after a typed 409 (record_capture_conflict) parked a phone file. The upload gate
+/// never sends that file again, yet the row offered Try Again and promised a retry. Synthetic
+/// server answers; the park goes through a real gate into preferences and the page reads it back
+/// through the production gate, as after a relaunch.
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
+  _Sync(this.wals);
+  List<Wal> wals;
+  final synced = <Wal>[];
+  @override
+  SyncState get syncState => const SyncState();
+  @override
+  bool get isRateLimited => false;
+  @override
+  bool get isSyncing => false;
+  @override
+  String? get syncError => null;
+  @override
+  Wal? get failedWal => null;
+  @override
+  bool get isLoadingWals => false;
+  @override
+  List<Wal> get allWals => wals;
+  @override
+  List<Wal> get missingWals => wals.where((w) => w.status == WalStatus.miss).toList();
+  @override
+  int get missingWalsInSeconds => missingWals.fold(0, (sum, wal) => sum + wal.seconds);
+  @override
+  ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
+      (doneSeconds: 0, totalSeconds: 0, tracked: true);
+  @override
+  List<Wal> get displaySortedWals => List.of(wals)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+  @override
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
+  @override
+  bool get syncCompleted => false;
+  @override
+  WalStatusFilter get statusFilter => WalStatusFilter.pending;
+  @override
+  int get pendingStatusCount => missingWals.length;
+  @override
+  int get syncedStatusCount => 0;
+  @override
+  int get corruptedStatusCount => 0;
+  @override
+  List<Wal> get filteredByStatusWals => missingWals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => displaySortedWals
+      .where((w) => (w.syncDisplayState == WalSyncDisplayState.synced) == (filter == WalDisplayFilter.synced))
+      .toList();
+  @override
+  List<Wal> get retryableAttentionWals => derivedWals.retryable;
+  @override
+  Future<void> refreshWals() async {}
+  @override
+  Future<void> discoverDeviceWals({String? firmwareVersion}) async {}
+  @override
+  Future<void> syncWal(Wal wal) async => synced.add(wal);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  String get currentFirmwareVersion => 'Unknown';
+  @override
+  bool get isConnected => false;
+  @override
+  Future<void> refreshRingStorageStatus() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _User extends ChangeNotifier implements UserProvider {
+  @override
+  bool get privateCloudSyncEnabled => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final _start = DateTime(2026, 12, 21, 9, 5).millisecondsSinceEpoch ~/ 1000;
+
+Wal _phone(int minute, String file, {int tries = 1}) => Wal(
+      timerStart: _start + minute * 60,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'phone',
+      filePath: file,
+      ownerUid: 'owner',
+      retryCount: tries,
+    );
+
+const tryAgain = 'Try Again';
+const parkedLabel = 'Couldn\'t upload · Only on this phone';
+
+/// One upload through a real, persisted gate that answers with [body] at [status].
+Future<void> _answer(String file, int status, Map<String, Object?> body) async {
+  final gate = SyncUploadGate(
+    limiter: SyncRateLimiter.instance,
+    recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
+    fairUseStatusLoader: () async => null,
+    uploader: (files,
+        {onUploadProgress,
+        conversationId,
+        captureEvidence,
+        recordingSessionId,
+        audioStartSeconds,
+        audioEndSeconds,
+        claimLiveCapture = false,
+        geolocation}) async {
+      final response = http.Response(jsonEncode(body), status);
+      // As uploadLocalFilesV2 maps a refusal it has no special case for.
+      throw SyncUploadHttpException(
+        response.statusCode,
+        'Upload failed unexpectedly',
+        reasonCode: syncUploadRetainsLocalAudio(response) ? 'retain_local_audio' : null,
+        serverCode: syncUploadRefusalServerCode(response),
+      );
+    },
+  );
+  await expectLater(gate.upload([File(file)]), throwsA(isA<SyncUploadHttpException>()));
+}
+
+var _owners = 0;
+
+Future<void> _pump(WidgetTester tester, _Sync sync,
+    {Map<String, (int, Map<String, Object?>)> answers = const {}}) async {
+  // A new owner per test: the production gate loads each owner's parks once.
+  SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true, 'uid': 'owner-${_owners++}'});
+  await SharedPreferencesUtil.init();
+  SyncRateLimiter.instance.clear();
+  await tester.runAsync(() async {
+    for (final entry in answers.entries) {
+      await _answer(entry.key, entry.value.$1, entry.value.$2);
+    }
+  });
+  tester.view.physicalSize = const Size(402, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final device = _Device(), user = _User();
+  addTearDown(device.dispose);
+  addTearDown(user.dispose);
+  addTearDown(sync.dispose);
+  await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<SyncProvider>.value(value: sync),
+        ChangeNotifierProvider<DeviceProvider>.value(value: device),
+        ChangeNotifierProvider<UserProvider>.value(value: user),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildOmiTheme(),
+        home: const AutoSyncPage(),
+      )));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+const _conflict = (409, {'code': 'record_capture_conflict', 'detail': 'conflict'});
+
+void main() {
+  testWidgets('a parked file says it was not uploaded and offers no Try Again', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin');
+    final sync = _Sync([parked]);
+    await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
+
+    expect(SyncUploadGate.instance.isFileParked(parked.filePath), isTrue);
+    expect(find.text(parkedLabel), findsOneWidget);
+    expect(find.text(tryAgain), findsNothing);
+    expect(find.textContaining('retrying'), findsNothing);
+    expect(find.text('Waiting to sync'), findsNothing);
+    // The row still opens the recording for playback and sharing.
+    final row = find.ancestor(of: find.text(parkedLabel), matching: find.byType(GestureDetector)).first;
+    final chevron =
+        find.byWidgetPredicate((w) => w is FaIcon && w.icon?.codePoint == FontAwesomeIcons.chevronRight.codePoint);
+    expect(find.descendant(of: row, matching: chevron), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a parked file with a fresh budget never reads as waiting to sync', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 0);
+    await _pump(tester, _Sync([parked]), answers: {'audio_parked.bin': _conflict});
+    expect(find.text(parkedLabel), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a mixed recording keeps Try Again for the file that can still go', (tester) async {
+    final parked = _phone(1, 'audio_parked.bin');
+    final sibling = _phone(0, 'audio_sibling.bin');
+    final sync = _Sync([parked, sibling]);
+    await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
+
+    expect(find.text(parkedLabel), findsNothing, reason: 'the row speaks for the file that can still go');
+    await tester.tap(find.text(tryAgain));
+    await tester.pump();
+    expect(sync.synced, [sibling]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('negative control: a generic 409 and an untouched failure keep Try Again', (tester) async {
+    final generic = _phone(0, 'audio_generic.bin');
+    final spent = _phone(30, 'audio_spent.bin', tries: walMaxAutoRetries);
+    final sync = _Sync([generic, spent]);
+    await _pump(tester, sync, answers: {
+      'audio_generic.bin': (409, {'detail': 'conflict'})
+    });
+
+    expect(SyncUploadGate.instance.isFileParked(generic.filePath), isFalse);
+    expect(find.text(parkedLabel), findsNothing);
+    // Both rows keep their own Try Again (the status card may add one more).
+    expect(find.text(tryAgain), findsAtLeastNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+}

@@ -980,6 +980,21 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       block = held.automatic;
       wal = RecordingBlock(block).representative;
     }
+    // The server kept these files on the phone and the gate never sends them again: no wait or
+    // retry label. A mixed recording keeps the label of the files that can still go.
+    final parked = (block ?? [wal]).where(_uploadParked).toList();
+    if (parked.isNotEmpty) {
+      if (parked.length == (block ?? [wal]).length) {
+        final l = context.l10n;
+        final onPhone = parked.every((w) => w.storage == WalStorage.disk);
+        return (
+          OmiColors.textSecondary,
+          onPhone ? '${l.syncDetailsCouldNotUpload} · ${l.phoneOnlySheetTitle}' : l.syncDetailsCouldNotUpload
+        );
+      }
+      block = (block ?? [wal]).where((w) => !_uploadParked(w)).toList();
+      wal = RecordingBlock(block).representative;
+    }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     // Held for the monthly allowance, as the server last said: it waits in any month.
@@ -1047,7 +1062,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   static bool walRetryCanHelpOrRetrying(Wal wal) =>
       !wal.onDeviceOnly &&
       wal.uploadRejectionReason != WalUploadRejection.tooLarge &&
-      (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying);
+      (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying) &&
+      !_uploadParked(wal);
+
+  /// A typed 409 kept this file on the phone and the upload gate never sends it again, so no
+  /// Retry can move it. Reads the gate's in-memory park, no disk.
+  static bool _uploadParked(Wal wal) =>
+      wal.status == WalStatus.miss && SyncUploadGate.instance.isFileParked(wal.filePath);
 
   /// Confirmed audio/window verdicts no upload can resolve, plus the
   /// deterministic too-large refusal. Spent budgets and other request

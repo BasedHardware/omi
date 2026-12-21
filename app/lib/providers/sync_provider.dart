@@ -1545,9 +1545,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     // never fix — the same bytes are the same size — so the error card's
     // Retry falls through to work that can still move (the row's own Delete
     // owns the too-large recording).
+    // A parked file is held by the gate for good, so the card's Retry moves the rest instead.
     if (failedWal != null &&
         failedWal.status == WalStatus.miss &&
-        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge) {
+        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge &&
+        !_uploadGate.isFileParked(failedWal.filePath)) {
       await syncWal(failedWal);
       return;
     }
