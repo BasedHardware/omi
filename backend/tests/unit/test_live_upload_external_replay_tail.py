@@ -175,12 +175,20 @@ async def test_retained_merge_donor_waits_on_coverage_like_python(monkeypatch, e
     ],
     ids=['tombstone', 'record_sync_off', 'record_sync_unset', 'custom_stt', 'account_sync_off'],
 )
-async def test_privacy_refusal_is_terminal_not_an_endless_wait(monkeypatch, enabled, target, rows):
-    # Before: each of these answered owner_context_mismatch 503 on every retry.
+async def test_privacy_refusal_is_paced_and_attributed(monkeypatch, enabled, target, rows):
+    # Shipped Flutter clients retry 409 unpaced; keep paced 503 record_capture_pending
+    # attributed to cause=privacy_blocked until clients handle 409 terminally (#28256).
     client = _world(monkeypatch, target=target, rows=rows)
+    before = _cause_count('privacy_blocked')
     response = await _replay(client)
-    assert response.status_code == 409
-    assert json.loads(response.body)['code'] == 'record_capture_privacy_blocked'
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'record_capture_pending'
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == (
+        'owner_context_mismatch',
+        'privacy_blocked',
+        '-',
+    )
+    assert _cause_count('privacy_blocked') == before + 1
     assert _no_writes(client)
 
 
@@ -212,8 +220,16 @@ async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypat
         assert response.status_code == 503
         assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('audio_coverage_unproven', 'coverage')
         assert len(memo) == 1
-        # The same bytes against the same units are not decoded again.
-        assert (await _replay(client)).status_code == 503
+        # The same bytes against the same units are not decoded again and report a coverage memo hit.
+        memo_hits_before = live_upload.OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL.labels(memo='coverage')._value.get()
+        second = await _replay(client)
+        assert second.status_code == 503
+        assert getattr(second, capture_receipt_telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'coverage', 'hit')
+        assert json.loads(second.body)['retry_after_seconds'] == live_upload.coverage_wait_retry_after_seconds()
+        assert (
+            live_upload.OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL.labels(memo='coverage')._value.get()
+            == memo_hits_before + 1
+        )
         assert calls == [['committed']]
     # Read-only: no alias, intake, job or pin write.
     assert WAL_KEY not in client.rows

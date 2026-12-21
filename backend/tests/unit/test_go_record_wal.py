@@ -325,8 +325,9 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         if fault == 'off':
             # One extra intake read: no completed Python record exists to prove against.
             assert len(reads) == 8
-        # A conversation deleted mid-proof is a terminal privacy answer, as on the Python path.
-        assert result.status_code == (409 if fault == 'deleted' else 503)
+        # A conversation deleted mid-proof stays a paced 503 wait (cause=privacy_blocked)
+        # until shipped clients handle 409 record_capture_privacy_blocked terminally (#28256).
+        assert result.status_code == 503
         assert not any(tx.sets for tx in client.transactions)
 
 

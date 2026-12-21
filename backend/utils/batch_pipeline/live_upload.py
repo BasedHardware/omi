@@ -117,6 +117,7 @@ class ReplayMismatch(StrEnum):
     BIND_RACED = 'bind_raced'
     PROOF_RACED = 'proof_raced'
     RECOVERY_INVALID = 'recovery_invalid'
+    PRIVACY_BLOCKED = 'privacy_blocked'
 
 
 REPLAY_MISMATCHES = Counter(
@@ -507,6 +508,7 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
     first = await run_blocking(db_executor, store.run_read_only, read)
     prior, generation, revision, held, alias, native, retained_merge = first
     status = None
+    coverage_memo_hit = False
     if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
     if prior.get('engine') == 'go':
@@ -586,7 +588,9 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         # A record that Python batch_live_v1 already completed: prove these exact
         # bytes against its committed units, read-only. No alias, intake, STT job or
         # pin write; only the phone's copy is released, as a covered duplicate.
-        status = await _python_completed_status(store, uid, cid, content_id, content, paths, generation)
+        status, coverage_memo_hit = await _python_completed_status(
+            store, uid, cid, content_id, content, paths, generation
+        )
     if status and status.get('status') in ('queued', 'processing', 'completed'):
         # Status/proof can span several reads. Discard it if deletion, repin,
         # revision or the exact content receipt changed while it was in flight.
@@ -602,7 +606,11 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
     verified = bool(recovery and device) and verify_coverage_recovery_handle(recovery, uid, device, cid, content_id)
     if recovery and not verified and not retained_merge:
         return _mismatch(ReplayMismatch.RECOVERY_INVALID)
-    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, path='coverage')
+    response = _pending(
+        RecordUploadWait.AUDIO_COVERAGE_UNPROVEN,
+        path='coverage',
+        memo='hit' if coverage_memo_hit else '-',
+    )
     response.coverage_wait_conversation = cid
     if retained_merge and verified:
         # Same answer as the Python path: the merged donor's copy is parked.
@@ -623,13 +631,13 @@ async def _python_completed_status(store, uid, cid, content_id, content, paths, 
 
     status, jobs = await run_blocking(db_executor, store.run_read_only, read)
     if not status:
-        return None
+        return None, False
     identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
     key = None
     if identity is not None:
         key = 'python_completed_v1:' + _coverage_wait_key(uid, cid, content_id, jobs, identity)
         if await run_blocking(db_executor, cached_coverage_wait, key):
-            return None
+            return None, True
     try:
         artifacts = await run_blocking(storage_executor, artifacts_for, store)
         covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
@@ -638,12 +646,12 @@ async def _python_completed_status(store, uid, cid, content_id, content, paths, 
         logger.warning(
             'event=sync_record_coverage outcome=check_failed lane=python_completed type=%s', type(error).__name__
         )
-        return None
+        return None, False
     if covered:
-        return status
+        return status, False
     if key is not None:
         await run_blocking(db_executor, remember_coverage_wait, key)
-    return None
+    return None, False
 
 
 async def registered_record_response(
@@ -692,7 +700,11 @@ async def registered_record_response(
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked:
-                response = _privacy_blocked()
+                # Shipped Flutter clients treat only 400/413 as terminal (wal_policy.dart) and retry
+                # 409 unpaced, whereas 503 record_capture_pending is paced per-recording via
+                # _recordingWaits.defer. Keep paced 503 attributed to cause=privacy_blocked until
+                # clients treat 409 record_capture_privacy_blocked as terminal (#28256).
+                response = _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
         if response.status_code == 503:
