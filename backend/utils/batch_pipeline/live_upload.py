@@ -1074,6 +1074,7 @@ async def _registered_record_response(
             response.coverage_wait_conversation = conversation_id
             if (
                 not coverage_recovery
+                and recovery_file_ids
                 and oldest_capture is not None
                 and not response.handoff_held
                 and time() < coverage_recovery_park_at(None, oldest_capture)
@@ -1090,7 +1091,7 @@ async def _registered_record_response(
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
-        if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
+        if coverage_recovery and isinstance(response, _WaitResponse) and response.coverage_wait and not handoff_held:
             # A valid grant still works after the unsigned retry window. Only
             # extension-eligible records get the capture cutoff and paced retries.
             if can_defer:
