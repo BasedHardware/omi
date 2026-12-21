@@ -21,4 +21,5 @@ See the [writer inventory and read budget](../../../../backend-go/internal/adapt
 Compare direct batch socket counts with eligible starts, producer conflicts,
 missing receipts and quiet recovery. Set the direct percentage to zero and
 drain to return new admissions to the proxy. Existing recordings can resume
-in Python. There is no migration or deployment in this change.
+in Python. Both writers advance the matching frame span when original
+audio commits, preserving reconnect grace across rollback. There is no migration or deployment in this change.

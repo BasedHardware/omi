@@ -18,6 +18,7 @@ os.environ.update(
 from google.cloud import firestore
 from config import server_batch
 from database import listen_batch_reconnect as producer
+from database.server_batch_audio import note_server_batch_audio
 
 project, owner, *fresh = sys.argv[1:]
 if fresh:
@@ -66,6 +67,14 @@ assert active == {
     'phase': 'active', 'drained': False, 'token': 'python',
 }
 assert producer.claim(owner, conversation, recording, token='other', **args) == 'busy'
+if fresh:
+    start = now.timestamp()
+    now += timedelta(seconds=130)
+    assert note_server_batch_audio(
+        owner, conversation, start, now.timestamp(), producer_token='python', firestore_client=client
+    )
+    assert ref.get().to_dict()['recorded_end'] == now
+    before['deadline_at'] = now + timedelta(seconds=60)
 assert producer.disconnect(
     owner, conversation, recording, 'python', disconnected_at=now, now=now, timeout=120, firestore_client=client
 ) == 'held'

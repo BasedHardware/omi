@@ -76,6 +76,8 @@ func (m mobile) verifyHandoff(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Python fresh handoff %v\n%s", err, out)
 	}
+	// The Python producer committed another 130 seconds before dropping.
+	m.svc.Clock = clock.Fixed{T: now.Add(130 * time.Second)}
 	if _, resume := m.svc.Prepare(t.Context(), m.req); !resume {
 		t.Fatal("Go refused Python handback")
 	}

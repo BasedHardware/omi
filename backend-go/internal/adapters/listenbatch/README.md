@@ -47,7 +47,7 @@ after uploads and remove only the generation just created on a confirmed
 destructive gate or tombstone. Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
 The first verified decoded pack replaces the fresh creation point with its
-frame span. Later packs extend only a matching frame clock. This keeps
+frame span. Later Go and Python packs extend only a matching frame clock. This keeps
 reconnect grace tied to committed audio without advancing a separate speech
 or device clock.
 
