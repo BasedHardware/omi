@@ -80,6 +80,10 @@ func eligibleNotesSource(row document) bool {
 	if row["record_lane_owner"] == "batch_live_v1" || row["record_lane_owner"] == "batch_sync_v1" || field[string](row, "capture_group") != "" {
 		return false
 	}
+	return readableNotesSource(row)
+}
+
+func readableNotesSource(row document) bool {
 	if field[string](row, "sync_merged_into") != "" || row["home_hidden_reason"] == "pre_account_untrusted_capture" || !notesProtection(row) {
 		return false
 	}
@@ -111,39 +115,51 @@ func activeBYOK(raw any, now time.Time) bool {
 }
 
 func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64, now time.Time) error {
-	account, err := docstore.Doc("users", uid)
+	current, _, err := notesAccount(tx, uid, now)
 	if err != nil {
 		return err
-	}
-	var user, privacy document
-	found, err := tx.Get(account, &user)
-	if err != nil {
-		return err
-	}
-	if !found || !notesProtection(user) || user["migration_status"] != nil {
-		return finalization.ErrStale
-	}
-	if activeBYOK(user["byok"], now) {
-		return finalization.ErrStale
-	}
-	path, err := docstore.Doc("batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Get(path, &privacy); err != nil {
-		return err
-	}
-	current, present := privacy["generation"]
-	if !present {
-		current = int64(0)
 	}
 	if current != generation {
 		return finalization.ErrStale
 	}
+	return nil
+}
+
+// Ordinary sync still fences these profiles. An unpaid session can return
+// its existing task to Python without accessing the protected source.
+var errPythonProfile = fmt.Errorf("unsupported notes profile: %w", finalization.ErrStale)
+
+func notesAccount(tx *docstore.Tx, uid string, now time.Time) (int64, document, error) {
+	account, err := docstore.Doc("users", uid)
+	if err != nil {
+		return 0, nil, err
+	}
+	var user, privacy document
+	found, err := tx.Get(account, &user)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !found {
+		return 0, nil, finalization.ErrStale
+	}
+	if !notesProtection(user) || user["migration_status"] != nil || activeBYOK(user["byok"], now) {
+		return 0, nil, errPythonProfile
+	}
+	path, err := docstore.Doc("batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
+	if err != nil {
+		return 0, nil, err
+	}
+	if _, err = tx.Get(path, &privacy); err != nil {
+		return 0, nil, err
+	}
+	current, present := privacy["generation"].(int64)
+	if _, exists := privacy["generation"]; exists && !present || current < 0 {
+		return 0, nil, finalization.ErrStale
+	}
 	for _, key := range []string{"blocked", "purging", "go_deleting", "go_user_refused", "go_deletion_refused"} {
 		if value, ok := privacy[key]; ok && value != false {
-			return finalization.ErrStale
+			return 0, nil, finalization.ErrStale
 		}
 	}
-	return nil
+	return current, user, nil
 }

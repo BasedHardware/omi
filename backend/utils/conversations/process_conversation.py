@@ -2439,9 +2439,11 @@ def apply_eager_sync_enrichment(
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
-    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    trigger_conversation_apps(
+        uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
+    )
     apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
-    update_goal_progress(uid, conversation)
+    update_goal_progress(uid, conversation, effect_source=effect_source)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
