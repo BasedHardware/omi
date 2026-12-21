@@ -252,16 +252,19 @@ class BeeAudioDecryptor {
 }
 
 /// Reassembles the decrypted ADTS byte stream: find the ADTS sync, trust the
-/// 13-bit frame length, wait when a frame is incomplete. Every whole frame is
-/// returned, from the first one of the session, with its ADTS header, one frame
-/// per item, because the backend's AAC decoder (backend/utils/aac.py) takes one
-/// ADTS frame per packet.
+/// 13-bit frame length, wait when a frame is incomplete or not yet confirmed by
+/// the next header. Every whole frame is returned, from the first one of the
+/// session, with its ADTS header, one frame per item, because the backend's AAC
+/// decoder (backend/utils/aac.py) takes one ADTS frame per packet.
 ///
-/// A candidate header is checked before it is trusted (layer bits, sampling
-/// index, a length that fits a real frame, and the next frame's sync when those
-/// bytes are already here). A header that fails is a false sync inside audio
-/// data: the parser moves on by one byte instead of waiting on it, so a bad
-/// header costs at most one frame rather than stalling the stream.
+/// A candidate header is checked before it is trusted: layer bits, sampling
+/// index, a length that fits a real frame, and the next frame's sync. A frame
+/// is held until the first bytes of the next header arrive, so that next sync
+/// can always confirm it rather than the frame going out on faith; this costs
+/// one frame of latency but never lets a wrong key's noise out as audio. A
+/// header that fails is a false sync inside audio data: the parser moves on by
+/// one byte instead of waiting on it, so a bad header costs at most one frame
+/// rather than stalling the stream.
 class BeeAdtsAssembler {
   static const int maxBuffered = 16384;
 
@@ -295,7 +298,14 @@ class BeeAdtsAssembler {
         continue;
       }
       if (i + length > _buffer.length) break; // genuine header, frame still arriving
-      if (i + length + 2 <= _buffer.length && !_isSync(_buffer, i + length)) {
+      // Trust a frame only once the next header is here to confirm it. A wrong
+      // key decrypts to noise, and a candidate that passes the cheap checks but
+      // sits at the very end of the buffer used to be emitted on faith: held
+      // until the next sync arrives, that noise is rejected instead of drifting
+      // out as audio and reading as live. A real stream keeps arriving, so this
+      // costs one frame of latency, not a lost frame.
+      if (i + length + 2 > _buffer.length) break;
+      if (!_isSync(_buffer, i + length)) {
         i++; // the frame doesn't end at another header, so this one was false
         continue;
       }

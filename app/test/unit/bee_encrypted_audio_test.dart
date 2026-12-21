@@ -161,7 +161,8 @@ final vStreamPackets = <List<int>>[
       '00000067c7f76899e877a941722e91509396a929921831e2c6736efe5cf4a15589eef2c3f300d94ed3697326de77a529ff6cbdc0253e47368b037612fff76cfa'),
   _hex('00000068951f36e5c17469f95bf3a6528ee9f5c4f407de49d46e7421d99c405d'),
 ];
-// Every whole frame in vStreamPackets, from the first one: nothing is held back.
+// Every whole frame in vStreamPackets, from the first one. The last one is held
+// until a following header confirms it, so a flush sync is fed to release it.
 final vStreamFrames = <List<int>>[
   _hex('fff16040037ffc1010101010101010101010101010101010101010'),
   _hex('fff16040041ffc11111111111111111111111111111111111111111111111111'),
@@ -316,14 +317,44 @@ void main() {
   });
 
   group('ADTS reassembly', () {
-    test('frames spanning packets come out whole, the first frame included', () {
+    test('real audio loses no frames: every frame comes out once the next confirms it', () {
       final d = BeeAudioDecryptor(vKey);
       final asm = BeeAdtsAssembler();
       final frames = <List<int>>[];
       for (final p in vStreamPackets) {
         frames.addAll(asm.append(d.decryptPacket(p, vNonce)!));
       }
+      // The last frame waits for the next frame's header. In a live stream the
+      // next packet supplies it; here a bare sync flushes the held frame, and
+      // the full stream comes out in order with none dropped.
+      expect(frames, vStreamFrames.sublist(0, vStreamFrames.length - 1));
+      frames.addAll(asm.append(const [0xFF, 0xF1]));
       expect(frames, vStreamFrames);
+    });
+
+    test('a frame at the buffer tail is held until the next header confirms it', () {
+      final asm = BeeAdtsAssembler();
+      // One whole, valid frame and nothing after it: the next sync is not here
+      // yet, so the frame is held rather than emitted on faith.
+      expect(asm.append(vStreamFrames[0]), isEmpty);
+      expect(asm.framesFound, 0);
+      // The next frame arrives; its sync confirms the held frame, which now
+      // comes out while the new one waits its turn.
+      expect(asm.append(vStreamFrames[1]), [vStreamFrames[0]]);
+      expect(asm.framesFound, 1);
+    });
+
+    test('a long wrong-key stream never yields a trusted frame', () {
+      final asm = BeeAdtsAssembler();
+      // A wrong key decrypts to noise: headers that look valid on their own but
+      // never chain into the next one. Each round lands a valid-looking frame at
+      // the buffer tail (the old code emitted it on faith), then bytes that are
+      // not the following sync. Hundreds of rounds must still trust nothing.
+      for (var i = 0; i < 500; i++) {
+        asm.append(vStreamFrames[0]);
+        asm.append(const [0x00, 0x00, 0x00]);
+      }
+      expect(asm.framesFound, 0);
     });
 
     test('a false sync word does not stall the stream', () {
@@ -356,7 +387,10 @@ void main() {
       for (final p in vStreamPackets) {
         frames.addAll(conn.processAudioPackets(p));
       }
-      expect(frames, vStreamFrames);
+      // Each frame is released once the next one's header confirms it, so the
+      // final frame of this fixed stream is still held; the whole-stream,
+      // nothing-dropped case is covered in the ADTS reassembly group.
+      expect(frames, vStreamFrames.sublist(0, vStreamFrames.length - 1));
     });
 
     BeeDeviceConnection nullConnection() => BeeDeviceConnection(
@@ -423,7 +457,9 @@ void main() {
       for (final p in vStreamPackets) {
         rightKeyFrames.addAll(conn.processAudioPackets(p));
       }
-      expect(rightKeyFrames, vStreamFrames);
+      // Frames flow again (the last awaits the next header, as above) and the
+      // status returns to ready on the first whole frame.
+      expect(rightKeyFrames, vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(nullStatus(), BeeEncryptionStatus.ready);
     });
 
@@ -488,7 +524,9 @@ void main() {
       expect(status(), BeeEncryptionStatus.awaitingAudio);
       expect(conn.isEncryptedStream, isTrue);
       expect(transport.audioSubscriptions, 1);
-      expect(feed(vStreamPackets), vStreamFrames);
+      // The last frame is held until the next header confirms it, so a fixed
+      // stream delivers all but it; the status still reaches ready on a frame.
+      expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     });
 
@@ -498,7 +536,8 @@ void main() {
       expect(await run('0.6.1'), isTrue);
       expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
       expect(status(), BeeEncryptionStatus.awaitingAudio);
-      expect(feed(vStreamPackets), vStreamFrames);
+      // Last frame held until the next header, so a fixed stream ends one short.
+      expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     });
 
@@ -510,7 +549,8 @@ void main() {
       expect(transport.installedToken, isNull);
       expect(status(), BeeEncryptionStatus.awaitingAudio);
       expect(transport.audioSubscriptions, 1);
-      expect(feed(vStreamPackets), vStreamFrames);
+      // Last frame held until the next header, so a fixed stream ends one short.
+      expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     });
 
@@ -663,7 +703,8 @@ void main() {
             ...d.decryptPacket([...p.sublist(0, 4), ...d.decryptPacket(p, vNonce)!], nonce2)!
           ],
       ];
-      expect(feed(packets), vStreamFrames);
+      // Last frame held until the next header, so a fixed stream ends one short.
+      expect(feed(packets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     });
 
@@ -704,7 +745,8 @@ void main() {
       expect(t.writes.where((c) => c == beeCmdGetSecureIds), hasLength(1));
       expect(t.writes.where((c) => c == beeCmdGetSessionNonce), hasLength(1));
       expect(status(), BeeEncryptionStatus.awaitingAudio);
-      expect(feed(vStreamPackets), vStreamFrames);
+      // Last frame held until the next header, so a fixed stream ends one short.
+      expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     }, timeout: const Timeout(Duration(seconds: 60)));
 
@@ -734,7 +776,8 @@ void main() {
       expect(transport.installedToken, vToken);
       expect(status(), BeeEncryptionStatus.awaitingAudio);
       expect(transport.audioSubscriptions, 1);
-      expect(feed(vStreamPackets), vStreamFrames);
+      // Last frame held until the next header, so a fixed stream ends one short.
+      expect(feed(vStreamPackets), vStreamFrames.sublist(0, vStreamFrames.length - 1));
       expect(status(), BeeEncryptionStatus.ready);
     });
 
