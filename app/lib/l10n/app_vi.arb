@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Quản lý gói đăng ký",
     "playBilledByGoogle": "Thanh toán qua Google Play",
     "playPurchasePending": "Thanh toán đang chờ xử lý. Omi Pro bắt đầu ngay khi Google Play xác nhận.",
+    "playRestoreOtherSignIn": "Omi Pro của bạn nằm trên tài khoản khác. Hãy đăng nhập bằng tài khoản đã dùng để mua hoặc liên hệ hỗ trợ.",
+    "playRestoreUnavailable": "Không thể xác minh giao dịch mua. Hãy thử lại hoặc liên hệ hỗ trợ.",
+    "playRestoreSwitch": "Đổi tài khoản",
+    "playRestoreSupport": "Liên hệ hỗ trợ",
     "playPurchaseOtherAccount": "Giao dịch Google Play này thuộc về một tài khoản Omi khác.",
     "playPurchaseNotConfirmed": "Chưa thể xác nhận giao dịch. Chúng tôi sẽ tự động thử lại.",
     "playRenewalTerms": "Tự động gia hạn theo giá hiển thị cho đến khi bạn hủy. Quản lý hoặc hủy bất cứ lúc nào trong Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Ưu đãi này không còn khả dụng.",
     "shopifyClaimInvalid": "Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.",
     "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
-    "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}."
+    "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}.",
+    "playRestoreOtherSignInTitle": "Chúng tôi đã tìm thấy Omi Pro của bạn",
+    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất"
 }

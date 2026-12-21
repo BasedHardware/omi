@@ -15625,6 +15625,19 @@ class AppLocalizationsHr extends AppLocalizations {
   String get playPurchasePending => 'Plaćanje je na čekanju. Omi Pro počinje kad ga Google Play potvrdi.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Vaš Omi Pro je na drugom računu. Prijavite se računom kojim ste ga kupili ili se obratite podršci.';
+
+  @override
+  String get playRestoreUnavailable => 'Nismo mogli potvrditi kupnju. Pokušajte ponovno ili se obratite podršci.';
+
+  @override
+  String get playRestoreSwitch => 'Promijeni račun';
+
+  @override
+  String get playRestoreSupport => 'Kontaktiraj podršku';
+
+  @override
   String get playPurchaseOtherAccount => 'Ova kupnja na Google Playu pripada drugom Omi računu.';
 
   @override
@@ -17606,4 +17619,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro je aktivan do $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Pronašli smo tvoj Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Vraćanje nije dovršeno';
 }
