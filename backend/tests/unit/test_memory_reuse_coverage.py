@@ -1,6 +1,7 @@
 import pytest
 
 from evals.memory_accuracy import reuse_coverage as coverage
+from utils.observability import memory_call_reuse
 
 SERVICE = 'backend-sync-backfill'
 
@@ -8,9 +9,11 @@ SERVICE = 'backend-sync-backfill'
 def _scrapes(revision='blue', instance='one', stamps=(1, 121)):
     labels = dict(namespace=SERVICE, job=coverage.JOB, revision_name=revision, instance=instance)
     rows = [dict(__name__='up', **labels)]
-    for name, lane, outcome in sorted(coverage.EXPECTED):
-        key = 'reason' if 'skipped' in name else 'outcome'
-        rows.append(dict(__name__=name, lane=lane, **labels, **{key: outcome}))
+    for counter in (memory_call_reuse.SKIPPED, memory_call_reuse.DECISIONS):
+        for family in counter.collect():
+            for sample in family.samples:
+                if sample.name.endswith('_total'):
+                    rows.append(dict(__name__=sample.name, **labels, **sample.labels))
     return [{'metric': row, 'values': [[t, '1' if i == 0 else '0'] for t in stamps]} for i, row in enumerate(rows)]
 
 
