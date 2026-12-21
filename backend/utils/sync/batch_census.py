@@ -55,11 +55,10 @@ CONCURRENCY = 4
 SNAPSHOT_CONCURRENCY = 6
 # Redis keeps the hour reservation and the stored count for two hours.
 EXACT_COUNT_MAX_AGE_SECONDS = 7200
-# A stored count is republished only until the next hour's count is due: one
-# hour plus one ten-minute pass of scheduler slack. If that hour's count fails
-# or never runs, the next pass fails these stocks closed instead of carrying an
-# older count forward with a fresh observation timestamp.
-EXACT_COUNT_REPUBLISH_SECONDS = 3600 + 300
+# A stored count is republished only within the UTC hour whose reservation
+# produced it. If that hour's count is missed or fails, every later pass in the
+# hour and the next hour until its own count succeeds fails these stocks closed
+# instead of carrying an older hour's count forward with a fresh observation.
 # Tolerated scheduler clock skew between the replica that stored a count and
 # the one that republishes it.
 EXACT_COUNT_CLOCK_SKEW_SECONDS = 60
@@ -156,7 +155,7 @@ def _cached_exact_count(key: str, moment: float) -> int | None:
     if isinstance(read_at, bool) or not isinstance(read_at, (int, float)) or not math.isfinite(read_at):
         return None
     age = moment - read_at
-    if age > EXACT_COUNT_REPUBLISH_SECONDS or age < -EXACT_COUNT_CLOCK_SKEW_SECONDS:
+    if int(read_at // 3600) != int(moment // 3600) or age < -EXACT_COUNT_CLOCK_SKEW_SECONDS:
         return None
     logger.info('event=batch_census_exact_count outcome=cached key=%s count_age_s=%d', key, max(0, int(age)))
     return units
