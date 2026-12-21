@@ -368,6 +368,31 @@ async def test_expired_distinct_wal_requires_independent_coverage_after_rollback
     assert covered.bucket.attempts == attempts and capacity.sample(covered.client) == reserved
 
 
+@pytest.mark.parametrize('state', ['open', 'uncommitted', 'ready'])
+async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered, monkeypatch, state):
+    covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_audio_closed': state != 'open'}
+    if state == 'uncommitted':
+        covered.client.rows[f'{NS}_jobs', 'segment']['state'] = 'queued'
+    if state == 'ready':
+        # The scoped recovery grant still works when ordinary admission is off.
+        monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload, '_covered', lambda *_: False)
+    paths = covered.paths[:1]
+    (claim,) = handoff.inspect_files(paths)
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, 'synthetic-device', ROW_PATH[-1], claim)
+    response = await covered.upload(
+        paths,
+        content_id=compute_sync_content_id(UID, paths),
+        audio_end_seconds=1700000060,
+        coverage_recovery_handle=grant,
+    )
+    assert response.status_code == (202 if state == 'ready' else 409)
+    assert len(covered.rows('wal_handoffs')) == capacity.sample(covered.client)['files'] == int(state == 'ready')
+    assert bool(covered.bucket.rows) == (state == 'ready')
+
+
 async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):
     bind = recording_sessions.create_or_get_recording_session
     bind(UID, 'original', ROW_PATH[-1], firestore_client=world.client)

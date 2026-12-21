@@ -981,8 +981,15 @@ async def _registered_record_response(
         response.coverage_wait_conversation = conversation_id
     handoff_held = getattr(response, 'handoff_held', False)
     if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
-        if expired and row.get('record_wal_handoff_present'):
-            # A miss on replay must not restart admission via a recovery grant.
+        if expired and (
+            row.get('record_wal_handoff_present')
+            or not envelope_allowed
+            or not row.get('record_audio_closed')
+            or not jobs
+            or any(job.get('state') != 'committed' for job in jobs)
+        ):
+            # A grant cannot turn a replay miss or an unready record into a
+            # processing receipt. Polling that receipt cannot settle the WAL.
             return _custody_conflict()
         try:
             held = await record_wal_handoff.handoff(
