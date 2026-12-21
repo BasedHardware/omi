@@ -202,7 +202,11 @@ def _attempt_reason(error):
 
 
 def _tail_refusal_fingerprint(chunks, *finishes) -> str:
-    """Every input of the tail proof: generation-fenced listed objects and both Finish clocks."""
+    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
+
+    The release SHA gives each row one fresh walk per deploy, so a decoder or
+    tail-proof change is never hidden behind refusals counted by older code.
+    """
     identity = [
         [
             chunk.get('bucket'),
@@ -216,7 +220,8 @@ def _tail_refusal_fingerprint(chunks, *finishes) -> str:
         ]
         for chunk in chunks
     ]
-    return hashlib.sha256(json.dumps([identity, finishes], default=str).encode()).hexdigest()
+    release = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
+    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
 
 
 def _tail_refusal(fingerprint):

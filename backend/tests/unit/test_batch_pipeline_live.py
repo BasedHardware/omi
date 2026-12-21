@@ -1420,6 +1420,7 @@ async def test_unchanged_tail_refusal_skips_download_until_inputs_change_or_roll
 
     monkeypatch.setattr(live, 'retained_record_units', short_walk)
     monkeypatch.delenv('RECORD_TAIL_REFUSAL_REUSE', raising=False)
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'e' * 40)
 
     async def refuse():
         with pytest.raises(ValueError, match='retained capture tail not durable yet') as refusal:
@@ -1446,3 +1447,9 @@ async def test_unchanged_tail_refusal_skips_download_until_inputs_change_or_roll
     current['finished_at'] = datetime.fromtimestamp(103, timezone.utc)  # Finish moved.
     assert await refuse() != fingerprint
     assert len(walks) == 5
+    current['finished_at'] = datetime.fromtimestamp(102, timezone.utc)
+    assert await refuse() == fingerprint
+    assert len(walks) == 5  # Back to the proven inputs: skipped again.
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'f' * 40)  # A deploy may change the proof code.
+    assert await refuse() != fingerprint
+    assert len(walks) == 6

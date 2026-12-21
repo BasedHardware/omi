@@ -548,7 +548,8 @@ empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
 seal wake still wins; a late tail without one waits at most 15 min. A row
 whose last three or more consecutive attempts refused the tail on an identical
-listing (object generations, sizes, spans and both Finish clocks) re-refuses
+listing (object generations, sizes, spans, both Finish clocks and the running
+`OMI_BACKEND_RELEASE_SHA`, so each deploy re-walks once) re-refuses
 without downloading retained audio (SCA-6215: aged rows re-read Coldline every
 15 min); any listing or Finish change walks in full, and
 `RECORD_TAIL_REFUSAL_REUSE=false/0/off/no` walks on the next retry. Kill switch:
