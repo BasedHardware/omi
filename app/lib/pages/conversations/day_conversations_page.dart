@@ -23,55 +23,6 @@ typedef DayConversationsFetcher = Future<({List<ServerConversation> items, bool 
   int offset,
 });
 
-typedef _DayPage = ({
-  List<ServerConversation> items,
-  bool ok,
-  bool truncated,
-  int storageCount,
-  ConversationPageHeaders headers,
-});
-
-Future<_DayPage> _fetchDayPage(
-  ConversationApi api,
-  DateTime start,
-  DateTime end,
-  int limit,
-  int offset, {
-  String? cursor,
-}) async {
-  var headers = const ConversationPageHeaders();
-  int? storageCount;
-  final result = await api.list(
-    limit: limit,
-    offset: offset,
-    cursor: cursor,
-    dayCursor: true,
-    includeDiscarded: false,
-    startDate: start,
-    endDate: end,
-    onPageHeaders: (value) => headers = value,
-    onStorageCount: (value) => storageCount = value,
-  );
-  return switch (result) {
-    ApiSuccess(:final data, :final truncated, :final rejectedRows) => (
-        items: data,
-        ok: true,
-        truncated: truncated || rejectedRows > 0,
-        storageCount: storageCount ?? data.length,
-        headers: headers,
-      ),
-    ApiFailure() => _failedPage(),
-  };
-}
-
-_DayPage _failedPage() => (
-      items: <ServerConversation>[],
-      ok: false,
-      truncated: false,
-      storageCount: 0,
-      headers: const ConversationPageHeaders(),
-    );
-
 /// The server's conversations for a day, decoded row by row: one malformed conversation must not
 /// hide every other valid row behind an error. Rejected rows surface as partial data instead.
 DayConversationsFetcher fetchDayConversations(ConversationApi api, {bool acceptHomeListTranscriptEvidence = false}) =>
@@ -103,11 +54,10 @@ DayConversationsFetcher fetchRecapBackgroundConversations(ConversationApi api) =
 }
 
 class DayConversationsPage extends StatefulWidget {
-  const DayConversationsPage({super.key, required this.date, this.fetchConversations, this.api});
+  const DayConversationsPage({super.key, required this.date, this.fetchConversations});
 
   final DateTime date;
   final DayConversationsFetcher? fetchConversations;
-  final ConversationApi? api;
 
   @override
   State<DayConversationsPage> createState() => _DayConversationsPageState();
@@ -128,10 +78,11 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
   bool _truncated = false;
   bool _hasMore = true;
   int _offset = 0;
-  String? _cursor;
   int _generation = 0;
 
-  late final ConversationApi _api = widget.api ?? ConversationApi(baseUrl: Env.apiBaseUrl ?? '');
+  late final ConversationApi _api = ConversationApi(baseUrl: Env.apiBaseUrl ?? '');
+
+  DayConversationsFetcher get _fetch => widget.fetchConversations ?? fetchDayConversations(_api);
 
   @override
   void initState() {
@@ -146,33 +97,13 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
     super.dispose();
   }
 
-  Future<_DayPage> _page(DateTime start, DateTime end, int offset, {String? cursor}) async {
+  Future<({List<ServerConversation> items, bool ok, bool truncated})> _page(
+      DateTime start, DateTime end, int offset) async {
     try {
-      final fetch = widget.fetchConversations;
-      if (fetch == null) {
-        return await _fetchDayPage(_api, start, end, _limit, offset, cursor: cursor).timeout(_pageDeadline);
-      }
-      final result = await fetch(startDate: start, endDate: end, limit: _limit, offset: offset).timeout(_pageDeadline);
-      return (
-        items: result.items,
-        ok: result.ok,
-        truncated: result.truncated,
-        storageCount: result.items.length,
-        headers: const ConversationPageHeaders(),
-      );
+      return await _fetch(startDate: start, endDate: end, limit: _limit, offset: offset).timeout(_pageDeadline);
     } catch (_) {
-      return _failedPage();
+      return (items: <ServerConversation>[], ok: false, truncated: false);
     }
-  }
-
-  void _advancePage(_DayPage page) {
-    final cursorEnabled = page.headers.dayCursorEnabled;
-    _offset += cursorEnabled || _cursor != null ? page.storageCount : page.items.length;
-    _cursor = cursorEnabled ? page.headers.nextCursor : null;
-    _truncated = page.truncated;
-    _hasMore = cursorEnabled
-        ? page.headers.more(storageCount: page.storageCount, pageSize: _limit, truncated: page.truncated)
-        : !page.truncated && page.items.length >= _limit;
   }
 
   Future<void> _loadDay({bool clearRows = false}) async {
@@ -187,7 +118,6 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
       _truncated = false;
       _hasMore = false;
       _offset = 0;
-      _cursor = null;
       if (clearRows) {
         _provider.conversations = [];
         _provider.groupedConversations = {};
@@ -207,7 +137,9 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
       }
       _provider.conversations = result.items;
       _provider.groupConversationsByDate();
-      _advancePage(result);
+      _offset = result.items.length;
+      _truncated = result.truncated;
+      _hasMore = !result.truncated && result.items.length >= _limit;
     });
   }
 
@@ -216,12 +148,11 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
     final generation = _generation;
     final (start, end) = dayDateBounds(_day);
     final offset = _offset;
-    final cursor = _cursor;
     setState(() {
       _loadingMore = true;
       _loadMoreFailed = false;
     });
-    final result = await _page(start, end, offset, cursor: cursor);
+    final result = await _page(start, end, offset);
     if (!mounted || generation != _generation) return;
     setState(() {
       _loadingMore = false;
@@ -229,10 +160,12 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
         _loadMoreFailed = true;
         return;
       }
-      _advancePage(result);
+      _offset += result.items.length;
       final seen = _provider.conversations.map((c) => c.id).toSet();
       _provider.conversations = [..._provider.conversations, ...result.items.where((c) => seen.add(c.id))];
       _provider.groupConversationsByDate();
+      _truncated = result.truncated;
+      _hasMore = !result.truncated && result.items.length >= _limit;
     });
   }
 

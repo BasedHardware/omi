@@ -839,7 +839,6 @@ class ConversationApi {
     void Function(ConversationPageHeaders)? onPageHeaders,
     String? cursor,
     String? homeMode,
-    bool dayCursor = false,
   }) =>
       _listHomeConversations(this,
           acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
@@ -847,7 +846,6 @@ class ConversationApi {
           offset: offset,
           cursor: cursor,
           homeMode: homeMode,
-          dayCursor: dayCursor,
           onPageHeaders: onPageHeaders,
           statuses: statuses,
           includeDiscarded: includeDiscarded,
