@@ -152,7 +152,7 @@ func (b *batch) mcpHosted() (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	return mcpoauth.HostedReads(&voiceWait{batch: b, auth: auth, active: make(map[string]bool)}, product, auth.issuer), nil
+	return mcpoauth.HostedReads(&voiceWait{batch: b, auth: auth, active: make(map[string]bool)}, product, auth.issuer, b.mode == ModeRoutes), nil
 }
 
 func (v *voiceWait) Recheck(ctx context.Context, c apix.Call) *apix.Error {

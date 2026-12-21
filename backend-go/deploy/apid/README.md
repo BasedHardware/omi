@@ -406,7 +406,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 | held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
-| mcp-read-post | no new unit | 36 | POST on /v1/mcp and /v1/mcp/sse for 18 named read tools, weight zero |
+| mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -671,7 +671,7 @@ marker, a get.
 
 ### Held replay manifest
 
-The cumulative release loads `wave_plan.py values --wave held-manifest` at weight zero.
+The cumulative release includes the `held-manifest` wave at weight zero.
 Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
 poll regex matches a different set of handles. Return this wave to zero independently
 to restore Python. WAV downloads, commit, preflight and all other methods stay there.
@@ -691,21 +691,37 @@ wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 secon
 backend-integration while the apid backend timeout is 30 seconds. Returning this wave
 to zero sends all seven routes back independently of the POST wave.
 
-The separate `mcp-read-post` wave reuses the held-manifest allowlist and starts at zero. Its
-route rules require POST, the exact path `/v1/mcp` or `/v1/mcp/sse`, `Mcp-Method:
-tools/call` and an exact `Mcp-Name` from the 18 hosted reads. Headers select
-traffic only. Authorization, scopes, memory grants and dispatch use the authenticated
-request and its body. Unannotated clients, discovery, writes, other tools and
-interactive OAuth stay on backend-integration. Roll back only this wave by returning
-it to zero. Never apply a path-only rule to either shared path.
+The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
+`/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
+JSON body selects the destination before admission. Go serves discovery and
+18 reads. Python handles any request containing another tool, an unknown
+method, or a search that needs vectors. A batch always has one owner for
+authentication, revocation, rate limits, activity and execution.
 
-Before moving any traffic, measure the eligible header share and check the
-existing Typesense, encryption and memory cursor key references, cursor TTLs,
-memory visibility and index-window settings on both runtimes. Verify that
-Pinecone is disabled. Task and X-post searches use lexical ranking. Conversation
-and memory search hydrate keyword candidates from Firestore. Keep the POST wave
-at zero if the incumbent needs vector search. The [hosted registry](../../internal/api/mcpoauth/README.md)
-lists the Python-only tools and the offline cursor interoperability test.
+The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
+HTTPS origin of backend-integration. A fresh direct connection avoids the
+public URL map. Forward the original body and caller credential once, stream
+SSE responses and refuse redirects. Native reads retain their 24-second
+handler deadline. Python fallback retains the 120-second HTTP budget, including
+time spent reading the request. For example, `create_memories` can take 45 seconds.
+
+Release must confirm or raise the apid load-balancer backend timeout before
+sending any POST traffic. Read `timeoutSec` from the global backend service
+`custom-domains-api-omi-me-apid-49a4-be` and pass the observed value to
+`wave_plan.py plan --apid-timeout-seconds SECONDS` at every forward step.
+A missing value or anything below 130 seconds (120 seconds plus 10 seconds
+for response writes) blocks the step. Rollback to zero needs no observation.
+
+`omi_apid_mcp_post_dispatch_total` counts one decision per POST by destination,
+known tool or protocol method, and reason. A mixed batch reports its first
+fallback reason. These counts include requests later denied at admission.
+
+Before routing, check the backend-integration revisions for matching vector
+mode, disabled demand processing, matching Typesense and key references,
+cursor TTLs, memory visibility and index-window settings. Verify direct
+ingress with the caller credential. See the [hosted registry](../../internal/api/mcpoauth/README.md)
+for Python tools and cursor interoperability. Roll back POST independently
+by setting this wave to zero. Never apply a path-only rule to either shared path.
 
 ### Sync upload
 
