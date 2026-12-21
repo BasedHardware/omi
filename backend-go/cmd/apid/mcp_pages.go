@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatreadstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -34,7 +36,11 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	}
 	messages := []mcpRow{}
 	for _, r := range rows {
-		item := mcpRow{"id": mcpString(r, "id"), "text": mcpString(r, "text"), "sender": mcpString(r, "sender"), "type": nil, "created_at": nil}
+		text, e := p.chatText(c.Tenant(), r)
+		if e != nil {
+			return nil, e
+		}
+		item := mcpRow{"id": mcpString(r, "id"), "text": text, "sender": mcpString(r, "sender"), "type": nil, "created_at": nil}
 		if v, ok := r["type"].(string); ok {
 			item["type"] = v
 		}
@@ -47,6 +53,22 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		messages = append(messages, item)
 	}
 	return offsetEnvelope(c.Tenant(), tool, "messages", filters, messages, offset, q.Limit)
+}
+
+func (p *mcpReads) chatText(uid string, r mcpRow) (string, error) {
+	text := mcpString(r, "text")
+	switch r["data_protection_level"] {
+	case nil, "", "standard":
+		return text, nil
+	case "enhanced":
+		if p.history != nil {
+			raw, err := p.history.Open(uid, text)
+			if err == nil && utf8.Valid(raw) {
+				return string(raw), nil
+			}
+		}
+	}
+	return "", mcpoauth.ReadError(503, "Message text unavailable.")
 }
 
 func offsetEnvelope(uid, tool, key string, filters mcpRow, rows []mcpRow, offset, limit int) (mcpRow, error) {
@@ -138,7 +160,7 @@ func (p *mcpReads) taskPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	if err != nil {
 		return nil, err
 	}
-	result, err := p.itemStore().List(ctx, c, actionitemstore.ListQuery{Limit: q.Limit + 1, Offset: offset, Completed: q.Completed, DueStart: q.Start, DueEnd: q.End, Budget: actionitemstore.Budget{MaxDocuments: 5000, Deadline: q.Now.Add(5 * time.Second)}})
+	result, err := p.itemStore().MCPList(ctx, c, actionitemstore.ListQuery{Limit: q.Limit + 1, Offset: offset, Completed: q.Completed, DueStart: q.Start, DueEnd: q.End, Budget: actionitemstore.Budget{MaxDocuments: 5000, Deadline: q.Now.Add(5 * time.Second)}})
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +211,7 @@ func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	const tool = "get_action_items"
 	uid := c.Tenant()
 	filters := mcpRow{"updated_since": displayStamp(q.Since)}
-	scan := docstore.GroupScan{Collection: "action_items", FullDocument: true, Orders: []docstore.ScanOrder{{Field: "updated_at"}}, Filters: []docstore.Filter{{Field: "updated_at", Operator: ">=", Value: *q.Since}}, Limit: min(q.Limit+1, 500)}
+	scan := docstore.GroupScan{Collection: "action_items", FullDocument: true, Orders: []docstore.ScanOrder{{Field: "updated_at"}}, Filters: []docstore.Filter{{Field: "updated_at", Operator: ">=", Value: *q.Since}}, Limit: q.Limit + 1}
 	if q.Cursor != "" {
 		pos, err := mcpoauth.Position(q.Cursor, uid, tool, filters)
 		if err != nil {
@@ -208,7 +230,8 @@ func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		if err != nil {
 			return err
 		}
-		items, err := syncTaskItems(rows[:min(len(rows), q.Limit)], zone)
+		page := rows[:min(len(rows), q.Limit)]
+		items, err := syncTaskItems(page, zone)
 		if err != nil {
 			return err
 		}
@@ -221,8 +244,12 @@ func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		}
 		out = mcpRow{"action_items": items[:n]}
 		if n < len(items) || len(rows) == scan.Limit {
-			last := items[n-1]
-			out["next_cursor"] = mcpoauth.ListCursor(uid, tool, filters, mcpRow{"ts": last["updated_at"], "id": last["id"]})
+			last := page[len(page)-1]
+			pos := mcpRow{"ts": last.Fields["updated_at"], "id": last.Path[strings.LastIndexByte(last.Path, '/')+1:]}
+			if n < len(items) {
+				pos = mcpRow{"ts": items[n-1]["updated_at"], "id": items[n-1]["id"]}
+			}
+			out["next_cursor"] = mcpoauth.ListCursor(uid, tool, filters, pos)
 		}
 		return nil
 	})
@@ -233,8 +260,12 @@ func syncTaskItems(rows []docstore.ScanRow, zone *time.Location) ([]mcpRow, erro
 	items := []mcpRow{}
 	for _, r := range rows {
 		id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
-		item := taskItem(id, r.Fields, zone)
-		stamp, ok := r.Fields["updated_at"].(time.Time)
+		if actionitemstore.MCPHidden(r.Fields) {
+			continue
+		}
+		fields := rules.Normalize(r.Fields)
+		item := taskItem(id, fields, zone)
+		stamp, ok := fields.Instant("updated_at")
 		if !ok {
 			return nil, mcpoauth.ReadError(503, "Invalid task timestamp")
 		}

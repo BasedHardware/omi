@@ -374,5 +374,8 @@ func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.R
 	if deleted {
 		return storedDetail{}, nil, ErrMissing
 	}
+	if q.Query != "" && rows[0].Fields["processing_deferred"] == true {
+		return storedDetail{}, nil, errDeferredSpeech
+	}
 	return s.prepareMCPDetail(tx, uid, q, rows[0], budget)
 }

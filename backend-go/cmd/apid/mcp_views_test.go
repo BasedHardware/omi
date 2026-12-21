@@ -178,3 +178,61 @@ func TestMCPRPCAdditionalScopes(t *testing.T) {
 		t.Fatal("index reached before scope check")
 	}
 }
+
+func TestMCPRPCProtectedChat(t *testing.T) {
+	f := newRPC(t)
+	codec := crypt.New(strings.Repeat("z", 32))
+	root := "users/" + f.uid + "/messages/e"
+	for _, owner := range []string{f.uid, "wrong-owner"} {
+		encrypted, err := codec.Seal(owner, []byte("decrypted message"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.write(root, rpcDoc{"id": "e", "plugin_id": nil, "created_at": time.Now().UTC(), "text": encrypted, "data_protection_level": "enhanced", "sender": "human"})
+		out := f.call(f.key, "get_chat_messages", "{}")
+		if owner == f.uid {
+			checkMCPView(t, out, []string{"decrypted message"}, []string{encrypted, "isError"})
+		} else {
+			checkMCPView(t, out, []string{"unavailable"}, []string{encrypted, "decrypted message"})
+		}
+	}
+}
+
+func TestMCPRPCTaskVisibilityAndLegacySync(t *testing.T) {
+	f := newRPC(t)
+	root := "users/" + f.uid + "/action_items/"
+	now := time.Now().UTC().Truncate(time.Second)
+	for field, value := range (rpcDoc{"hidden": true, "suppressed": true, "pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"}) {
+		f.write(root+"a-"+field, rpcDoc{"description": "private item", "created_at": now, "updated_at": now, "completed": false, field: value})
+	}
+	f.write(root+"public", rpcDoc{"description": "allowed item", "created_at": now, "updated_at": now, "completed": false})
+	f.write(root+"legacy", rpcDoc{"description": "legacy task", "created_at": "2025-01-02T03:04:05Z", "due_at": "2025-02-02T03:04:05Z", "updated_at": now, "status": "completed", "completed": nil})
+	out := f.call(f.key, "get_action_items", `{"completed":false,"limit":1}`)
+	checkMCPView(t, out, []string{"allowed item"}, []string{"private item", "isError", "next_cursor"})
+	first := f.call(f.key, "get_action_items", fmt.Sprintf(`{"updated_since":%q,"limit":4}`, now.Format(time.RFC3339)))
+	checkMCPView(t, first, []string{`"action_items":[]`, "next_cursor"}, []string{"private item", "isError"})
+	out = f.call(f.key, "get_action_items", fmt.Sprintf(`{"updated_since":%q,"cursor":%q}`, now.Format(time.RFC3339), rpcCursor(t, first)))
+	checkMCPView(t, out, []string{"legacy task", `"completed":true`, `"source":"legacy"`, "2025-01-02T03:04:05Z", "2025-02-02T03:04:05Z"}, []string{"private item", "isError", "next_cursor"})
+}
+
+func TestMCPRPCDeferredAndMultiwordSearch(t *testing.T) {
+	f := newRPC(t)
+	root := "users/" + f.uid + "/conversations/c"
+	row := mcpSpeechFixture("c", time.Now().UTC())
+	row["processing_deferred"] = true
+	row["transcript_segments"] = []rpcDoc{{"text": "Ｂudget and review of Straße plan with no label"}, {"text": "separate token"}}
+	f.write(root, row)
+	for _, args := range []string{`{"query":"review","conversation_id":"c"}`, `{"query":"review"}`} {
+		checkMCPView(t, f.call(f.key, "search_transcripts", args), []string{`"matches":[]`}, []string{"Straße", "isError"})
+	}
+	row["processing_deferred"] = false
+	f.write(root, row)
+	for _, query := range []string{"budget review", "STRASSE", "review of"} {
+		out := f.call(f.key, "search_transcripts", fmt.Sprintf(`{"query":%q,"conversation_id":"c"}`, query))
+		checkMCPView(t, out, []string{"Straße"}, []string{"isError"})
+	}
+	for _, query := range []string{"budget token", "plan B"} {
+		out := f.call(f.key, "search_transcripts", fmt.Sprintf(`{"query":%q,"conversation_id":"c"}`, query))
+		checkMCPView(t, out, []string{`"matches":[]`}, []string{"Straße", "isError"})
+	}
+}

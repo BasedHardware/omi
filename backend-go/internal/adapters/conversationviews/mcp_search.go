@@ -3,13 +3,21 @@ package conversationviews
 import (
 	"context"
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
+
+var errDeferredSpeech = errors.New("transcript search deferred")
 
 // MCPLiteral reads transcript text only from the caller's snapshot. Reserve
 // half of the 50 document budget for marker reads and charge part reads too.
@@ -21,6 +29,10 @@ func (s *Store) MCPLiteral(ctx context.Context, c apix.Call, q mcpoauth.ReadQuer
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		if q.ID != "" {
 			row, card, e := s.readMCPDetail(tx, uid, q, budget)
+			if errors.Is(e, errDeferredSpeech) {
+				result = literalEnvelope([]mcpDoc{}, 1, 0, true)
+				return nil
+			}
 			if e != nil {
 				return e
 			}
@@ -162,14 +174,51 @@ func literalMatch(card mcpDoc, segs []mcpDoc, query string) mcpDoc {
 	return mcpDoc{"conversation": mcpDoc{"id": card["id"], "title": summary["title"], "created_at": card["created_at"], "started_at": card["started_at"], "finished_at": card["finished_at"]}, "hits": hits, "more_hits": more}
 }
 
+var speechWords = regexp.MustCompile(`[\pL\pN]+`)
+
+func foldSpeech(text string) string {
+	return cases.Fold().String(norm.NFKC.String(text))
+}
+
+// Prefer the phrase. Otherwise every term must occur in this one segment,
+// with single-character terms matching only whole words ("plan B").
+func speechCenter(text, phrase string, terms []string) (int, bool) {
+	if before, _, ok := strings.Cut(text, phrase); ok {
+		return utf8.RuneCountInString(before) + utf8.RuneCountInString(phrase)/2, true
+	}
+	start, end := len(text), 0
+	var words []string
+	for _, term := range terms {
+		if utf8.RuneCountInString(term) == 1 {
+			if words == nil {
+				words = speechWords.FindAllString(text, -1)
+			}
+			if !slices.Contains(words, term) {
+				return 0, false
+			}
+			continue
+		}
+		i := strings.Index(text, term)
+		if i < 0 {
+			return 0, false
+		}
+		start = min(start, i)
+		end = max(end, i+len(term))
+	}
+	if end == 0 {
+		return 0, false
+	}
+	return (utf8.RuneCountInString(text[:start]) + utf8.RuneCountInString(text[:end])) / 2, true
+}
+
 func mcpSnippets(segs []mcpDoc, query string, width int) ([]mcpDoc, bool) {
 	hits := []mcpDoc{}
 	speakers := mcpSpeakers(segs, nil, false)
-	needle := strings.ToLower(query)
+	needle := foldSpeech(query)
+	terms := speechWords.FindAllString(needle, -1)
 	for i, seg := range segs {
 		text := strings.Join(strings.Fields(mcpValue[string](seg["text"])), " ")
-		folded := strings.ToLower(text)
-		before, _, found := strings.Cut(folded, needle)
+		center, found := speechCenter(foldSpeech(text), needle, terms)
 		if !found {
 			continue
 		}
@@ -177,7 +226,7 @@ func mcpSnippets(segs []mcpDoc, query string, width int) ([]mcpDoc, bool) {
 			return hits, true
 		}
 		runes := []rune(text)
-		start := max(0, len([]rune(before))-(width-len([]rune(needle)))/2)
+		start := max(0, center-width/2)
 		start = min(start, max(0, len(runes)-width))
 		hit := mcpDoc{"text": string(runes[start:min(len(runes), start+width)]), "segment_index": i, "speaker_key": speakers[i].key, "speaker_label": speakers[i].label}
 		if id, ok := seg["id"].(string); ok {
@@ -234,7 +283,7 @@ func (s *Store) MCPKeywordCards(ctx context.Context, c apix.Call, q mcpoauth.Rea
 
 func searchable(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
 	t, ok := r.Fields["created_at"].(time.Time)
-	return ok && listedMCP(r, q) && r.Fields["status"] == "completed" && r.Fields["is_locked"] != true && (q.Start == nil || !t.Before(*q.Start)) && (q.End == nil || !t.After(*q.End))
+	return ok && listedMCP(r, q) && r.Fields["status"] == "completed" && r.Fields["processing_deferred"] != true && r.Fields["is_locked"] != true && (q.Start == nil || !t.Before(*q.Start)) && (q.End == nil || !t.After(*q.End))
 }
 
 func (s *Store) keywordCard(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, budget *viewBudget) (mcpDoc, error) {
