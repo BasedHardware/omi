@@ -70,7 +70,7 @@ class RecordingWaitDeferrals {
     final prefs = _prefs;
     if (prefs != null && _owner != prefs.uid) {
       _warm(prefs);
-      return null;
+      if (_owner != prefs.uid) return null; // Signed out installs at once: nothing to load.
     }
     return isParked(key);
   }
