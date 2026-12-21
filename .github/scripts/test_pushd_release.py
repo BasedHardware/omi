@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from io import StringIO
 from unittest.mock import patch
 
 import pushd_release as release
@@ -67,6 +68,9 @@ class PushdReleaseTest(unittest.TestCase):
             release.route("off")
             run.assert_called_once()
             obj = json.loads(run.call_args.kwargs["input"])
+            release.route("off")
+            again = json.loads(run.call_args.kwargs["input"])
+            self.assertNotEqual(obj["metadata"]["annotations"], again["metadata"]["annotations"])
             self.assertEqual((obj["metadata"]["name"], obj["data"]), ("prod-omi-pushd-route", {"route": "off"}))
 
     def test_writer_before_route_and_no_redeploy_on_ramp(self):
@@ -132,11 +136,13 @@ class PushdReleaseTest(unittest.TestCase):
         deployment["spec"]["template"] = {"spec": pod}
         coverage = {name: "pusher,pushd" for name in proof_images}
 
-        def get(kind, name):
+        slots = {"prod-omi-backend-listen": {}, "prod-omi-backend-listen-slot-b": deployment}
+
+        def get(kind, name, *args):
             if kind == "configmap":
                 return {"data": env}
             if kind == "deployment":
-                return deployment
+                return slots.get(name, deployment)
             prefix = name.upper().replace("-", "_")
             worker = dict(
                 image=proof_images[name],
@@ -150,6 +156,13 @@ class PushdReleaseTest(unittest.TestCase):
 
         with patch.object(release, "get", side_effect=get):
             release.preflight(gate)
+            with patch.dict(
+                slots,
+                {"prod-omi-backend-listen": {"spec": {"replicas": 1}, "status": {}, "metadata": {"generation": 1}}},
+            ), self.assertRaises(SystemExit):
+                release.preflight(gate)
+            with patch.dict(slots, {"prod-omi-backend-listen-slot-b": {}}), self.assertRaises(SystemExit):
+                release.preflight(gate)
             for name in coverage:
                 with patch.dict(coverage, {name: "pusher"}), self.assertRaises(SystemExit):
                     release.preflight(gate)
@@ -166,4 +179,44 @@ class PushdReleaseTest(unittest.TestCase):
             status=dict(observedGeneration=1, replicas=10, readyReplicas=9, updatedReplicas=10, availableReplicas=9),
         )
         with patch.object(release, "get", return_value=deployment):
-            self.assertFalse(release.verify(receipt()["digest"]))
+            self.assertFalse(release.verify(receipt()["digest"], receipt()["learning_invoker"]))
+
+    def test_writer_teardown_requires_fresh_drain_for_this_stop(self):
+        proof = dict(receipt(), sessions_drained=True, drained_route_version="42")
+        state = {"data": {"route": "off"}, "metadata": {"resourceVersion": "42"}}
+        writer = {
+            "image": "gcr.io/based-hardware/workerd@" + proof["digest"],
+            "env": [{"name": "PUSHD_MODE", "value": "serve"}],
+        }
+        deploy = dict(spec=dict(template=dict(spec=dict(containers=[writer]))))
+        env = dict(
+            PUSHD_SERVE_APPROVAL=json.dumps(proof),
+            SOURCE=proof["source"],
+            PUSHD_DIGEST=proof["digest"],
+            GITHUB_OUTPUT="output",
+        )
+        with patch.dict(os.environ, env), patch.object(
+            release, "get", side_effect=lambda kind, *_: state if kind == "configmap" else deploy
+        ), patch("builtins.open", return_value=StringIO()) as output:
+            for mode in ("pushd-install", "pushd-mirror", "pushd-mirror-stop"):
+                with self.assertRaises(SystemExit):
+                    release.dark_guard(mode)
+            for change in ({"drained_route_version": "41"}, {"sessions_drained": False}, {"expires_unix": 0}):
+                with patch.dict(os.environ, PUSHD_SERVE_APPROVAL=json.dumps({**proof, **change})), self.assertRaises(
+                    SystemExit
+                ):
+                    release.dark_guard("pushd-rollback")
+            output.assert_not_called()
+            release.dark_guard("pushd-rollback")
+            output.assert_called_once_with("output", "a")
+
+    def test_stopped_writer_must_still_match_approved_invoker(self):
+        env = dict(
+            SPEAKER_LEARNING_TASKS_INVOKER_SA=receipt()["learning_invoker"],
+            SPEAKER_LEARNING_TASKS_HANDLER_URL=release.HANDLER,
+            PUSHD_SPEAKER_LEARNING="live",
+            PUSHD_SPEAKER_LEARNING_READBACK="approved",
+        )
+        release.check_learning(env, receipt()["learning_invoker"])
+        with self.assertRaises(SystemExit):
+            release.check_learning(env, "changed@based-hardware.iam.gserviceaccount.com")

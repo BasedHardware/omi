@@ -145,8 +145,13 @@ gh workflow run gcp_backend.yml -R BasedHardware/omi --ref main -f environment=p
 ```
 
 Verify `data.route=off` and new sessions on Python. Keep the writer, Service,
-F1/F2 and dual producer proof while latched sessions can reconnect. The dark
-install/rollback modes reject a serving writer. After all sessions have closed,
-verify zero active Go sockets before separate Release teardown. Keep dual proof
+F1/F2 and dual producer proof while latched sessions can reconnect. Each stop stamps a fresh route
+version, fencing any earlier promotion. After both Listen slots have converged
+on Python, verify no latched Go sessions remain and zero active Go sockets.
+Bind that evidence in a fresh `PUSHD_SERVE_APPROVAL` with `sessions_drained`
+true, `drained_route_version` equal to the off ConfigMap resourceVersion,
+`expires_unix`, `source` and `digest` matching the running writer. Only then
+dispatch `pushd-rollback` with that SHA and digest to remove the Service and
+HPA and restore zero shadow replicas. Verify no writer pods remain. Keep dual proof
 through the [zero-pod and zero-token readback](../../../backend/docs/listen_pusher_pipeline/record-admission.md)
 and never remove the permanent proof floor. No automatic Python scale-down.

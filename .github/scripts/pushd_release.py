@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+import uuid
 
 NS = "prod-omi-backend"
 RELEASE = "prod-omi-pushd"
@@ -30,8 +31,11 @@ def route(value, previous=None):
     # Atomic file projection. No subPath, no env snapshot, no Listen rollout.
     obj = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": ROUTE}, "data": {"route": value}}
     # An out-of-band stop during Helm convergence must win over this promotion.
-    action = "apply"
-    if previous is not None:
+    if previous is None:
+        # Even another off -> off stop must fence a promotion using the old resourceVersion.
+        obj["metadata"]["annotations"] = {"omi.me/pushd-stop": str(uuid.uuid4())}
+        action = "apply"
+    else:
         action = "replace" if previous else "create"
         if previous:
             obj["metadata"]["resourceVersion"] = previous["metadata"]["resourceVersion"]
@@ -97,7 +101,17 @@ def preflight(receipt):
         )
     python = get("deployment", "prod-omi-pusher")
     require(ready(python, max(1, int(receipt["python_min_ready"]))), "Python rollback capacity unavailable")
-    listen = get("deployment", "prod-omi-backend-listen")
+    slots = [
+        get("deployment", name, "--ignore-not-found")
+        for name in ("prod-omi-backend-listen", "prod-omi-backend-listen-slot-b")
+    ]
+    active = [slot for slot in slots if slot and (slot["spec"]["replicas"] or slot["status"].get("replicas"))]
+    require(active, "no live Listen slot")
+    for listen in active:
+        check_listener(listen, receipt)
+
+
+def check_listener(listen, receipt):
     require(ready(listen, 1), "Listen rollout incomplete")
     pod = listen["spec"]["template"]["spec"]
     (listener,) = [c for c in pod["containers"] if c["name"] == "backend-listen"]
@@ -128,7 +142,17 @@ def preflight(receipt):
     )
 
 
-def verify(digest):
+def check_learning(env, invoker):
+    require(
+        env.get("SPEAKER_LEARNING_TASKS_INVOKER_SA") == invoker
+        and env.get("SPEAKER_LEARNING_TASKS_HANDLER_URL") == HANDLER
+        and env.get("PUSHD_SPEAKER_LEARNING") == "live"
+        and env.get("PUSHD_SPEAKER_LEARNING_READBACK") == "approved",
+        "writer does not match approved speaker learning binding",
+    )
+
+
+def verify(digest, invoker):
     deploy = get("deployment", RELEASE)
     if not ready(deploy, 10):
         return False
@@ -164,6 +188,7 @@ def verify(digest):
         (container,) = pod["spec"]["containers"]
         (status,) = pod["status"].get("containerStatuses") or [{}]
         env = {e["name"]: e.get("value") for e in container["env"]}
+        check_learning(env, invoker)
         require(
             container["image"] == "gcr.io/based-hardware/workerd@" + digest
             and pod["spec"]["serviceAccountName"] == RELEASE
@@ -198,7 +223,7 @@ def serve():
             "invalid route or missing canary readback",
         )
     for _ in range(60):
-        if verify(digest):
+        if verify(digest, invoker):
             break
         time.sleep(5)
     else:
@@ -240,10 +265,36 @@ def install(digest, invoker):
     )
 
 
+def dark_guard(mode):
+    state = get("configmap", ROUTE, "--ignore-not-found")
+    require(not state or state["data"]["route"] == "off", "close the route first")
+    deploy = get("deployment", RELEASE, "--ignore-not-found")
+    if not deploy:
+        return
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    if not any(e["name"] == "PUSHD_MODE" and e.get("value") == "serve" for e in container["env"]):
+        return
+    require(mode == "pushd-rollback" and state, "stop and drain before writer teardown")
+    proof = json.loads(os.environ["PUSHD_SERVE_APPROVAL"])
+    require(
+        proof["drained_route_version"] == state["metadata"]["resourceVersion"]
+        and proof["source"] == os.environ["SOURCE"]
+        and proof["digest"] == os.environ["PUSHD_DIGEST"]
+        and container["image"] == "gcr.io/based-hardware/workerd@" + proof["digest"]
+        and proof["sessions_drained"] is True
+        and time.time() < int(proof["expires_unix"]),
+        "a fresh zero-socket and latched-session drain receipt is required",
+    )
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print("drained=true", file=output)
+
+
 if __name__ == "__main__":
     if os.environ["MODE"] == "pushd-python":
         route("off")
     elif os.environ["MODE"] == "pushd-serve":
         serve()
+    elif os.environ["MODE"] in ("pushd-rollback", "pushd-install", "pushd-mirror", "pushd-mirror-stop"):
+        dark_guard(os.environ["MODE"])
     else:
         raise SystemExit("unknown pushd route command")

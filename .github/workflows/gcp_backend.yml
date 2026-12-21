@@ -2013,15 +2013,15 @@ jobs:
 
       - name: Refuse dark operations on a serving or draining writer
         if: inputs.mode != 'pushd-serve' && inputs.mode != 'pushd-python'
-        run: |
-          set -euo pipefail
-          kubectl -n "$NAMESPACE" get deployment "$RELEASE" --ignore-not-found -o json |
-            jq -se 'all(.[]; all(.spec.template.spec.containers[].env[]?; .name != "PUSHD_MODE" or .value != "serve"))'
-          kubectl -n "$NAMESPACE" get configmap prod-omi-pushd-route --ignore-not-found -o json |
-            jq -se 'all(.[]; .data.route == "off")'
+        id: dark_guard
+        env:
+          PUSHD_SERVE_APPROVAL: ${{ vars.PUSHD_SERVE_APPROVAL }}
+        run: python3 .github/scripts/pushd_release.py
 
       - name: Apply and verify the shadow release
         if: inputs.mode != 'pushd-serve' && inputs.mode != 'pushd-python'
+        env:
+          DRAINED: ${{ steps.dark_guard.outputs.drained }}
         run: |
           set -euo pipefail
           case "$MODE" in
@@ -2059,12 +2059,17 @@ jobs:
               jq -ce '.items | select(type == "array") | map(.metadata.labels)')"
             "${k[@]}" get services -o json |
               jq -e --arg release "$RELEASE" --argjson labels "$labels" --argjson pods "$pods" \
-                --argjson allow "$allow" --arg phase "$1" --arg ns "$NAMESPACE" '
+                --arg drained "${DRAINED:-}" --argjson allow "$allow" --arg phase "$1" --arg ns "$NAMESPACE" '
                 .items | select(type == "array") |
                 (if $allow and $phase == "after" then any(.[]; .metadata.name == $release) else true end) and
                 all(.[];
                   (.spec.selector // {} | to_entries) as $selector |
-                  if $allow and .metadata.name == $release and
+                  if $drained == "true" and $phase == "before" and .metadata.name == ($release + "-serve") and
+                    .metadata.annotations["meta.helm.sh/release-name"] == $release and
+                    .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
+                    .spec.selector == {"app.kubernetes.io/instance":$release,"app.kubernetes.io/name":"pushd","pushd-serve":"true"}
+                  then true
+                  elif $allow and .metadata.name == $release and
                     .metadata.annotations["meta.helm.sh/release-name"] == $release and
                     .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
                     .spec.type == "ClusterIP" and (.spec.externalIPs // [] | length) == 0 and
@@ -2073,7 +2078,7 @@ jobs:
                     (.spec.ports | length) == 1 and
                     (.spec.ports[0] | .port == 8080 and .targetPort == "http" and .protocol == "TCP")
                   then true
-                  elif .metadata.name == $release or
+                  elif .metadata.name == $release or .metadata.name == ($release + "-serve") or
                     (($selector | length) > 0 and
                       (all($selector[]; .key == "pod-template-hash" or $labels[.key] == .value) or
                        any($pods[]; . as $pod | all($selector[]; $pod[.key] == .value))))
