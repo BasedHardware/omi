@@ -31,11 +31,11 @@ the text barrier, refusal fallback, and drain against an HTTP/WebSocket peer.
 
 ## Batch-only session engine
 
-`Batch.Run` owns one authenticated client. The binary does not yet install
-a production batch factory. The [producer](../../adapters/listenbatch/README.md)
-can resume a mobile capture on the emulator. The archive port must retain raw
-frames even on decode failure. A matching seal releases the producer, never
-a device WAL. Production needs a separate immutable receipt for that.
+`Batch.Run` owns one authenticated fresh or resumed mobile batch session. The
+[producer and archive](../../adapters/listenbatch/README.md) bind the
+recording and return verified audio receipts through the session's
+single client writer. A matching seal releases the producer. The
+phone requires a separate immutable receipt to release original bytes.
 
 | Rule | Test |
 | --- | --- |

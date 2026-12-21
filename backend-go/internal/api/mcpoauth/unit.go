@@ -107,6 +107,7 @@ type Ports struct {
 	GoogleConfigured                          bool
 	// registry is the generated tool registry, loaded by Unit.
 	registry registry
+	hosted   HostedProduct
 }
 
 const rejected apix.Reason = "mcp_rejected"
@@ -175,6 +176,8 @@ func mcpLimit(method, path string) apix.RateLimit {
 			return apix.NoRateLimit()
 		}
 		limit.Name = "mcp:sse"
+		// Python's inline UID limiter allows Redis outages only after auth.
+		limit.Outage = apix.OutageAllow
 		limit.Max = 2000
 		limit.Subject = apix.SubjectUID
 	}

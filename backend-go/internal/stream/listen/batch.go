@@ -26,6 +26,7 @@ type BatchProducer interface {
 	Claim(context.Context, Session) error
 	Check(context.Context, Session, bool) error
 	Disconnect(context.Context, Session, time.Time, bool) error
+	Expire(context.Context, Session) error
 }
 
 // BatchFrame retains raw bytes and the paired evidence separately from
@@ -33,6 +34,7 @@ type BatchProducer interface {
 type BatchFrame struct {
 	lep.Frame
 	Sequence, StartSample uint64
+	Received              time.Time
 	VAD                   lep.VAD
 }
 
@@ -53,6 +55,8 @@ type BatchSink interface {
 	Accept(context.Context, Session, BatchFrame) error
 	Control(context.Context, Session, []byte) error
 	Seal(context.Context, Session) (BatchSeal, error)
+	// Events transfers verified receipts to the session's sole client writer.
+	Events(Session) [][]byte
 	Abort(Session)
 }
 
@@ -74,7 +78,7 @@ type batchRun struct {
 	frames, samples       uint64
 	stop                  chan struct{}
 	wg                    sync.WaitGroup
-	terminal              bool
+	terminal, claimed     bool
 	lastActivity, renewed time.Time
 }
 
@@ -93,7 +97,32 @@ func (b Batch) Run(ctx context.Context, wall clock.Clock, client Socket) {
 	}()
 	defer b.Sink.Abort(r.session)
 	side := r.run(ctx)
+	if r.claimed {
+		side = r.expire(context.WithoutCancel(ctx), side)
+	}
 	client.End(r.session, side)
+}
+
+// An unsealed exit is never Disconnect. A timeout may hide a successful
+// commit, so every attempt must re-read the token, owner and both leases.
+// Stop as soon as the producer is fenced. A sustained outage must still
+// leave the crash lease and handset WAL as the recovery authorities.
+func (r *batchRun) expire(ctx context.Context, side rules.Side) rules.Side {
+	for _, budget := range [...]time.Duration{3 * time.Second, 6 * time.Second} {
+		call, cancel := context.WithTimeout(ctx, budget)
+		err := r.Producer.Expire(call, r.session)
+		cancel()
+		switch {
+		case err == nil, errors.Is(err, ErrBatchFenced):
+			return side
+		case errors.Is(err, ErrOwnerDeleting):
+			return batchFailure(err)
+		}
+	}
+	if side.Code == 4005 || side.Code == 1008 {
+		return side
+	}
+	return retryBatch()
 }
 
 func (r *batchRun) run(ctx context.Context) rules.Side {
@@ -106,6 +135,7 @@ func (r *batchRun) run(ctx context.Context) rules.Side {
 	if err != nil {
 		return batchFailure(err)
 	}
+	r.claimed = true
 	r.lastActivity = r.wall.Now()
 	r.renewed = r.lastActivity
 	for _, data := range [][]byte{r.Opening, []byte(readyBatch), []byte("ping")} {
@@ -165,6 +195,9 @@ func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool)
 	if err := r.accept(ctx, msg); err != nil {
 		return batchFailure(err), true
 	}
+	if !r.publish() {
+		return r.finish(ctx, retryBatch()), true
+	}
 	return rules.Side{}, false
 }
 
@@ -184,7 +217,7 @@ func (r *batchRun) fence(ctx context.Context, now time.Time) error {
 func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 	r.lastActivity = msg.at
 	// Drain cancellation must not discard a frame already read.
-	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	if msg.Text {
 		if rules.IsCaptureClaim(msg.Data) {
@@ -204,7 +237,7 @@ func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 		return r.Sink.Control(call, r.session, msg.Data)
 	}
 	original := lep.Frame{RecvUnixNano: msg.at.UnixNano(), Raw: msg.Data, Claim: r.claim}
-	frame := BatchFrame{Sequence: r.frames, StartSample: r.samples, Frame: original}
+	frame := BatchFrame{Sequence: r.frames, StartSample: r.samples, Frame: original, Received: msg.at}
 	r.claim = nil
 	if len(frame.Raw) > lep.MaxTinyBytes {
 		pcm, err := r.Audio.Decoder.Decode(nil, frame.Raw)
@@ -228,9 +261,18 @@ func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 	return nil
 }
 
+func (r *batchRun) publish() bool {
+	for _, event := range r.Sink.Events(r.session) {
+		if err := r.client.Send(r.session, Message{Text: true, Data: event}); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	dropped := r.wall.Now()
-	tail, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+	tail, cancel := context.WithTimeout(context.WithoutCancel(ctx), 24*time.Second)
 	defer cancel()
 	if err := r.fence(tail, dropped); err != nil {
 		return batchFailure(err)
@@ -242,9 +284,15 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	if through.ProducerToken == "" || through.ProducerToken != r.Producer.Token(r.session) || through.Frames != r.frames || through.Samples != r.samples {
 		return retryBatch()
 	}
+	// A peer that already closed cannot receive a final event. Its WAL remains
+	// recoverable. A server restart can still send a verified tail before 1012.
+	if side.Code == 1012 {
+		r.publish()
+	}
 	if err := r.Producer.Disconnect(tail, r.session, dropped, r.terminal); err != nil {
 		return batchFailure(err)
 	}
+	r.claimed = false
 	return side
 }
 

@@ -180,6 +180,8 @@ def test_prod_values_render_the_weight_zero_release():
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
+        "TYPESENSE_HOST": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "TYPESENSE_HOST"}},
+        "TYPESENSE_API_KEY": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "TYPESENSE_API_KEY"}},
         # Keep the secret references fixed and match all literals through sync-upload.
         **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
            for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET", "GO_BATCH_SESSION_UID_ALLOWLIST")},

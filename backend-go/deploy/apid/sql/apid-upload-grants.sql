@@ -56,6 +56,7 @@ GRANT UPDATE (seconds) ON TABLE :"schema".session_audio_reservations TO :"role";
 
 -- Handback (sessionstore.ExternalOwners.Handback -> Store.SealEpoch, engine_seal.go): seals
 -- the epoch and fails the orphaned chunks of deleted sessions before handing the owner back.
+GRANT SELECT (uid, conversation_id, blocked) ON TABLE :"schema".session_record_retention TO :"role";
 GRANT INSERT ON TABLE :"schema".session_engine_seals TO :"role";
 GRANT UPDATE (sealed_through) ON TABLE :"schema".session_engine_seals TO :"role";
 GRANT UPDATE (state, lease_until, settled_at) ON TABLE :"schema".session_chunks TO :"role";

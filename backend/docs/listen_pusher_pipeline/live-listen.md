@@ -5,9 +5,16 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Go batch session admission
 
 `LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default
-zero. Its independent salt is `listend_direct_v1`. The production binary
-does not install the batch factory yet, so **all** percentages preserve
-the existing proxy and LEP1 selection. See the [batch engine change](changes/2026-12-20-listend-batch-engine.md).
+zero. Its independent salt is `listend_direct_v1`. At zero, no direct clients
+open. At a positive setting, listend can open or resume a verified owner's
+English mono Opus batch recording without a Python listen socket. The
+[receipt adapter](changes/2026-12-21-listend-batch-receipts.md) requires
+mobile shared-receipt enrollment, matching device and an indexed quiet
+check. [Fresh recordings](changes/2026-12-21-listend-fresh-batch.md) must
+also pass the separate mobile and pipeline cohorts. Their initial claim
+creates the indexed check. Unsupported requests retain the existing proxy or LEP1 selection.
+[Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
+separate local handshake candidates from actual direct upgrades.
 
 ## Windowed live transcription deadlines
 
@@ -1044,21 +1051,6 @@ Rollback: set `LISTEN_STT_ESCAPE_BEST_RATE_PRIMARY_ENABLED`,
 `LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED` to `false` to restore that guard's
 previous behavior. No routing-state reset is required.
 
-## Pushd writer routing
-
-During a writer canary, keep `LISTEN_PUSHD_ROUTE_MODE=shadow` and
-`LISTEN_PUSHD_MIRROR_PERCENT=0`. Zero disables only mirroring. Cloud Tasks,
-local BYOK finalization, external close notices and `PUSHER_SHARED_SECRET` are required.
-At session start, Listen reads the optional `prod-omi-pushd-route` ConfigMap at
-`/var/run/omi-pushd/route`. Only `serve:N` (1–3 ASCII digits, 1–100) routes a stable
-user cohort to `prod-omi-pushd-serve`. Other values or read failures select Python.
-Reconnects retain that choice. Legacy cohort settings have no effect here.
-Never target the writer with the mirror or enable direct serve in production.
-
-Release stops the cohort with `pushd-python`, which publishes `off` asynchronously.
-Before teardown, confirm new sessions reach Python on both live Listen slots and
-drain existing writer sessions. See the [routing change](changes/2026-12-21-pushd-writer-route.md).
-
 ## Pushd realtime app integrations
 
 Go pushd delegates realtime transcript dispatch to the private backend-sync route
@@ -1080,12 +1072,12 @@ or duplicate receipt; timeout/unknown outcomes have no Go fallback or retry.
 Python remains the owner of app lookup, signed webhook delivery, health, usage,
 proactive processing and user-visible sinks.
 
-The adapter defaults off in both pushd and backend-sync. Enabling either side
-does not route traffic: the chart remains at zero replicas until separately
-approved. Authorization approval and backend-sync capacity readbacks are both
-required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
-measured free backend-sync capacity before headroom approval. See the
-[implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+The [adapter](changes/2026-12-11-pushd-app-integration-adapter.md) defaults off in pushd
+and backend-sync. The chart stays at zero replicas until separately approved.
+Authorization and a backend-sync capacity check are required. Rolling seven-day
+p99.9 peak concurrency must be at most 50% of measured free backend-sync capacity.
+[Writer routing](changes/2026-12-21-pushd-writer-route.md) defaults to Python.
+Only `serve:N` selects a Go cohort for new sessions. Reconnects keep the original writer.
 
 Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
 behind the same gate, flag and caller identity. The body is the batched raw PCM

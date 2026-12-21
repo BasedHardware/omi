@@ -256,3 +256,5 @@ func TestBatchTypedSpeechBoundsQuietEvenWhenAudioIsRecent(t *testing.T) {
 		t.Fatalf("processing time extended quiet: %v", producer)
 	}
 }
+
+func (*peer) Events(listen.Session) [][]byte { return nil }

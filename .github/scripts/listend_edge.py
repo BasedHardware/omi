@@ -77,10 +77,20 @@ def matches(expected, live):
     return type(expected) == type(live) and expected == live
 
 
+def require_proxy(relay):
+    # Image and LEP1 operations cannot activate direct sessions. Legacy
+    # releases omit the variable. An indirect or duplicate value is unknown.
+    direct = [e for e in relay.get("env", []) if e["name"] == "LISTEND_DIRECT_PERCENT"]
+    require(not relay.get("envFrom") and direct in ([], [{"name": "LISTEND_DIRECT_PERCENT", "value": "0"}]),
+            "expected direct admission disabled")
+
+
 def check_live(objects):
     for kind, obj in objects.items():
         live = get(kind, RELEASE)
         require(matches(obj, live), f"live {kind} differs from Helm")
+        if kind == "Deployment":
+            require_proxy(container(live["spec"]["template"], "listend"))
         if kind == "Service":
             require(live["spec"]["selector"] == obj["spec"]["selector"]
                     and live["spec"]["type"] == "ClusterIP", "unexpected relay Service")
@@ -151,7 +161,10 @@ def promotion(values, selector):
 
 
 def pod_uids(selector):
-    return {pod["metadata"]["uid"] for pod in get("pods", "-l", ",".join(f"{k}={v}" for k, v in selector.items()))["items"]}
+    pods = get("pods", "-l", ",".join(f"{k}={v}" for k, v in selector.items()))["items"]
+    for pod in pods:
+        require_proxy(container(pod, "listend"))
+    return {pod["metadata"]["uid"] for pod in pods}
 
 
 def drained(selector, old, image, timeout=240):
@@ -161,8 +174,10 @@ def drained(selector, old, image, timeout=240):
     while pod_uids(selector) & old:
         require(time.monotonic() < deadline, "previous relay pods still draining")
         time.sleep(5)
-    require(all(container(pod, "listend")["image"] == image for pod in ready_pods(selector)),
-            "relay pods not on the target image")
+    for pod in ready_pods(selector):
+        relay = container(pod, "listend")
+        require(relay["image"] == image, "relay pods not on the target image")
+        require_proxy(relay)
 
 
 def change(mode, image, number):
@@ -170,6 +185,8 @@ def change(mode, image, number):
     fingerprint = route()
     pinned = [RELEASE, "-n", NS, "--revision", str(number)]
     values = json.loads(read("helm", "get", "values", *pinned, "--all", "-o", "json"))
+    direct = values.get("directPercent", 0)
+    require(type(direct) is int and direct == 0, "expected direct admission disabled")
     require(all(re.fullmatch(PINNED, str(ref)) for ref in (image, values["image"]))
             and values["upstream"] == f"ws://{RECEIVER}:8080" and values["replicaCount"] > 0
             and values["negName"] and values["route"]["canaryPercent"] > 0

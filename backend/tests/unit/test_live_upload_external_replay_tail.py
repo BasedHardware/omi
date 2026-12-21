@@ -323,5 +323,10 @@ async def test_gap_fill_stays_off_for_a_go_pinned_python_record(monkeypatch, ena
     response = await _replay(client)
     assert response.status_code == 503
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[0] == 'record_jobs_missing'
+    # A pinned upload already has an owner, even without a fresh admission
+    # policy. Expiry ends this wait without opening gap fill or a new writer.
+    expired = await _replay(client, policy=None, audio_end_seconds=1700000060)
+    assert expired.status_code == 409
+    assert json.loads(expired.body)['code'] == 'record_capture_conflict'
     retain.assert_not_awaited()
     rearm.assert_not_awaited()

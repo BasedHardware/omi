@@ -33,6 +33,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -62,6 +63,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
 	voiceRedis        *redisx.Client
+	mcpIndex          *httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	flags             *edgestore.Flags
@@ -86,6 +88,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.mcpIndex != nil {
+		b.mcpIndex.Close()
 	}
 	if b.github != nil {
 		b.github.Close()

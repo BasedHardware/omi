@@ -14,6 +14,7 @@ import time
 
 from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
+from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
@@ -215,6 +216,8 @@ def admit(
             # Never take a legacy content owner, including ambiguous/expired
             # Redis ownership. Its existing recovery path remains authoritative.
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+        if binding.native_record and RETAINED_AT in row:
+            raise ValueError('registered record target unavailable')
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])

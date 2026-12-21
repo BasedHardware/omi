@@ -1830,6 +1830,8 @@ class TestV2EndpointExecution:
         monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
         monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
         waiting = module.JSONResponse(status_code=503, content={'code': 'record_jobs_missing'})
+        # Only recent uploads may replay the memo. Older files must recheck custody.
+        monkeypatch.setattr(module, 'get_timestamp_from_path', lambda _: time.time() - 60)
         monkeypatch.setattr(module, 'memoized_record_wait', AsyncMock(return_value=waiting))
         monkeypatch.setattr(module, 'prepare_sync_uploads', lambda files, uid: files)
         acquire = AsyncMock(side_effect=AssertionError('memoized retry acquired custody'))

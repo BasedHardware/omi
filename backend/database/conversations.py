@@ -3859,6 +3859,22 @@ def refresh_conversation_after_chat_edit(uid: str, conversation_id: str) -> None
     _sync_conversation_search_index(uid, conversation_id)
 
 
+def record_batch_enrichment(uid: str, source, source_version, results: dict) -> None:
+    """Commit apps and their replay checkpoint together on the same settled source."""
+    from database.conversation_effect_fence import require_active_account, require_conversation_not_tombstoned
+
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection(conversations_collection).document(source.conversation_id)
+
+    @firestore.transactional
+    def commit(transaction):
+        require_active_account(transaction, client, uid)
+        require_conversation_not_tombstoned(transaction, client, uid, source.conversation_id)
+        transaction.update(ref, results, option=firestore.LastUpdateOption(source_version))
+
+    commit(client.transaction())
+
+
 def record_demand_enrichment_checkpoint(
     uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None
 ) -> bool:

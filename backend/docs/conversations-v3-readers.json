@@ -647,6 +647,14 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/scripts/sync_bridge_target_reads_emulator_test.py:collection": {
+    "policy": "operator",
+    "reason": "Loopback Firestore emulator only. Seed synthetic donor and target rows under one test owner."
+  },
+  "backend/scripts/sync_bridge_target_reads_emulator_test.py:get_conversation": {
+    "policy": "operator",
+    "reason": "Loopback Firestore emulator only. Compare the legacy hydrated target read with the bridge polling path."
+  },
   "backend/scripts/sync_live_overlap_contention_emulator_test.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -1054,6 +1062,10 @@
   "backend/utils/sync/bridge.py:get_conversation": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/fsr_metadata.py:collection": {
+    "policy": "both",
+    "reason": "Sync bridge custody checks an owner-scoped live target before assignment or deferral. Content decisions still use the hydrated conversation."
   },
   "backend/utils/sync/fsr_metadata.py:get_conversation": {
     "policy": "both",

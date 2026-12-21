@@ -108,6 +108,7 @@ type Session struct {
 	DirtySince          time.Time
 	LastResultAt        time.Time
 	Revision            int64
+	RetentionGeneration int64 // Locked native Record permission for summary dispatch.
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time

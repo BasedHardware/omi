@@ -19,7 +19,7 @@
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
 {{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
-{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-hosted" "mcp-metadata" }}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-held-manifest" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-hosted" "mcp-metadata" }}
 {{- $allowlist := $canary.allowlist }}
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
@@ -247,6 +247,14 @@ spec:
             - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- if has "mcp-hosted" $allowlist }}
+            - name: TYPESENSE_HOST
+              valueFrom:
+                configMapKeyRef: {name: prod-omi-backend-config, key: TYPESENSE_HOST}
+            - name: TYPESENSE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: TYPESENSE_API_KEY}
+            {{- end }}
             {{- range $canary.secretEnv }}
             - name: {{ .name }}
               valueFrom:

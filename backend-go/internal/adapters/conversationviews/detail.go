@@ -66,6 +66,7 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	mcpRevision       string
 	Language          *string                   `firestore:"language"`
 	AppResults        []conversations.AppResult `firestore:"apps_results"`
 	HasPhotos         bool                      `firestore:"has_photos"`

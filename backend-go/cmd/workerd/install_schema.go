@@ -169,6 +169,7 @@ func manualOnly(name string) bool {
 		"013_session_poll_indexes.sql",
 		"014_soniox_staging.sql",
 		"015_summary_cohort.sql",
+		"018_record_retention.sql",
 		"020_summary_cohort_deletions.sql":
 		return true
 	}

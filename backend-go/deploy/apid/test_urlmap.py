@@ -356,10 +356,11 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
         probe = urlmap.sample(wave_plan.url_path(r))
         if wave_plan.predicates(r):
             # A predicated route moves only the requests its predicates select; its bare path stays.
-            assert urlmap.resolve(m, r["method"], probe) == {"service": canary.INCUMBENT}
+            assert urlmap.resolve(m, r["method"], probe) == {"service": wave_plan.incumbent(w)}
             (match,) = urlmap.native_matches([(r["method"], wave_plan.url_path(r), wave_plan.predicates(r))])
             probe = urlmap.predicate_sample(urlmap.match_path(match), match)
-        assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
+        probe, headers = (probe, ()) if isinstance(probe, str) else probe
+        assert urlmap.resolve(m, r["method"], probe, headers) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
             assert urlmap.resolve(m, method, probe) == {"service": wave_plan.incumbent(w)}
@@ -1127,3 +1128,49 @@ def test_mcp_hosted_keeps_tool_posts_issuance_and_explicit_waits_on_python():
         assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?" + query) == {"service": INTEGRATION}
     assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?after=1-0") != {"service": INTEGRATION}
     assert apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_held_manifest_only_moves_exact_get_and_rolls_back_independently():
+    start = converted(live())
+    name = "held-manifest"
+    path = "/v2/sync-local-files/held-audio"
+    poll = "/v2/sync-local-files/bp_go_" + "a" * 64
+    assert wave_plan.current_weight(start, name) == 0
+    active = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
+    both = apply(active, wave_plan.plan(active, name, 0, 10))
+    assert wave_plan.current_weight(both, name) == 10
+    assert wave_plan.current_weight(both, "status-poll") == 10
+    assert urlmap.resolve(api(active), "GET", path) == {"service": canary.INCUMBENT}
+    for query in ("", "?limit=50&cursor=7.0%3Aa"):
+        assert urlmap.resolve(api(both), "GET", path + query) != {"service": canary.INCUMBENT}
+    for other in (path + "/", path + "/segment/audio", path + "/commit", poll, "/v2/sync-local-files/legacy"):
+        for method in ("GET", "POST"):
+            assert urlmap.resolve(api(both), method, other) == urlmap.resolve(api(active), method, other)
+    for method in ("POST", "DELETE", "HEAD", "OPTIONS", "PATCH"):
+        assert urlmap.resolve(api(both), method, path) == {"service": canary.INCUMBENT}
+    assert apply(both, wave_plan.plan(both, name, 10, 0))["pathMatchers"] == active["pathMatchers"]
+    alone = apply(both, wave_plan.plan(both, "status-poll", 10, 0))
+    assert wave_plan.current_weight(alone, name) == 10
+    assert urlmap.resolve(api(alone), "GET", poll) == {"service": canary.INCUMBENT}
+    assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_mcp_read_post_routes_only_explicit_known_calls_and_rolls_back_independently():
+    start = converted(live())
+    name = "mcp-read-post"
+    headers = (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))
+    assert wave_plan.current_weight(start, name) == 0
+    probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
+    snap = apply(probes, wave_plan.plan(probes, name, 0, 10))
+    assert wave_plan.current_weight(snap, name) == 10
+    assert wave_plan.current_weight(snap, "mcp-hosted") == 10
+    for path in ("/v1/mcp", "/v1/mcp/sse"):
+        assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
+        assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
+        for other in ((), headers[:1], headers[1:], (headers[0], ("Mcp-Name", "create_memory")),
+                      (("Mcp-Method", "tools/list"), headers[1])):
+            assert urlmap.resolve(api(snap), "POST", path, other) == {"service": INTEGRATION}
+    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/", headers) == {"service": INTEGRATION}
+    assert apply(snap, wave_plan.plan(snap, name, 10, 0))["pathMatchers"] == probes["pathMatchers"]
+    post_only = apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))
+    assert wave_plan.current_weight(post_only, name) == 10

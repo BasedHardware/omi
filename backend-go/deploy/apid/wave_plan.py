@@ -105,6 +105,8 @@ def route_key(route: dict) -> str:
 def url_path(route: dict) -> str:
     """The URL-map path for a route: the exact pattern, or a reviewed `prefix/*` for a templated one."""
     path = route.get('urlPath', route['pattern'])
+    if route.get('unit') == 'synchttp-held-manifest' and (route['method'], path) != ('GET', '/v2/sync-local-files/held-audio'):
+        raise ValueError('held-manifest requires the exact GET list path')
     if route.get('unit') == 'synchttp-status-poll' and (route['method'] != 'GET' or path != urlmap.STATUS_POLL):
         raise ValueError('status-poll requires the reviewed GET handle regex')
     return path
@@ -871,7 +873,10 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: OPTIONS stays on backend')
         for p in paths(w):
             # D1 catches only the non-poll remainder below P2 and the status_poll guard.
-            if p in seen and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
+            mcp_post = (seen.get(p), name) == ('mcp-hosted', 'mcp-read-post') and p in ('/v1/mcp', '/v1/mcp/sse')
+            if mcp_post and any(r['method'] != 'POST' or not r.get('headerMatches') for r in w['routes']):
+                problems.append(f'{name}: require explicit tool headers on POST')
+            if p in seen and not mcp_post and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name
             if p == canary.PATH or (p.endswith('*') and canary.PATH.startswith(p[:-1])):

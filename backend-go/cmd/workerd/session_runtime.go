@@ -39,7 +39,9 @@ type sessionRuntime struct {
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
-	nativeRecord      bool
+	nativeRecord  bool
+	nativeSummary *batchEnrichment
+	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
@@ -57,6 +59,17 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	return sessionprivacy.New(pool).Migrate(ctx)
+}
+
+func newCustodyFailures() *prometheus.CounterVec {
+	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_custody_failures_total",
+		Help: "External Go Batch custody failures observed by workerd.",
+	}, []string{"reason"})
+	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
+		custodyFailures.WithLabelValues(reason)
+	}
+	return custodyFailures
 }
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
@@ -80,15 +93,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})
-	registry.MustRegister(custody)
-	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_go_batch_custody_failures_total",
-		Help: "External Go Batch custody failures observed by workerd.",
-	}, []string{"reason"})
-	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
-		custodyFailures.WithLabelValues(reason)
-	}
-	registry.MustRegister(custodyFailures)
+	custodyFailures := newCustodyFailures()
+	registry.MustRegister(custody, custodyFailures)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
@@ -116,9 +122,11 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
-	registerSessionPrivacy(mux, batchComputeEndpoint{
+	privacyAuth := batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
-	}, privacy)
+	}
+	registerSessionPrivacy(mux, privacyAuth, privacy)
+	registerRecordRetention(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs,
 		objects: objects,
 		age: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -132,6 +140,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
+	outbox.Observe = registerBatchCandidates(registry)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
@@ -241,6 +250,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
+	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
 }
 
@@ -316,6 +326,15 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 	}
 }
 
+// Only a runtime with a matching handler and a managed profile resolver can
+// opt in. Production construction leaves nativeSummary nil.
+func (s *sessionRuntime) summaryOutbox(enqueue func(queue.NewJob) (queue.Job, error)) batchfollow.SessionOutbox {
+	if s.nativeSummary != nil {
+		return s.nativeSummary.producer(enqueue)
+	}
+	return s.outbox
+}
+
 func (s *sessionRuntime) summarize(ctx context.Context) error {
 	now := time.Now()
 	targets, err := s.store.SummaryTargets(ctx, now, 32)
@@ -326,7 +345,9 @@ func (s *sessionRuntime) summarize(ctx context.Context) error {
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return s.store.Summarize(work, scope.Admitting(), target.ID, now, s.outbox)
+			return scope.WithEnqueue(work, func(a queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
+				return s.store.Summarize(work, a, target, now, s.summaryOutbox(enqueue))
+			})
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
