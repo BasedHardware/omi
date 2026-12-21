@@ -2,8 +2,10 @@
 
 One pass over ``config.batch_census.ENTRIES``: each stock costs one non-retrying
 ``count()`` aggregation, except for the three approved large stocks, which use
-stock-specific bounded ranges at one Firestore read time. Each clocked stock
-has at most one oldest-row projection read of that clock field. No document content,
+stock-specific bounded ranges at one Firestore read time. Two of those, the
+terminal ``HOURLY_COUNT_STOCKS``, are counted once per UTC hour; the scheduler
+samples only their oldest row on the other passes (``sample_oldest``). Each
+clocked stock has at most one oldest-row projection read of that clock field. No document content,
 transcript, audio reference, uid or email is read: the oldest read selects only
 the clock path.
 
@@ -50,12 +52,21 @@ PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed',
 # committed/completed, and old ranges 2, 3, and 4 for ready_runnable. Split only
 # those observed intervals. Every range remains disjoint and exhaustive, and
 # all ranges for one stock use one Firestore read time.
+# Explain (Dec 21) measured ~7M index entries per hex-eighth for the two
+# terminal stocks below at ~1.5 us/entry, about 11 s and at most 16.6 s, so each
+# range stays under the 20 s per-range deadline.
+_EIGHTHS = ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None))
 COUNT_PARTITION_RANGES_BY_KEY = {
-    'batch:committed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+    'batch:committed': _EIGHTHS,
     'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None)),
-    'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+    'batch_projection:completed': _EIGHTHS,
 }
 COUNT_PARTITION_CAP = max(map(len, COUNT_PARTITION_RANGES_BY_KEY.values()))
+# Terminal stocks of ~55M rows each. Their exact count costs ~55K billed reads
+# and ~90 s, so the scheduler runs it once per UTC hour (~2.7M reads/day for
+# both) and republishes that hour's exact count with a fresh oldest-row age on
+# the other passes. See utils.sync.batch_census.
+HOURLY_COUNT_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
 # Query Explain is enabled on the existing aggregate RPC for the two remaining
 # failing stocks. Analyze returns the same count together with server execution
 # stats, so this does not add a count request or change the per-stock budget.
@@ -551,24 +562,42 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
                 units += int(query.count().get(retry=_NO_COUNT_RETRY, timeout=timeout)[0][0].value)
         except Exception as error:
             raise CensusOperationError(COUNT_AGGREGATION) from error
-        if not entry.clock:
-            continue
-        # Projection read: the clock field only, never document content.
-        try:
-            rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
-        except Exception as error:
-            raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
-        if not rows:
-            continue
-        # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
-        value = rows[0].to_dict() or {}
-        for part in entry.clock.split('.'):
-            value = value.get(part) if isinstance(value, dict) else None
-        moment = _epoch(value)
-        # A malformed clock is not a measured age; the sentinel covers it.
-        if moment is not None:
-            oldest = moment if oldest is None else min(oldest, moment)
+        oldest = _earlier(oldest, _oldest_clock(query, entry, timeout=timeout))
     return StockSample(units=max(0, units), oldest_at=oldest)
+
+
+def _earlier(left: float | None, right: float | None) -> float | None:
+    if left is None:
+        return right
+    return left if right is None else min(left, right)
+
+
+def _oldest_clock(query: Any, entry: CensusEntry, *, timeout: float) -> float | None:
+    if not entry.clock:
+        return None
+    # Projection read: the clock field only, never document content.
+    try:
+        rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
+    except Exception as error:
+        raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
+    if not rows:
+        return None
+    # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
+    value = rows[0].to_dict() or {}
+    for part in entry.clock.split('.'):
+        value = value.get(part) if isinstance(value, dict) else None
+    # A malformed clock is not a measured age; the sentinel covers it.
+    return _epoch(value)
+
+
+def sample_oldest(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> float | None:
+    """The one oldest-row clock read of ``sample_entry``, without its count."""
+    oldest: float | None = None
+    for name in collection_names(entry):
+        oldest = _earlier(
+            oldest, _oldest_clock(_filtered(_scope(client, entry, name), entry, now), entry, timeout=timeout)
+        )
+    return oldest
 
 
 def sample_waiting_ages(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> dict[int, int]:
@@ -607,6 +636,7 @@ __all__ = [
     'collection_names',
     'enabled',
     'rpc_timeout_seconds',
+    'sample_oldest',
     'sample_entry',
     'sample_waiting_ages',
 ]
