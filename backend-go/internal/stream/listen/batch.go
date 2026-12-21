@@ -159,7 +159,7 @@ func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool)
 		side := rules.PlanClose(rules.Event{Cause: rules.CauseClientClosed, Peer: *msg.peer}).Client
 		return r.finish(ctx, side), true
 	}
-	if len(msg.Data) > lep.MaxFrameBytes {
+	if !msg.Text && len(msg.Data) > lep.MaxFrameBytes {
 		return r.finish(ctx, rules.Side{Act: rules.ActClose, Code: 1009, Reason: "frame too large"}), true
 	}
 	if err := r.accept(ctx, msg); err != nil {

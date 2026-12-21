@@ -105,11 +105,21 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 		return listen.ErrBatchFenced
 	}
 	sum := sha256.Sum256([]byte(b.Owner))
-	_, policy, err := load(tx, true, "batch_pipeline_privacy", hex.EncodeToString(sum[:]))
+	ref, err := docstore.Doc("batch_pipeline_privacy", hex.EncodeToString(sum[:]))
 	if err != nil {
 		return err
 	}
-	if policy["generation"] != b.Generation || !clearFields(policy, "blocked", "purging") {
+	// Python's live_walk treats a missing document or absent generation as
+	// generation zero. A failed read or malformed value is never that proof.
+	var policy row
+	if _, err = tx.Get(ref, &policy); err != nil {
+		return err
+	}
+	generation, present := policy["generation"]
+	if !present {
+		generation = int64(0)
+	}
+	if generation != b.Generation || !clearFields(policy, "blocked", "purging") {
 		return listen.ErrBatchFenced
 	}
 	_, _, err = load(tx, false, "users", b.Owner, "deleted_conversations", b.Conversation)
@@ -157,7 +167,7 @@ func (s *snapshot) valid(b Binding) bool {
 		c["private_cloud_sync_enabled"] == true && protected(c) && c["status"] == "in_progress" && c["language"] == "en" &&
 		c["source"] == b.Policy.Source && c["client_platform"] == b.Policy.Platform && c["client_device_id"] == b.Device &&
 		clearFields(c, "deleted", "discarded", "deferred", "is_locked", "finalization_job_id", "uses_custom_stt", "sync_merged_into",
-			"server_batch_audio_closed", "listen_finalization_requires_byok", "recorded_end", "last_speech_at") &&
+			"server_batch_audio_closed", "listen_finalization_requires_byok", "listen_preview_batch_custody") &&
 		clearFields(external, "calendar_meeting_context", "calendar_event_id", "onboarding_session_id", "listen_preview_batch_custody") &&
 		external["recording_session_id"] == b.Recording && external["recording_origin_id"] == b.Origin &&
 		p["version"] == int64(1) && p["origin_id"] == b.Origin && p["recording_session_id"] == b.Recording &&
@@ -202,10 +212,10 @@ func (p *Producer) Claim(ctx context.Context, _ listen.Session) error {
 
 func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
 	b, prev := p.binding, s.producer
-	end := get[time.Time](s.capture, "finished_at")
+	end := s.speechClock()
 	boundary := get[time.Time](prev, "boundary_at")
 	if prev["phase"] != "disconnected" || prev["drained"] != true || !get[time.Time](prev, "deadline_at").After(now) ||
-		!boundary.After(now) || !end.Add(b.Timeout).After(now) || !s.hasAudio() ||
+		!boundary.After(now) || end.IsZero() || end.After(now) || !s.hasAudio() ||
 		!s.recordingWindow(now, end, b.Timeout, boundary) {
 		return listen.ErrBatchFenced
 	}
@@ -216,6 +226,23 @@ func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
 		return err
 	}
 	return tx.Update(s.recording, row{"lease_expires_at": lease, "listen_producer_token": p.token, "updated_at": now})
+}
+
+// Python uses the typed span even for a point stamped at creation.
+// For a legacy row accept only the unambiguous finished_at fallback.
+func (s *snapshot) speechClock() time.Time {
+	c := s.capture
+	if c["recorded_start"] != nil || c["recorded_end"] != nil {
+		start, end := get[time.Time](c, "recorded_start"), get[time.Time](c, "recorded_end")
+		if start.IsZero() || end.Before(start) {
+			return time.Time{}
+		}
+		return end
+	}
+	if c["last_speech_at"] != nil {
+		return time.Time{}
+	}
+	return get[time.Time](c, "finished_at")
 }
 
 // Restrict this subset to the existing authoritative recording window.
@@ -268,7 +295,7 @@ func (p *Producer) Disconnect(ctx context.Context, _ listen.Session, dropped tim
 		if !p.owns(s, now) {
 			return listen.ErrBatchFenced
 		}
-		finish := get[time.Time](s.capture, "finished_at")
+		finish := s.speechClock()
 		if finish.IsZero() {
 			return listen.ErrBatchFenced
 		}

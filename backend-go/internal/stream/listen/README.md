@@ -40,5 +40,6 @@ a device WAL. Production needs a separate immutable receipt for that.
 | Rule | Test |
 | --- | --- |
 | Original bytes, one-shot claim, VAD, sample cursor and text barriers stay ordered through close. | `TestBatchOriginalsAndControlsPrecedeDisconnect` |
+| Long text claims pair with the next binary frame. | `TestBatchLongClaimPairsBeyondBinaryLimit` |
 | Never release an unsealed tail or persist after fence refusal. | `TestBatchNeverReleasesAnUncommittedOrFencedTail` |
 | Keepalive, lease renewal and restart flush use the same session. | `TestBatchKeepaliveRenewAndRestart` |

@@ -46,6 +46,8 @@ reversal of an existing producer token is required.
 | --- | --- |
 | Python and Go can resume each other's drained rows. The Python fixture exercises the actual server-batch decision and competing claim. | `TestBatchPythonAndGoResumeOneAnother` |
 | Claim and disconnect bump the epoch before and after each transaction. The quiet check follows the bounded deadline. | `TestBatchProducerClaimDisconnectEpoch` |
+| Missing privacy state matches only generation zero. | `TestBatchMissingPrivacyRequiresZeroGeneration` |
+| A typed recording span bounds quiet even when audio arrived more recently. | `TestBatchTypedSpeechBoundsQuietEvenWhenAudioIsRecent` |
 | A revocation during sealing prevents a drain and quiet wake change. | `TestBatchProducerRevokedDuringSeal` |
 | Overlapping writers release only their own pending token, including after cancellation. | `TestBatchEpochOverlapCancellationAndFailure` |
 | Deletion, migration, privacy generation, tombstone, device or ownership changes and missing recovery jobs refuse the claim. | `TestBatchProducerRefusesStaleAndPrivateRows` |

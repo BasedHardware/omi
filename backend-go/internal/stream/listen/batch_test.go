@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -157,4 +158,16 @@ func TestBatchKeepaliveRenewAndRestart(t *testing.T) {
 			t.Fatalf("%v %+v sent %d", p.events, p.side, len(p.sent))
 		}
 	})
+}
+
+func TestBatchLongClaimPairsBeyondBinaryLimit(t *testing.T) {
+	p := &batchProbe{in: make(chan incoming, 3), watermark: 1}
+	claim := `{"type":"capture_evidence_frame","pad":"` + strings.Repeat("x", rules.MaxFrameBytes) + `"}`
+	p.message(claim, true)
+	p.message("abcd", false)
+	p.close()
+	p.batch().Run(t.Context(), clock.System{}, p)
+	if p.side.Code != 1000 || len(p.frames) != 1 || string(p.frames[0].Claim) != claim {
+		t.Fatalf("lost long text claim: %+v %v", p.side, p.events)
+	}
 }

@@ -29,6 +29,11 @@ type fixture struct {
 
 func seed(t *testing.T) fixture {
 	t.Helper()
+	return seedWithPrivacy(t, true)
+}
+
+func seedWithPrivacy(t *testing.T, initialized bool) fixture {
+	t.Helper()
 	bench := docstoretest.Open(t)
 	redis := redistest.Open(t, os.Getenv)
 	uid := redistest.Unique(t, "owner")
@@ -42,9 +47,11 @@ func seed(t *testing.T) fixture {
 	f := fixture{Bench: bench, Producer: p, user: user, conv: user + "/conversations/c", session: user + "/recording_sessions/r",
 		job: "conversation_finalization_jobs/" + finalization.QuietID(finalization.Ref{Owner: uid, ID: "c"}), privacy: fmt.Sprintf("batch_pipeline_privacy/%x", sha256.Sum256([]byte(uid)))}
 	f.set(t, user, row{"private_cloud_sync_enabled": true, "time_zone": "UTC"})
-	f.set(t, f.privacy, row{"generation": 3})
+	if initialized {
+		f.set(t, f.privacy, row{"generation": 3})
+	}
 	start, end := now.Add(-30*time.Second), now.Add(-time.Second)
-	f.set(t, f.conv, row{"id": "c", "created_at": start, "started_at": start, "finished_at": end, "source": "omi", "language": "en", "client_device_id": "device", "client_platform": "ios",
+	f.set(t, f.conv, row{"id": "c", "created_at": start, "started_at": start, "recorded_start": start, "recorded_end": start, "finished_at": end, "source": "omi", "language": "en", "client_device_id": "device", "client_platform": "ios",
 		"status": "in_progress", "private_cloud_sync_enabled": true, "external_data": row{"server_batch_only": true, "recording_session_id": "r", "recording_origin_id": "origin"},
 		"record_lane_owner": "batch_live_v1", "has_content": true, "server_batch_audio_start": float64(start.Unix()), "server_batch_audio_end": float64(end.Unix()),
 		field: row{"version": 1, "origin_id": "origin", "phase": "disconnected", "drained": true, "token": "old", "recording_session_id": "r",
@@ -158,7 +165,7 @@ func TestBatchPythonAndGoResumeOneAnother(t *testing.T) {
 }
 
 func TestBatchProducerRefusesStaleAndPrivateRows(t *testing.T) {
-	for _, key := range []string{"deleted", "migration", "privacy", "tombstone", "stale", "expired", "missing_wake", "unowned", "other_device", "active", "midnight", "preview"} {
+	for _, key := range []string{"deleted", "migration", "privacy", "tombstone", "stale", "expired", "missing_wake", "unowned", "other_device", "active", "midnight", "preview", "invalid_span", "missing_end"} {
 		t.Run(key, func(t *testing.T) {
 			f := seed(t)
 			c := f.read(t, f.conv)
@@ -183,6 +190,10 @@ func TestBatchProducerRefusesStaleAndPrivateRows(t *testing.T) {
 				c["client_device_id"] = "another"
 			case "midnight":
 				f.set(t, f.user, row{"private_cloud_sync_enabled": true, "time_zone": "Pacific/Tarawa"})
+			case "invalid_span":
+				c["recorded_end"] = now.Add(-time.Hour)
+			case "missing_end":
+				delete(c, "recorded_end")
 			case "preview":
 				get[row](c, "external_data")["listen_preview_batch_custody"] = true
 			case "active":
@@ -216,4 +227,32 @@ func TestBatchProducerRevokedDuringSeal(t *testing.T) {
 		t.Fatalf("revoked session published a drain: %v %v", s.side, state)
 	}
 	f.epoch(t, "4")
+}
+
+func TestBatchMissingPrivacyRequiresZeroGeneration(t *testing.T) {
+	f := seedWithPrivacy(t, false)
+	if code := f.run(t); code != 1008 {
+		t.Fatalf("missing generation accepted as 3: %d", code)
+	}
+	f.binding.Generation = 0
+	if code := f.run(t); code != 1000 {
+		t.Fatalf("missing generation refused as 0: %d", code)
+	}
+}
+
+func TestBatchTypedSpeechBoundsQuietEvenWhenAudioIsRecent(t *testing.T) {
+	f := seed(t)
+	c := f.read(t, f.conv)
+	// A stamped point is older than finished_at and the committed audio.
+	start := now.Add(-100 * time.Second)
+	c["started_at"], c["recorded_start"], c["recorded_end"] = start, start, start
+	get[row](c, field)["boundary_at"] = start.Add(4 * time.Hour)
+	f.set(t, f.conv, c)
+	if code := f.run(t); code != 1000 {
+		t.Fatalf("typed point refused: %d", code)
+	}
+	producer := get[row](f.read(t, f.conv), field)
+	if !get[time.Time](producer, "deadline_at").Equal(start.Add(f.binding.Timeout)) {
+		t.Fatalf("processing time extended quiet: %v", producer)
+	}
 }
