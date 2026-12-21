@@ -90,6 +90,36 @@ def test_parakeet_audio_and_transcript_delivery():
     asyncio.run(_test())
 
 
+def test_parakeet_uses_first_nonblank_string_per_segment():
+    async def _test():
+        segments = [
+            {"text": "one", "transcript": "duplicate"},
+            {"text": "  ", "transcript": "two"},
+            {"text": 3, "transcript": "three"},
+            {"text": None, "transcript": "four"},
+            {"transcript": " "},
+            None,
+        ]
+        fake_ws = FakeWebSocket(
+            messages=[
+                json.dumps({"segments": segments}),
+                json.dumps({"text": " ", "transcript": "whole", "segments": segments}),
+            ]
+        )
+        received = []
+
+        with patch("websockets.connect", return_value=fake_ws):
+            transcriber = ParakeetTranscriber("https://test.parakeet.example")
+            await asyncio.wait_for(
+                transcriber.run(asyncio.Queue(), on_transcript=received.append),
+                timeout=1.0,
+            )
+
+        assert received == ["one two three four", "whole"]
+
+    asyncio.run(_test())
+
+
 def test_parakeet_send_error_cancels_sibling():
     """Send errors raise out of run() and cancel the receive task."""
     async def _test():
