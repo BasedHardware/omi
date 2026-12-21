@@ -221,19 +221,14 @@ def test_gateway_redis_bindings_use_required_shared_backend_config(environment):
         (root / f'backend/charts/llm-gateway/{environment}_omi_llm_gateway_values.yaml').read_text()
     )
     bindings = {item['name']: item for item in values['env']}
-    # Prod serves Memorystore over TLS with literal IP; dev keeps ConfigMap host + plain Redis Cloud endpoint.
-    if environment == 'prod':
-        assert bindings['REDIS_DB_HOST']['value'] == '172.25.30.4'
-        assert 'valueFrom' not in bindings['REDIS_DB_HOST']
-    else:
-        assert bindings['REDIS_DB_HOST']['valueFrom']['configMapKeyRef'] == {
-            'name': f'{environment}-omi-backend-config',
-            'key': 'REDIS_DB_HOST',
-        }
+    assert bindings['REDIS_DB_HOST']['valueFrom']['configMapKeyRef'] == {
+        'name': f'{environment}-omi-backend-config',
+        'key': 'REDIS_DB_HOST',
+    }
     assert bindings['REDIS_DB_PASSWORD']['valueFrom']['secretKeyRef'] == {
         'name': f'{environment}-omi-backend-secrets',
-        'key': 'REDIS_MEMORYSTORE_AUTH' if environment == 'prod' else 'REDIS_DB_PASSWORD',
+        'key': 'REDIS_DB_PASSWORD',
     }
-    assert bindings['REDIS_DB_PORT']['value'] == ('6378' if environment == 'prod' else '13151')
+    assert bindings['REDIS_DB_PORT']['value'] == '13151'
     for name in ['REDIS_DB_HOST', 'REDIS_DB_PORT', 'REDIS_DB_PASSWORD']:
         assert 'optional' not in next(iter(bindings[name].get('valueFrom', {}).values()), {})

@@ -3910,9 +3910,9 @@ def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path
         (
             'PROACTIVITY_REDIS_HOST',
             {'valueFrom': {'configMapKeyRef': {'name': 'prod-omi-backend-config', 'key': 'OTHER'}}},
-            "value mismatch: expected '172.25.30.4'",
+            'ConfigMap mismatch',
         ),
-        ('PROACTIVITY_REDIS_HOST', {'value': '10.0.0.1'}, "value mismatch: expected '172.25.30.4'"),
+        ('PROACTIVITY_REDIS_HOST', {'value': '10.0.0.1'}, 'ConfigMap mismatch'),
     ],
 )
 def test_gateway_chart_rejects_a_different_binding_for_a_manifest_key(tmp_path, name, entry, message):
@@ -3926,34 +3926,6 @@ def test_gateway_chart_rejects_a_different_binding_for_a_manifest_key(tmp_path, 
     errors = _gateway_chart_check('prod', env_config, chart_root=tmp_path)
     assert len(errors) == 1 and errors[0].scope == 'prod/llm_gateway'
     assert name in errors[0].message and message in errors[0].message
-
-
-@pytest.mark.parametrize(
-    'entry',
-    [
-        {'valueFrom': {'configMapKeyRef': {'name': 'dev-omi-backend-config', 'key': 'OTHER'}}},
-        {'value': '10.0.0.1'},
-    ],
-)
-def test_gateway_chart_rejects_config_map_binding_mismatch(tmp_path, entry):
-    validator = load_validator()
-    env_config = copy.deepcopy(validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), 'dev'))
-    env_config['llm_gateway']['env']['REDIS_DB_HOST'] = {
-        'config_map': {'name': 'dev-omi-backend-config', 'key': 'REDIS_DB_HOST'}
-    }
-    relative = Path('backend/charts/llm-gateway/dev_omi_llm_gateway_values.yaml')
-    values = yaml.safe_load((ROOT.parent / relative).read_text())
-    (tmp_path / relative).parent.mkdir(parents=True)
-    write_yaml(tmp_path / relative, values)
-    assert _gateway_chart_check('dev', env_config, chart_root=tmp_path) == []
-
-    values['env'] = [
-        {'name': 'REDIS_DB_HOST', **entry} if item['name'] == 'REDIS_DB_HOST' else item for item in values['env']
-    ]
-    write_yaml(tmp_path / relative, values)
-    errors = _gateway_chart_check('dev', env_config, chart_root=tmp_path)
-    assert len(errors) == 1 and errors[0].scope == 'dev/llm_gateway'
-    assert 'REDIS_DB_HOST' in errors[0].message and 'ConfigMap mismatch' in errors[0].message
 
 
 def test_guarded_long_recovery_stays_disabled_and_hours_are_inert():

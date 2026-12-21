@@ -29,43 +29,17 @@ overlay:
       OMI_VERTEX_RESERVATION_STATES:
         value: '{"gemini-2.5-flash":"inactive"}'
         category: ops_kill
-      # Memorystore Standard HA (TLS with its server CA). Literal IP avoids mutating shared
-      # prod-omi-backend-config[REDIS_DB_HOST]. An explicit PROACTIVITY_REDIS_HOST reads only
-      # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
       PROACTIVITY_REDIS_HOST:
-        value: '172.25.30.4'
-        category: service_discovery
+        config_map:
+          name: prod-omi-backend-config
+          key: REDIS_DB_HOST
       PROACTIVITY_REDIS_PORT:
-        value: '6378'
-        category: service_discovery
-      PROACTIVITY_REDIS_TLS:
-        value: 'true'
+        value: '13151'
         category: service_discovery
       PROACTIVITY_REDIS_PASSWORD:
         secret:
           name: prod-omi-backend-secrets
-          key: REDIS_MEMORYSTORE_AUTH
-      PROACTIVITY_REDIS_TLS_CA_CERT:
-        secret:
-          name: prod-omi-backend-secrets
-          key: REDIS_MEMORYSTORE_CA_CERT
-      REDIS_DB_HOST:
-        value: '172.25.30.4'
-        category: service_discovery
-      REDIS_DB_PORT:
-        value: '6378'
-        category: service_discovery
-      REDIS_DB_TLS:
-        value: 'true'
-        category: service_discovery
-      REDIS_DB_PASSWORD:
-        secret:
-          name: prod-omi-backend-secrets
-          key: REDIS_MEMORYSTORE_AUTH
-      REDIS_DB_TLS_CA_CERT:
-        secret:
-          name: prod-omi-backend-secrets
-          key: REDIS_MEMORYSTORE_CA_CERT
+          key: REDIS_DB_PASSWORD
       LLM_GATEWAY_ACCOUNTING_ENABLED:
         value: 'true'
         category: rollout
@@ -282,43 +256,17 @@ overlay:
         POSTHOG_PRODUCT_CAPTURE_TOKEN:
           value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
           category: telemetry
-        # Memorystore Standard HA (TLS with its server CA). Literal IP overrides envFrom
-        # prod-omi-backend-config[REDIS_DB_HOST]. An explicit PROACTIVITY_REDIS_HOST reads only
-        # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
         PROACTIVITY_REDIS_HOST:
-          value: '172.25.30.4'
-          category: service_discovery
+          config_map:
+            name: prod-omi-backend-config
+            key: REDIS_DB_HOST
         PROACTIVITY_REDIS_PORT:
-          value: '6378'
-          category: service_discovery
-        PROACTIVITY_REDIS_TLS:
-          value: 'true'
+          value: '13151'
           category: service_discovery
         PROACTIVITY_REDIS_PASSWORD:
           secret:
             name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        PROACTIVITY_REDIS_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
-        REDIS_DB_HOST:
-          value: '172.25.30.4'
-          category: service_discovery
-        REDIS_DB_PORT:
-          value: '6378'
-          category: service_discovery
-        REDIS_DB_TLS:
-          value: 'true'
-          category: service_discovery
-        REDIS_DB_PASSWORD:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        REDIS_DB_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
+            key: REDIS_DB_PASSWORD
         POSTHOG_HOST:
           value: https://us.posthog.com
           category: telemetry
@@ -583,43 +531,17 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: OMI_PLUGIN_TRANSPORT_JSON
-        # Memorystore Standard HA (TLS with its server CA). Literal IP overrides envFrom
-        # prod-omi-backend-config[REDIS_DB_HOST]. An explicit PROACTIVITY_REDIS_HOST reads only
-        # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
         PROACTIVITY_REDIS_HOST:
-          value: '172.25.30.4'
-          category: service_discovery
+          config_map:
+            name: prod-omi-backend-config
+            key: REDIS_DB_HOST
         PROACTIVITY_REDIS_PORT:
-          value: '6378'
-          category: service_discovery
-        PROACTIVITY_REDIS_TLS:
-          value: 'true'
+          value: '13151'
           category: service_discovery
         PROACTIVITY_REDIS_PASSWORD:
           secret:
             name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        PROACTIVITY_REDIS_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
-        REDIS_DB_HOST:
-          value: '172.25.30.4'
-          category: service_discovery
-        REDIS_DB_PORT:
-          value: '6378'
-          category: service_discovery
-        REDIS_DB_TLS:
-          value: 'true'
-          category: service_discovery
-        REDIS_DB_PASSWORD:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_AUTH
-        REDIS_DB_TLS_CA_CERT:
-          secret:
-            name: prod-omi-backend-secrets
-            key: REDIS_MEMORYSTORE_CA_CERT
+            key: REDIS_DB_PASSWORD
         POSTHOG_HOST:
           value: https://us.posthog.com
           category: telemetry
@@ -780,17 +702,6 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
-          # Memorystore Standard HA (private IP, TLS with its server CA). The Redis Cloud secrets
-          # (REDIS_DB_HOST, REDIS_DB_PASSWORD) stay in Secret Manager for rollback.
-          REDIS_DB_HOST: &memorystore_host
-            secret: REDIS_MEMORYSTORE_HOST
-            version: latest
-          REDIS_DB_PASSWORD: &memorystore_auth
-            secret: REDIS_MEMORYSTORE_AUTH
-            version: latest
-          REDIS_DB_TLS_CA_CERT: &memorystore_ca_cert
-            secret: REDIS_MEMORYSTORE_CA_CERT
-            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -883,8 +794,6 @@ overlay:
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
           # SCA-3655: 'off' stops new deferrals. Existing outlines still promote on open (any non-iOS/Android read opens).
           OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
-          REDIS_DB_PORT: &memorystore_port {value: '6378', category: service_discovery}
-          REDIS_DB_TLS: &memorystore_tls {value: 'true', category: service_discovery}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1459,9 +1368,6 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
-          REDIS_DB_HOST: *memorystore_host
-          REDIS_DB_PASSWORD: *memorystore_auth
-          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1492,8 +1398,6 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
-          REDIS_DB_PORT: *memorystore_port
-          REDIS_DB_TLS: *memorystore_tls
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2044,9 +1948,6 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
-          REDIS_DB_HOST: *memorystore_host
-          REDIS_DB_PASSWORD: *memorystore_auth
-          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2112,8 +2013,6 @@ overlay:
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
           OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
-          REDIS_DB_PORT: *memorystore_port
-          REDIS_DB_TLS: *memorystore_tls
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2568,9 +2467,6 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
-          REDIS_DB_HOST: *memorystore_host
-          REDIS_DB_PASSWORD: *memorystore_auth
-          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
@@ -2626,8 +2522,6 @@ overlay:
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
           OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
-          REDIS_DB_PORT: *memorystore_port
-          REDIS_DB_TLS: *memorystore_tls
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -3101,8 +2995,9 @@ overlay:
           LANGCHAIN_API_KEY:
             secret: LANGCHAIN_API_KEY
             version: latest
-          REDIS_DB_PASSWORD: *memorystore_auth
-          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
+          REDIS_DB_PASSWORD:
+            secret: REDIS_DB_PASSWORD
+            version: latest
         env:
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
@@ -3117,11 +3012,10 @@ overlay:
           LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
-          # Memorystore Standard HA (private IP, TLS); the job's VPC egress reaches it.
           REDIS_DB_HOST:
-            value: 172.25.30.4
-          REDIS_DB_PORT: *memorystore_port
-          REDIS_DB_TLS: *memorystore_tls
+            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+          REDIS_DB_PORT:
+            value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
@@ -3159,20 +3053,16 @@ overlay:
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
-        secrets:
-          REDIS_DB_PASSWORD: *memorystore_auth
-          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           PINECONE_INDEX_NAME:
             value: memories-backend
-          # Memorystore Standard HA (private IP, TLS); the job's VPC egress reaches it.
           REDIS_DB_HOST:
-            value: 172.25.30.4
-          REDIS_DB_PORT: *memorystore_port
-          REDIS_DB_TLS: *memorystore_tls
+            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
+          REDIS_DB_PORT:
+            value: '13151'
           MEMORY_ENABLED:
             value: 'on'
           OMI_CUSTOMER_DATA_PROJECT:

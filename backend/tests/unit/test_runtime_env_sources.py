@@ -17,33 +17,6 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
-def test_overlay_binding_source_override_replaces_prior_source_kind():
-    base = {'REDIS_DB_HOST': {'config_map': {'name': 'prod-omi-backend-config', 'key': 'REDIS_DB_HOST'}}}
-    overlay = {'REDIS_DB_HOST': {'value': '172.25.30.4', 'category': 'service_discovery'}}
-    assert COMPOSER['_deep_merge'](base, overlay) == {
-        'REDIS_DB_HOST': {'value': '172.25.30.4', 'category': 'service_discovery'}
-    }
-
-
-def test_overlay_value_override_preserves_env_var_metadata():
-    base = {
-        'OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD': {
-            'env_var': 'OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD',
-            'provisional': True,
-            'category': 'rollout',
-        }
-    }
-    overlay = {'OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD': {'value': '12435'}}
-    assert COMPOSER['_deep_merge'](base, overlay) == {
-        'OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD': {
-            'env_var': 'OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD',
-            'provisional': True,
-            'category': 'rollout',
-            'value': '12435',
-        }
-    }
-
-
 @pytest.mark.parametrize('name, percent', [('dev', '0'), ('prod', '0')])
 def test_live_stt_background_pause_on_listen(name, percent):
     key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'

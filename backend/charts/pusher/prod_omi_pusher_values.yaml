@@ -338,25 +338,18 @@ env:
     value: "30"
   - name: CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS
     value: "30"
-  # Memorystore Standard HA (TLS with its server CA). Literal IP avoids mutating shared
-  # prod-omi-backend-config[REDIS_DB_HOST]. An explicit PROACTIVITY_REDIS_HOST reads only
-  # the PROACTIVITY_REDIS_TLS* keys. Keep in sync with backend/deploy/runtime_env/prod.overlay.yaml.
   - name: PROACTIVITY_REDIS_HOST
-    value: "172.25.30.4"
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: REDIS_DB_HOST
   - name: PROACTIVITY_REDIS_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_AUTH
+        key: REDIS_DB_PASSWORD
   - name: PROACTIVITY_REDIS_PORT
-    value: "6378"
-  - name: PROACTIVITY_REDIS_TLS
-    value: "true"
-  - name: PROACTIVITY_REDIS_TLS_CA_CERT
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_CA_CERT
+    value: "13151"
   - name: MENTOR_PIPELINE
     value: cohort
   - name: POSTHOG_HOST
@@ -545,22 +538,19 @@ env:
   - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
     value: "off"
   - name: REDIS_DB_PORT
-    value: "6378"
-  # Explicit literal IP overrides envFrom prod-omi-backend-config[REDIS_DB_HOST].
+    value: "13151"
   - name: REDIS_DB_HOST
-    value: "172.25.30.4"
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: REDIS_DB_HOST
+      # Clear the historical Secret source during the named-env strategic merge.
+      secretKeyRef: null
   - name: REDIS_DB_PASSWORD
     valueFrom:
       secretKeyRef:
         name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_AUTH
-  - name: REDIS_DB_TLS
-    value: "true"
-  - name: REDIS_DB_TLS_CA_CERT
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: REDIS_MEMORYSTORE_CA_CERT
+        key: REDIS_DB_PASSWORD
   - name: ADMIN_KEY
     valueFrom:
       secretKeyRef:

@@ -2,11 +2,3 @@
 image: ""
 redisAddresses: []
 dnsResolverAddresses: []
-# Memorystore Standard HA has one instance AUTH string and blocks ACL SETUSER,
-# so there is no named probe user: an empty username sends AUTH <password>.
-# Set username (and point the Secret at that user's password) only for a
-# Redis endpoint with ACL users.
-redisAuth:
-  username: ""
-  secretName: prod-omi-backend-secrets
-  secretKey: REDIS_MEMORYSTORE_AUTH
