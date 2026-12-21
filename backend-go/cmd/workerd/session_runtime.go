@@ -60,6 +60,18 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
+func registerCustodyFailures(registry *prometheus.Registry) *prometheus.CounterVec {
+	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_custody_failures_total",
+		Help: "External Go Batch custody failures observed by workerd.",
+	}, []string{"reason"})
+	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
+		custodyFailures.WithLabelValues(reason)
+	}
+	registry.MustRegister(custodyFailures)
+	return custodyFailures
+}
+
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
 	s := cfg.session
 	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
@@ -82,14 +94,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})
 	registry.MustRegister(custody)
-	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_go_batch_custody_failures_total",
-		Help: "External Go Batch custody failures observed by workerd.",
-	}, []string{"reason"})
-	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
-		custodyFailures.WithLabelValues(reason)
-	}
-	registry.MustRegister(custodyFailures)
+	custodyFailures := registerCustodyFailures(registry)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",

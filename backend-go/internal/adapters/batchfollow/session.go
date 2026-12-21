@@ -57,18 +57,8 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 			return readErr
 		}
 		replay = old["go_session_summary"] == row.ID
-		// The consumer can finish before the SQL acceptance receipt commits.
-		if replay && old["dormant"] == true && old["summary_seen"] == true {
-			settled = session.SummaryAlreadyAccepted
-			return nil
-		}
-		// Only the same session or the finalization owner keeps dormancy
-		// closed. A new session can reopen an ordinary Python settlement.
-		if row.Kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
-			return nil // Deferred. Go still owes this revision after handback.
-		}
-		if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
-			settled = session.SummaryParked
+		if disposition, stop := summaryDisposition(row.Kind, current, old, replay); stop {
+			settled = disposition
 			return nil
 		}
 		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
@@ -90,6 +80,23 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		return settled, nil
 	}
 	return s.dispatchSummary(ctx, a, task, replay)
+}
+
+// A true result ends the transaction without staging another wake.
+func summaryDisposition(kind session.Kind, current, old document, replay bool) (session.SummaryDisposition, bool) {
+	// The consumer can finish before the SQL acceptance receipt commits.
+	if replay && old["dormant"] == true && old["summary_seen"] == true {
+		return session.SummaryAlreadyAccepted, true
+	}
+	if kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
+		return session.SummaryDeferred, true // Go still owes this revision after handback.
+	}
+	// Only the same session or the finalization owner keeps dormancy
+	// closed. A new session can reopen an ordinary Python settlement.
+	if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
+		return session.SummaryParked, true
+	}
+	return session.SummaryDeferred, false
 }
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
