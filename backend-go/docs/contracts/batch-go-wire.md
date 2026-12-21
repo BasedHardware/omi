@@ -115,6 +115,13 @@ renewal and settlement go through the family capability-scoped port.
 | `defer` | Identity plus optional `retry_after_s`, `held_reason` and `admission_refused`. For an authorized session GPU hold, refund the attempt and schedule retry on the server clock. Ungranted session releases keep the claim attempt. |
 | `release` | Identity only. Apply the lease-expiry retry disposition with the attempt charged. |
 
+On authenticated `recheck`, optional `X-Omi-First-GPU-Check` carries one
+bit per lease in request order. A client may send 1 only on its first
+pre-dispatch attempt after obtaining that grant. Spend the bit before
+sending, including on timeout. Missing or malformed evidence keeps the
+attempt chargeable. A retention or funding refusal can revoke authorization only with
+both that bit and the unspent native SQL token. This never grants access.
+
 Serve workerd with `recheck` and authorized GPU `defer` before updating Python
 workers. Roll back workers first. Updated workerd advertises
 `X-Omi-Batch-Recheck: 1` on compute HTTP responses; when a `pull` reply omits
@@ -126,12 +133,28 @@ the lease allows). A denial, 404 or exhausted retry budget stops ASR and sends
 a hold, never another grant request.
 
 Only a live, matching, authorized `route='gpu'` reservation can take the
-post-grant defer path. A funding hold can return it to `pending` with audio
-intact, the grant and reservation cleared, and `ready_at` delayed by
-`retry_after_s` (worker default 60 seconds for held dispatch). No paid call
-is recorded. Ordinary release cannot reopen any authorized route, including
+post-grant defer path. A hold returns it to `pending` with audio intact,
+the grant and reservation cleared, and `ready_at` delayed by `retry_after_s`
+(worker default 60 seconds). A proven first native funding refusal revokes
+the grant and refunds the attempt before defer. Native grants that remain
+authorized may have dispatched. Defer preserves the attempt and atomically
+records one non-BYOK paid call without speech seconds. This includes recovery
+refusal after an earlier permission. Other GPU holds retain the attempt
+refund. Ordinary release cannot reopen any authorized route, including
 vendors. Session deletion and privacy refusal block both authorized defer
 and GPU retry. Neither is a retryable policy hold.
+
+Sessionstore migration 019 requires manual installation after 018 and
+before worker coexistence. Keep both migrations through binary rollback.
+The trigger covers the legacy native GPU defer that decrements attempts
+while clearing an authorized reservation. It preserves the attempt and
+meters non-BYOK work. The current handler preserves attempts itself, so
+its update cannot fire that trigger. The grant trigger arms
+first-check evidence for newly issued legacy authorizations and prevents
+regrant of a revoked reservation. Grants already outstanding at migration
+lack proof and remain chargeable when dispatch is uncertain. A current first
+funding hold is checked on lookup miss and on a missed conditional update
+after Firestore. Releasing a revoked grant never enters the trigger.
 
 A 409 on authorized defer triggers one same-token `fail` without quarantine
 or worker failure evidence for compatibility with older workerd. Only a

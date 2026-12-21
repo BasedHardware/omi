@@ -241,6 +241,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
+	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
 }
 

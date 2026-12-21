@@ -63,6 +63,12 @@ func server(t *testing.T, override func(string, int, map[string]any) (int, strin
 		}
 		f.mu.Lock()
 		f.calls[action]++
+		if r.Header.Get("X-Omi-First-GPU-Check") == "1" {
+			if action != "recheck" || f.calls[action] != 1 {
+				t.Error("unexpected first-check evidence")
+			}
+			f.calls["first"]++
+		}
 		call := f.calls[action]
 		f.remotes[r.RemoteAddr] = true
 		f.mu.Unlock()
@@ -170,7 +176,7 @@ func TestGrantRecheckAndPublish(t *testing.T) {
 		t.Fatal("one-shot grant")
 	}
 	start := time.Now()
-	if err := l.RecheckGPU(ctx); err != nil || time.Since(start) < 45*time.Millisecond {
+	if err := l.RecheckGPU(ctx); err != nil || f.count("first") != 1 || time.Since(start) < 45*time.Millisecond {
 		t.Fatal("missing bounded backoff", err)
 	}
 	if err := l.Publish(ctx, gpufeed.Reply{Result: json.RawMessage(success)}); err != nil {
