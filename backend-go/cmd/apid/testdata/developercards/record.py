@@ -33,6 +33,9 @@ for doc_id, second, extra in [
     ('v', 3, {'finished_at': None, 'structured': {'title': 'Tie', 'category': 'unknown'}}),
     ('u', 2, {'structured': {'title': 'Earlier', 'category': 'other',
                             'events': [{'title': 'Meet', 'start': '2026-01-02T00:00:02Z'}]}}),
+    ('t', 1, {'home_hidden_reason': 'pre_account_untrusted_capture'}),
+    ('s', 1, {'relevance_decision': {'verdict': 'keep', 'decided_by': 'rule', 'reason': 'content_below_floor'}}),
+    ('r', 1, {'structured': {'title': 'Discussion 1', 'category': 'work'}}),
 ]:
     stamp = DatetimeWithNanoseconds(2026, 1, 2, 0, 0, second, tzinfo=timezone.utc)
     row = dict(id=doc_id, created_at=stamp, started_at=stamp, finished_at=stamp,
@@ -84,6 +87,7 @@ with patch.object(mcp_conversation_pages, 'get_mcp_conversation_cards_page', pag
     record('?categories=work&limit=1')
     record('?start_date=2027-01-01')
     record('?limit=0&filter=a&filter=b&ts=123')
+    record('?end_date=2026-01-02T00:00:01Z&limit=1')
     record('?limit=300')
     record('?limit=bad')
     record('?query=search')

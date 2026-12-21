@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
@@ -39,7 +40,16 @@ func (b *batch) configureDeveloperAuth(auth apix.Authenticators) error {
 // Forward routing also checks these preconditions on every serving Python
 // revision. Never silently ignore an enabled multi-plane or daily-cap policy.
 func developerFence(name string) developer.Fence {
-	_, configured := os.LookupEnv(name)
+	value, configured := os.LookupEnv(name)
+	if name == "ACCOUNT_CUTOVER_ENFORCEMENT" {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "off", "false", "no", "0":
+			configured = false
+		}
+	}
+	if name == "DIRECTORY_ROUTING_MODE" && value == "off" {
+		configured = false
+	}
 	return func(context.Context, apix.Call, apix.Input) (map[string]string, *apix.Error) {
 		if configured {
 			return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Developer API temporarily unavailable"}

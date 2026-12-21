@@ -16,6 +16,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
@@ -45,6 +46,8 @@ func openCards(t *testing.T, recordedOwner bool) (cardBench, [][]byte) {
 	t.Setenv("OMI_ENV_STAGE", "local")
 	t.Setenv("APID_READONLY_ACTIVITY", "off")
 	t.Setenv("HOME_TRANSCRIPTION_PRESENTATION_GATE", "on")
+	t.Setenv("DIRECTORY_ROUTING_MODE", "off")
+	t.Setenv("ACCOUNT_CUTOVER_ENFORCEMENT", "off")
 	tap, proxy := newFirestoreTap(t, os.Getenv("FIRESTORE_EMULATOR_HOST"))
 	t.Setenv("FIRESTORE_EMULATOR_HOST", proxy)
 	b := &batch{}
@@ -201,7 +204,7 @@ func (c *cardBench) redisDo(t *testing.T, args ...string) redisx.Value {
 
 func TestDeveloperCardBudget(t *testing.T) {
 	c, _ := openCards(t, false)
-	// Six raw query hits. Cold credentials add one query, the transaction's
+	// Six raw query hits after the lower date bound. Cold credentials add one query, the transaction's
 	// marker and an existing-only stamp. A cold shell marker adds one read.
 	for _, tc := range []struct {
 		coldKey, coldGate     bool
@@ -215,10 +218,21 @@ func TestDeveloperCardBudget(t *testing.T) {
 		if tc.coldGate && !tc.coldKey {
 			deletionmarkercachetest.Mark(t, c.redis, c.fs, c.owner, map[string]any{"wipe_status": "cancelled"})
 		}
-		_, rpc := c.request(t, "", c.token, 200)
+		_, rpc := c.request(t, "?start_date=2026-01-02T00:00:02Z", c.token, 200)
 		t.Logf("cold credential=%v, cold marker=%v, RPC=%v", tc.coldKey, tc.coldGate, rpc)
 		if rpc["query documents"] != tc.docs || rpc["account_deletions"] != tc.markers || rpc["writes"] != tc.writes || rpc["unparsed"] != 0 {
 			t.Errorf("budget %+v: %v", tc, rpc)
+		}
+	}
+}
+
+func TestDeveloperCardPolicyDrift(t *testing.T) {
+	for name, value := range map[string]string{
+		"ACCOUNT_CUTOVER_ENFORCEMENT": "on", "DIRECTORY_ROUTING_MODE": "new_owners", "LADDER_V1_MCP_DAILY_CAPS_ENABLED": "true",
+	} {
+		t.Setenv(name, value)
+		if _, err := developerFence(name)(t.Context(), nil, apix.Input{}); err == nil || err.Status != 503 {
+			t.Errorf("admitted %s", name)
 		}
 	}
 }

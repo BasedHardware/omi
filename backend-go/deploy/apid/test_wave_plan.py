@@ -1237,6 +1237,22 @@ def test_drift_checks_every_routed_wave_and_names_the_wave_and_variable(tmp_path
     assert out.returncode == 0 and json.loads(out.stdout) == {"clean": True, "drift": {}}
 
 
+def test_developer_cards_matches_off_backend_and_refuses_policy_drift():
+    wave = wave_plan.wave("developer-cards")
+    env = {"ACCOUNT_CUTOVER_ENFORCEMENT": "off", "DIRECTORY_ROUTING_MODE": "off",
+           "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true"}
+
+    def problems(values):
+        return wave_plan.backend_drift(wave, {"backend-prod": [
+            {"name": key, "value": value} for key, value in values.items()]})[0]
+
+    assert not problems(env)
+    for key, value in (("ACCOUNT_CUTOVER_ENFORCEMENT", "on"), ("DIRECTORY_ROUTING_MODE", "new_owners"),
+                       ("DIRECTORY_ROUTING_MODE", "false"), ("HOME_HIDE_BELOW_FLOOR_ROWS", "off"),
+                       ("LADDER_V1_MCP_DAILY_CAPS_ENABLED", "true")):
+        assert any(key in reason for reason in problems({**env, key: value}))
+
+
 def test_backend_env_names_without_a_wave_is_every_waves_drift_list():
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names"], capture_output=True, text=True)
     names = json.loads(out.stdout)

@@ -15,7 +15,10 @@
       "why": "Use the same single account plane, no daily caps, and presentation-gated cards without the legacy external list response cache.",
       "routes": ["GET /v1/dev/user/conversations"],
       "backendEnv": {
-        "unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED", "FSR_MCP_CARDS_MAX_READS"],
+        "off": ["ACCOUNT_CUTOVER_ENFORCEMENT"],
+        "modeOff": ["DIRECTORY_ROUTING_MODE"],
+        "defaultOn": ["HOME_HIDE_BELOW_FLOOR_ROWS", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED", "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED"],
+        "unset": ["LADDER_V1_MCP_DAILY_CAPS_ENABLED", "FSR_MCP_CARDS_MAX_READS"],
         "emptyOrUnset": ["CORS_ALLOWED_ORIGINS"],
         "sameAsApid": ["HOME_TRANSCRIPTION_PRESENTATION_GATE"]
       },

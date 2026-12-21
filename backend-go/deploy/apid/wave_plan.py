@@ -330,7 +330,7 @@ def backend_env_names(w: dict) -> list[str]:
     names = set()
     for _, pre in route_preconditions(w):
         rules = pre['backendEnv']
-        for kind in ('holdAtZeroIfSet', 'unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+        for kind in ('holdAtZeroIfSet', 'unset', 'emptyOrUnset', 'defaultOn', 'off', 'modeOff', 'sameAsApid', 'reported', 'secretRefs'):
             names.update(rules.get(kind, []))
         if 'levers' in rules:
             names.add(rules['levers']['name'])
@@ -384,6 +384,8 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
             problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
                          if n in env and env[n].strip().lower() in FALSE_WORDS]
+            problems += [f'{at}: {n} must be exactly off'
+                         for n in rules.get('modeOff', []) if env.get(n) != 'off']
             problems += [f'{at}: {n} must be set to a false word; Go runs as if it were off'
                          for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
             problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'

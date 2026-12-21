@@ -6,8 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // DeveloperCard applies the shared visibility and title decisions to a
@@ -15,30 +17,30 @@ import (
 // position before the Developer response model drops them.
 func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
 	fields := r.Fields
-	row, err := storedProjection(fields)
-	if err != nil || row.Deleted || row.Discarded || row.MergedInto != "" || row.Duplicate != "" ||
-		valueOr(row.Status, "") != "completed" || row.Recording != nil && *row.Recording ||
-		playback.Quarantined(fields) || applyVisibility(&row, now, false) != nil {
+	visible, err := rowvisible.Visible(fields, readmodel.Visibility{Presentation: true, Now: now})
+	if err != nil || !visible || fields["status"] != "completed" {
 		return nil, false
 	}
 	id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
-	if row.Locked || row.ID != "" && row.ID != id || row.Structured == nil || row.CreatedAt.IsZero() ||
+	row, err := storedProjection(fields)
+	if err != nil || row.Locked || row.MergedInto != "" || row.ID != "" && row.ID != id || row.Structured == nil || row.CreatedAt.IsZero() ||
 		row.Protection != "" && row.Protection != "standard" && row.Protection != "enhanced" {
 		return nil, true
 	}
 	// Enhanced storage encrypts the transcript. It is outside this mask.
-	detail := Detail{Status: "completed", Title: noteTitle(row)}
-	row.wait.present(&detail, row, now)
 	note, ok := fields["structured"].(map[string]any)
 	if !ok || !validCardItems(row.Structured) || !validCardLocation(fields["geolocation"]) {
 		return nil, true
 	}
 	note = maps.Clone(note)
-	note["title"] = detail.Title
+	note["title"] = noteTitle(row)
 	note["category"] = valueOr(category(note["category"]), "other")
 	body := maps.Clone(fields)
 	body["id"] = id
 	body["structured"] = note
+	if err := homeproject.CardHold(body, now); err != nil {
+		return nil, true
+	}
 	body["participants_included"] = false
 	body["participants"] = []any{}
 	body["person_ids"] = []string{}
