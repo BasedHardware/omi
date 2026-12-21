@@ -2178,11 +2178,12 @@ def test_provider_stt_sends_full_audio_for_unsupported_language(world, monkeypat
 
 
 @pytest.mark.parametrize('timing', ['queued', 'before_intent', 'after_intent', 'unmarked'])
-def test_retained_provider_redelivery_preserves_obligation(world, monkeypatch, timing):
+@pytest.mark.parametrize('native', [True, False])
+def test_retained_provider_redelivery_preserves_obligation(world, monkeypatch, timing, native):
     _, store = world
     admit(monkeypatch, store, [item('late', 10)], 'content-late', JA)
     unit = store.rows['jobs', 'late']
-    unit['projection_binding'].update(native_record=True, target_conversation_id='conv-1')
+    unit['projection_binding'].update(native_record=native, record_origin=not native, target_conversation_id='conv-1')
     target = store.rows['conversations', f'{OWNER}/conv-1'] = {'record_audio_closed': True}
     if timing == 'queued':
         target['retained_without_transcription_at'] = False

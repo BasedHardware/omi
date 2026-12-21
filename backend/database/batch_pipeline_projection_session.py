@@ -135,7 +135,7 @@ HOLD_FIELDS = ('hold_reason', 'hold_conflict_subtype')
 
 def check_retained_target(client, transaction, binding):
     """A queued result may predate the marker. Do not publish it or enqueue follow-ups."""
-    if binding.native_record and binding.target_conversation_id:
+    if (binding.native_record or binding.record_origin) and binding.target_conversation_id:
         ref = (
             client.collection('users')
             .document(binding.owner_id)

@@ -18,9 +18,9 @@ class RetainedCapture(ProjectionBlocked):
 
 
 def check_record_retention(tx, job):
-    """Read the native target in this snapshot, independently of cached privacy grants."""
+    """Read the record target in this snapshot, independently of cached privacy grants."""
     binding = job.get('projection_binding') or {}
-    if not binding.get('native_record'):
+    if not (binding.get('native_record') or binding.get('record_origin')):
         return
     cid = binding.get('target_conversation_id') or job.get('conversation_id')
     if cid and RETAINED_AT in tx.get('conversations', f"{job['owner_id']}/{cid}"):

@@ -6,7 +6,8 @@ and records its receipt. A retained capture stays closed. A waiting recovery
 remains waiting and a retired coordinator stays retired. Seal repair checks
 again at commit.
 
-A native job can predate its marker. GPU admission reads the conversation
+The guard covers native and desktop record uploads. A queued job can
+predate its marker. GPU admission reads the conversation
 before policy and again when granting or rechecking a lease. Provider and
 quarantine retries check the same target before starting work. A provider
 hold keeps the outbox obligation and any prior intent. Projection checks

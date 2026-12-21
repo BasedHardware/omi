@@ -370,11 +370,12 @@ async def test_batched_shared_read_failure_withholds_every_pending_allow(snapsho
 
 @pytest.mark.parametrize('batched', [True, False])
 @pytest.mark.parametrize('timing', ['queued', 'during_policy', 'retry', 'unmarked'])
-async def test_retained_native_gpu_lease_rechecks_even_sealed_grants(snapshot, monkeypatch, batched, timing):
+@pytest.mark.parametrize('native', [True, False])
+async def test_retained_record_gpu_lease_rechecks_even_sealed_grants(snapshot, monkeypatch, batched, timing, native):
     monkeypatch.setattr(admission, 'batched_recheck_enabled', lambda: batched)
     lease = snapshot.lease('native')
     job = snapshot.rows['batch_pipeline_dev_jobs/native']
-    job['projection_binding'].update(native_record=True, target_conversation_id='target')
+    job['projection_binding'].update(native_record=native, record_origin=not native, target_conversation_id='target')
     row = snapshot.rows['users/owner/conversations/target'] = {'record_audio_closed': True}
     if timing == 'retry':
         assert (await admission.authorize(snapshot.store, [lease], now=1))['allowed'] == ['native']
