@@ -104,6 +104,10 @@ def check_funding(db):
         if funded:
             assert allowed.limit_seconds is None and counts == {'reads': 1}, (allowed, counts)
         print('Funding', plan, funded, counts)
+    for invalid in ({'limits': {'transcription_seconds': 'unknown'}}, {'provider': 'unknown'}):
+        sub = {'plan': 'unlimited_v2', 'status': 'active', 'current_period_end': now + 86400, **invalid}
+        user.set({'subscription': sub})
+        assert not funded_processing.allowance(OWNER, firestore_client=db).managed
 
 
 def main():

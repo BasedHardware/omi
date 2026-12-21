@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -13,13 +14,23 @@ import (
 // credits ONLY for a plan with an unlimited transcription allocation.
 // Leave finite plans, promotions, grace, trial and backlog consent to Python.
 func batchFunded(user document, now time.Time) bool {
-	sub := field[map[string]any](user, "subscription")
-	end, ok := sub["current_period_end"].(int64)
-	return user["private_cloud_sync_enabled"] == true && user["data_protection_level"] == "standard" &&
-		user["byok"] == nil && user["subscription_promo"] == nil && user["stripe_renewal_state"] == nil &&
-		sub["plan"] == "unlimited_v2" && sub["status"] == "active" &&
-		ok && end > 0 && end <= 253402300799 && time.Unix(end, 0).After(now) &&
-		(sub["cancel_at_period_end"] == nil || sub["cancel_at_period_end"] == false)
+	if user["private_cloud_sync_enabled"] != true || user["data_protection_level"] != "standard" ||
+		user["byok"] != nil || user["subscription_promo"] != nil || user["stripe_renewal_state"] != nil {
+		return false
+	}
+	// Validate all stored metadata just as Python's strict Subscription
+	// reader does. Do not accept implicit status, plan aliases or expiry.
+	raw := field[map[string]any](user, "subscription")
+	end, ok := raw["current_period_end"].(int64)
+	if !ok || raw["status"] != "active" || raw["plan"] != "unlimited_v2" || !time.Unix(end, 0).After(now) {
+		return false
+	}
+	sub, err := rules.ParseSubscription(user, true)
+	if err != nil || sub.CancelAtPeriodEnd {
+		return false
+	}
+	plan, err := sub.ValidPlan(now, nil)
+	return err == nil && plan == "unlimited_v2"
 }
 
 // A missing contextual record is evidence only after a successful read.

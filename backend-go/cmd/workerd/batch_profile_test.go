@@ -22,7 +22,7 @@ import (
 )
 
 func TestBatchAuthorities(t *testing.T) {
-	for _, test := range []string{"paid", "substantial", "basic", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
+	for _, test := range []string{"paid", "substantial", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
 		t.Run(test, func(t *testing.T) { runBatchProof(t, "authority_"+test) })
 	}
 }
@@ -47,6 +47,10 @@ func seedBatchAuthority(t *testing.T, name string, db docstoretest.Bench, s sess
 		segment["text"] = strings.Join(lines, " ")
 	case "authority_basic":
 		sub["plan"] = "basic"
+	case "authority_bad_limits":
+		sub["limits"] = map[string]any{"transcription_seconds": "unknown"}
+	case "authority_bad_provider":
+		sub["provider"] = "unknown"
 	case "authority_manual":
 		source["manual_end"] = true
 	case "authority_uncertain":
