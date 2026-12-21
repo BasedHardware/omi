@@ -93,9 +93,9 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     assert _kept(name, _relabels(SYNC_PROFILE))
 
 
-def test_the_other_sync_services_keep_the_unchanged_profile():
+def test_backfill_has_revision_attribution_without_trial_rss():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
-    assert config['spec']['targetLabels']['metadata'] == ['service']
+    assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
     assert not _kept('process_resident_memory_bytes', _relabels(SYNC_PROFILE))
 
 

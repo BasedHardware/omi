@@ -106,7 +106,9 @@ def test_required_families_also_survive_the_shared_profile():
 
 @pytest.mark.parametrize('profile', ['sidecar', 'backend_integration', 'backend_sync', 'sync'])
 def test_memory_reuse_decisions_and_skips_reach_every_worker_profile(profile):
-    relabels = _relabels(BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml')
+    path = BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+    assert {'revision', 'service'} <= set(yaml.safe_load(path.read_text())['spec']['targetLabels']['metadata'])
+    relabels = _relabels(path)
     samples = [
         sample
         for counter in (memory_call_reuse.SKIPPED, memory_call_reuse.DECISIONS)
@@ -165,7 +167,7 @@ def test_service_identity_and_sample_ceiling_are_preserved():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     endpoint = config['spec']['endpoints'][0]
     # Service identity: the collector stamps the Cloud Run service on every sample.
-    assert config['spec']['targetLabels'] == {'metadata': ['service']}
+    assert config['spec']['targetLabels'] == {'metadata': ['service', 'revision']}
     assert endpoint['interval'] == '120s'
     # GMP drops the whole scrape above the ceiling; the addition must fit inside it.
     assert config['spec']['limits'] == {
