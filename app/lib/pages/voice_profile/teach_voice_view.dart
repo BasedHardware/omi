@@ -11,6 +11,7 @@ import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -88,11 +89,11 @@ class TeachVoiceView extends StatefulWidget {
 
   /// Words heard before Continue appears when no voice sample is being learned: enough for a
   /// summary, not a speech.
-  static const minWords = 15;
+  static int get minWords => RetentionKnob.firstRecordingMinWords.value;
 
   /// Words that turn Continue on even when the voice bar has not filled, so a quiet speaker whose
   /// speech the meter undercounts is never left with only Skip.
-  static const voiceFallbackWords = 60;
+  static int get voiceFallbackWords => RetentionKnob.firstRecordingFallbackWords.value;
 
   /// How long "Got your voice" shows before the step moves on by itself.
   static const autoAdvanceDelay = Duration(milliseconds: 1200);
