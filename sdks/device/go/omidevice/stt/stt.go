@@ -261,6 +261,8 @@ func extractText(msg map[string]any) string {
 }
 
 // NewWhisper is feature-gated: requires injected runner.
+// If the runner fails during Stop, call Stop again to retry the buffered
+// audio. The transcriber no longer accepts new audio once Stop is called.
 func NewWhisper(runner func(pcm []byte) (string, error), onTranscript Handler) (StreamingTranscriber, error) {
 	if runner == nil {
 		return nil, fmt.Errorf("whisper runner required (build without local model by default)")
@@ -306,10 +308,10 @@ func (w *whisperBatch) Stop() error {
 		return nil
 	}
 	text, err := w.runner(w.buf)
-	w.buf = nil
 	if err != nil {
 		return err
 	}
+	w.buf = nil
 	if text != "" && w.onTranscript != nil {
 		w.onTranscript(text)
 	}
